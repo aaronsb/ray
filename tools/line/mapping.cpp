@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace {
-struct Word { QString text; int line = 0; bool quoted = false; };
+struct Word { QString text; int line = 0; bool quoted = false; qsizetype begin = 0, end = 0; };
 struct Fault : std::runtime_error {
     Fault(const Word& at, const QString& what) : std::runtime_error(QString("line %1, %2: %3").arg(at.line).arg(at.text.isEmpty() ? "the end" : at.text.left(40), what).toStdString()) {}
 };
@@ -15,21 +15,21 @@ struct Fault : std::runtime_error {
 std::vector<Word> split(const QString& text) {
     std::vector<Word> all;
     int line = 1;
-    for (int k = 0; k < text.size();) {
+    for (qsizetype k = 0; k < text.size();) {
         const auto c = text[k];
         if (c == '\n') ++line;
         if (c.isSpace()) { ++k; continue; }
         if (c == ';') { while (k < text.size() && text[k] != '\n') ++k; continue; }
-        if (c == '(' || c == ')') { all.push_back({QString(c), line}), ++k; continue; }
-        const int begin = k;
+        if (c == '(' || c == ')') { all.push_back({QString(c), line, false, k, k + 1}), ++k; continue; }
+        const qsizetype begin = k;
         if (c == '"') {
             while (++k < text.size() && text[k] != '"' && text[k] != '\n') {}
             if (k == text.size() || text[k] == '\n') throw Fault({text.mid(begin, k - begin), line}, "the quote does not end on its line.");
-            all.push_back({text.mid(begin + 1, k++ - begin - 1), line, true});
+            all.push_back({text.mid(begin + 1, k - begin - 1), line, true, begin, k + 1}), ++k;
             continue;
         }
         while (k < text.size() && !text[k].isSpace() && !QString("();\"").contains(text[k])) ++k;
-        all.push_back({text.mid(begin, k - begin), line});
+        all.push_back({text.mid(begin, k - begin), line, false, begin, k});
     }
     all.push_back({{}, line});
     return all;
@@ -41,12 +41,13 @@ class Reader {
     bool over() const { return at + 1 == words.size(); }
     const Word& peek() const { return words[at]; }
     Mapping mapping() {
+        const auto start = peek().begin;
         open();
         word("mapping", "a file of mappings begins each with (mapping NAME \"TITLE\".");
         Mapping m;
         static const QRegularExpression form("^[a-z0-9][a-z0-9-]*$");
         if (const auto& name = next(); name.quoted || !form.match(name.text).hasMatch()) throw Fault(name, "a name has small letters, digits and -.");
-        else m.name = m.title = name.text, begin = name;
+        else m.name = m.title = name.text, m.named = name.begin, begin = name;
         if (peek().quoted) m.title = next().text;
         while (peek().text == "(") {
             open();
@@ -58,6 +59,7 @@ class Reader {
                 m.note = next().text, close();
             } else throw Fault(what, "a mapping has range, band, and one note.");
         }
+        m.begin = start, m.end = peek().end;
         close();
         if (m.ranges.empty() && m.bands.empty()) throw Fault(begin, "it needs a range or a band.");
         return m;
@@ -138,6 +140,24 @@ std::vector<Mapping> readMappings(const QString& text, const QString& file, QStr
     return all;
 }
 
+QString written(const Mapping& m) {
+    const auto nm = [](double v) { return QString::number(v, 'g', 9); };
+    QStringList rows{"(mapping " + m.name + (m.title == m.name ? QString() : " \"" + m.title + "\"")};
+    if (!m.note.isEmpty()) rows << "(note \"" + m.note + "\")";
+    for (const auto& r : m.ranges) rows << "(range (from " + nm(r.from[0]) + " " + nm(r.from[1]) + ") (to " + nm(r.to[0]) + " " + nm(r.to[1]) + "))";
+    for (const auto& b : m.bands) rows << "(band (at " + nm(b.at) + ") (width " + nm(b.width) + ") (falloff " + nm(b.falloff) + ") (to " + nm(b.to) + "))";
+    return rows.join("\n  ") + ")";
+}
+bool hasRemarks(const QString& text) {
+    bool quoted = false;
+    for (const auto c : text) {
+        if (c == '"') quoted = !quoted;
+        else if (c == '\n') quoted = false;
+        else if (c == ';' && !quoted) return true;
+    }
+    return false;
+}
+
 Mappings::Mappings(const QString& ours, const QString& own) {
     for (const auto& [folder, mine] : {std::pair{own, true}, {ours, false}}) {
         std::vector<Mapping> here;
@@ -171,7 +191,7 @@ QJsonArray Mappings::json() const {
         QJsonArray ranges, bands;
         for (const auto& r : m.ranges) ranges << QJsonObject{{"from", pair(r.from)}, {"to", pair(r.to)}};
         for (const auto& b : m.bands) bands << QJsonObject{{"at", b.at}, {"width", b.width}, {"falloff", b.falloff}, {"to", b.to}};
-        list << QJsonObject{{"name", m.name}, {"title", m.title}, {"note", m.note}, {"own", m.own}, {"file", m.file}, {"ranges", ranges}, {"bands", bands}};
+        list << QJsonObject{{"name", m.name}, {"title", m.title}, {"note", m.note}, {"own", m.own}, {"unsaved", m.unsaved}, {"file", m.file}, {"ranges", ranges}, {"bands", bands}};
     }
     return list;
 }

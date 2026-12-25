@@ -65,3 +65,19 @@ QStringList Filter::passing(const std::vector<QJsonObject>& bodies) const {
         if (stays[k]) ids << bodies[k]["id"].toString();
     return ids;
 }
+
+QStringList Filter::offers(const QString& start, const QStringList& names, const std::vector<QJsonObject>& bodies) {
+    const auto name = start.section(QRegularExpression("[!=<>]"), 0, 0), sign = start.contains("!=") ? QString("!=") : QString("=");
+    if (!names.contains(name)) return names;
+    QStringList values, all = names;
+    for (const auto& b : bodies)
+        if (const auto v = valueOf(b, name); v.isString() && !v.toString().isEmpty() && !values.contains(v.toString())) values << v.toString();
+    for (const auto& value : values) {
+        // A condition is one word, so a value of several goes by the longest that no other value has.
+        QString best;
+        for (const auto& word : value.split(' ', Qt::SkipEmptyParts))
+            if (word.size() > best.size() && (word == value || values.filter(word, Qt::CaseInsensitive).size() == 1)) best = word;
+        if (!best.isEmpty()) all << name + sign + best;
+    }
+    return all;
+}

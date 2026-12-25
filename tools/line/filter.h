@@ -14,6 +14,8 @@ class Filter {
     QString text() const;
     // A word means a value that is just that, or if there is none, those that contain it.
     QStringList passing(const std::vector<QJsonObject>& bodies) const;
+    // The conditions that can begin like this: the names, and after a name in words its values here.
+    static QStringList offers(const QString& start, const QStringList& names, const std::vector<QJsonObject>& bodies);
 
   private:
     struct Condition { QString name, sign, value; };

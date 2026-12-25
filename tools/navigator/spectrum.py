@@ -89,6 +89,7 @@ class Pin:
         self.to = [min(SCREEN[1], max(SCREEN[0], nm)) for nm in to]
         self.middle = (first + last) / 2
         self.beyond = not LIGHT[0] <= self.middle <= LIGHT[1]
+        self.number = 0  # among those of its kind, from 1
         self.name = f"pin {to[0]:g}"
         painters.DARK[self.name] = painters.LIGHT[self.name] = "#%02x%02x%02x" % tuple(np.maximum(70, color(self.to[0])[0]))  # a thin line of pure blue is hard to see
 
@@ -107,6 +108,7 @@ class Mapping:
     def __init__(self, data):
         try:
             self.id, self.title, self.note = data["name"], printable(data.get("title") or data["name"]), printable(data.get("note") or "")
+            self.own, self.unsaved = bool(data.get("own")), bool(data.get("unsaved"))
             self.pins = []
             for a in data.get("ranges") or []:
                 (first, last), (one, other) = a["from"], a["to"]
@@ -114,6 +116,9 @@ class Mapping:
             for a in data.get("bands") or []:
                 at, half = float(a["at"]), max(.05, float(a["width"]) / 2)
                 self.pins.append(Pin("band", at - half, at + half, float(a.get("falloff", 0)), [float(a["to"])]))
+            for kind in ("range", "band"):
+                for number, pin in enumerate((p for p in self.pins if p.kind == kind), 1):
+                    pin.number = number
         except KeyError as e:
             raise ValueError(f"the mapping {data.get('name', '')} has no {e}") from None
         except (TypeError, ValueError) as e:
@@ -132,6 +137,11 @@ class Mapping:
         if len(self.pins) == 1 and self.pins[0].kind == "range" and self.id != PLAIN:
             text += ": " + ", ".join(f"{nm:.0f} nm for {name}" for nm, name in zip(self.pins[0].bands(), NAMES))
         return text
+
+
+def column(v):
+    """A number of nm as the table shows it."""
+    return f"{v:,.2f}".rstrip("0").rstrip(".")
 
 
 def area(x0, y0, x1, y1):
@@ -199,7 +209,7 @@ class Light:
             raise faults.get(asked["mapping"]) or ValueError(f"mapping {asked['mapping']} is not in the list")
         self.drawn = asked["drawn"]  # the mapping that Ray draws now
         width = int(number("width", 1, 8000))
-        self.places = []
+        self.places, self.scales = [], []
         self.right = max(NARROWEST, width) - 24
         self.x1 = self.right - 6
         self.nm = np.linspace(*LIGHT, self.x1 - X0 + 1)
@@ -246,11 +256,15 @@ class Light:
     def lower(self, nm):
         return round(X0 + (nm - LIGHT[0]) / (LIGHT[1] - LIGHT[0]) * (self.x1 - X0))
 
-    def spot(self, what, x0, y0, x1, y1, to):
+    def spot(self, what, x0, y0, x1, y1, to, **more):
         """What one can click, in the form of the navigator's map."""
-        self.places.append({"what": what, "to": to} | area(x0, y0, x1, y1))
+        self.places.append({"what": what, "to": to} | more | area(x0, y0, x1, y1))
 
-    def choices(self, x, y, what, names, chosen, gap):
+    def grip(self, p, part, x, y0, y1, side=1, half=4):
+        """A place to take hold of a pin. side: which way the value grows."""
+        self.spot("pin", x - half, y0, x + half, y1, part, kind=p.kind, number=p.number, side=side)
+
+    def choices(self, x, y, what, names, chosen, gap, unsaved=()):
         """Words in a row, the chosen one underlined. names: (id, name)"""
         for id, name in names:
             wide = Figure.wide(name)
@@ -258,6 +272,8 @@ class Light:
             if id == chosen:
                 self.g.line(x, y + 5, x + wide, y + 5, "accent")
             self.spot(what, x - gap / 2, y - 16, x + wide + gap / 2, y + 10, id)
+            if id in unsaved:
+                self.g.mark("square", x + wide + 5, y - 8, "accent")
             x += wide + gap
         return x
 
@@ -269,10 +285,25 @@ class Light:
             room -= Figure.wide(m.short) + 24
             if room > 0:
                 names.append(m)
-        x = self.choices(X0, 40, "mapping", [(m.id, m.short) for m in self.mappings if m in names], self.mapping.id, 24)
+        x = self.choices(X0, 40, "mapping", [(m.id, m.short) for m in self.mappings if m in names], self.mapping.id, 24, {m.id for m in self.mappings if m.unsaved})
         if len(names) < len(self.mappings):
             self.g.text(x, 40, f"{len(self.mappings) - len(names)} more", color="thin")
         self.g.line(LEFT, 56, self.right, 56, "faint")
+        self.words(75)
+
+    def words(self, y):
+        """What one can do with the chosen mapping, from the right."""
+        m = self.mapping
+        taken = [p.middle for p in m.pins]
+        at = next((nm for nm in (1000, 1300, 1600, 2000, 850, 660, 550) if all(abs(nm - t) > 60 for t in taken)), 1000)
+        to = min(SHOWN, key=lambda nm: sum(abs(p.to[0] - nm) < 30 for p in m.pins if p.kind == "band"))
+        does = [("do", "add band", f"add band {at} 100 20 {to}"), ("do", "add range", "add range 700 1000 450 640"), ("verb", "copy", "copy")]
+        does += [("verb", "save", "save")] * m.unsaved + [("verb", name, name) for name in ("rename", "remove")] * m.own
+        x = self.right + 18
+        for what, name, says in reversed(does):
+            x -= Figure.wide(name) + 18
+            self.g.text(x, y, name, color="ink" if name == "save" else "thin")
+            self.spot(what, x - 8, y - 14, x + Figure.wide(name) + 8, y + 7, says)
 
     def star(self):
         g, x, y = self.g, 140, 170
@@ -316,6 +347,7 @@ class Light:
         strip = np.zeros((24, wide, 4), int)
         strip[..., :3], strip[..., 3] = color(np.linspace(*SCREEN, wide)), 255
         paint(g, X0, 112, strip)
+        self.scales.append({"from": SCREEN[0], "to": SCREEN[1]} | area(X0, 104, self.x1, 160))
 
         high, base = 306, 446
         self.base, rise = base, base - high - 4
@@ -334,6 +366,7 @@ class Light:
                 self.flow(p, high)
         paint(g, X0, high, fill)
         g.path([(X0 + i, base - 4 - v * rise) for i, v in enumerate(self.sent)], "star")
+        self.scales.append({"from": LIGHT[0], "to": LIGHT[1]} | area(X0, 250, self.x1, base))
         for p in self.mapping.pins:
             if not p.beyond:
                 self.pin(p)
@@ -371,8 +404,12 @@ class Light:
         """A hairline above, one below, and a line that joins them."""
         g = self.g
         ends = zip(p.to, (p.first, p.last)) if p.kind == "range" else [(p.to[0], p.middle)]
-        for to, at in ends:
+        if p.kind == "range":
+            self.spot("pin", self.lower(p.first), 266, self.lower(p.last), 282, "from", kind="range", number=p.number, side=1)
+        for i, (to, at) in enumerate(ends):
             a, b = self.screen(to), self.lower(at)
+            self.grip(p, f"to {i}" if p.kind == "range" else "to", a, 104, 160)
+            self.grip(p, f"from {i}" if p.kind == "range" else "at", b, 250, self.base)
             g.line(a, 104, a, 160)
             g.line(a, 160, b, 250, "ink" if p.kind == "range" else p.name)
             g.line(b, 250, b, self.base)
@@ -381,6 +418,11 @@ class Light:
             g.path([(b - half - soft, 282), (b - half, 266), (b + half, 266), (b + half + soft, 282), (b - half - soft, 282)], p.name, fill=p.name)
             if half > 3:
                 g.line(b, 266, b, 282, "page")
+            # However narrow it is, each part has its own place, from the middle outward.
+            for side in (-1, 1):
+                edge = max(half, 9)
+                self.grip(p, "width", b + side * edge, 262, 286, side)
+                self.grip(p, "falloff", b + side * max(half + soft, edge + 9), 262, 286, side)
 
     def key(self, y):
         """What the curve, the colors and the lines mean."""
@@ -405,7 +447,7 @@ class Light:
 
     def table(self, y):
         g, (*each, together, eye) = self.g, self.shares()
-        nm = lambda v: f"{v:,.2f}".rstrip("0").rstrip(".")
+        nm = column
         share = lambda percent: f"={digits(percent)} %"
         rows = [("", "from, nm", "width, nm", "falloff, nm", "to, nm", "share of the light")]
         pins = self.mapping.pins if self.mapping.id != PLAIN else []
@@ -417,6 +459,7 @@ class Light:
         if len(pins) > 1:
             rows.append(("together", "-", "-", "-", "-", share(together)))
         rows.append(("by eye", "400-700", "300", "-", "400-700", share(eye)))
+        parts = {"band": ("at", "width", "falloff", "to"), "range": ("from", None, None, "to")}
         step = min(190, (self.right - X0 - 80) / max(1, len(rows) - 2))
         g.line(LEFT, y, self.right, y)
         for i, row in enumerate(rows):
@@ -426,10 +469,18 @@ class Light:
                     continue
                 x = X0 + 40 + step * (i - 1)
                 g.text(x, y + 14 + 17 * k, cell, "middle")
+                if i <= len(pins) and 1 <= k <= 4 and (part := parts[pins[i - 1].kind][k - 1]):
+                    self.spot("number", x - step / 2 + 4, y + 3 + 17 * k, x + step / 2 - 4, y + 19 + 17 * k, part, kind=pins[i - 1].kind, number=pins[i - 1].number, says=cell)
                 if not k and cell in NAMES:
                     left, pin = round(x - 3 * len(cell)) - 14, pins[i - 1].name
                     g.path([(left, y + 7), (left + 7, y + 7), (left + 7, y + 13), (left, y + 13), (left, y + 7)], pin, fill=pin)
         y += 17 * len(rows[0]) + 6
+        if len(pins) > 1:  # a mapping needs one
+            for i, p in enumerate(pins):
+                x, wide = X0 + 40 + step * i, Figure.wide("take out")
+                g.text(x, y + 8, "take out", "middle", "thin")
+                self.spot("do", x - wide / 2 - 4, y - 5, x + wide / 2 + 4, y + 13, f"drop {p.kind} {p.number}")
+            y += 17
         g.line(LEFT, y, self.right, y)
         return y
 
@@ -453,7 +504,7 @@ class Light:
         return y + 2
 
     def map(self):
-        return {"width": self.g.width, "height": self.g.height, "places": self.places}
+        return {"width": self.g.width, "height": self.g.height, "places": self.places, "scales": self.scales, "accents": self.g.accents()}
 
 
 @lru_cache(4)

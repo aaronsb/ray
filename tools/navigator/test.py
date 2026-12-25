@@ -289,6 +289,20 @@ class OneFigure(unittest.TestCase):
             self.assertAlmostEqual(painters.smooth("Seed 190", quarters).sum(), letters * (quarters / 4) ** 2, places=2)
         self.assertTrue((np.array(scope.g.pixels()) == plain).all())
 
+    def test_the_map_knows_every_pixel_of_the_accent(self):
+        orange = tuple(int(painters.DARK["accent"][i:i + 2], 16) for i in (1, 3, 5))
+        for scope in (Scope(kept()), Scope(kept(), "p4.m1")):
+            picture = np.array(scope.g.pixels().convert("RGB"))
+            self.assertTrue((picture == orange).all(axis=2).any())
+            for left, top, right, bottom in scope.map()["accents"]:
+                picture[top:bottom + 1, left:right + 1] = 0
+            self.assertFalse((picture == orange).all(axis=2).any())
+            for size in (1.25, 2):
+                picture = np.array(scope.g.pixels(size))
+                for left, top, right, bottom in painters.larger(scope.map(), size)["accents"]:
+                    picture[top:bottom + 1, left:right + 1] = 0
+                self.assertFalse((picture == orange).all(axis=2).any())
+
     def test_every_place_on_the_map_can_be_hit(self):
         for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True), Scope(kept(), width=960), Scope(kept(), width=2560)):
             made, ids = scope.map(), {b.id for b in scope.system.bodies}

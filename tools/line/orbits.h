@@ -34,7 +34,7 @@ struct View {
     Vec target{};
     double scale = 100;        // pixels for a length of 1 at the target
     double depth = 0;          // 0 without perspective, 1 with it
-    double width = 1, height = 1;
+    double width = 1, height = 1, above = 0, below = 0; // above, below: pixels that are not for the drawing
     Vec right() const, up() const, toward() const;
     std::optional<QPointF> project(const Vec& p) const; // nothing for what lies behind the eye
     View from(const Vec& p) const;                      // how the eye sees a small thing at this place
@@ -102,6 +102,8 @@ class OrbitsPane : public QWidget {
     double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
     double extents(const State& s) const;                                // the scale that shows the whole system
     double scaleFor(double reach, double pitch) const;
+    int strip() const { return 14 + 48 * look.small; } // for the words at the top
+    int foot() const { return 8 + 17 * look.small; }   // and for the line below
     void card(QPainter& g, const Body& b, QPointF at, double size);
     double fit(const State& s, const QString& id, bool all = false) const; // the scale that shows a body with what circles it
     void visit(const QString& id, bool all = false);
@@ -114,7 +116,7 @@ class OrbitsPane : public QWidget {
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
-    bool eventFilter(QObject*, QEvent* e) override; // Esc closes the card, wherever the keys go
+    void keyPressEvent(QKeyEvent*) override; // Esc closes the card
     void wheelEvent(QWheelEvent*) override;
     void leaveEvent(QEvent*) override;
     void resizeEvent(QResizeEvent*) override;

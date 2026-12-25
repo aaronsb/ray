@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
             check(sent.isEmpty() && std::hypot(off.x(), off.y()) < 1, QString("a click on %1 from the %2 means %3").arg(id, side.name, got));
             hits += got == id;
             escape();
-            check(told["held"] == "", "Esc does not close the card");
+            check(told["held"] == "" && told["under"] == "", "Esc does not close the card");
         }
     }
     check(hits > 70, QString("only %1 of 77 bodies can be hit").arg(hits));
@@ -165,11 +165,11 @@ int main(int argc, char** argv) {
     check(place("word", "near").x() > 0 && place("word", "orbit").x() < 0 && place("word", "surface").x() < 0, "a giant that Ray cannot show has only one place");
     click(place("word", "near")), say("at", "p4"), wait(350), keep("on the way");
     // It comes straight to the middle, and does not run out of the picture first.
-    const auto half = place("body", "p4") - QPointF(620, 310), whole = start - QPointF(620, 310);
+    const auto half = place("body", "p4") - QPointF(620, 328.5), whole = start - QPointF(620, 328.5);
     check(told["moving"].toBool() && std::hypot(half.x(), half.y()) < .9 * std::hypot(whole.x(), whole.y()) && near(half.x() * whole.y(), half.y() * whole.x(), 100), "the way to p4 is not straight");
     wait(500);
     const auto middle = place("body", "p4");
-    check(sent == QStringList{"at p4"} && near(middle.x(), 620, 1) && near(middle.y(), 310, 1), "the view does not go to p4");
+    check(sent == QStringList{"at p4"} && near(middle.x(), 620, 1) && near(middle.y(), 328.5, 1), "the view does not go to p4");
     check(place("body", "p4.m1").x() > 0 && place("body", "p4.m2").x() > 0, "the moons do not come up");
     check(told["under"] == "" && told["held"] == "", "a card stays where nobody points any more");
     keep("p4");
@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
     QWheelEvent back(p12, pane.mapToGlobal(p12), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     for (int k = 0; k < 40; ++k) QApplication::sendEvent(&pane, &back);
     wait(20), keep("extents");
-    check(near(told["scale"].toDouble(), told["extents"].toDouble(), 1e-6) && near(place("body", "star").x(), 620, .5) && near(place("body", "star").y(), 310, .5), "the wheel does not end where all shows");
+    check(near(told["scale"].toDouble(), told["extents"].toDouble(), 1e-6) && near(place("body", "star").x(), 620, .5) && near(place("body", "star").y(), 328.5, .5), "the wheel does not end where all shows");
     check(sent.size() == 1, "a moved view is a word of the line: " + sent.join(", "));
 
     // Other people change things.
@@ -251,6 +251,10 @@ int main(int argc, char** argv) {
     const auto away = place("body", "one") - place("body", "star");
     check(near(std::hypot(away.x(), away.y()), told["rings"].toObject()["1"].toDouble() * told["scale"].toDouble(), .01), "the ring at 1 au lies elsewhere than an orbit of 1 au");
     keep("rings");
+    // Larger letters: nothing overlaps, and all words are still there.
+    look.small = 2, say("bodies", bodies), say("at", "p4"), wait(800), keep("large");
+    for (const auto& side : sides) check(place("word", side.name).x() > 0, "a word has no room");
+    check(place("word", "slanted").x() < 1240 && place("path", "p4").x() < place("word", "ortho").x() && near(place("body", "p4").y(), (620 + 110 - 42) / 2., 1), "large letters push the drawing out of its place");
     if (!bad) printf("The orbits are ellipses around their parents, and hands and clicks do what they should.\n");
     return bad > 0;
 }

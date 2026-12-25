@@ -1,5 +1,6 @@
 // The application's window. It holds panes, and each is a view of the command
 // line: it sends lines of text and draws what it hears. Qt does the rest.
+#include "active.h"
 #include "figure.h"
 #include "light.h"
 #include "loading.h"
@@ -51,7 +52,9 @@ int main(int argc, char** argv) {
                                   "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
                                   // The names of panes that lie behind each other, as the figure underlines the body one looks at.
                                   "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: %6px 0 %7px %8px; padding: %7px 0 }"
-                                  "QTabBar::tab:selected { color: %2; border-bottom-color: %5 } QTabBar::tab:hover { color: %2 }")
+                                  "QTabBar::tab:selected { color: %2; border-bottom-color: %3 } QTabBar::tab:hover { color: %2 }"
+                                  // The pane that gets the keys has the accent, and the others are gray.
+                                  "QTabBar[active=\"true\"]::tab:selected { border-bottom-color: %5 } QLabel[rest=\"true\"] { color: %3 }")
                               .arg(look.page, look.ink, look.thin, look.faint, look.accent).arg(px(6)).arg(px(2)).arg(px(24));
         // A new sheet gives every widget its first font back, so the sizes come after it.
         if (sheet != app.styleSheet()) app.setStyleSheet(sheet);
@@ -106,12 +109,27 @@ int main(int argc, char** argv) {
     strip();
     const auto low = [&] { return line->lowest() + loading->height(); }; // the height for a short answer
     order->addWidget(loading), order->addWidget(line, 1);
+    lower->setFocusProxy(line);
     auto* below = pane("Line", lower, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     window.splitDockWidget(top, side, Qt::Horizontal);
     side->hide();
     // System and light lie behind each other, with their names above them.
+    // The line gets the keys until somebody clicks into another pane.
+    Active active(window, look);
+    active.add(below, [line](bool is) { line->active(is); });
+    active.add(top, [drawing](bool is) { drawing->active(is); });
+    active.add(second, [light](bool is) { light->active(is); });
+    active.add(third, [space](bool is) { space->active(is); });
+    active.add(side, [values](bool is) { values->active(is); });
+    if (link.tell) active.told = [&](const QString& name) { link.tell("{\"active\":\"" + name + "\"}"); };
+    link.typing = [&] { active.to(below); };
+    // Tab completes words, so it cannot be Tab.
+    auto* over = new QAction("Give the keys to the other pane", &window);
+    over->setShortcut(Qt::Key_F6), over->setShortcutContext(Qt::ApplicationShortcut);
+    window.addAction(over);
+    QObject::connect(over, &QAction::triggered, &active, [&] { active.over(); });
     window.setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     window.tabifyDockWidget(top, second), window.tabifyDockWidget(second, third);
     top->setWindowTitle("system"), second->setWindowTitle("light"), third->setWindowTitle("orbits");
@@ -249,6 +267,7 @@ int main(int argc, char** argv) {
         for (auto* dock : panes)
             if (dock != below) arrange->addAction(dock->toggleViewAction());
         arrange->addSeparator();
+        arrange->addAction(over);
         auto* move = arrange->addAction("Move them about", [&](bool on) { show(on); });
         move->setCheckable(true), move->setChecked(bars);
         // Every pane on the desktop, and the line alone in this window. The
@@ -302,7 +321,7 @@ int main(int argc, char** argv) {
     names();
     shown = &window;
     QObject::connect(window.windowHandle(), &QWindow::screenChanged, &window, again), again();
-    line->setFocus();
+    active.to(below);
     link.hear();
     return app.exec();
 }

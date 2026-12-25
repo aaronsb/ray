@@ -681,4 +681,4 @@ class Scope:
         outward = self.root.id if self.ring else self.chain[-2].id if len(self.chain) > 1 else None
         strip = {"from": self.start, "columns": self.count, "of": len(self.majors), "column": self.column, "left": COLUMNS, "right": self.right}
         return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": (self.ring or self.root).id, "outward": outward,
-                "strip": strip if self.is_strip else None, "hidden": self.hidden, "bodies": bodies, "places": self.places}
+                "strip": strip if self.is_strip else None, "hidden": self.hidden, "bodies": bodies, "places": self.places, "accents": self.g.accents()}

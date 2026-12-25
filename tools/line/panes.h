@@ -6,6 +6,7 @@
 #include <QLocalSocket>
 #include <QPixmap>
 #include <QProcess>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
@@ -17,6 +18,7 @@ class QMenu;
 class QScrollArea;
 class Past;
 class QTreeWidget;
+struct Entry;
 
 // The colors of the figure (tools/navigator/painters.py).
 struct Look {
@@ -35,6 +37,7 @@ class Link {
     QStringList history;
     std::vector<std::function<void(const QJsonObject& change)>> listeners;
     std::function<void(const QString&)> tell; // for tests
+    std::function<void()> typing; // a pane has sent a word that asks for something to type
 
     bool open(const QString& path);
     // pane: the name of the one that sends it, since nobody typed it.
@@ -43,6 +46,16 @@ class Link {
     // What one can do with a body, each as a word of the line.
     void menu(QMenu& menu, const QString& id);
 };
+
+// Asks the style again after a property has changed. Qt would give the widget its first font back.
+inline void restyle(QWidget* w) {
+    const auto font = w->font();
+    w->style()->unpolish(w), w->style()->polish(w), w->setFont(font), w->update();
+}
+// Whether this takes its accent color from the style, or is gray since another pane is active.
+void rest(QWidget* w, bool is);
+// The same for a picture. where: the places in it that have the accent.
+QPixmap rested(const QPixmap& picture, const QJsonArray& where, const Look& look);
 
 // The figure of the body that one looks at. Another program draws it and says
 // what lies where. A click is a word, or the answer if the line asks for a body.
@@ -55,6 +68,7 @@ class FigurePane : public QWidget {
     bool valued = false;                           // the values stand beside it, so a single body does without them
     std::function<void(const QString&)> trouble;
     void draw();
+    void active(bool is); // of all panes the one that gets the keys
 
   private:
     struct Page;
@@ -89,10 +103,10 @@ class LinePane : public QWidget {
     void note(const QString& text);
     void resized(); // the letters have another size
     std::function<void(int)> sized; // somebody wants them larger, or smaller below 0
+    void active(bool is);
     int lowest() const; // the height for a short answer
 
   private:
-    struct Entry;
     Link& link;
     const Look& look;
     QString program;
@@ -116,12 +130,14 @@ class ValuesPane : public QWidget {
   public:
     ValuesPane(Link& link, const Look& look);
     void resized();
+    void active(bool is);
 
   private:
     Link& link;
     const Look& look;
     QLabel* title;
     QTreeWidget* rows;
+    bool resting = false;
     bool whole = false; // all of them, or only those that one asks for first
     void show();
 };

@@ -62,7 +62,8 @@ SIZES = [k / 4 for k in range(4, 13)]  # 1 to 3 in quarters
 def larger(map_, size):
     """The map of a figure for a picture that is larger than the figure by this factor."""
     by = lambda o, *names: o | {n: round(o[n] * size, 2) for n in names if isinstance(o.get(n), (int, float))}
-    out = by(map_, "width", "height") | {"places": [by(p, "x", "y", "width", "height") for p in map_["places"]]}
+    out = by(map_, "width", "height") | {what: [by(p, "x", "y", "width", "height") for p in map_[what]] for what in ("places", "scales") if what in map_}
+    out["accents"] = [[math.floor(left * size), math.floor(top * size), math.ceil((right + 1) * size), math.ceil((bottom + 1) * size)] for left, top, right, bottom in map_["accents"]]
     out["width"], out["height"] = round(out["width"]), round(out["height"])
     if out.get("strip"):
         out["strip"] = by(out["strip"], "column", "left", "right")
@@ -91,6 +92,19 @@ class Figure:
 
     def mark(self, kind, x, y, color="ink"):
         self.steps.append(("mark", kind, x, y, color))
+
+    def accents(self):
+        """Where lines and marks have the accent color: left, top, right and bottom of each, with a pixel around it."""
+        boxes = []
+        for kind, *step in self.steps:
+            if kind == "path" and "accent" in (step[1], step[3]):
+                x, y = zip(*step[0])
+            elif kind == "mark" and step[3] == "accent":
+                x, y = (step[1] - 3, step[1] + 3), (step[2] - 3, step[2] + 3)
+            else:
+                continue
+            boxes.append([math.floor(min(x)) - 1, math.floor(min(y)) - 1, math.ceil(max(x)) + 1, math.ceil(max(y)) + 1])
+        return boxes
 
     def image(self, x, y, width, height, path):
         self.steps.append(("image", x, y, width, height, Path(path).read_bytes()))
