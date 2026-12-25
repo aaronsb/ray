@@ -1,7 +1,7 @@
 """Reads the bodies of a system, one on a line as JSON, and writes their values for people.
 
 Only this file knows the form that tools/system writes. A quantity that is left out, or has a reason under "none",
-does not apply to the body. A null alone is not stated.
+does not apply to the body. A null alone is not stated. Of some values only a limit is known, as "least" or "most".
 """
 import json
 import math
@@ -12,6 +12,8 @@ AU, EARTH_MASS, EARTH_RADIUS = 1.495978707e11, 5.97217e24, 6.371e6
 
 # Where a value comes from, as a sign before it, so that it does not hang on color.
 SIGNS = {"stated": "", "drawn": "*", "follows": "="}
+WITHIN = "^"                          # drawn, but not beyond a limit that is given
+LIMITS = {"least": ">", "most": "<"}  # only this limit is given, and no value
 
 # What one unit is in SI. Some units mean another thing for each quantity.
 UNITS = {("mass", "earth"): EARTH_MASS, ("radius", "earth"): EARTH_RADIUS, ("light", "earth"): 1, "au": AU, "km": 1e3, "m": 1, "kg": 1,
@@ -67,20 +69,28 @@ WORDS = ("class", "air", "water")
 
 
 class Value:
+    """A value, or the limit of one: then `value` is None, and only `shown` is there."""
+
     def __init__(self, what, data):
-        self.origin, self.note = data.get("origin"), data.get("note")
-        if self.origin not in SIGNS:
-            raise ValueError(f"{what} comes from {self.origin!r}, and only stated, drawn and follows are known")
-        value, unit = data["value"], data.get("unit")
+        origin, self.note = data.get("origin"), data.get("note")
+        value, unit = data.get("value"), data.get("unit")
+        limits = [limit for limit in LIMITS if data.get(limit) is not None]
+        if value is None:
+            value, self.sign = data[limits[0]], LIMITS[limits[0]]
+        elif origin in SIGNS:
+            self.sign = WITHIN if origin == "drawn" and limits else SIGNS[origin]
+        else:
+            raise ValueError(f"{what} comes from {origin!r}, and only stated, drawn and follows are known")
         if what in WORDS:
-            self.value = printable(value)
+            self.shown = self.value = printable(value)
             return
         scale = UNITS.get((what, unit), UNITS.get(unit))
         if scale is None:
             raise ValueError(f"{what} has the unit {unit!r}, which is not known")
         if not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError(f"{what} is no number")
-        self.value = value * scale
+        self.shown = value * scale
+        self.value = None if data.get("value") is None else self.shown
 
 
 class Body:
@@ -95,7 +105,8 @@ class Body:
             if name not in data or data[name] and data[name].get("none"):
                 continue
             given = data[name]
-            self.values[what] = Value(what, given) if given and given.get("value") is not None else None
+            known = given and any(given.get(key) is not None for key in ("value", *LIMITS))
+            self.values[what] = Value(what, given) if known else None
 
     def get(self, what):
         return self.values[what].value if self.values.get(what) else None
@@ -108,12 +119,12 @@ class Body:
         if value is None:
             return "not stated"
         if what in WORDS:
-            text = SHORT.get(value.value, value.value)
+            text = SHORT.get(value.shown, value.shown)
         elif what == "distance":
-            text = thousands(value.value) if self.kind == "moon" else f"{digits(value.value / AU)} au"
+            text = thousands(value.shown) if self.kind == "moon" else f"{digits(value.shown / AU)} au"
         else:
-            text = QUANTITIES[what][1](value.value)
-        return SIGNS[value.origin] + text + ("?" if value.note else "")
+            text = QUANTITIES[what][1](value.shown)
+        return value.sign + text + ("?" if value.note else "")
 
 
 def label(what):
@@ -125,8 +136,19 @@ def used(bodies):
     return [what for what in (*WORDS, *QUANTITIES) if any(what in b.values for b in bodies)]
 
 
-def noted(bodies):
-    return any(value and value.note for b in bodies for value in b.values.values())
+def explained(bodies):
+    """The signs that stand at the values of these bodies, each with its meaning."""
+    values = [value for b in bodies for value in b.values.values() if value]
+    signs = {value.sign for value in values}
+    out = ["no sign: given", "* drawn from the seed", "= follows from the others"]
+    if WITHIN in signs:
+        out.append(f"{WITHIN} drawn within a limit that is given")
+    if signs & set(LIMITS.values()):
+        out.append("> or < only this limit is given")
+    out.append("- does not apply")
+    if any(value.note for value in values):
+        out.append("? its relation is used beyond its range")
+    return out
 
 
 class System:
@@ -162,6 +184,14 @@ class System:
             return cls(sys.stdin)
         with open(path, encoding="utf-8") as f:
             return cls(f, Path(path).stem)
+
+    def credits(self):
+        """Whom to thank for the data, as the lists of real stars ask for it."""
+        sources = self.about.get("sources", [])
+        if not isinstance(sources, list):
+            sources = [sources]
+        words = [source.get("credit") or source.get("name", "") if isinstance(source, dict) else source for source in sources]
+        return [printable(word) for word in words if word]
 
     def around(self, body):
         """What circles a body, from the inside out."""

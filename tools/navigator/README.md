@@ -24,7 +24,8 @@ The chosen body stands at the left, what circles it in a line to the right from 
 - **Sizes** follow the radius to the power of .4, so ten times as large is drawn 2.5 times as large, in one figure for all bodies.
 - **Distances** stand on a scale above the bodies, and a line leads from each place on it down to the body in its column. The scale is true but for its cuts. The widest gap is cut out if it takes more than 40 % of the scale and squeezes others to less than 30 pixels, and torn edges show where, with the length that is missing.
 - **Signs** at a body: its axis with an arrow for the way the near side moves, or a small triangle if it always turns one side to what it circles, and a second ring if air can stay.
-- **Origin of a value:** a bare one is stated, `*` is drawn from the seed, `=` follows from others. `-` does not apply, and `?` says that a relation was used beyond its range.
+- **Origin of a value:** one without a sign is given, by a person or by a measurement. `*` is drawn from the seed, `=` follows from others, and `^` is drawn within a limit that is given. Where only a limit is given and no value, it stands as `>` or `<`. `-` does not apply, and `?` says that a relation was used beyond its range.
+- **Makers of the data:** if the data name their `sources`, the figure gives them credit in its last lines.
 
 `--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken frame, and the figure says what is guessed. `--above` puts the row over the figure.
 

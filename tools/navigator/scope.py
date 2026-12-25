@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 import painters
-from bodies import AU, digits, label, noted
+from bodies import AU, digits, explained, label
 from painters import Figure, ring
 
 # Kinds, each with a color for the light page and one for the dark. Color alone does not tell six kinds apart for
@@ -404,15 +404,17 @@ class Scope:
                 lowest = max(lowest, 2 * radius - 20)
 
         y += 22 + lowest
-        signs = "* drawn from the seed   = follows from the others   - does not apply"
-        if noted([body for body, _ in self.columns]):
-            signs += "   ? its relation is used beyond its range"
+        g.text(LEFT, y, "   ".join(explained([body for body, _ in self.columns])), color="thin")
         if not self.plates:
-            signs += "   The empty squares wait for their pictures."
-        g.text(LEFT, y, signs, color="thin")
+            y += 18
+            g.text(LEFT, y, "The empty squares wait for their pictures.", color="thin")
         if self.guesses:
             y += 18
             g.text(LEFT, y, f"A picture in a broken frame shows more than the data say. Guessed there: {', '.join(self.guesses)}.", color="thin")
+        y += 18
+        for credit in self.system.credits():
+            y = g.paragraph(LEFT, y, f"Data: {credit}", self.right - LEFT, "thin")
+        y -= 18
         return y
 
     def map(self):

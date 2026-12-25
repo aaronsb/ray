@@ -63,6 +63,23 @@ class Reading(unittest.TestCase):
         self.assertEqual([b.says(q) for q in ("mass", "gravity", "tilt", "light", "water", "warmth", "balance")],
                          ["5.97e24", "=9.80", "*20", "not stated", "-", "-", "=255?"])
 
+    def test_limits_are_no_values(self):
+        b = system(body("a", "planet", mass=value(None, "earth", least=2.), light=value(None, "earth", most=3.),
+                        gravity=value(12, "m/s2", "drawn", least=9.))).bodies[0]
+        self.assertEqual([b.says(q) for q in ("mass", "light", "gravity")], [">1.19e25", "<3.00", "^12.0"])
+        self.assertEqual((b.get("mass"), b.get("light"), b.get("gravity")), (None, None, 12))
+        said = wells.table(System([json.dumps(body("a", "planet", mass=value(None, "earth", least=2.)))])).splitlines()[-1]
+        self.assertIn("only this limit is given", said)
+        self.assertNotIn("within a limit", said)
+
+    def test_the_makers_of_the_data_are_named(self):
+        given = system(body("a", "planet"), sources=[{"name": "A list", "credit": "Lists by A."}, {"name": "B"}], title="x")
+        self.assertEqual(given.credits(), ["Lists by A.", "B"])
+        for figure in (Scope(given).g, wells.one_row(given)):
+            self.assertLessEqual({"Data: Lists by A.", "Data: B"}, set(texts(figure)))
+        long = system(body("a", "planet"), sources="many words " * 60)
+        self.assertGreater(sum("many words" in t for t in texts(Scope(long).g)), 2)
+
     def test_wrong_lines_say_where_and_why(self):
         for line, why in (('{"id":"a"}', "no 'kind'"), ('{"id":"a","kind":"planet","mass":{"value":1,"unit":"pound","origin":"drawn"}}', "pound"),
                           ('{"id":"a","kind":"planet","mass":{"value":"big","unit":"earth","origin":"drawn"}}', "no number"),

@@ -3,7 +3,7 @@ systems below each other on one scale. Both are for tuning the generator."""
 import math
 
 import painters
-from bodies import digits, label, noted, printable, thousands, used
+from bodies import digits, explained, label, thousands, used
 from painters import Figure, ring
 
 WIDTH, LEFT, RIGHT = 1280, 24, 1256
@@ -116,12 +116,7 @@ def one_row(system, orbit=False):
     g.line(LEFT, y - 13, RIGHT, y - 13)
 
     y += 8
-    g.text(24, y, "5.97e24  stated")
-    g.text(150, y, "*5.97e24  drawn from the seed")
-    g.text(360, y, "=5.97e24  follows from the others")
-    g.text(600, y, "-  does not apply", color="thin")
-    if noted(row):
-        g.text(730, y, "5.97e24?  its relation is used beyond its range")
+    g.text(LEFT, y, "   ".join(explained(row)))
     y += 48
     g.text(LEFT, y, "size, ten pixels more for each ten times", color="thin", style="i")
     x = 300
@@ -139,9 +134,8 @@ def one_row(system, orbit=False):
     if any("balance" in b.values for b in row):
         g.text(LEFT, y, "no air: the warmth that light alone gives without air. For the star it is that of its surface.", color="thin")
         y += 16
-    if "sources" in system.about:
-        g.text(LEFT, y, f"Sources: {printable(system.about['sources'])}", color="thin")
-        y += 16
+    for credit in system.credits():
+        y = g.paragraph(LEFT, y, f"Data: {credit}", RIGHT - LEFT, "thin")
     g.height = int(y)
     return g
 
@@ -261,4 +255,5 @@ def table(system, orbit=False):
         rows.append([b.name, b.kind, names.get(b.parent, "-"), *map(b.says, quantities)])
     widths = [max(map(len, column)) for column in zip(*rows)]
     lines = ["  ".join(cell.ljust(w) if i < 3 else cell.rjust(w) for i, (cell, w) in enumerate(zip(row, widths))).rstrip() for row in rows]
-    return "\n".join([system.title, *lines, "* drawn from the seed, = follows from the others, - does not apply, ? its relation is used beyond its range"])
+    end = [", ".join(explained(system.bodies)), *(f"Data: {credit}" for credit in system.credits())]
+    return "\n".join([system.title, *lines, *end])

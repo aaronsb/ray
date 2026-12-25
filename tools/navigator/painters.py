@@ -78,6 +78,19 @@ class Figure:
         """The room a word needs with either painter."""
         return max(serif().getlength(text) / 4, 6 * len(plain(text)))
 
+    def paragraph(self, x, y, text, wide, color="ink", step=15):
+        """Text in lines of this width. Gives back where the next line would stand."""
+        line = ""
+        for word in text.split():
+            if line and self.wide(f"{line} {word}") > wide:
+                self.text(x, y, line, color=color)
+                y, line = y + step, ""
+            line = f"{line} {word}".strip()
+        if line:
+            self.text(x, y, line, color=color)
+            y += step
+        return y
+
     def paper(self):
         page = LIGHT["page"]
         out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" width="{self.width}" height="{self.height}" '
