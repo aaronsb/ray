@@ -57,16 +57,27 @@ float litShare(vec3 n, vec3 l) {
 
 // What a forest lets through, for trees that no map of shadows holds. crown is
 // the area of leaves over a unit of ground, the height of a piece above the mean
-// height of the leaves in units of their spread, and that spread.
-// Both are the mean of what the maps give for the trees in view, on eight places
-// of the planet, so the light of near trees goes over into this without a line.
-float crownSky(vec3 crown, float up) { return exp(-.5*crown.x/(1.+exp(1.7*(crown.y+3.333*up/max(.5,crown.z))))); }
-float crownSun(vec3 crown, float up, float high, float along) {
-    float side = sqrt(max(0.,1.-along*along));
-    float depth = .647*crown.y*high+.746*along+.444*side+.312-.054*up;
-    float leaves = 3.*crown.x/pow(max(.05,high),.077)/(1.+exp(1.7*depth));
-    return pow(1.+leaves/.544,-.544); // crowns leave gaps, so more comes through than an even spread lets by
+// height of the leaves in units of their spread, and that spread. Both functions
+// are fitted to what the maps give on average for the trees in view, on eight
+// places of the planet, for a sun 5 to 57 degrees high and views 10 and 26
+// degrees down. up is the height of the viewer as the sine of its angle, high
+// that of the sun, along the cosine between the two.
+float crownSky(vec3 crown, float up) {
+    up = max(0.,up);
+    return exp(-.339*crown.x/(1.+exp(1.888*(crown.y-.285+(12.*up-3.91)*up/max(.5,crown.z)))));
 }
+float crownSun(vec3 crown, float up, float high, float along) {
+    high = max(.05,high);
+    float depth = .814*crown.y*high+.548*along+.344*sqrt(max(0.,1.-along*along))+2.678-.175*up+(.233*along-1.76)*high;
+    float leaves = 12.*crown.x/pow(high,1.197)/(1.+exp(1.7*depth));
+    return 1./sqrt(1.+2.*leaves); // crowns leave gaps, so more comes through than an even spread lets by
+}
+// A few Gaussians for a tree send back less light than its leaves, whose best
+// lit ones also face the light. This makes up for it, with the maps as without,
+// by the angle between viewer and sun. Measured against whole trees 700 m away.
+float mergedCost(float along) { float turned = .5-.5*along; return turned*(1.-.45*turned); }
+float mergedSun(float along) { return 1.03+.34*mergedCost(along); }
+vec3 mergedSky(float along) { return vec3(1.005,1.06,1.085)+vec3(.24,.28,.24)*mergedCost(along); }
 
 struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
 layout(std430, binding=29) buffer LevelRuns {
