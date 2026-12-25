@@ -224,9 +224,20 @@ int main(int argc, char** argv) {
             h.capture = on(10), h.surface = on(11), h.addedCaustics = on(12), h.planet = on(13);
             if ((h.room && h.capture) || (h.surface && !h.capture)) continue; // there is no such scene
             std::map<QString, int> uses;
+            const auto finds = [&](const Command& c, const Key& k, QKeyCombination key) { const auto p = pressedInView(key, h); return p.command == &c && p.key == &k; };
             for (const auto& c : table())
                 for (const auto& k : c.keys)
-                    if (!k.held && (!c.where || c.where->here(h)) && (!k.where || k.where->here(h))) CHECK(++uses[QKeySequence(k.key).toString()] == 1);
+                    if (!k.held && (!c.where || c.where->here(h)) && (!k.where || k.where->here(h))) {
+                        CHECK(++uses[QKeySequence(k.key).toString()] == 1);
+                        // The window finds each key without Ctrl and Alt, and on
+                        // foot also while Shift is held to run. Others go elsewhere.
+                        const auto key = QKeySequence(k.key)[0];
+                        const bool own = !(key.keyboardModifiers() & ~Qt::ShiftModifier) && c.example;
+                        CHECK(finds(c, k, key) == own);
+                        const QKeyCombination running(key.keyboardModifiers() | Qt::ShiftModifier, key.key());
+                        const bool taken = key != running && pressed(QKeySequence(running), h);
+                        if (own && !taken) CHECK(finds(c, k, running) == (key == running || h.walking));
+                    }
         }
     }
 
@@ -241,7 +252,7 @@ int main(int argc, char** argv) {
             const auto p = pressedInView(key, here);
             return p ? pressArguments(p, {}) : QJsonArray();
         };
-        CHECK(inView(Qt::Key_B, ball) == QJsonArray{"toss"} && inView(Qt::SHIFT | Qt::Key_B, ball) == QJsonArray({"toss", "lamp"}) && inView(Qt::SHIFT | Qt::Key_T, ball).isEmpty());
+        CHECK(inView(Qt::Key_B, ball) == QJsonArray{"toss"} && inView(Qt::SHIFT | Qt::Key_B, ball) == QJsonArray({"toss", "lamp"}));
         CHECK(inView(Qt::CTRL | Qt::Key_R, ball).isEmpty() && inView(Qt::CTRL | Qt::SHIFT | Qt::Key_B, ball).isEmpty() && inView(Qt::Key_Escape, plain).isEmpty());
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;

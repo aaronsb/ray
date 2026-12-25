@@ -2,6 +2,7 @@
 // picture shows, wherever it is.
 #include "../src/apps/ray/land_solids.h"
 #include "../src/apps/ray/launch.h"
+#include "../src/apps/ray/walker_ground.h"
 #include "../src/apps/ray/workers.h"
 #include <algorithm>
 #include <chrono>
@@ -306,6 +307,53 @@ int main() {
         check((speed - pace).length() < .01f, "also after a frame that took long");
         for (int i = 0; i < 60; ++i) speed = carriedSpeed(speed, {}, 1. / 60, .1);
         check(speed.isNull(), "and nothing once they stand");
+    }
+    // Ground around a walker does not stay in the air at the next place. First
+    // they stand at one address, then they come down from 3 km at another one,
+    // whose ground can be lower. The scene lies anew at each. Found by the review.
+    {
+        int caught = 0, lower = 0;
+        for (int k = 0; k < 12; ++k) {
+            const auto way = [](int i) {
+                const double y = 1 - (2 * i + 1.) / 200, r = std::sqrt(1 - y * y), a = i * M_PI * (3 - std::sqrt(5.));
+                return Vec{r * std::cos(a), y, r * std::sin(a)};
+            };
+            Walker walker(1.6f);
+            WalkerGround around;
+            LandFrame frame;
+            const auto height = [&](const parametric::Vec3& at) {
+                const Vec up = land_math::unit(frame.toWorld({at.x, 0, at.z}));
+                const double r = Planet::radius + planet->height(up, 2);
+                return frame.toScene({up[0] * r, up[1] * r, up[2] * r}).y();
+            };
+            const auto arrive = [&](const Vec& up, double above) {
+                const double r = Planet::radius + planet->height(up, 2) + above;
+                const Vec at{up[0] * r, up[1] * r, up[2] * r};
+                frame = LandFrame::above(at);
+                around.forget(walker);
+                const auto p = frame.toScene(at);
+                const parametric::Vec3 eye{p.x(), p.y(), p.z()};
+                walker.startAbove(eye, height(eye));
+            };
+            const auto step = [&](float up) {
+                const float ground = height(walker.eye()), above = walker.eye().y - ground;
+                walker.setFloor(around.follow(walker, *solids, frame, above, true) ? ground - 1 : ground);
+                walker.haste = std::clamp(above / 10, 1.f, 5e5f);
+                Walker::Input in;
+                in.up = up;
+                walker.step(1. / 60, in, 0, 0);
+            };
+            const Vec first = way(17 * k + 3), second = way(31 * k + 11);
+            lower += planet->height(second, 2) < planet->height(first, 2) - 50;
+            arrive(first, 5);
+            for (int i = 0; i < 30; ++i) step(0);
+            arrive(second, 3000);
+            for (int i = 0; i < 60 * 60; ++i) step(-1);
+            const float left = walker.eye().y - height(walker.eye());
+            if (left > 5) ++caught, printf("%.0f m above the ground something is in the way\n", left);
+        }
+        printf("%d of 12 second places lie lower than the first\n", lower);
+        check(lower >= 3 && !caught, "no ground stays in the air when the scene has moved");
     }
     // A sea is as solid as it looks. Nothing sinks to the ground below it.
     {

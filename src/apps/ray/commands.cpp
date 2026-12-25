@@ -377,7 +377,8 @@ Press pressed(const QKeySequence& key, const Here& here) {
 
 Press pressedInView(QKeyCombination key, const Here& here) {
     if (key.keyboardModifiers() & ~Qt::ShiftModifier) return {};
-    const auto press = pressed(QKeySequence(key), here);
+    auto press = pressed(QKeySequence(key), here);
+    if (!press && here.walking) press = pressed(QKeySequence(key.key()), here);
     return press && press.command->example ? press : Press{};
 }
 
