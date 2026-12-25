@@ -64,8 +64,9 @@ class Viewer:
         self.run.stdin.flush()
 
     def output(self):
-        assert self.run.poll() is None, "Ray stopped"
-        return Path(self.log.name).read_text()
+        text = Path(self.log.name).read_text()
+        assert self.run.poll() is None, "Ray stopped:\n" + text[-3000:]
+        return text
 
     def wait(self, ready, seconds=60):
         end = time.monotonic() + seconds

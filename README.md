@@ -147,6 +147,7 @@ python3 tests/images.py
 python3 tests/splats.py
 python3 tests/wide_splats.py
 python3 tests/textures.py
+python3 tests/first_start.py
 ```
 
 The first two commands work without a visible window. Install `spirv-val`

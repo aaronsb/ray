@@ -32,6 +32,7 @@ Run these commands from the repository root.
 | `--stats live`, `--stats log`, `--stats off` | Show [figures, keys and a prompt](#the-terminal) in the terminal, or only figures as lines, or nothing. In a terminal `live` is the default, but not for captures and not with `--control-stdin`. |
 | `--commands` | List all [commands and keys](#commands-and-keys) and exit. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
+| `--prepare-shaders card` | Build the shaders of [all kinds of scenes](architecture.md) and exit. Ray does this by itself at the first start. An empty name takes the first card. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
 
@@ -412,6 +413,10 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 The [table of commands](#commands-and-keys) has an example of each. The
 screenshot command writes a timestamped PNG in the working directory. A
 command that is refused says why on stderr.
+
+While Ray builds the shaders of other scenes, at the first start with a new
+version or driver, it writes `["preparing-shaders",34,61]` to stdout after each
+one, and `["preparing-shaders"]` when that is over.
 
 What follows a `goto`, here or in several lines pasted at the prompt, waits until the camera has arrived, which takes one frame. After five seconds without a frame, for example in a hidden window, Ray goes on with the next command and says so.
 

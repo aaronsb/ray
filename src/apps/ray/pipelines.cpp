@@ -75,7 +75,10 @@ VkShaderModule Pipelines::module(const QString& name) const {
 }
 
 VkPipeline Pipelines::made(VkResult result, VkPipeline pipeline, const VkPipelineCreationFeedbackEXT& feedback, const QString& name) {
-    if (result != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (result != VK_SUCCESS) {
+        fprintf(stderr, "The driver cannot make the pipeline %s: %d\n", qPrintable(name), int(result));
+        return VK_NULL_HANDLE;
+    }
     const bool found = feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT_EXT && feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT_EXT;
     ++(found ? m_found : m_built);
     static const bool log = qEnvironmentVariableIsSet("RAY_LOG_SHADERS");
@@ -103,7 +106,8 @@ std::function<VkPipeline()> Pipelines::maker(VkShaderModule module, VkPipelineLa
         if (!entries.empty()) info.stage.pSpecializationInfo = &special;
         info.layout = layout;
         VkPipeline pipeline = VK_NULL_HANDLE;
-        return made(vk->vkCreateComputePipelines(device, m_cache, 1, &info, nullptr, &pipeline), pipeline, feedback, name);
+        const auto result = vk->vkCreateComputePipelines(device, m_cache, 1, &info, nullptr, &pipeline);
+        return made(result, pipeline, feedback, name);
     };
 }
 
@@ -325,7 +329,9 @@ VkPipeline Pipelines::graphics(VkRenderPass pass, VkPipelineLayout layout, const
     const auto result = vk->vkCreateGraphicsPipelines(device, m_cache, 1, &info, nullptr, &pipeline);
     for (auto& stage : stages) vk->vkDestroyShaderModule(device, stage.module, nullptr);
     if (result != VK_SUCCESS) qFatal("Failed to create graphics pipeline");
-    return made(result, pipeline, feedback, vertexName + ' ' + colorName + ' ' + QString::number(int(draws)));
+    auto name = vertexName + ' ' + colorName + ' ' + QString::number(int(draws));
+    if (constants) name += ' ' + QString::fromLatin1(QByteArray(static_cast<const char*>(constants->pData), qsizetype(constants->dataSize)).toHex());
+    return made(result, pipeline, feedback, name);
 }
 
 bool Pipelines::has(const QString& name) const {
