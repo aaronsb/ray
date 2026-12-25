@@ -62,8 +62,10 @@ class SceneMath {
                 throw std::runtime_error("Invalid arguments for " + op);
         };
         auto arg = [&](size_t i) {
-            require(i <= count && form[i].isNumber() && std::isfinite(form[i].asNumber()));
-            return form[i].asNumber();
+            require(i <= count);
+            const double n = form[i].asNumber();
+            require(std::isfinite(n));
+            return n;
         };
         double result;
         if (op == "if-eq") {
