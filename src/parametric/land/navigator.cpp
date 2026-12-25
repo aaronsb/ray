@@ -91,9 +91,11 @@ Panel navigatorAt(const PanelPlace& place) {
     // since no heat goes into the ground there, and no wind carries any.
     const bool frozen = *warm < 0, crosses = *cold < 0 && *warm > 0;
     const bool wet = stand.falls == Standpoint::Falls::Wet;
-    const std::string balance = frozen ? "Frost of water" : wet ? "Wet with water" : "Dry, with rain of water";
+    // Not "dry" and "wet": Koeppen and the UN draw their line for dry land much
+    // lower, and by this balance nearly all of a planet without a sea is short.
+    const std::string balance = frozen ? "Frost of water that never melts" : std::string(wet ? "Rain to spare" : "Short of rain") + (crosses ? ", water freezes and melts by year" : ", water never freezes");
     const char *climate = "climate.cpp", *standpoint = "standpoint.cpp";
-    Panel out{balance + (frozen ? " that never melts" : crosses ? " that freezes and melts by year" : " that never freezes"), {}, {}, phasesOf(year, here.warmth, dew, air), {}};
+    Panel out{balance, {}, {}, phasesOf(year, here.warmth, dew, air), {}};
     // The needs of plants are in these classes, so they stand below the class of the matter.
     if (const auto kind = here.kind(); kind != Koppen::None) out.rows.push_back({"Köppen", std::string(nameOf(kind)) + ", " + wordsOf(kind), climate});
     out.rows.insert(out.rows.end(), {
