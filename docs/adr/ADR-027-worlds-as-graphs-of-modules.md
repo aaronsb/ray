@@ -67,4 +67,4 @@ If the first fails, the cut is wrong. The danger is speed, since layers share wo
 ## Open and left out
 
 - **May a class change the engine's air?** Radius and air also stand in the shaders.
-- **Snow makes a place colder.** That is a circle in the graph, so it stays out for now.
+- **Not in the drawing yet:** snow makes a place colder, which is a circle, and clouds stay above ridges.
