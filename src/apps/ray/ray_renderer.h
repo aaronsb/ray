@@ -660,6 +660,7 @@ private:
     bool drawsSun() const; // pass 7 of splat_resolve.comp does, and the camera shader leaves it out
     void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    uint32_t levelsSeen(const QVector3D& eye) const;
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
     void recordWorldTree(VkCommandBuffer cmd);

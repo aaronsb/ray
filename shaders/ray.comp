@@ -243,7 +243,9 @@ bool getSunLight(out vec3 direction, out vec3 color) {
 // ============================================================================
 const float PI = 3.14159265359;
 const float EPSILON = 0.0001;
-const float T_MAX = manyInstances ? 1.0e8 : 1000.0; // a planet from space
+// An address goes out to a million kilometers from a planet, see place.h. A
+// float still knows 64 m there, and a pixel is hundreds of kilometers wide.
+const float T_MAX = manyInstances ? 1.0e10 : 1000.0;
 
 // ============================================================================
 // LIBRARY INCLUDES
@@ -2053,6 +2055,7 @@ void main() {
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 35u) { sumShafts(); return; }
     if (thisPass == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
@@ -2242,9 +2245,10 @@ void main() {
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
         // Only where the neighbors are closed too, so that an outline that
         // moved a little does not cut a ray short.
+        LastView from = lastView();
         for (int k=0; k<5; ++k) {
             ivec2 q = clamp(pixel+(k == 0 ? ivec2(0) : 4*ivec2((k & 1)*2-1,(k & 2)-1)),ivec2(0),ivec2(pc.width,pc.height)-1);
-            float seen = levelDepth[lensIndex(q)];
+            float seen = seenThrough(q,from);
             if (seen == 0.) { cameraReach = 0.; break; }
             cameraReach = max(cameraReach,seen);
         }
