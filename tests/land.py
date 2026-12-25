@@ -11,7 +11,7 @@ import time
 from PIL import Image, ImageChops
 
 from images import capture
-from live_splats import Viewer, difference
+from live_splats import Viewer
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -197,16 +197,21 @@ def test_shafts(directory):
     # the clouds every few kilometers they were puffs that moved with the eye.
     scene = directory / "shafts.scene"
     scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve())
-    with Viewer(scene) as viewer:
+    with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
         viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
-        last, end = None, time.monotonic() + 240
-        while True:  # until the clouds and their shadows are there
-            time.sleep(6)
-            view = viewer.image(directory / "shafts.png")
-            if last and difference(last, view) < .05:
-                break
-            assert time.monotonic() < end, "the view does not come to rest"
-            last = view
+        time.sleep(3)
+        # Ray draws the map of cloud shadows again within 8 seconds as long as the
+        # last one was begun with tiles missing. After 20 quiet ones it is complete.
+        seen, quiet, end = 0, time.monotonic(), time.monotonic() + 300
+        while time.monotonic() < quiet + 20:
+            assert time.monotonic() < end, "the clouds and their shadows are not there"
+            time.sleep(.5)
+            text = viewer.output()
+            maps, missing = text.count("land maps "), re.findall(r"^stats .* waiting (\d+)", text, re.M)
+            if maps != seen or not missing or missing[-1] != "0":
+                seen, quiet = maps, time.monotonic()
+        assert seen, "Ray says nothing about its maps"
+        view = viewer.image(directory / "shafts.png")
     along, rest = toward_sun(view)
     print("shafts below the sun: %.2f along lines through it, %.2f left over" % (along, rest))
     assert along > .8, "the haze shows no shadows of clouds"
