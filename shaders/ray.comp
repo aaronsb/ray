@@ -1866,6 +1866,7 @@ layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 // bindLiveSplats selects a single representation per dispatch.
 #include "level_draw.glsl"
 layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
+#include "field/distant.glsl"
 
 void storeLevel(uint slot, PlacedLevel s, vec3 rgb, float cloud) {
     liveCenter[slot] = vec4(s.p,s.alpha);
@@ -2082,6 +2083,8 @@ void main() {
         if (block.x < blocksAcross() && block.y*blockSide() < int(pc.height)) blockMeets[block.y*blocksAcross()+block.x] = uint(nearsShapes(block));
         return;
     }
+    // Only the shader made for this pass has its code, so no other gets larger.
+    if (onlyPass == 36u) { distantSky(); return; }
 #endif
     if (thisPass == 1u || thisPass == 2u || thisPass == 13u || thisPass == 21u || thisPass == 23u) seenMeshes = meshMask = heldMeshes;
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }

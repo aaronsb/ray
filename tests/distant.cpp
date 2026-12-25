@@ -1,0 +1,428 @@
+// Balls and lights beyond the planet: where they stand in the picture, how large
+// and how bright they are. The light is worked out by the shader's own file.
+#include "../src/apps/ray/distant.h"
+#include "scene/scene_loader.h"
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <random>
+using uint = unsigned;
+#include "glsl.h"
+
+namespace glsl {
+struct DistantBody;
+static vec3 paint(1, 1, 1);
+static float ringHides = 0; // evenly from the inner edge to the outer one
+#include "../shaders/includes/distant_ball.glsl"
+vec3 distantPaint(DistantBody, vec3, vec3, vec3) { return paint; }
+float distantStrip(DistantBody b, float from, float to, vec3& color) {
+    color = vec3(1, 1, 1);
+    return ringHides * max(0, min(to, b.outer) - max(from, b.inner)) / (to - from);
+}
+} // namespace glsl
+static_assert(sizeof(glsl::DistantBody) == sizeof(distant::Body));
+
+using Vec = distant::Vec;
+using parametric::Distant, parametric::FarLights;
+using namespace land_math;
+static int failures = 0;
+static void check(bool ok, const std::string& what, double found) {
+    if (!ok && ++failures < 30) printf("FAILED: %s, %.6g\n", what.c_str(), found);
+}
+static glsl::vec3 v3(const float (&v)[3]) { return {v[0], v[1], v[2]}; }
+static glsl::vec3 v3(const QVector3D& v) { return {v.x(), v.y(), v.z()}; }
+
+// A picture as pass 36 of ray.comp takes it: light, and what is left of what lies behind.
+struct Picture {
+    int wide, high;
+    std::vector<glsl::vec3> light;
+    std::vector<float> left;
+    double pixel;
+    glsl::vec3& at(int x, int y) { return light[size_t(y * wide + x)]; }
+    // All light, by the angle that each pixel fills.
+    double whole() const {
+        double sum = 0;
+        for (int y = 0; y < high; ++y)
+            for (int x = 0; x < wide; ++x) sum += light[size_t(y * wide + x)].y * solid(x, y);
+        return sum;
+    }
+    double hidden() const {
+        double sum = 0;
+        for (int y = 0; y < high; ++y)
+            for (int x = 0; x < wide; ++x) sum += (1 - left[size_t(y * wide + x)]) * solid(x, y);
+        return sum;
+    }
+    double solid(int x, int y) const {
+        const double a = (x + .5 - .5 * wide) * pixel, b = (y + .5 - .5 * high) * pixel;
+        return pixel * pixel * std::pow(1 + a * a + b * b, -1.5);
+    }
+};
+struct Camera {
+    Vec at, forward, right;
+    double film = .8;
+    int wide = 160, high = 90;
+};
+static Picture take(const std::vector<Distant>& bodies, const Camera& c, const Vec& toSun, const LandFrame& scene) {
+    const double pixel = c.film / c.high;
+    Picture out{c.wide, c.high, std::vector<glsl::vec3>(size_t(c.wide * c.high)), std::vector<float>(size_t(c.wide * c.high), 1.f), pixel};
+    const distant::Eye eye{c.at, c.forward, pixel, std::atan(.5 * c.film * std::hypot(1, double(c.wide) / c.high))};
+    std::vector<std::pair<double, distant::Body>> seen;
+    for (const auto& d : bodies)
+        if (const auto b = distant::seen(d, eye, scene)) seen.push_back({distant::away(d.at, c.at).far, *b});
+    std::sort(seen.begin(), seen.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const auto forward = v3(scene.turned(c.forward)), right = v3(scene.turned(c.right)), down = glsl::cross(forward, right), sun = v3(scene.turned(toSun));
+    for (int y = 0; y < c.high; ++y)
+        for (int x = 0; x < c.wide; ++x) {
+            const float a = float((x + .5 - .5 * c.wide) * pixel), b = float((y + .5 - .5 * c.high) * pixel);
+            const auto dir = glsl::normalize(forward + a * right + b * down);
+            const float ahead = glsl::dot(dir, forward);
+            for (const auto& [far, body] : seen) {
+                glsl::DistantBody g;
+                std::memcpy(static_cast<void*>(&g), &body, sizeof(g));
+                const auto off = dir - g.toward;
+                if (glsl::dot(off, off) > g.reach) continue;
+                const float before = std::max(1e-6f, glsl::dot(g.toward, forward));
+                const float px = glsl::dot(g.toward, right) / before / float(pixel) + .5f * float(c.wide) - (float(x) + .5f), py = glsl::dot(g.toward, down) / before / float(pixel) + .5f * float(c.high) - (float(y) + .5f);
+                glsl::distantSeen(g, dir, right * pixel * ahead, down * pixel * ahead, px * px + py * py, float(pixel * pixel * ahead * ahead * ahead), sun, .0047f, out.at(x, y), out.left[size_t(y * c.wide + x)]);
+            }
+        }
+    return out;
+}
+
+static double lambert(double phase) { return 2. / 3 * (std::sin(phase) + (distant::pi - phase) * std::cos(phase)); }
+
+static bool refused(const std::string& text, const std::string& folder, const std::string& why) {
+    parametric::SceneData data;
+    std::string said;
+    const bool loaded = parametric::SceneLoader::loadString(text, data, folder, &said);
+    const bool ok = !loaded && said.find(why) != std::string::npos;
+    if (!ok) printf("  said: %s\n", said.c_str());
+    return ok;
+}
+
+int main() {
+    constexpr double earth = parametric::Planet::radius, moon = 1737400;
+    const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+    const LandFrame plain;
+
+    // ---- Places in doubles
+
+    // Two eyes a few meters apart, far from the planet and 100,000 km from a body.
+    // Its direction for the second is worked out from that of the first by the
+    // meters between them alone, so no large number is taken from another.
+    {
+        const Vec place{1.496e11, 2.3e10, -7.1e10}, way = unit(Vec{.3, -.5, .81}), step{3, -4, 2.5};
+        const Vec first{place[0] - 1e8 * way[0], place[1] - 1e8 * way[1], place[2] - 1e8 * way[2]};
+        const Vec second{first[0] + step[0], first[1] + step[1], first[2] + step[2]};
+        const auto a = distant::away(place, first), b = distant::away(place, second);
+        double worst = 0, moved = 0, floats = 0;
+        const float fx = float(place[0]) - float(second[0]), fy = float(place[1]) - float(second[1]), fz = float(place[2]) - float(second[2]), fn = std::sqrt(fx * fx + fy * fy + fz * fz);
+        const Vec single{fx / fn, fy / fn, fz / fn};
+        const double along = dot(step, way);
+        for (size_t k = 0; k < 3; ++k) {
+            const double expected = -(step[k] - along * way[k]) / 1e8; // the rest is a part in 10^15
+            worst = std::max(worst, std::abs(b.toward[k] - a.toward[k] - expected));
+            moved = std::max(moved, std::abs(expected));
+            floats = std::max(floats, std::abs(single[k] - way[k] - expected));
+        }
+        printf("a step of 5.6 m turns the view of a body at 1e8 m by %.3g, wrong by %.2g in doubles and %.2g in floats\n", moved, worst, floats);
+        check(worst < 1e-12, "the direction of a distant body follows from doubles", worst);
+        check(moved > 100 * worst, "a step of some meters can be told apart", moved / worst);
+        check(floats > 1e-5, "floats could not have done this, so the test can fail", floats);
+    }
+    // The origin of the scene makes no difference, whatever its axes are.
+    {
+        Distant d;
+        d.at = {3.844e8, 2e7, 5e7}, d.radius = moon, d.axis = unit(Vec{.1, .9, .2}), d.turn = .7;
+        const Vec at{0, earth + 1000, 0};
+        const distant::Eye eye{at, x, .8 / 1000, .8};
+        const LandFrame here = LandFrame::above(at), there = LandFrame::above({4e6, 5e6, 1e6});
+        const auto a = distant::seen(d, eye, here), b = distant::seen(d, eye, there);
+        check(a && b, "the body is in view in both frames", 0);
+        if (a && b) {
+            const auto now = distant::away(d.at, at).toward;
+            for (const auto& [body, frame] : {std::pair(*a, here), std::pair(*b, there)})
+                for (size_t k = 0; k < 3; ++k) {
+                    const double back = frame.axis[0][k] * body.toward[0] + frame.axis[1][k] * body.toward[1] + frame.axis[2][k] * body.toward[2];
+                    check(std::abs(back - now[k]) < 2e-7, "a move of the scene leaves the body where it is", back - now[k]);
+                }
+            check(a->far == b->far, "and as far away", a->far - b->far);
+        }
+    }
+
+    // ---- Size
+
+    const auto ball = [&](double far, double radius) { Distant d; d.at = {0, 0, -far}, d.radius = radius; return d; };
+    const Camera ahead{{0, 0, 0}, {0, 0, -1}, x};
+    Camera out = ahead;
+    out.at = {0, 0, -1e7}; // beyond the planet, which lies behind this eye
+    for (const double pixels : {4., 9., 20., 40.}) {
+        const double angle = std::atan(pixels * out.film / out.high), far = 3e8;
+        auto d = ball(1e7 + far, far * std::sin(angle));
+        const auto picture = take({d}, out, z, plain);
+        double row = 0, column = 0;
+        for (int i = 0; i < out.wide; ++i) row += 1 - .5 * (picture.left[size_t(44 * out.wide + i)] + picture.left[size_t(45 * out.wide + i)]);
+        for (int i = 0; i < out.high; ++i) column += 1 - .5 * (picture.left[size_t(i * out.wide + 79)] + picture.left[size_t(i * out.wide + 80)]);
+        check(std::abs(row / 2 - pixels) < .06 && std::abs(column / 2 - pixels) < .06, "a ball of " + std::to_string(pixels) + " pixels is as wide as its distance says", row / 2);
+    }
+    // It grows as one flies toward it, also very close.
+    double last = 0;
+    for (const double far : {7e7, 5e7, 3e7, 1e7, 4e6, 2.5e6}) {
+        const double now = take({ball(1e7 + far, moon)}, out, z, plain).hidden(), angle = std::asin(moon / far), whole = 2 * distant::pi * (1 - std::cos(angle));
+        check(now > last, "a body grows on the way to it", now / last);
+        if (angle < .35) check(std::abs(now / whole - 1) < .03, "it covers the angle of a ball at " + std::to_string(far) + " m", now / whole);
+        last = now;
+    }
+
+    // ---- Light
+
+    // From a point to a ball: the whole light changes with the distance alone,
+    // wherever the body lies between the pixels and wherever the sun stands.
+    double worst = 0;
+    for (const double phase : {0., .6, 1.5, 2.3}) {
+        const Vec sun{std::sin(phase), 0, std::cos(phase)};
+        for (double pixels = .05; pixels < 12; pixels *= 1.12) {
+            double least = 1e9, most = 0;
+            for (int k = 0; k < 9; ++k) {
+                Camera c = out;
+                c.film = .08; // narrow, so that all of the ball is seen from the same side
+                const double far = 3e8, pixel = c.film / c.high;
+                const auto d = ball(1e7 + far, far * pixels * pixel);
+                // The camera turns by parts of a pixel, and the body stays.
+                c.forward = unit(Vec{(k % 3) * pixel / 3 + .001, (k / 3) * pixel / 3 - .002, -1}), c.right = unit(cross(c.forward, y));
+                const double found = take({d}, c, sun, plain).whole() / (lambert(phase) * std::pow(d.radius / far, 2));
+                least = std::min(least, found), most = std::max(most, found);
+            }
+            worst = std::max({worst, most - 1, 1 - least});
+            // A thin crescent of a few pixels cannot be exact with one ray for each.
+            const double room = phase > 2 ? .12 : .05;
+            check(least > 1 - room && most < 1 + room, "a ball of " + std::to_string(pixels) + " pixels keeps its light at a phase of " + std::to_string(phase), std::max(most - 1, 1 - least));
+            if (pixels < 1) check(most / least < 1.004, "a point does not twinkle between the pixels", most / least);
+        }
+    }
+    printf("from point to ball the light is off by %.1f %% at most\n", 100 * worst);
+    // The same at another resolution.
+    for (const int high : {90, 180, 360}) {
+        Camera c = out;
+        c.high = high, c.wide = high * 16 / 9;
+        const double found = take({ball(1e7 + 3e8, 4e5)}, c, z, plain).whole() / (lambert(0) * std::pow(4e5 / 3e8, 2));
+        check(std::abs(found - 1) < .05, "more pixels do not change the light", found);
+    }
+    // The bright side faces the sun, the far side is dark and still hides what is behind it.
+    {
+        const Vec sun = unit(Vec{1, 0, .2});
+        const auto d = ball(1e7 + 2e7, moon);
+        auto p = take({d}, out, sun, plain);
+        const int half = int(.5 * std::tan(std::asin(moon / 2e7)) * out.high / out.film);
+        const float toward = p.at(80 + half, 45).y, off = p.at(79 - half, 45).y;
+        check(toward > .3 && off == 0, "the side toward the sun is lit and the other one dark", toward - off);
+        check(p.left[size_t(45 * out.wide + 79 - half)] == 0, "the dark side hides what is behind it", p.left[size_t(45 * out.wide + 79 - half)]);
+        // At the point below the sun it is as bright as a flat thing that faces it.
+        float peak = 0;
+        for (const auto& l : take({d}, out, z, plain).light) peak = std::max(peak, l.y);
+        check(std::abs(peak - 1) < .01, "a white ball is as bright as a white wall", peak);
+    }
+    // Two in a line: the near one hides the far one, in whatever order they are named.
+    {
+        auto near = ball(1e7 + 2e7, 1e6), far = ball(1e7 + 4e7, 1e6);
+        const auto alone = take({near}, out, z, plain), both = take({near, far}, out, z, plain), turned = take({far, near}, out, z, plain);
+        check(std::abs(both.whole() / alone.whole() - 1) < .002 && both.whole() == turned.whole(), "a near ball hides one behind it", both.whole() / alone.whole());
+    }
+
+    // ---- Behind the planet
+
+    {
+        const distant::Eye eye{{0, 0, earth + 4e5}, {0, 0, -1}, 1e-3, .8};
+        check(!distant::seen(ball(4e8, moon), eye, plain), "a body behind the planet is not drawn", 0);
+        const distant::Eye up{{0, 0, earth + 4e5}, {0, 0, 1}, 1e-3, .8};
+        check(!distant::seen(ball(4e8, moon), up, plain), "nor one behind the camera", 0);
+        check(bool(distant::seen(ball(-4e8, moon), up, plain)), "the one before it is", 0);
+        // Just at the edge it has to stay, though its middle is hidden.
+        const double r = earth + 4e5, edge = std::asin(earth / r);
+        for (const double off : {-.8, .8, -1.5, 3.}) {
+            Distant d;
+            d.radius = moon;
+            const double far = 4e8, a = edge + off * std::asin(moon / far);
+            d.at = {far * std::sin(a), 0, r - far * std::cos(a)};
+            const distant::Eye there{{0, 0, r}, unit(Vec{std::sin(edge), 0, -std::cos(edge)}), 1e-5, .8};
+            check(bool(distant::seen(d, there, plain)) == (off > -1), "a body sets behind the edge of the planet", off);
+        }
+    }
+
+    // ---- Rings
+
+    const auto ringed = [&](double tilt) {
+        auto d = ball(1e7 + 3e8, 5e6);
+        d.axis = unit(Vec{0, std::cos(tilt), std::sin(tilt)});
+        d.rings.emplace().inner = 7e6, d.rings->outer = 1.2e7;
+        return d;
+    };
+    {
+        glsl::ringHides = .9999f;
+        const Vec sun = unit(Vec{0, .5, 1});
+        Camera c = out;
+        c.film = .2;
+        const auto d = ringed(.5);
+        const double pixel = c.film / c.high, disc = distant::pi * (std::pow(1.2e7, 2) - std::pow(7e6, 2)) * std::sin(.5) / 9e16;
+        auto alone = d;
+        alone.rings.reset();
+        const auto with = take({d}, c, sun, plain), without = take({alone}, c, sun, plain);
+        // Before and behind the ball, rings and ball share 2 x a piece of the disc.
+        check(with.hidden() > without.hidden() + .7 * disc && with.hidden() < without.hidden() + disc, "rings cover the area of a tilted disc", (with.hidden() - without.hidden()) / disc);
+        // The axis leans toward the eye, so the near side of the rings is below the middle.
+        const int below = int(45 + 9e6 * std::sin(.5) / 3e8 / pixel), above = int(45 - 9e6 * std::sin(.5) / 3e8 / pixel);
+        check(with.left[size_t(below * c.wide + 80)] == 0 && with.left[size_t(above * c.wide + 80)] == 0, "the ball and the rings cover both places", 0);
+        auto w = with, o = without;
+        check(std::abs(w.at(80, above).y - o.at(80, above).y) < 1e-3 && std::abs(w.at(80, below).y - o.at(80, below).y) > .01, "the rings pass before the ball on the near side and behind it on the far one", w.at(80, above).y - o.at(80, above).y);
+        // Light from the side: the ball throws a shadow on the rings, away from the sun.
+        const auto side = [&](double from) { return unit(Vec{from, .3, .2}); };
+        auto a = take({d}, c, side(1), plain), b = take({d}, c, side(-1), plain);
+        const int far = int(9.5e6 / 3e8 / pixel);
+        check(a.at(80 - far, 45).y < .02 && a.at(79 + far, 45).y > .2 && b.at(79 + far, 45).y < .02, "the shadow of the ball lies on the rings", a.at(80 - far, 45).y);
+        // And the rings one on the ball: with them, less of it is lit.
+        glsl::ringHides = 0;
+        const double open = take({d}, c, sun, plain).whole(), bare = without.whole();
+        check(std::abs(open / bare - 1) < 1e-3, "rings that hide nothing change nothing", open / bare);
+        glsl::ringHides = .5f;
+        const Vec low = unit(Vec{0, -.1, 1}); // 23 degrees above the rings
+        float shaded = 0;
+        {
+            const auto e = distant::seen(d, {c.at, c.forward, pixel, .5}, plain);
+            glsl::DistantBody g;
+            std::memcpy(static_cast<void*>(&g), &*e, sizeof(g));
+            g.flat_ = glsl::vec3(0, 1, 0), g.thin = 0; // only their shadow
+            const glsl::vec3 s{low[0], low[1], low[2]};
+            for (double lift = -.9; lift < .9; lift += .05) {
+                const auto dir = glsl::normalize(glsl::vec3(0, lift * 5e6 / 3e8, -1));
+                glsl::vec3 lit, free;
+                float l = 1, f = 1;
+                glsl::distantSeen(g, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), s, .0047f, lit, l);
+                auto none = g;
+                none.outer = 0;
+                glsl::distantSeen(none, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), s, .0047f, free, f);
+                if (free.y > .1) shaded = std::max(shaded, 1 - lit.y / free.y);
+            }
+        }
+        // Light crosses them at a slant, so more than the half is lost.
+        const double lost = 1 - std::pow(.5, 1 / dot(low, d.axis));
+        check(std::abs(shaded - lost) < .02, "the shadow of the rings lies on the ball", shaded - lost);
+    }
+    // Seen along their plane they fade and do not flicker.
+    glsl::ringHides = .9f;
+    double flicker = 1, wide = 0;
+    for (double tilt = .04, before = -1; tilt > 1e-4; tilt *= .9) {
+        double least = 1e9, most = 0;
+        Camera c = out;
+        c.film = .3;
+        for (int k = 0; k < 8; ++k) {
+            c.forward = unit(Vec{0, k / 8. * c.film / c.high, -1});
+            const double now = take({ringed(tilt)}, c, unit(Vec{0, .4, 1}), plain).whole();
+            least = std::min(least, now), most = std::max(most, now);
+        }
+        flicker = std::max(flicker, most / least);
+        check(most / least < 1.07, "thin rings do not flicker at a tilt of " + std::to_string(tilt), most / least);
+        check(before < 0 || std::abs(most / before - 1) < .06, "they fade evenly", most / before);
+        before = most;
+        // What the rings add goes with the area that shows, also where they are drawn less flat.
+        auto black = ringed(tilt); // the ball
+        black.color = {0, 0, 0};
+        const double added = take({black}, c, unit(Vec{0, .4, 1}), plain).whole() / std::sin(tilt);
+        if (!wide) wide = added;
+        else if (tilt > .002) check(std::abs(added / wide - 1) < .25, "rings nearly along the view are as bright as their area says, at a tilt of " + std::to_string(tilt), added / wide);
+    }
+    printf("thin rings change by %.1f %% while the view turns by a pixel\n", 100 * (flicker - 1));
+
+    // ---- Lights without a distance
+
+    {
+        // The shares of all pixels, wherever the light lies between them.
+        double least = 2, most = 0;
+        for (int k = 0; k < 100; ++k) {
+            double sum = 0;
+            for (int j = -5; j <= 5; ++j)
+                for (int i = -5; i <= 5; ++i) sum += glsl::distantShare(float(std::pow(i + k % 10 * .1, 2) + std::pow(j + k / 10 * .1, 2)));
+            least = std::min(least, sum), most = std::max(most, sum);
+        }
+        printf("the pixels of a point share %.4f to %.4f of its light\n", least, most);
+        check(least > .997 && most < 1.0005, "a point keeps its light", least);
+        std::mt19937 random(5);
+        std::normal_distribution<double> any;
+        FarLights far;
+        far.gain = 3;
+        for (int i = 0; i < 5000; ++i) far.lights.push_back({unit(Vec{any(random), any(random), any(random)}), 1, {1, 1, 1}});
+        // Also at the seams of the square, and at its corners.
+        for (double a : {0., 1e-5, -1e-5}) far.lights.push_back({unit(Vec{a, 1, -a}), 1, {1, .2f, .2f}}), far.lights.push_back({unit(Vec{a, a, -1}), 1, {1, 1, 1}}), far.lights.push_back({unit(Vec{1, a, a}), 1, {1, 1, 1}});
+        const auto sorted = distant::sorted(far);
+        const auto number = [&](uint32_t row, int k) { float f; std::memcpy(&f, &sorted.rows[row][size_t(k)], 4); return f; };
+        const auto start = [&](uint32_t c) { return sorted.rows[c / 4][c % 4]; };
+        printf("%zu lights stand %u times in %u cells\n", far.lights.size(), start(distant::cells * distant::cells), distant::cells * distant::cells);
+        check(start(distant::cells * distant::cells) < 4 * far.lights.size(), "a cell has few lights", start(distant::cells * distant::cells));
+        int missing = 0, other = 0;
+        for (const auto& l : far.lights)
+            for (int k = 0; k < 16; ++k) {
+                Vec d = l.toward;
+                for (double& v : d) v += .0035 * any(random);
+                d = unit(d);
+                if (distant::between(d, l.toward) > .0118) continue;
+                const uint32_t c = glsl::distantCell(glsl::vec3(float(d[0]), float(d[1]), float(d[2])), distant::cells);
+                other += c != distant::cellOf(d, distant::cells);
+                bool found = false;
+                for (uint32_t i = start(c); i < start(c + 1); ++i) found |= number(sorted.first + 2 * i, 0) == float(l.toward[0]) && number(sorted.first + 2 * i, 1) == float(l.toward[1]) && number(sorted.first + 2 * i, 2) == float(l.toward[2]);
+                missing += !found;
+            }
+        check(missing == 0, "each pixel finds the lights near it", missing);
+        check(other < 20, "shader and processor agree on the cells", other);
+        // One lux three times over, against the 30,000 lux that make a white wall shine with .85.
+        double light = 0;
+        for (int k = 0; k < 3; ++k) light += std::array<double, 3>{.2126, .7152, .0722}[size_t(k)] * number(sorted.first + 1, k);
+        check(std::abs(light / (3 * .85 * distant::pi / 30000) - 1) < 1e-5, "lux become light, and the gain counts", light);
+    }
+
+    // ---- What a scene says
+
+    {
+        const auto folder = std::filesystem::temp_directory_path() / ("ray-distant-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(folder);
+        const auto put = [&](const char* name, const char* text) { std::ofstream(folder / name) << text; };
+        put("some.lights", "# invented\n1 0 0 2.5e-6 1 1 1\n\n0 -2 0 1e-7 1 .5 .2 # a red one\n");
+        put("bad.lights", "1 0 0 1 1 1 1\n1 0 0 1 1 1\n");
+        put("word.lights", "1 0 0 1 1 1 1 much\n");
+        put("none.lights", "0 0 0 1 1 1 1\n");
+        put("covers.mtl", "newmtl plain\nKd 1 1 1\n");
+        put("covers.obj", "mtllib covers.mtl\nusemtl plain\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+        put("a.png", ""), put("b.png", "");
+        const std::string base = folder.string() + "/", planet = "(planet (seed 1))";
+        // The models of the planet are not here, which only the renderer asks for.
+        parametric::SceneData data;
+        std::string said;
+        const bool ok = parametric::SceneLoader::loadString("(planet (seed 1)) (obj-mesh covers \"covers.obj\") (distant gray (at 384400000.5 0 -12) (r 1737400) (axis 0 0 2) (turn 90) (color .1 .2 .3) (picture \"a.png\") (rings (inner 2000000) (outer 3000000) (picture \"b.png\"))) (far-lights \"some.lights\" (gain 300))", data, base, &said);
+        if (!ok) printf("  said: %s\n", said.c_str());
+        check(ok && data.distant.size() == 1 && data.farLights, "a scene names a body and lights", data.distant.size());
+        if (ok && data.distant.size() == 1 && data.farLights) {
+            const auto& d = data.distant[0];
+            check(d.at[0] == 384400000.5 && d.at[2] == -12 && d.radius == 1737400, "its place keeps all digits", d.at[0]);
+            check(d.axis[2] == 1 && std::abs(d.turn - distant::pi / 2) < 1e-12 && d.color[2] == .3f && d.rings && d.rings->outer == 3e6, "axis, turn, color and rings", d.turn);
+            // The shortest turn from y to z takes +z to -y, and east of that lies +x.
+            check(std::abs(dot(d.zero(), x) - 1) < 1e-9, "a quarter turn goes east", dot(d.zero(), x));
+            const auto& f = *data.farLights;
+            check(f.gain == 300 && f.lights.size() == 2 && f.lights[1].toward[1] == -1 && f.lights[0].lux == 2.5e-6f, "a file of lights", f.lights.size());
+        }
+        Distant upright;
+        check(upright.zero() == z, "without a turn longitude 0 lies as on the planet", upright.zero()[2]);
+        const std::string body = "(distant a (at 1000000000 0 0) (r 1000000)";
+        check(refused(body + ")", base, "distant needs a planet"), "a body needs a planet", 0);
+        check(refused("(far-lights \"some.lights\")", base, "far-lights needs a planet"), "lights need one too", 0);
+        check(refused(planet + "(distant a (r 5))", base, "needs a place"), "a body needs a place", 0);
+        check(refused(planet + "(distant a (at 7000000 0 0) (r 1000000))", base, "would touch the planet"), "a body in the planet is refused", 0);
+        check(refused(planet + body + ")" + body + ")", base, "two distant a"), "two of a name", 0);
+        check(refused(planet + body + "(glow 1))", base, "not glow"), "an unknown word", 0);
+        check(refused(planet + body + "(picture \"c.png\"))", base, "there is no picture"), "a missing picture", 0);
+        check(refused(planet + body + "(rings (inner 100) (outer 200) (picture \"a.png\")))", base, "outside of the ball"), "rings inside the ball", 0);
+        check(refused(planet + "(far-lights \"bad.lights\")", base, "line 2: a light takes seven numbers"), "too few numbers", 0);
+        check(refused(planet + "(far-lights \"word.lights\")", base, "seven numbers"), "a word after the numbers", 0);
+        check(refused(planet + "(far-lights \"none.lights\")", base, "needs a direction"), "no direction", 0);
+        std::filesystem::remove_all(folder);
+    }
+    if (failures) printf("%d checks failed\n", failures);
+    return failures != 0;
+}

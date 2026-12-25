@@ -1,0 +1,155 @@
+// What lies beyond the planet, drawn by pass 36 of shaders/ray.comp. A scene
+// without such things makes neither the shader nor the buffer, and a frame that
+// sees none of them has no such pass.
+#include "distant.h"
+#include "live_land.h"
+#include "ray_renderer.h"
+#include "show.h"
+#include <QImage>
+#include <QVulkanDeviceFunctions>
+
+struct RayRenderer::DistantSky {
+    std::vector<parametric::Distant> bodies;
+    parametric::FarLights lights;
+    std::vector<uint32_t> pictures, strips; // of each body
+    uint32_t firstLight = 0;                // row in distantData
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
+    std::vector<char> sent; // of the head of the buffer, which changes with the view
+};
+
+void RayRenderer::takeDistant(parametric::SceneData& scene) {
+    if (scene.distant.empty() && !scene.farLights) return;
+    m_distant = std::make_shared<DistantSky>();
+    m_distant->bodies = std::move(scene.distant);
+    if (scene.farLights) m_distant->lights = std::move(*scene.farLights);
+}
+
+std::vector<QString> RayRenderer::distantPictures() const {
+    std::vector<QString> out;
+    if (m_distant)
+        for (const auto& b : m_distant->bodies) out.push_back(QString::fromStdString(b.picture));
+    return out;
+}
+
+// The strip of a ring lies from left to right. More lines are taken together.
+static std::vector<distant::Row> ringSums(const QString& path) {
+    const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull()) {
+        qWarning("Cannot read %s, so its rings are left out", qPrintable(path));
+        return distant::sumsOf([](double) { return std::array<float, 4>{}; });
+    }
+    std::vector<std::array<double, 4>> column(size_t(image.width()));
+    for (int y = 0; y < image.height(); ++y) {
+        const uchar* in = image.constScanLine(y);
+        for (auto& c : column) {
+            const double hides = in[3] / 255.;
+            for (int k = 0; k < 3; ++k) c[k] += hides * std::pow(in[k] / 255., 2.2);
+            c[3] += hides, in += 4;
+        }
+    }
+    return distant::sumsOf([&](double x) {
+        // The mean over the part of the picture that a row stands for, or between two columns.
+        const double wide = std::max(1., double(column.size()) / distant::rows), at = x * double(column.size());
+        double sum[4]{};
+        const int steps = int(std::ceil(2 * wide));
+        for (int i = 0; i < steps; ++i) {
+            const double p = std::clamp(at + ((i + .5) / steps - .5) * wide - .5, 0., double(column.size()) - 1), f = p - std::floor(p);
+            const auto& a = column[size_t(p)];
+            const auto& b = column[std::min(size_t(p) + 1, column.size() - 1)];
+            for (int k = 0; k < 4; ++k) sum[k] += ((1 - f) * a[size_t(k)] + f * b[size_t(k)]) / steps;
+        }
+        std::array<float, 4> out{};
+        for (int k = 0; k < 3; ++k) out[size_t(k)] = float(sum[k] / std::max(1e-9, sum[3]));
+        out[3] = float(sum[3] / image.height());
+        return out;
+    });
+}
+
+// `pictures` tells which of the scene's pictures lies around each body, 0 for none.
+void RayRenderer::createDistantBuffer(std::vector<uint32_t> pictures) {
+    auto& d = *m_distant;
+    d.pictures = std::move(pictures);
+    auto lights = distant::sorted(d.lights);
+    std::vector<distant::Row> rows = std::move(lights.rows);
+    d.firstLight = lights.first;
+    d.strips.clear();
+    for (const auto& b : d.bodies) {
+        d.strips.push_back(uint32_t(rows.size()));
+        if (!b.rings) continue;
+        const auto sums = ringSums(QString::fromStdString(b.rings->picture));
+        rows.insert(rows.end(), sums.begin(), sums.end());
+    }
+    const VkDeviceSize size = sizeof(distant::Head) + rows.size() * sizeof(rows[0]);
+    createBuffer(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, d.buffer, d.memory);
+    void* data;
+    if (m_devFuncs->vkMapMemory(m_window->device(), d.memory, 0, size, 0, &data) != VK_SUCCESS) qFatal("Cannot map the buffer for distant bodies");
+    memset(data, 0, sizeof(distant::Head));
+    memcpy(static_cast<char*>(data) + sizeof(distant::Head), rows.data(), rows.size() * sizeof(rows[0]));
+    m_devFuncs->vkUnmapMemory(m_window->device(), d.memory);
+    d.sent.clear();
+    printf("  Distant:    %zu bodies, %zu far lights\n", d.bodies.size(), d.lights.lights.size());
+}
+
+VkBuffer RayRenderer::distantBuffer() const { return m_distant ? m_distant->buffer : VK_NULL_HANDLE; }
+
+void RayRenderer::releaseDistant() {
+    if (!m_distant) return;
+    m_devFuncs->vkDestroyBuffer(m_window->device(), m_distant->buffer, nullptr);
+    m_devFuncs->vkFreeMemory(m_window->device(), m_distant->memory, nullptr);
+    m_distant->buffer = VK_NULL_HANDLE, m_distant->memory = VK_NULL_HANDLE;
+}
+
+void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
+    if (!m_distant || !m_distant->buffer || !m_passPipelines.count(36) || !m_levelPass || !m_camera.frame()) return;
+    // With an open lens the words that tell of the sky belong to the lens, and a view of the insides shows no light.
+    if (showing() != Show::Picture || m_render.aperture > 0 || pc.sliceCount != 1) return;
+    auto& d = *m_distant;
+    const LandFrame& scene = *m_camera.frame();
+    const double tall = .5 * m_camera.filmScale, across = tall * pc.width / pc.height;
+    const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across))};
+    struct Seen { float size, far; distant::Body body; };
+    std::vector<Seen> view;
+    for (size_t i = 0; i < d.bodies.size(); ++i)
+        if (auto b = distant::seen(d.bodies[i], eye, scene)) {
+            b->picture = d.pictures[i], b->strip = d.strips[i];
+            const double far = distant::away(d.bodies[i].at, eye.at).far;
+            view.push_back({float(d.bodies[i].radius / far), float(far), *b});
+        }
+    // Near ones first. If there are too many, the smallest stay out.
+    if (view.size() > distant::mostBodies) {
+        std::nth_element(view.begin(), view.begin() + distant::mostBodies, view.end(), [](const auto& a, const auto& b) { return a.size > b.size; });
+        view.resize(distant::mostBodies);
+    }
+    std::sort(view.begin(), view.end(), [](const auto& a, const auto& b) { return a.far < b.far; });
+    const bool lights = !d.lights.lights.empty() && d.lights.gain > 0;
+    if (view.empty() && !lights) return;
+
+    distant::Head head;
+    head.count[0] = uint32_t(view.size()), head.count[1] = lights ? distant::cells : 0, head.count[2] = d.firstLight;
+    for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k) head.axes[j][k] = float(scene.axis[j][size_t(k)]);
+    for (size_t i = 0; i < view.size(); ++i) head.body[i] = view[i].body;
+    const auto* bytes = reinterpret_cast<const char*>(&head);
+    std::vector<char> now(bytes, bytes + offsetof(distant::Head, body) + view.size() * sizeof(distant::Body));
+    if (now != d.sent) {
+        updateStorage(m_devFuncs, cmd, d.buffer, now.size(), now.data());
+        d.sent = std::move(now);
+    }
+
+    const auto barrier = [&] {
+        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    RayPushConstants own = pc;
+    own.updateGI = 36, own.pixelStride = 1;
+    barrier();
+    bindPass(cmd, 36);
+    m_devFuncs->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(own), &own);
+    m_devFuncs->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    barrier();
+    bindPass(cmd, UINT32_MAX);
+    m_devFuncs->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    mark(cmd, "distant");
+}

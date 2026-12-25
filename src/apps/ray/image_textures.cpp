@@ -61,7 +61,7 @@ void RayRenderer::createImageBuffer() {
             largest = std::max(largest, device.memoryHeaps[i].size);
     VkPhysicalDeviceFeatures features;
     functions->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
-    if (!features.textureCompressionBC && !paths.empty()) qWarning("This device reads no compressed pictures, using the material colors");
+    if (!features.textureCompressionBC && (!paths.empty() || m_distant)) qWarning("This device reads no compressed pictures, using the material colors");
     const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
 
     // All shaders name the array, and it needs an entry. Every device reads this one.
@@ -103,6 +103,15 @@ void RayRenderer::createImageBuffer() {
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
+    std::vector<uint32_t> around;
+    for (const auto& path : distantPictures()) {
+        around.push_back(0);
+        if (path.isEmpty() || !limit) continue;
+        const auto image = QImage(path).convertToFormat(QImage::Format_RGBX8888);
+        if (image.isNull()) qWarning("Cannot read %s, using a plain color", qPrintable(path));
+        else around.back() = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+    }
+    if (m_distant) createDistantBuffer(std::move(around));
     uploadPictures(pictures);
 
     const VkDeviceSize table = uses.size()*sizeof(uses[0]);

@@ -88,6 +88,7 @@ void RayRenderer::initResources() {
         if (!qEnvironmentVariableIsSet("RAY_SKY_START")) m_windTime = sceneData.windBlown;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
+        takeDistant(sceneData);
         m_render = sceneData.render;
         m_camera.filmScale = 24.f / m_render.focalLength;
         if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
@@ -470,6 +471,7 @@ void RayRenderer::releaseResources() {
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
+    releaseDistant();
     if (m_blockBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_blockBuffer, nullptr); m_blockBuffer = VK_NULL_HANDLE; }
     if (m_blockMemory) { m_devFuncs->vkFreeMemory(dev, m_blockMemory, nullptr); m_blockMemory = VK_NULL_HANDLE; }
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -1459,7 +1461,7 @@ void RayRenderer::createDescriptorSet() {
     poolSizes[4] = {VK_DESCRIPTOR_TYPE_SAMPLER, 1};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 33};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1556,6 +1558,10 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 34;
         extraWrite.pBufferInfo = &blocks;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        const VkDescriptorBufferInfo distant{m_distant ? distantBuffer() : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 35;
+        extraWrite.pBufferInfo = &distant;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1565,9 +1571,9 @@ void RayRenderer::createDescriptorSet() {
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::vector<VkDescriptorSetLayoutBinding> bindings(35);
+    std::vector<VkDescriptorSetLayoutBinding> bindings(36);
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1670,6 +1676,11 @@ void RayRenderer::createComputePipeline() {
     };
     if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
     else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
+    if (m_distant) {
+        DisplaySettings own = settings;
+        own.onlyPass = 36;
+        makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) { if (p) m_passPipelines[36] = p; });
+    }
     // Bodies only matter to some passes, which light and show the picture. Those get
     // a second version, each of its own, which is quicker to make than all in one.
     static constexpr uint32_t bodyPasses[] = {RAY_BODY_PASSES}; // from CMakeLists.txt
@@ -3090,6 +3101,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     mark(cmdBuf, "edges");
+    recordDistant(cmdBuf, pc);
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);

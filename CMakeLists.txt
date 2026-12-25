@@ -168,6 +168,7 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
+    src/apps/ray/distant.cpp
     src/apps/ray/stats.cpp
     src/apps/ray/terminal.cpp
     src/apps/ray/console.cpp
@@ -414,6 +415,9 @@ if(BUILD_TESTING)
     add_test(NAME shafts COMMAND shafts_test)
     add_executable(sun_disc_test tests/sun_disc.cpp)
     add_test(NAME sun_disc COMMAND sun_disc_test)
+    add_executable(distant_test tests/distant.cpp)
+    target_link_libraries(distant_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME distant COMMAND distant_test)
     add_executable(ozone_test tests/ozone.cpp)
     add_test(NAME ozone COMMAND ozone_test)
     add_executable(cloud_shade_test tests/cloud_shade.cpp)

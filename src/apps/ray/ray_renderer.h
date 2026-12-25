@@ -479,6 +479,14 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
+    struct DistantSky; // distant.cpp: balls and lights beyond the planet
+    std::shared_ptr<DistantSky> m_distant;
+    void takeDistant(parametric::SceneData& scene);
+    std::vector<QString> distantPictures() const;
+    void createDistantBuffer(std::vector<uint32_t> pictures);
+    VkBuffer distantBuffer() const;
+    void releaseDistant();
+    void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     static constexpr VkDeviceSize cameraHeader = 96 + sizeof(LightField::Changes); // before the probe, see CameraHistory in scene_buffers.glsl
