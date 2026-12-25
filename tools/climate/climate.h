@@ -157,7 +157,11 @@ public:
                     a[i] = fl * al[i] + fs * as[i], b[i] = fl * bl[i] + fs * bs[i];
                     in += area[i] * S, back += area[i] * S * (fl * albedoL + fs * albedoS), out += area[i] * (fl * gl + fs * gs);
                     whiteAll += area[i] * (fl * covered + fs * floe), cloudAll += area[i] * (fl * cloudOver(land[i]) + fs * cloudOver(sea[i]));
-                    if (land[i] > 273.15) rock += area[i] * fl * (1 - covered) * std::exp((land[i] - 288) / 13.7); // Walker, Hays and Kasting 1981, equation 1
+                    if (land[i] > 273.15) { // Walker, Hays and Kasting 1981, equation 1. Hot dry ground takes up nothing more: rock needs
+                        // water, which is no warmer than it boils, and there is only as much of it as the sea beside it gives
+                        const double wet = std::min(1., vaporAt(sea[i]) / vaporAt(land[i]));
+                        rock += area[i] * fl * (1 - covered) * wet * std::exp((std::min(land[i], c.falls.frost(c.pressure)) - 288) / 13.7);
+                    }
                     band.floe[s] = floe;
                 }
                 // The air between the bands, all at once: T - b L T = a, with L the difference of the flows over the edges
@@ -315,7 +319,7 @@ inline Climate climateOf(const Body& body) {
     if (body.volcanoes > 0 && sea > 0 && sea < 1) {
         // What volcanoes give, rock takes up again: faster where it is warm and wet, and not at all under ice. So a cold
         // planet gathers carbon dioxide until it is warm enough. The Earth of today is where both are taken as even
-        constexpr double even = .3657; // Result::weathers of that Earth, by this coarse model
+        constexpr double even = .3531; // Result::weathers of that Earth, by this coarse model
         const auto takes = [&](double pa, bool start) { return Model(causes(pa, start), {}, bands, steps).run(years).weathers / even * std::pow(pa / 41, .3) / body.volcanoes; };
         if (!warm && Model(causes(most, false), {}, bands, steps).run(years).white < .5) warm = true; // it thaws, and what follows is as if it had never been white
         double low = std::log(least), high = std::log(most);

@@ -93,6 +93,8 @@ The limits were set before the first run. `ctest` checks them.
 
 ## What fails
 
+- **Planets that lean a lot get colder with more light** in some ranges, where carbon dioxide follows. Such a planet takes up carbon dioxide in a small place that has summer. More light makes that place hotter, so less carbon dioxide does the same work, and all the rest of the planet gets colder. It was worse when hot dry ground took up more and more: now rock takes up no more than water allows, which is no warmer than it boils and no more than the sea beside it gives. Of 26 generated planets, each with .5 to 1.2 of its light, 10 lost more than 10 K from one step to the next before, and 6 do now. Those lean by 67 degrees or more. With carbon dioxide held fixed the one that was tried gets warmer at each step.
+- **Summers near the poles of such planets are too hot.** Vapor over land is taken as 80 % full, whatever the sea can give. On one with .04 bar the warmest half month has 435 K. Without vapor it has 361 K, and with no more vapor than over the sea beside it 399 K. Finer steps, finer bands and a ground that holds twice the warmth change it by 3 K or less.
 - **Nitrogen that freezes, as on Triton,** is outside of its range. The model has frost of carbon dioxide and snow of water only.
 - **Dense air, as on Venus,** is outside of its range. The model gives 309 K there instead of 737: such air sends nearly all light back here, and the greenhouse is gray, one number for all colors. So `climateOf()` gives no numbers above 2 bar.
 - **Methane, as on Titan,** is outside of its range as well: 66 K instead of 94.

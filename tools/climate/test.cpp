@@ -68,6 +68,13 @@ int main() {
     line("nearer there is less of it, bar", far(.9, 1, true).carbonDioxide, 0, follows.carbonDioxide / 2);
     line("without volcanoes to fill it up, a tenth: colder, K", follows.warmth - far(1, .1, true).warmth, 1, 40);
 
+    // A planet on its side with little air of its own. Its hot dry summers once used up all carbon dioxide,
+    // and it lost 95 K while its star got twice as bright.
+    Body side; side.eccentricity = 0.00315975, side.tilt = 102.319, side.day = 12.2819, side.period = 260.367, side.gravity = 8.83266, side.pressure = 0.0193066, side.nitrogen = 0.997058, side.carbonDioxide = 0.00293812, side.methane = 3.56434e-06, side.airWeight = 28.057, side.sea = 0.967128, side.volcanoes = 0.623625;
+    double before = 0, falls = 0;
+    for (double light : {.25, .32, .39, .52, .68, .88}) { side.light = light; const double now = climateOf(side).warmth; falls = std::max(falls, before - now), before = now; }
+    line("more light makes a planet on its side no colder, K", falls, 0, 3);
+
     std::printf("The year at one latitude\n");
     line("land at 60 degrees north: coldest month, K", given.coldestMonth[15], 240, 270), line("and warmest", given.warmestMonth[15], 280, 300);
     line("the equator between its months, K", given.warmestMonth[9] - given.coldestMonth[9], 0, 5);
