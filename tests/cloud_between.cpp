@@ -48,6 +48,12 @@ int main() {
     check(lowest < 25, "light that comes down and climbs again is known by its lowest point");
     check(!wrong, "clouds and planet stand where a walk along the light meets them");
     check(clouds[0] > 500 && planets[0] > 500 && planets[1] > 200, "the test has places of all kinds");
+    // A tile with a quarter turn around y, which takes x to -z and z to x. Read by
+    // columns, its matrix would turn the other way.
+    const parametric::Transform tile{120, -40, 7000, 1.5f, parametric::Quat::fromAxisAngle(0, 1, 0, float(M_PI / 2))};
+    float m[12];
+    tile.worldFromLocal(m);
+    check((land_math::placeIn(m, {900, 50, -300}) - QVector3D(-330, 35, 5650)).length() < .1f, "a cloud in a turned tile is where its tile puts it");
     // The edge of the atmosphere from 250 km up with a level sun. In the cells of
     // the map there, clouds 1,680 km toward the sun met others as far behind.
     const QVector3D level(1, 0, 0);
