@@ -890,7 +890,7 @@ void RayRenderer::startNextFrame() {
         if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
         title += levelStatus();
-        if (m_worldTree && (m_exposure || !m_eyeAdapts)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(m_eyeAdapts ? "" : " fixed");
+        if (m_worldTree && (m_exposure || meter() != 0)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(!m_eyeAdapts ? " fixed" : m_centered ? " camera" : "");
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -2991,7 +2991,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
+            const float eye[4] = {std::exp2(m_exposure), meter(), m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }
@@ -4016,7 +4016,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
-    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts);
+    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts, m_centered);
     return m_renderer;
 }
 
@@ -4139,13 +4139,18 @@ bool RayRenderer::viewpoint(const std::string& name) {
     return true;
 }
 
-bool RayRenderer::setExposure(float stops, bool adapts) {
+QString RayRenderer::exposureWords() const {
+    if (!m_worldTree || m_lights.haze() <= 0) return {};
+    return QString("The exposure is %1, %2 stops.").arg(!m_eyeAdapts ? "fixed" : m_centered ? "camera" : "eye").arg(m_exposure);
+}
+
+bool RayRenderer::setExposure(float stops, bool adapts, bool centered) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
     // Automatic exposure reads its own picture, and a white one tells it little.
-    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_centered = centered, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();
-    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
+    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts, m_centered);
     return true;
 }
 

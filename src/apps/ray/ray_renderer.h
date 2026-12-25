@@ -123,8 +123,12 @@ public:
     bool showLevels(bool on);
     // The eye of a landscape adapts to the light, and a correction in stops comes
     // on top. One that does not adapt stays at ordinary daylight.
-    bool setExposure(float stops, bool adapts);
-    void setInitialExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
+    // It adapts to the whole picture, or mostly to its middle, as a camera does.
+    bool setExposure(float stops, bool adapts, bool centered);
+    void setInitialExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
+    bool centered() const { return m_centered; }
+    QString exposureWords() const; // or nothing, where it has no effect
+    float meter() const { return !m_eyeAdapts ? 1.f : m_centered ? -1.f : 0.f; } // as the shader takes it
     float exposure() const { return m_exposure; }
     bool eyeAdapts() const { return m_eyeAdapts; }
     void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
@@ -440,7 +444,7 @@ private:
     bool liveSplats() const { return !m_levelPass && m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
     float m_exposure = 0;
-    bool m_eyeAdapts = true, m_exposureChanged = false;
+    bool m_eyeAdapts = true, m_centered = false, m_exposureChanged = false;
     float m_shownGpuMs = 0; // smoothed for the title
     void adoptSplats();
     void bindLiveSplats();
@@ -812,7 +816,7 @@ public:
     void showStats(bool on) { m_showStats = on; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
-    void setExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
+    void setExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
@@ -825,7 +829,7 @@ signals:
     void lightMemoryChanged(bool on);
     void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
-    void exposureChanged(float stops, bool adapts);
+    void exposureChanged(float stops, bool adapts, bool centered);
     void statsChanged(bool shown);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
@@ -872,7 +876,7 @@ private:
     bool m_countFrames = false, m_showStats = false;
     bool m_orbitOnStart = false;
     float m_exposure = 0;
-    bool m_eyeAdapts = true;
+    bool m_eyeAdapts = true, m_centered = false;
     float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default
 

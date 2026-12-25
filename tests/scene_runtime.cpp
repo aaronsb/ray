@@ -1506,7 +1506,7 @@ int main(int argc, char** argv) {
     CHECK(session.command({"show-splats", true}) && last[0] == "show-splats" && last[1].toBool());
     CHECK(!session.command({"show-splats"}) && !session.command({"show-splats", 1}));
     CHECK(session.command({"exposure", -1.5}) && session.command({"exposure", 2, false}) && last[2] == false);
-    CHECK(!session.command({"exposure"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
+    CHECK(!session.command({"exposure", "spot"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
     CHECK(session.command({"splat-count", 3000000}) && last[1] == 3000000);
     CHECK(!session.command({"splat-count", 0}) && !session.command({"splat-count", 5000000}));
     CHECK(session.command({"splat-size", .3}) && last[1] == .3);

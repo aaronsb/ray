@@ -957,8 +957,8 @@ void SceneSession::addExposureControls(QVBoxLayout* layout) {
     updateExposure(exposureStops, eyesAdapt);
 }
 
-void SceneSession::updateExposure(float stops, bool adapts) {
-    exposureStops = stops, eyesAdapt = adapts;
+void SceneSession::updateExposure(float stops, bool adapts, std::optional<bool> centered) {
+    exposureStops = stops, eyesAdapt = adapts, meterCentered = centered.value_or(meterCentered);
     if (!panel) return;
     if (auto* box = panel->findChild<QCheckBox*>("eye-adapts")) box->setChecked(adapts);
     if (auto* value = panel->findChild<QDoubleSpinBox*>("exposure")) {

@@ -70,11 +70,12 @@ class SceneSession : public QMainWindow {
     void updateLightMemory(bool on);
     void updateShadowCache(bool on);
     void updateLiveSplats(bool on, int count, float size);
-    void updateExposure(float stops, bool adapts);
+    void updateExposure(float stops, bool adapts, std::optional<bool> centered = {});
     void updateStats(bool shown); // on the picture
     bool statsShown() const { return statsOnPicture; }
     float exposure() const { return exposureStops; }
     bool adapts() const { return eyesAdapt; }
+    bool centered() const { return meterCentered; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
     std::function<std::optional<Spot>()> spot; // where the camera is on a planet. Costs too much for every frame
@@ -106,7 +107,7 @@ class SceneSession : public QMainWindow {
     void addExposureControls(QVBoxLayout* layout);
     void addPlace(QVBoxLayout* layout);
     float exposureStops = 0;
-    bool eyesAdapt = true;
+    bool eyesAdapt = true, meterCentered = false;
     bool statsOnPicture = false;
     bool followingLens = false; // the fields show what a command has set, and send nothing
     bool splatsShown = false;

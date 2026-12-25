@@ -336,6 +336,12 @@ void adaptEye() {
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
         vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
+        // As a camera that gives a circle in the middle, 12 mm of the film's 24,
+        // three quarters of the weight.
+        if (eyeSet.y < 0.) {
+            float wide = float(pc.width)/float(pc.height), circle = 3.14159265/16.;
+            counts *= length((at-.5)*vec2(wide,1.)) < .25 ? .75/circle : .25/(wide-circle);
+        }
         sum += counts*log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
         seen += counts;
     }

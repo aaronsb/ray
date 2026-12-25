@@ -62,7 +62,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         window.setScene(session.path, std::move(scene));
 
         window.setRefinementBudget(settings.budgetMs);
-        window.setExposure(session.exposure(), session.adapts());
+        window.setExposure(session.exposure(), session.adapts(), session.centered());
         window.showStats(session.statsShown());
         window.setDispersion(spread);
         window.setSpinOnStart(settings.spin);
@@ -145,7 +145,14 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return going;
             }
             if (args[0] == "stats") return renderer->showStats(args[1].toBool(!renderer->statsShown()));
-            if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
+            if (args[0] == "exposure") {
+                const bool named = args[1].isString();
+                const auto how = args[1].toString();
+                if (args.size() > 1 && !(named ? renderer->setExposure(args[2].toDouble(renderer->exposure()), how != "fixed", how == "camera")
+                                               : renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()), renderer->centered()))) return false;
+                if (named || args.size() == 1) session.remark = renderer->exposureWords();
+                return args.size() > 1 || !session.remark.isEmpty();
+            }
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
             if (args[0] == "export-ply")

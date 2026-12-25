@@ -53,6 +53,8 @@ bool accepted(const QJsonArray& args) {
         if (args.size() < 3 || args.size() > 6 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
         if (args.size() == 6 && !(args[5].toDouble() > 0 && args[5].toDouble() <= 1)) return false;
     } else if (op == "exposure") {
+        // These have words since then, which the old rules did not know.
+        if (args.size() == 1 || (args[1].isString() && QStringList{"eye", "camera", "fixed"}.contains(args[1].toString()))) return refusal(args).isEmpty();
         if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
@@ -292,7 +294,9 @@ int main(int argc, char** argv) {
     CHECK(typedAs("save-image 'a \"b\".png'", {"save-image", "a \"b\".png"}) && typedAs("splat-count 3e6", {"splat-count", 3000000}));
     CHECK(typedAs("call 7", {"call", "7"}) && typedAs("set radius 1.2", {"set", "radius", 1.2}));
     CHECK(parse("").args.isEmpty() && parse("  ").error.isEmpty());
-    CHECK(refusedWith("exposure", "exposure needs more: exposure STOPS [ADAPTS]") && refusedWith("exposure 11", "STOPS must be a number from -10 to 10."));
+    CHECK(typedAs("exposure", {"exposure"}) && typedAs("exposure eye", {"exposure", "eye"}) && typedAs("exposure camera -1", {"exposure", "camera", -1}) && typedAs("exposure fixed 1.5", {"exposure", "fixed", 1.5}));
+    CHECK(refusedWith("exposure camera 11", "STOPS must be a number from -10 to 10.") && refusedWith("exposure eye 1 on", "no more than the stops") && !refusal({"exposure", "spot"}).isEmpty() && !refusal({"exposure", "eye", "1"}).isEmpty());
+    CHECK(refusedWith("exposure 11", "STOPS must be a number from -10 to 10."));
     CHECK(refusedWith("exposure bright", "STOPS must be") && refusedWith("exposure nan", "STOPS must be") && refusedWith("exposure 0 1", "ADAPTS must be on or off"));
     CHECK(refusedWith("walk", "walk needs more: walk on/off") && refusedWith("walk maybe", "The value must be on or off.") && refusedWith("walk on off", "no more than 1 value") && refusedWith("fly high", "takes no values"));
     CHECK(refusedWith("save-image view.jpg", "ends in .png") && refusedWith("export-ply a.ply 24", "FRAMES") && refusedWith("save-image \"a.png", "quote"));
