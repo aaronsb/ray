@@ -1,0 +1,10 @@
+# cmake -S tools/family -B build-family && cmake --build build-family && ctest --test-dir build-family
+cmake_minimum_required(VERSION 3.16)
+project(family CXX)
+add_subdirectory(../graph graph)
+add_executable(family main.cpp family.cpp)
+target_link_libraries(family graph)
+add_executable(family_test test.cpp family.cpp)
+target_link_libraries(family_test graph)
+enable_testing()
+add_test(NAME family COMMAND family_test)
