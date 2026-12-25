@@ -509,11 +509,11 @@ void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before, bool early) {
     const double time = clock.nsecsElapsed() * 1e-9;
     const bool anew = !n.asked || before + 1 < now;
     if (n.ready) {
-        if (!anew && !n.foreseen) ahead.took(time - n.asked);
+        if (!anew && n.counts) ahead.took(time - n.asked);
         n.asked = 0;
     } else {
-        if (anew) n.asked = time, n.foreseen = false;
-        n.foreseen |= early;
+        if (anew) n.asked = time, n.counts = ahead.cruises();
+        n.counts &= !early;
     }
 }
 
@@ -582,7 +582,7 @@ void RayRenderer::LiveLand::logCoarse() {
             latest = now, longest = std::max(longest, time - from);
         }
     const auto share = [&](int k) { return area[k] > 0 ? late[k] / area[k] : 0; };
-    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started);
+    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu walk %.3f ms\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started, walked);
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
@@ -813,7 +813,9 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 if (root.ready) visit(root);
             }
         }
+        const auto before = clock.nsecsElapsed();
         if (!first) lookAhead();
+        walked = (clock.nsecsElapsed() - before) * 1e-6;
         store->ask();
         // Everything is there before the first picture.
         pending = 0;

@@ -44,6 +44,16 @@ int main() {
     eye[0] += 200;
     level.move(eye, 1, [&] { return ++asked, 900.; });
     check(!level.place(up), "a second without a frame is no movement");
+    // How long tiles take is told only by a flight of more than a second.
+    LookAhead flight;
+    Vec at{0, 900, 0};
+    int frames2 = 0;
+    for (; !flight.cruises() && frames2 < 300; ++frames2) at[0] += 200 * frame, flight.move(at, frame, [] { return 900.; });
+    check(frames2 > 55 && frames2 < 70, "it cruises after a second on its way");
+    at[0] += 1e6, flight.move(at, frame, [] { return 900.; });
+    check(!flight.cruises(), "and not after a jump");
+    for (int k = 0; k < 90; ++k) flight.move(at, frame, [] { return 900.; });
+    check(!flight.cruises(), "nor at rest");
     // A dive ends above the ground.
     LookAhead dive;
     eye = {0, 100, 0};

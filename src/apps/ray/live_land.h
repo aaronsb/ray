@@ -59,7 +59,7 @@ struct RayRenderer::LiveLand {
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         double asked = 0;                 // since when it has been asked for, in seconds, until it is there
-        bool foreseen = false;            // and whether that was early at some time
+        bool counts = false;              // and whether that tells how long tiles take in flight
         uint32_t bits() const { return uint32_t(tile.level) | ((tile.x + tile.z) & 1u) << 5; } // for a view of the tiles, see show.h
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
@@ -136,6 +136,7 @@ struct RayRenderer::LiveLand {
     QElapsedTimer sinceFrame, clock;
     double frameTime = 0;      // seconds, of the last frame
     LookAhead ahead;
+    double walked = 0;         // milliseconds that looking ahead took in this frame
     std::unordered_map<uint64_t, std::pair<double, uint64_t>> poor; // for the log: since when a large tile is far too coarse, and the last such frame
     float reach = treeReach; // of whole trees, less when there are too many
     float extra = 1;         // of what the focus and the lens add, less when there is no room
