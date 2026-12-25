@@ -248,6 +248,11 @@ int main(int argc, char** argv) {
         ball.land = ball.landscape = ball.planet = true;
         CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
         CHECK(press("B", ball) == QJsonArray{"toss"} && press("Shift+B", ball) == QJsonArray({"toss", "lamp"}) && press("T", ball) == QJsonArray{"throw"} && press("B", plain).isEmpty() && press("T", dispenser).isEmpty());
+        // The keys of viewpoints follow the same rule.
+        Here flying = ball;
+        flying.walking = true;
+        CHECK(meansPlain(Qt::Key_K, Qt::Key_K, ball) && !meansPlain(Qt::SHIFT | Qt::Key_K, Qt::Key_K, ball) && meansPlain(Qt::SHIFT | Qt::Key_K, Qt::Key_K, flying));
+        CHECK(!meansPlain(Qt::SHIFT | Qt::Key_B, Qt::Key_B, flying) && !meansPlain(Qt::CTRL | Qt::Key_K, Qt::Key_K, flying) && !meansPlain(Qt::Key_L, Qt::Key_K, flying));
         const auto inView = [](QKeyCombination key, const Here& here) {
             const auto p = pressedInView(key, here);
             return p ? pressArguments(p, {}) : QJsonArray();

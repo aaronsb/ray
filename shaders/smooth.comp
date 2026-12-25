@@ -86,7 +86,7 @@ void main() {
                 if (beside == 0u) beside = body;
             }
             past.rgb = clamp(past.rgb,low,high);
-            kept = bodyHistory(past.a,1./share,here,beside,near);
+            kept = bodyHistory(past.a,round(1./share),here,beside,near);
         }
         imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./historyFrames(kept)),kept));
         return;
