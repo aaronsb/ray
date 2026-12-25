@@ -5,12 +5,12 @@
 Status: Draft
 Date: 2026-12-25
 Deciders: @aaron
-Related: [ADR-019](ADR-019-places-in-nested-frames.md) (places in nested frames), [ADR-024](ADR-024-kinds-of-planets-and-stars.md) (classes and stars), [ADR-027](ADR-027-worlds-as-graphs-of-modules.md) (worlds as graphs)
+Related: [ADR-019](ADR-019-places-in-nested-frames.md) (places in nested frames), [ADR-024](ADR-024-kinds-of-planets-and-stars.md) (classes and stars), [ADR-027](ADR-027-worlds-as-graphs-of-modules.md) (worlds as graphs), [ADR-029](ADR-029-pages-from-outside.md) (pages from outside)
 Reversibility: easy, since nothing that is made reads it
 
 ## Context
 
-The operator wants to go outward from where one stands: the planet with its climate, the planet with its moons, the star system, a part of the galaxy, the galaxy. Each level sums up the one inside it, in live line figures with a small picture. They become the face of `./play`: one enters a world from them and returns to them.
+The operator wants to go outward from where one stands: the planet with its climate, the planet with its moons, the star system, a part of the galaxy, the galaxy. Each level sums up the one inside it, in live line figures with a small picture. They become the face of `./play`: one enters a world there and returns.
 
 ## Proposed decision
 
@@ -38,10 +38,11 @@ A region is to the galaxy what a tile is to the planet: the galaxy answers for a
 
 ### The figures
 
-- **Described once, painted twice.** A figure is plain data with named colors. One painter makes the light page of a paper, with serif type, the other a dark star chart from whole pixels, with the font of the stats plate. It follows the system's setting, and `page light`, `page dark` and `page system` choose by hand.
-- **Four layers go on and off** with `chart rule`, `chart marks`, `chart grid` and `chart well`: a rule with a round length, marks with labels, a grid, and the edges of wells. Labels never cover each other. The least important go first, and one keeps its place until it is clearly too tight, so that it does not flicker.
+- **Described once, painted twice.** A figure is plain data with named colors. One painter makes the light page of a paper, with serif type, the other a dark star chart from whole pixels, with the font of the stats plate. It follows the system's setting, or the words `page light`, `page dark` and `page system`.
+- **Four layers go on and off** with `chart rule`, `chart marks`, `chart grid` and `chart well`: a rule with a round length, marks with labels, a grid, and the edges of wells. Labels never cover each other. The least important go first, and one keeps its place until it is clearly too tight. When its object moves, only its line follows for a while, and numbers change four times a second.
 - **On a screen with a scale of 2** letters double and lines stay one pixel wide. Circles have their center on a whole pixel, and dashes are for what stands still, or both flicker.
-- **Moons and planets move by a clock of the view,** with a rate one can set and stop. Ray's sky stands still.
+- **Small pictures of planets come from a kept map** of ground, clouds and air. On 8 threads of the processor it takes .1 to .3 s once, then .02 s for a view of 128 pixels. Ray's renderer took 8 to 46 s and 5.6 GB for one, on the integrated graphics. The price is a second copy of the light, with a test.
+- **Moons and planets move by a clock of the view,** whose rate one can set. Ray's sky stands still.
 - **What `panel.h` on `feat/standpoint-navigator` lacks:** tables, named axes, several drawings, marks that lead somewhere, layers, and a picture. The marks could later lie over Ray's live picture.
 
 ![The planet and its satellites as the light page and as the dark star chart](../media/system-view-satellites.png)
@@ -58,7 +59,7 @@ Figures, choice, loading, picture, and out again to the same figure. What can be
 | Starting another version. The script waits for Ray, which it does not do today, and Ray leaves its wish in a file that the script names | Loading: the figure stays and shows tiles, trees and shaders as they arrive, until the first picture is there |
 
 - **`./play` without a name opens the figures.** Today it lists the scenes of all branches and ends. That list moves to `./play --list`.
-- **The figure can only live while Ray loads if loading leaves the window's thread.** Today reading the scene, making the device and the first frame block it for 11 to 17 s with a planet, on the integrated graphics. The fifth step has to take all three away from it. Shaders and tiles already come from other threads.
+- **The figure can only live while Ray loads if loading leaves the window's thread.** Today reading the scene and making the device block it for 9 to 12 s with a planet, and the first frame for 2 to 3 more, on the integrated graphics. The fifth step has to take all three away from it.
 - **`out` keeps the world loaded,** about 5 GB on the card for a planet. It must not hide Ray's own window: showing it again ended Ray in two of two trials on Wayland.
 
 **The way there** is one window with three pages: figures, loading, and the picture. Seven small pull requests lead there: a word for every command, commands out of `main.cpp`, a window that stays, docks on demand, loading on a thread, the figures, and `./play` without a name. The third decides, so it is tried first.
@@ -77,6 +78,6 @@ The figures of the planet and of its satellites in both painters, without small 
 
 ## Open questions
 
-- What does a small picture cost? Is the large one as fast in a window that stays?
+- Is the large picture as fast in a window that stays?
 - How is `out` built, if Ray's window must not be hidden? The trial of the third step answers this.
 - Does Esc lead out? Today it ends walking, and otherwise closes Ray.
