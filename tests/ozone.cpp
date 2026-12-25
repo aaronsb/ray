@@ -6,14 +6,14 @@
 #include <random>
 
 // What the shader has built in.
-struct vec3 { float x, y, z; };
+struct vec3 { float x, y, z; vec3(float a, float b, float c) : x(a), y(b), z(c) {} };
 static vec3 operator+(vec3 a, vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 static float sqrt(float x) { return std::sqrt(x); }
 static float exp(float x) { return std::exp(x); }
 static float min(float a, float b) { return std::min(a, b); }
 static float max(float a, float b) { return std::max(a, b); }
 static float clamp(float x, float a, float b) { return std::clamp(x, a, b); }
-static float abs(float x) { return std::fabs(x); }
+using std::abs;
 #include "../shaders/includes/air_way.glsl"
 
 // The mean on the way from one height to the other.
