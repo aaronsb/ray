@@ -1,0 +1,30 @@
+# A program of its own, apart from Ray's build. It takes the shape of Ray's planet from Ray's sources:
+#   cmake -S tools/regions -B build-regions && cmake --build build-regions && ctest --test-dir build-regions
+cmake_minimum_required(VERSION 3.16)
+project(regions CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(Threads REQUIRED)
+enable_testing()
+get_filename_component(RAY ${CMAKE_CURRENT_LIST_DIR}/../../src/parametric ABSOLUTE)
+get_filename_component(CLASSES ${CMAKE_CURRENT_LIST_DIR}/../worldmap/koppen.txt ABSOLUTE)
+add_executable(regions regions.cpp ${RAY}/land/land.cpp ${RAY}/land/planet.cpp ${RAY}/land/plates.cpp ${RAY}/land/climate.cpp ${RAY}/land/world_map.cpp)
+# As in Ray's build: neighbors must agree on every bit of their edge.
+target_compile_options(regions PRIVATE -ffp-contract=off -Wno-psabi)
+target_include_directories(regions PRIVATE ${RAY})
+target_compile_definitions(regions PRIVATE REGIONS_CLASSES="${CLASSES}" REGIONS_HEIGHTS="${CMAKE_CURRENT_BINARY_DIR}/stand-in.map")
+target_link_libraries(regions PRIVATE Qt6::Core Threads::Threads)
+# The heights of Ray's planet, once for each build.
+add_custom_command(TARGET regions POST_BUILD COMMAND regions --heights ${CMAKE_CURRENT_BINARY_DIR}/stand-in.map COMMENT "Working out the heights of Ray's planet" VERBATIM)
+
+add_executable(regions_test test.cpp)
+target_link_libraries(regions_test PRIVATE Qt6::Core)
+if(NOT TARGET system)
+    add_subdirectory(../system generator)
+endif()
+add_dependencies(regions system)
+add_test(NAME regions COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/test.sh $<TARGET_FILE:system> $<TARGET_FILE:regions> $<TARGET_FILE:regions_test> ${CMAKE_CURRENT_LIST_DIR}/../system)
