@@ -1240,8 +1240,10 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     // Beyond the map there is as much light as on it, on average.
     std::vector<std::array<double, 3>> sums(strips);
     // A coarse level of the heaps, for light that has wandered about inside them.
+    // Its fourth number is the share of the sky that heaps and sheets hide, for
+    // rough mirrors. Taken from the mean depth it would be too much.
     constexpr int coarse = side / softSide;
-    std::vector<std::vector<std::array<double, 3>>> parts(strips);
+    std::vector<std::vector<std::array<double, 4>>> parts(strips);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
@@ -1278,7 +1280,9 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     const Cell none, &h = above.empty() ? none : above[size_t(j - first) * side + i];
                     const float all = c.amount + h.amount;
                     // All depths of a cloud together get 1 - exp(-amount).
-                    sum[0] += all, sum[1] += 1 - std::exp(-all), sum[2] += std::exp(-.7f * all);
+                    const float hides = 1 - std::exp(-all);
+                    sum[0] += all, sum[1] += hides, sum[2] += std::exp(-.7f * all);
+                    soft[size_t(j / coarse) * softSide + i / coarse][3] += hides;
                     const double mean = c.amount > 1e-4f ? c.place / c.amount : 0;
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
                     if (h.amount > 1e-2f) {
@@ -1301,10 +1305,10 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     double sum[3]{};
     for (const auto& part : sums)
         for (int k = 0; k < 3; ++k) sum[k] += part[k];
-    std::vector<std::array<double, 3>> soft(size_t(softSide) * softSide), wide(soft.size());
+    std::vector<std::array<double, 4>> soft(size_t(softSide) * softSide), wide(soft.size());
     for (const auto& part : parts)
         for (size_t c = 0; c < soft.size(); ++c)
-            for (int k = 0; k < 3; ++k) soft[c][k] += part[c][k] / (coarse * coarse);
+            for (int k = 0; k < 4; ++k) soft[c][k] += part[c][k] / (coarse * coarse);
     // Spread by one of its cells, along both sides.
     for (const int step : {1, softSide}) {
         constexpr double share[5] = {1 / 16., 4 / 16., 6 / 16., 4 / 16., 1 / 16.};
@@ -1313,14 +1317,16 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
             wide[c] = {};
             for (int d = -2; d <= 2; ++d)
                 if (at + d >= 0 && at + d < softSide)
-                    for (int k = 0; k < 3; ++k) wide[c][k] += share[d + 2] * soft[c + d * step][k];
+                    for (int k = 0; k < 4; ++k) wide[c][k] += share[d + 2] * soft[c + d * step][k];
         }
         soft.swap(wide);
     }
     std::vector<std::array<float, 4>> level(soft.size());
-    for (size_t c = 0; c < soft.size(); ++c)
-        if (const auto& [amount, place, square] = soft[c]; amount > 1e-4)
-            level[c] = {float(amount), float(place / amount), float(std::sqrt(std::max(2500., square / amount - std::pow(place / amount, 2)))), 0};
+    for (size_t c = 0; c < soft.size(); ++c) {
+        const auto& [amount, place, square, hides] = soft[c];
+        if (amount > 1e-4) level[c] = {float(amount), float(place / amount), float(std::sqrt(std::max(2500., square / amount - std::pow(place / amount, 2)))), 0};
+        level[c][3] = float(hides);
+    }
     memcpy(to + 16 + size_t(side) * side * 16, level.data(), level.size() * 16);
     const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);

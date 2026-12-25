@@ -21,16 +21,54 @@ vec3 skyOver(vec3 p, vec3 up, vec3 d, float low) {
     return mix(far,airSky(vec3(flat_.x,max(.005,dot(d,up)),flat_.y)),low);
 }
 
-// What clouds add to that. They lie at the height where heaps are thickest, and
-// the map that throws their shadow tells how much there is.
-vec3 cloudsOver(vec3 sky, vec3 p, vec3 up, vec3 d, vec3 sun) {
+// What the coarse level of the map says of the clouds around a place, as a mean
+// over about a kilometer: the share of the sky that they hide, and how deep
+// they are where there are any.
+CloudAt cloudsAround(vec3 p, out float hides) {
+    CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
+    hides = 1.-cloudMean(1);
+    p.xz -= vec2(standColor[1].w,standColor[2].w);
+    vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/(cloudPlace.z*float(cloudCells/softCells))-.5;
+    vec2 inside = min(at,float(softCells)-1.-at)/(.15*float(softCells));
+    a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    ivec2 c = ivec2(floor(at));
+    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(softCells-1)))) { a.known = 0.; return a; }
+    vec2 f = at-vec2(c);
+    float place = dot(p,sun), share = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        vec4 cell = canopy[canopyCells*canopyCells+cloudCells*cloudCells+q.y*softCells+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        share += w.x*w.y*cell.w;
+        if (cell.x <= 0.) continue;
+        a.whole += w.x*w.y*cell.x;
+        a.above += w.x*w.y*cell.x/(1.+exp(clamp(1.7*(place-cell.y)/cell.z,-40.,40.)));
+        a.spread += w.x*w.y*cell.x*cell.z;
+    }
+    a.spread /= max(1.e-6,a.whole);
+    a.whole /= max(.05,share);
+    a.above /= max(.05,share);
+    hides = mix(hides,share,a.known);
+    return a;
+}
+
+// What clouds add to that. They lie at the height where heaps are thickest. The
+// facets of a pixel throw its rays apart by about as much as that is high, times
+// twice their slope, so a mirrored cloud has no edges, and the coarse level of
+// the map is sharp enough.
+vec3 cloudsOver(vec3 sky, vec3 p, vec3 up, vec3 d) {
     if (!cloudy()) return sky;
-    float rise = max(.03,dot(d,up)), far = max(0.,cloudPlace.w+.35*cloudTop-airHeight(p))/rise;
+    float rise = max(.03,dot(d,up)), far = max(0.,cloudPlace.w+.35*cloudTop-airHeight(p))/rise, hides;
     vec3 q = p+far*d;
-    CloudAt cloud = cloudToward(q,sun);
-    float there = mix(1.-cloudMean(1),1.-exp(-.35*cloud.whole),cloud.known)*exp(-far/60000.);
-    if (there < .01) return sky;
-    return mix(sky,cloudLight(q,d,0.,0.,8.,uint(max(0.,eyeSet.w-1.)) >> 4),there);
+    CloudAt cloud = cloudsAround(q,hides);
+    hides *= exp(-far/60000.);
+    if (hides < .01) return sky;
+    cloudsMerge = true;
+    cloudMerged = cloud;
+    vec3 light = cloudLight(q,d,0.,0.,8.,uint(max(0.,eyeSet.w-1.)) >> 4);
+    cloudsMerge = false;
+    return mix(sky,light,hides);
 }
 
 struct Surface {
@@ -61,7 +99,7 @@ vec3 facetLight(Surface s, vec3 p, vec3 d, float lit, float low) {
         float a = mix(first,last,(float(k)+.5)/float(count)), off = (a-mean)/along, area = (edge+a)*exp(-.5*off*off);
         float mirrors = area*lakeFresnel((edge+a)*flat_/sqrt(1.+a*a+aside*aside+across*across),s.ior);
         vec3 to = facetMirror(a*view+aside*side,s.normal,d);
-        light += mirrors*cloudsOver(skyOver(p,up,to,low),p,up,to,sun);
+        light += mirrors*cloudsOver(skyOver(p,up,to,low),p,up,to);
         share += mirrors;
         all += area;
     }
