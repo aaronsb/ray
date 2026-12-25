@@ -45,7 +45,7 @@ The answer lists what followed, first at the star and then at p12: the star is o
 
 p12 lies on its side, and before the change its summers thawed the water. Each row can be asked for: `why p12.warmth`, `why p12.water`, `why p12.white`.
 
-If there were pictures of the planets, they are gone, because they showed the old ones. Type `undo`, and all of it comes back.
+A picture shows a planet in one state only. After a change its square holds the picture of the new state if there is one, and is empty if not. Type `undo`, and all is as before.
 
 With masses in between, the climate can still get colder with more light, which is a known fault of the model.
 
@@ -53,7 +53,9 @@ With masses in between, the climate can still get colder with more light, which 
 
 ## 5. Go there, and change the star again
 
-Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in the weaker light. `undo` brings the old star back.
+Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. `undo` brings the old star back.
+
+.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. On this shore clouds lie before it.
 
 To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two taps on the space bar start and end flight. Each time Ray loads, it needs F7 once more.
 
@@ -65,8 +67,14 @@ To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two
 
 Type `go p12 orbit`, and you see the same planet from space. `go p12 coast` leads down again.
 
+From up there the change of the star is hard to see, so make it at the coast.
+
 The navigator is still open beside it, and everything you did stands in its history as words. Those words are also a script: somebody else can type them and gets the same.
 
 *Why:* everything comes from the table and what you have stated, so both windows always show the same system.
 
 `quit` ends all of it.
+
+## If you want more
+
+`load tools/system/kept-1797.jsonl` brings another system. `at p16` shows a planet with a broad ring and five moons, and `go p4 coast` leads to a planet that is nearly all sea. `go` works for every body with ground.
