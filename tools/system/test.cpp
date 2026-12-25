@@ -175,6 +175,10 @@ static void keepsRules(uint64_t seed) {
             check(!v.is() || v.isText || std::isfinite(v.number), at + b->id + "." + r.name + " is no number");
             check(v.isText || !v.is() || v.number >= 0 || r.name == "metals", at + b->id + "." + r.name + " is below 0");
         }
+        if (b->kind != Star && s.get(*b, "pressure").is()) {
+            check(s.get(*b, "air").text == "can stay" && s.get(*b, "ground").text == "yes", at + b->id + " has a pressure without air or ground");
+            check(std::abs(number(*b, "carbon-dioxide") + number(*b, "methane") + number(*b, "nitrogen") - 1) < 1e-4, at + "the gases of " + b->id + " do not add up to 1");
+        } else if (b->kind != Star) check(s.get(*b, "air").text != "can stay" && s.get(*b, "water").text != "may be liquid", at + b->id + " has air without pressure, or water without air");
         if (b->kind == Star) continue;
         const Value& room = s.get(*b, "room");
         if (!room.is()) { ++found.refused[room.none.rfind("too close", 0) == 0 ? "too close to a heavier one" : room.none]; continue; }
@@ -211,7 +215,8 @@ static void ownSystem(const std::string& file) {
              {"mercury", "period", 87.969, .01}, {"venus", "period", 224.70, .01}, {"earth", "period", 365.256, .01}, {"mars", "period", 686.98, .01}, {"jupiter", "period", 4332.6, .01}, {"saturn", "period", 10759, .01}, {"uranus", "period", 30685, .01}, {"neptune", "period", 60189, .01},
              {"moon", "period", 27.322, .01}, {"io", "period", 1.7691, .01}, {"europa", "period", 3.5512, .01}, {"ganymede", "period", 7.1546, .01}, {"callisto", "period", 16.689, .01}, {"rhea", "period", 4.5182, .01}, {"titan", "period", 15.945, .01}, {"iapetus", "period", 79.32, .01}, {"titania", "period", 8.7059, .01}, {"oberon", "period", 13.463, .01}, {"triton", "period", 5.8769, .01},
              {"mercury", "radius", .3830, .06}, {"venus", "radius", .9499, .06}, {"earth", "radius", 1, .06}, {"mars", "radius", .5320, .06}, {"jupiter", "radius", 10.973, .06}, {"saturn", "radius", 9.140, .06}, {"uranus", "radius", 3.981, .1}, {"neptune", "radius", 3.865, .12}, {"moon", "radius", .2727, .06}, {"ganymede", "radius", .4135, .06}, {"titan", "radius", .4041, .06},
-             {"star", "escape", 617.6, .01}, {"earth", "escape", 11.186, .02}, {"earth", "gravity", 9.82, .02}, {"earth", "balance", 254, .01}, {"venus", "sun-day", 2802, .01}, {"earth", "sun-day", 24, .01}, {"mercury", "sun-day", 4222.6, .01}, {"mars", "sun-day", 24.66, .01}, {"moon", "sun-day", 708.7, .01}}) {
+             {"star", "escape", 617.6, .01}, {"earth", "escape", 11.186, .02}, {"earth", "gravity", 9.82, .02}, {"earth", "balance", 254, .01}, {"venus", "sun-day", 2802, .01}, {"earth", "sun-day", 24, .01}, {"mercury", "sun-day", 4222.6, .01}, {"mars", "sun-day", 24.66, .01}, {"moon", "sun-day", 708.7, .01},
+             {"earth", "air-weight", 28.97, .05}, {"venus", "air-weight", 43.45, .01}, {"mars", "air-weight", 43.34, .01}, {"mars", "air-height", 11.1, .1}, {"titan", "air-weight", 27.3, .01}}) {
         Body* b = s.find(r.id);
         if (!b) { check(false, std::string("there is no ") + r.id); continue; }
         const double x = s.get(*b, r.name).number, off = std::abs(x / r.real - 1);
@@ -223,6 +228,21 @@ static void ownSystem(const std::string& file) {
     for (const auto& [id, air] : std::map<std::string, std::string>{{"mercury", "lost"}, {"venus", "can stay"}, {"earth", "can stay"}, {"mars", "can stay"}, {"moon", "lost"}, {"io", "lost"}, {"titan", "can stay"}, {"jupiter", "hydrogen"}})
         check(s.get(*s.find(id), "air").text == air, "the air of " + id + " is " + s.get(*s.find(id), "air").text);
     std::printf("our own system: periods within %.2f %%\n", 100 * worst);
+}
+
+// One body as the root: its line, that of what it goes around, and all below, word for word.
+static void anyRoot(uint64_t seed) {
+    System s(seed);
+    std::map<std::string, std::string> lines;
+    std::istringstream all(asLines(s));
+    for (std::string l; std::getline(all, l);) lines[l.substr(7, l.find('"', 7) - 7)] = l;
+    for (Body* b : s.bodies()) {
+        if (b->kind == Star) continue;
+        std::istringstream some(asLines(s, false, b->id));
+        size_t count = 0;
+        for (std::string l; std::getline(some, l); ++count) check(lines[l.substr(7, l.find('"', 7) - 7)] == l, "another line from " + b->id);
+        check(count == 2 + size_t(b->kind == Planet ? s.get(*b, "moons").number : 0), "a wrong number of lines from " + b->id);
+    }
 }
 
 static void refuses() {
@@ -241,7 +261,7 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k));
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k));
     refuses();
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
     check(farMoved * 50 <= farTried, "a heavy planet far out empties the inside");

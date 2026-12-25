@@ -95,7 +95,7 @@ std::vector<Body*> System::bodies(bool all) {
     };
     for (Body* p : shown(*root)) {
         out.push_back(p);
-        if (get(*p, "room").is()) for (Body* m : shown(*p)) out.push_back(m);
+        if (all || get(*p, "room").is()) for (Body* m : shown(*p)) out.push_back(m);
     }
     return out;
 }

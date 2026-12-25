@@ -123,9 +123,20 @@ Value valueOf(const Rule& rule, const std::string& written) { // "2 jupiter", ".
 
 } // namespace
 
-std::string asLines(System& system, bool all) {
+// All bodies, or one with what it goes around and all below it.
+static std::vector<Body*> seenFrom(System& system, const std::string& at, bool all) {
+    std::vector<Body*> list = system.bodies(all), out;
+    if (at.empty() || at == "star") return list;
+    const auto it = std::find_if(list.begin(), list.end(), [&](Body* b) { return b->id == at; });
+    if (it == list.end()) throw std::runtime_error("there is no body " + at);
+    out.push_back((*it)->parent);
+    for (Body* b : list) if (b == *it || b->parent == *it) out.push_back(b);
+    return out;
+}
+
+std::string asLines(System& system, bool all, const std::string& at) {
     std::string out;
-    for (Body* b : system.bodies(all)) {
+    for (Body* b : seenFrom(system, at, all)) {
         out += "{\"id\":" + quoted(b->id) + ",\"kind\":\"" + nameOf(b->kind) + '"';
         if (b->parent) out += ",\"parent\":" + quoted(b->parent->id); else out += ",\"seed\":" + std::to_string(system.seed);
         for (const Rule& r : system.table()) {
@@ -213,18 +224,18 @@ std::string three(double x) { // three digits that count
 }
 } // namespace
 
-std::string asTable(System& system, bool byWell) {
+std::string asTable(System& system, bool byWell, const std::string& at) {
     std::vector<Body*> list;
-    for (Body* b : system.bodies()) if (b->kind == Star || system.get(*b, "room").is()) list.push_back(b);
+    for (Body* b : seenFrom(system, at, false)) if (b->kind == Star || system.get(*b, "room").is()) list.push_back(b);
     if (byWell) std::stable_sort(list.begin(), list.end(), [&](Body* a, Body* b) { return system.get(*a, "escape").number > system.get(*b, "escape").number; });
-    std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "moons"},
-                                               {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", ""}};
+    std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "bar", "water", "moons"},
+                                               {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", "", "", ""}};
     for (Body* b : list) {
         const auto number = [&](const char* name, double times = 1) { const Value& v = system.get(*b, name); return v.is() ? three(v.number * times) + (v.origin == Origin::Stated ? "!" : "") : std::string("none"); };
         const auto text = [&](const char* name) { return system.get(*b, name).text; };
         std::vector<std::string> r{b->id, text("class"), number("mass"), three(system.get(*b, "radius").number * 6371) + (system.get(*b, "radius").origin == Origin::Stated ? "!" : ""), number("gravity"), number("escape")};
-        if (b->kind == Star) r.insert(r.end(), {"", "", "", "", "", number("temperature"), "", ""});
-        else r.insert(r.end(), {number("orbit", b->kind == Moon ? 1.495978707e8 : 1) + (b->kind == Moon ? " km" : " au"), number("period"), number("day"), number("tilt"), number("light"), number("balance"), text("air"), b->kind == Planet ? number("moons") : ""});
+        if (b->kind == Star) r.insert(r.end(), {"", "", "", "", "", number("temperature"), "", "", "", ""});
+        else r.insert(r.end(), {number("orbit", b->kind == Moon ? 1.495978707e8 : 1) + (b->kind == Moon ? " km" : " au"), number("period"), number("day"), number("tilt"), number("light"), number("balance"), text("air"), system.get(*b, "pressure").is() ? number("pressure") : "", text("water"), b->kind == Planet ? number("moons") : ""});
         rows.push_back(std::move(r));
     }
     std::vector<size_t> wide(rows[0].size());
@@ -235,7 +246,7 @@ std::string asTable(System& system, bool byWell) {
                       s("planets") + " planets from " + s("candidates") + " candidates, frost line at " + s("frost-line") + " au, solids for " + s("solids") + " Earths\n\n";
     for (const auto& r : rows) {
         std::string l;
-        for (size_t k = 0; k < r.size(); ++k) { const std::string pad(wide[k] - r[k].size(), ' '); l += (k ? "  " : "") + (k < 2 || k == 12 ? r[k] + pad : pad + r[k]); }
+        for (size_t k = 0; k < r.size(); ++k) { const std::string pad(wide[k] - r[k].size(), ' '); l += (k ? "  " : "") + (k < 2 || k == 12 || k == 14 ? r[k] + pad : pad + r[k]); }
         l.erase(l.find_last_not_of(' ') + 1);
         out += l + "\n";
     }

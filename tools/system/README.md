@@ -13,7 +13,7 @@ cmake -S tools/system -B build-system && cmake --build build-system
 ctest --test-dir build-system
 ```
 
-`--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
+`--at p4` prints one body, what it goes around, and all below it. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
 
 ## The data
 
@@ -44,10 +44,11 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 ## What it leaves out
 
-- Weather, the mix of the air, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
+- Weather, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
+- Air has a pressure and three gases: carbon dioxide, methane, and nitrogen for all the rest.
 - Double stars, stars past their main life, and stars that brighten with age.
 - Rings, moons that were caught, and resonances.
-- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, the edges of the disk, the first day, what a body sends back of the light, and the shares of ice.
+- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, its inner edge, the pressure and mix of the air, the first day, what a body sends back of the light, and the shares of ice.
 - The radius of a planet with a hull of hydrogen may be off by a tenth, and the time until one side faces the star by a factor of ten.
 
 ## Against what is seen
@@ -56,7 +57,7 @@ The test prints these for 10,000 stars.
 
 | | Here | Seen |
 | --- | ---: | --- |
-| Stars of class M, K, G, F, A, in 100 | 83, 11, 3.4, 1.9, .6 | 76, 12, 7.6, 3.0, .6, main sequence nearby ([LeDrew 2001](https://articles.adsabs.harvard.edu/pdf/2001JRASC..95...32L)) |
-| Planets of 1 to 4 Earth radii within 200 days, for each red dwarf | 1.1 | 2.5 ([Dressing and Charbonneau 2015](https://arxiv.org/abs/1501.01623)) |
+| Stars of class M, K, G, F, A, in 100 | 83, 12, 3.3, 1.9, .5 | 76, 12, 7.6, 3.0, .6, main sequence nearby ([LeDrew 2001](https://articles.adsabs.harvard.edu/pdf/2001JRASC..95...32L)) |
+| Planets of 1 to 4 Earth radii within 200 days, for each red dwarf | 1.0 | 2.5 ([Dressing and Charbonneau 2015](https://arxiv.org/abs/1501.01623)) |
 
 So there are too few stars like the Sun by half, and too few planets close to red dwarfs by more than half.

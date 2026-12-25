@@ -129,8 +129,8 @@ uint64_t mixed(uint64_t x);
 uint64_t keyed(uint64_t seed, const std::string& name);
 
 // form.cpp: how it is written and read. All of it is in that file.
-std::string asLines(System& system, bool all = false);
-std::string asTable(System& system, bool byWell);
+std::string asLines(System& system, bool all = false, const std::string& at = {}); // at: one body, what it goes around, and all below it
+std::string asTable(System& system, bool byWell, const std::string& at = {});
 std::string why(System& system, const std::string& id, const std::string& property);
 struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; std::string about; }; // about: lines with a title or sources, as they came
 Read fromLines(const std::string& text); // throws a runtime_error that names the line
