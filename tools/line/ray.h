@@ -1,5 +1,6 @@
 #pragma once
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QProcess>
 #include <QStringList>
@@ -35,13 +36,12 @@ class Ray {
     void show(const QString& file, const QString& place, bool stay);
     bool shows(const QString& file) const { return running() && !file.isEmpty() && (next.file.isEmpty() ? scene : next.file) == file; }
     void leave(); // end it, without a word
-    // Ray remembers nothing. These commands are said to it again whenever it starts or
-    // opens a scene, and now.
-    std::function<std::vector<QStringList>()> standing;
-    void tellAgain();
-    // A setting in the words of Ray, or nothing if it has none for it.
-    static std::vector<QStringList> words(const QString& setting, const QString& value);
-    static QString lacks(const QString& setting, const QString& value); // what it cannot do of it yet
+    // Ray remembers nothing. It hears this again whenever it starts or opens a scene:
+    // eye, camera or fixed, and stops, or nothing if nobody has chosen.
+    std::function<QString()> exposure;
+    void expose(bool asked = false); // asked: somebody wants it now, so a refusal is news
+    // What Ray cannot do at all yet.
+    static QString lacks(const QString& setting, const QString& value);
 
     static QString scenes(); // the folder with its scenes
     static QStringList places(const QString& text); // of a scene
@@ -59,7 +59,12 @@ class Ray {
     void open(const QString& address = {});
     void write(const QStringList& words);
     void probe();
-    QStringList repeated; // words said again, whose refusal is no news: a room has no exposure to set
+    // How far Ray has understood the exposure. One without the three modes gets it in the
+    // older words, which know only whether it adapts.
+    enum { Nothing, Modes, Older } said_ = Nothing;
+    bool aloud = false;
+    bool exposed(const QString& text); // whether this line of Ray answers it
+    void tell(const QJsonArray& command);
     QElapsedTimer asked; // since the last command that can have an answer
     void hear(const QString& text);
     void start();
