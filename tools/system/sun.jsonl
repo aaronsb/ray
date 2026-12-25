@@ -1,0 +1,20 @@
+{"id":"star","mass":"1 sun","luminosity":1,"radius":"1 sun","temperature":5772,"age":4.57,"metals":0,"disk":10000,"candidates":0}
+{"id":"mercury","mass":0.0553,"orbit":0.3871,"eccentricity":0.2056,"inclination":7.0,"ice":0,"iron":0.7,"day":1407.6,"tilt":0.03,"albedo":0.088,"candidates":0}
+{"id":"venus","mass":0.815,"orbit":0.7233,"eccentricity":0.0068,"inclination":3.39,"ice":0,"iron":0.32,"day":5832.5,"tilt":177.4,"albedo":0.76,"candidates":0}
+{"id":"earth","mass":1,"orbit":1.0,"eccentricity":0.0167,"inclination":0,"ice":0,"iron":0.325,"day":23.934,"tilt":23.44,"albedo":0.306,"candidates":0}
+{"id":"moon","parent":"earth","mass":0.0123,"orbit":"384400 km","eccentricity":0.0549,"inclination":5.1,"ice":0,"iron":0.02,"albedo":0.11}
+{"id":"mars","mass":0.1074,"orbit":1.5237,"eccentricity":0.0934,"inclination":1.85,"ice":0,"iron":0.22,"day":24.623,"tilt":25.19,"albedo":0.25,"candidates":0}
+{"id":"jupiter","mass":317.8,"orbit":5.2029,"eccentricity":0.0484,"inclination":1.3,"ice":0.4,"iron":0.09,"day":9.925,"tilt":3.13,"albedo":0.503,"candidates":0}
+{"id":"io","parent":"jupiter","mass":0.01496,"orbit":"421800 km","eccentricity":0.0041,"inclination":0.04,"ice":0,"iron":0.2,"albedo":0.63}
+{"id":"europa","parent":"jupiter","mass":0.008036,"orbit":"671100 km","eccentricity":0.0094,"inclination":0.47,"ice":0.08,"iron":0.184,"albedo":0.67}
+{"id":"ganymede","parent":"jupiter","mass":0.02481,"orbit":"1070400 km","eccentricity":0.0013,"inclination":0.2,"ice":0.5,"iron":0.06,"albedo":0.43}
+{"id":"callisto","parent":"jupiter","mass":0.01802,"orbit":"1882700 km","eccentricity":0.0074,"inclination":0.2,"ice":0.5,"iron":0.05,"albedo":0.17}
+{"id":"saturn","mass":95.16,"orbit":9.537,"eccentricity":0.0539,"inclination":2.49,"ice":0.4,"iron":0.09,"day":10.656,"tilt":26.73,"albedo":0.342,"candidates":0}
+{"id":"rhea","parent":"saturn","mass":0.000386,"orbit":"527100 km","eccentricity":0.001,"inclination":0.35,"ice":0.7,"iron":0.015,"albedo":0.95}
+{"id":"titan","parent":"saturn","mass":0.02253,"orbit":"1221870 km","eccentricity":0.0288,"inclination":0.35,"ice":0.45,"iron":0.066,"albedo":0.22}
+{"id":"iapetus","parent":"saturn","mass":0.000302,"orbit":"3560820 km","eccentricity":0.0286,"inclination":15.5,"ice":0.75,"iron":0.0125,"albedo":0.2}
+{"id":"uranus","mass":14.54,"orbit":19.189,"eccentricity":0.0473,"inclination":0.77,"ice":0.6,"iron":0.048,"day":17.24,"tilt":97.77,"albedo":0.3,"candidates":0,"hydrogen":0.13}
+{"id":"titania","parent":"uranus","mass":0.000569,"orbit":"436300 km","eccentricity":0.0011,"inclination":0.34,"ice":0.45,"iron":0.055,"albedo":0.35}
+{"id":"oberon","parent":"uranus","mass":0.000515,"orbit":"583500 km","eccentricity":0.0014,"inclination":0.06,"ice":0.45,"iron":0.055,"albedo":0.31}
+{"id":"neptune","mass":17.15,"orbit":30.07,"eccentricity":0.0086,"inclination":1.77,"ice":0.6,"iron":0.048,"day":16.11,"tilt":28.32,"albedo":0.29,"candidates":0,"hydrogen":0.12}
+{"id":"triton","parent":"neptune","mass":0.00358,"orbit":"354760 km","eccentricity":2e-05,"inclination":156.9,"ice":0.3,"iron":0.105,"albedo":0.76}

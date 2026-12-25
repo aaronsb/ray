@@ -1,0 +1,136 @@
+// A star, its planets and their moons as a graph of named properties.
+//
+// Every property is a row of one table (rules.cpp): a name, a unit, the bodies
+// that have it, where it comes from, and a formula. A formula asks for what it
+// needs, for its own body or the one it goes around, and the answers are worked
+// out when asked. So no order is written down anywhere, and none can matter.
+//
+// A dice roll is a function of the body's seed and the property's name. There is
+// no stream of numbers, so a new property moves no old one.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace graph {
+
+enum Kind : unsigned { Star = 1, Planet = 2, Moon = 4 };
+const char* nameOf(Kind kind);
+
+// Where a value comes from. A formula does not say it: a value is drawn if its
+// formula rolled dice, and follows if it did not.
+enum class Origin { Stated, Drawn, Follows };
+const char* nameOf(Origin origin);
+
+struct Value {
+    double number = 0;
+    std::string text;     // for the few properties that are words
+    std::string none;     // why there is no such thing, or empty
+    Origin origin = Origin::Follows;
+    bool isText = false;
+    Value() = default;
+    Value(double x) : number(x) {}
+    Value(const char* word) : text(word), isText(true) {}
+    Value(std::string word) : text(std::move(word)), isText(true) {}
+    static Value nothing(std::string why) { Value v; v.none = std::move(why); return v; }
+    bool is() const { return none.empty(); }
+    bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && origin == o.origin; }
+};
+
+class Ask;
+struct Rule {
+    std::string name;
+    std::string unit;                  // empty for shares and words
+    unsigned bodies;                   // which kinds have it
+    std::string from;                  // the odds or the relation, with its source
+    std::function<Value(Ask&)> work;
+};
+std::vector<Rule> rules();             // rules.cpp
+
+struct Body {
+    std::string id;
+    Kind kind = Star;
+    Body* parent = nullptr;
+    uint64_t seed = 0;
+    bool pinned = false;               // somebody stated it, so it never gives way
+    std::map<std::string, Value> stated;
+    std::vector<std::unique_ptr<Body>> around; // what goes around it, made when first asked for
+    bool made = false;
+    struct Known { Value value; int state = 0; double dice = -1; std::vector<std::string> asked; };
+    std::map<std::string, Known> known;
+};
+
+// What somebody states about one body. An id that the seed does not make is a
+// body of its own.
+struct Statement { std::string id, parent; std::map<std::string, Value> values; };
+
+class System {
+  public:
+    System(uint64_t seed, std::vector<Statement> statements = {}, std::vector<Rule> table = rules());
+    const std::vector<Rule>& table() const { return rows; }
+    Body& star() { return *root; }
+    // Worked out once, and kept.
+    const Value& get(Body& body, const std::string& name);
+    // Everything that goes around a body, also what found no room.
+    const std::vector<std::unique_ptr<Body>>& around(Body& body);
+    // The star, each planet from the inside out, and after it its moons.
+    std::vector<Body*> bodies(bool all = false);
+    Body* find(const std::string& id);
+    // What contradicts itself, for example a stated star older than it can get.
+    // Nothing is changed because of it.
+    std::vector<std::string> conflicts();
+    uint64_t seed;
+    std::vector<Statement> statements;
+
+  private:
+    std::vector<Rule> rows;
+    std::map<std::string, size_t> index[8]; // by kind
+    std::unique_ptr<Body> root;
+    friend class Ask;
+};
+
+// What a formula sees.
+class Ask {
+  public:
+    Ask(System& system, Body& body, Body::Known& to, const std::string& name) : system(system), body(body), to(to), name(name) {}
+    double operator()(const char* property) { return number(body, "", property); }
+    double up(const char* property) { return number(*body.parent, body.parent->id + ".", property); }
+    double star(const char* property) { return number(system.star(), "star.", property); }
+    const Value& value(const char* property) { return value(body, "", property); }
+    const Value& upValue(const char* property) { return value(*body.parent, body.parent->id + ".", property); }
+    Kind kind() const { return body.kind; }
+    Kind upKind() const { return body.parent->kind; }
+    bool pinned() const { return body.pinned; }
+    // One number from 0 to 1 for this body and this property, always the same.
+    double dice();
+    // The heavier neighbors that have room, heaviest first. Stated ones come
+    // before all others.
+    struct Neighbor { std::string id; double mass, orbit, eccentricity, solids; };
+    std::vector<Neighbor> heavier();
+    int count(); // of what goes around this body and has room
+
+  private:
+    System& system;
+    Body& body;
+    Body::Known& to;
+    std::string name;
+    const Value& value(Body& of, const std::string& label, const char* property);
+    double number(Body& of, const std::string& label, const char* property);
+};
+
+// Integer hashes, the same on every machine.
+uint64_t mixed(uint64_t x);
+uint64_t keyed(uint64_t seed, const std::string& name);
+
+// form.cpp: how it is written and read. All of it is in that file.
+std::string asLines(System& system, bool all = false);
+std::string asTable(System& system, bool byWell);
+std::string why(System& system, const std::string& id, const std::string& property);
+struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; };
+Read fromLines(const std::string& text); // throws a runtime_error that names the line
+void state(Read& to, const std::string& assignment); // body.property=value
+
+} // namespace graph

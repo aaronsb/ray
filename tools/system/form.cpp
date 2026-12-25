@@ -1,0 +1,252 @@
+// How a system is written and read. This is the one place that knows the form.
+//
+// One body on a line, as JSON:
+//   {"id":"p3","kind":"planet","parent":"star","mass":{"value":1.2,"unit":"earth","origin":"drawn"},...}
+// Read again, only what is stated counts, and the rest is worked out anew. A
+// bare value, "mass":2, is a stated one, and "mass":"2 jupiter" brings its unit.
+#include "graph.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+namespace graph {
+namespace {
+
+std::string shortest(double x) {
+    char text[40];
+    return {text, std::to_chars(text, text + sizeof text, x).ptr};
+}
+std::string quoted(const std::string& s) {
+    std::string out = "\"";
+    for (const char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (static_cast<unsigned char>(c) < 32) { char code[8]; std::snprintf(code, sizeof code, "\\u%04x", c); out += code; } else out += c;
+    }
+    return out + '"';
+}
+
+// What a person may write, in the unit of the table.
+double unitOf(const std::string& from, const std::string& to) {
+    static const std::map<std::string, std::map<std::string, double>> known{
+        {"earth", {{"sun", 332946}, {"jupiter", 317.8}, {"moon", .0123}, {"kg", 1 / 5.9722e24}}}, {"au", {{"km", 1 / 1.495978707e8}}},
+        {"day", {{"hour", 1 / 24.}, {"year", 365.25}}}, {"hour", {{"day", 24}, {"minute", 1 / 60.}}}, {"Gyr", {{"Myr", 1e-3}}}};
+    if (from == to) return 1;
+    const auto row = known.find(to);
+    if (row != known.end()) if (const auto it = row->second.find(from); it != row->second.end()) return it->second;
+    throw std::runtime_error("no way from " + from + " to " + (to.empty() ? "a number without unit" : to));
+}
+double toUnit(const std::string& property, const std::string& from, const std::string& to) {
+    if (property == "radius" && from == "km") return 1 / 6371.;
+    if (property == "radius" && from == "sun") return 109.076;
+    if (property == "radius" && from == "jupiter") return 10.97;
+    return unitOf(from, to);
+}
+
+// ---- A small reader of JSON, for objects of values and of objects
+struct Json {
+    enum { Null, Number, Text, Object, Other } kind = Null;
+    double number = 0;
+    std::string text;
+    std::vector<std::pair<std::string, Json>> members;
+    const Json* find(const std::string& name) const { for (const auto& [k, v] : members) if (k == name) return &v; return nullptr; }
+};
+class Reader {
+  public:
+    explicit Reader(const std::string& s) : at(s.data()), end(s.data() + s.size()) {}
+    Json whole() { Json v = value(0); space(); if (at != end) wrong("more after the end"); return v; }
+  private:
+    const char *at, *end;
+    [[noreturn]] void wrong(const std::string& what) { throw std::runtime_error(what + (at < end ? " before " + std::string(at, std::min(end, at + 20)) : "")); }
+    void space() { while (at < end && (*at == ' ' || *at == '\t' || *at == '\r')) ++at; }
+    bool take(char c) { space(); if (at < end && *at == c) return ++at, true; return false; }
+    std::string word() {
+        if (!take('"')) wrong("a name in quotes is missing");
+        std::string out;
+        for (; at < end && *at != '"'; ++at) {
+            if (*at != '\\') { out += *at; continue; }
+            if (++at == end) break;
+            if (*at == 'n') out += '\n'; else if (*at == 't') out += '\t';
+            else if (*at == 'u') { unsigned code = 0; if (end - at < 5 || std::from_chars(at + 1, at + 5, code, 16).ptr != at + 5 || code > 127) wrong("only plain letters can be read"); out += char(code), at += 4; }
+            else out += *at;
+        }
+        if (at == end) wrong("a quote does not end");
+        ++at;
+        return out;
+    }
+    Json value(int deep) {
+        if (deep > 8) wrong("too deep");
+        Json v;
+        space();
+        if (at == end) wrong("a value is missing");
+        if (*at == '"') return v.kind = Json::Text, v.text = word(), v;
+        if (take('{')) {
+            v.kind = Json::Object;
+            if (take('}')) return v;
+            do { std::string name = word(); if (!take(':')) wrong("a colon is missing"); if (v.find(name)) wrong(name + " stands twice"); v.members.emplace_back(name, value(deep + 1)); } while (take(','));
+            if (!take('}')) wrong("a } is missing");
+            return v;
+        }
+        for (const char* w : {"null", "true", "false"})
+            if (const std::string s = w; size_t(end - at) >= s.size() && std::equal(s.begin(), s.end(), at)) return at += s.size(), v.kind = s == "null" ? Json::Null : Json::Other, v;
+        const auto got = std::from_chars(at, end, v.number);
+        if (got.ec != std::errc()) wrong("this is no value");
+        return at = got.ptr, v.kind = Json::Number, v;
+    }
+};
+
+const Rule* ruleOf(Kind kind, const std::string& name) {
+    static const auto table = rules();
+    for (const auto& r : table) if (r.bodies & kind && r.name == name) return &r;
+    return nullptr;
+}
+Value valueOf(const Rule& rule, const std::string& written) { // "2 jupiter", ".5", "lost"
+    double x = 0;
+    const char *a = written.data(), *b = a + written.size();
+    if (a < b && *a == '+') ++a;
+    const auto got = std::from_chars(a, b, x);
+    if (got.ec != std::errc()) return written;
+    std::string unit(got.ptr, b);
+    unit.erase(0, unit.find_first_not_of(' '));
+    return unit.empty() ? x : x * toUnit(rule.name, unit, rule.unit);
+}
+
+} // namespace
+
+std::string asLines(System& system, bool all) {
+    std::string out;
+    for (Body* b : system.bodies(all)) {
+        out += "{\"id\":" + quoted(b->id) + ",\"kind\":\"" + nameOf(b->kind) + '"';
+        if (b->parent) out += ",\"parent\":" + quoted(b->parent->id); else out += ",\"seed\":" + std::to_string(system.seed);
+        for (const Rule& r : system.table()) {
+            if (!(r.bodies & b->kind)) continue;
+            const Value& v = system.get(*b, r.name);
+            out += "," + quoted(r.name) + ":{";
+            if (!v.is()) out += "\"value\":null,\"none\":" + quoted(v.none);
+            else out += "\"value\":" + (v.isText ? quoted(v.text) : shortest(v.number));
+            if (!r.unit.empty()) out += ",\"unit\":" + quoted(r.unit);
+            out += std::string(",\"origin\":\"") + nameOf(v.origin) + "\"}";
+        }
+        out += "}\n";
+    }
+    return out;
+}
+
+Read fromLines(const std::string& text) {
+    Read out;
+    size_t from = 0;
+    for (int line = 1; from < text.size(); ++line) {
+        const size_t to = std::min(text.find('\n', from), text.size());
+        const std::string one = text.substr(from, to - from);
+        from = to + 1;
+        if (one.find_first_not_of(" \t\r") == std::string::npos) continue;
+        std::string property;
+        try {
+            const Json j = Reader(one).whole();
+            const Json *id = j.find("id"), *parent = j.find("parent"), *kind = j.find("kind");
+            if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("a body needs an id");
+            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}};
+            const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
+            if (kind && kind->text != nameOf(is)) throw std::runtime_error(s.id + " goes around " + s.parent + ", so it is a " + nameOf(is) + " and no " + kind->text);
+            for (const auto& o : out.statements) if (o.id == s.id) throw std::runtime_error(s.id + " stands twice");
+            for (const auto& [name, v] : j.members) {
+                property = name;
+                if (name == "id" || name == "parent" || name == "kind") continue;
+                if (name == "seed" && is == Star) { if (v.kind != Json::Number || v.number < 0 || v.number > 9e15 || v.number != std::floor(v.number)) throw std::runtime_error("a seed is a whole number"); out.seed = uint64_t(v.number); continue; }
+                const Rule* rule = ruleOf(is, name);
+                if (!rule) { out.remarks.push_back("line " + std::to_string(line) + ": " + s.id + "." + name + " is not known and left out"); continue; }
+                const Json* origin = v.find("origin");
+                if (origin && origin->text != "stated") continue; // worked out again
+                const Json &x = v.kind == Json::Object ? (v.find("value") ? *v.find("value") : throw std::runtime_error("no value")) : v, *unit = v.find("unit"), *none = v.find("none");
+                if (x.kind == Json::Null) s.values[name] = Value::nothing(none ? none->text : "stated");
+                else if (x.kind == Json::Text) s.values[name] = valueOf(*rule, x.text);
+                else if (x.kind == Json::Number) s.values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
+                else throw std::runtime_error("this is no value");
+            }
+            property.clear();
+            // A line of the generator with nothing stated is what the seed gives anyway.
+            const bool own = s.id.size() > 1 && s.id[0] == 'p' && s.id.find_first_not_of("0123456789.m", 1) == std::string::npos;
+            if (!s.values.empty() || !(own || is == Star)) out.statements.push_back(std::move(s));
+        } catch (const std::exception& e) {
+            throw std::runtime_error("line " + std::to_string(line) + (property.empty() ? "" : ", " + property) + ": " + e.what());
+        }
+    }
+    return out;
+}
+
+void state(Read& to, const std::string& said) {
+    const size_t is = said.find('='), dot = said.rfind('.', is);
+    if (is == std::string::npos || dot == std::string::npos) throw std::runtime_error(said + ": write it as p3.mass=2");
+    const std::string id = said.substr(0, dot), name = said.substr(dot + 1, is - dot - 1), value = said.substr(is + 1);
+    auto it = std::find_if(to.statements.begin(), to.statements.end(), [&](const Statement& s) { return s.id == id; });
+    if (it == to.statements.end()) {
+        const size_t m = id.rfind(".m");
+        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}}), it = to.statements.end() - 1;
+    }
+    const Rule* rule = ruleOf(id == "star" ? Star : it->parent == "star" ? Planet : Moon, name);
+    if (!rule) throw std::runtime_error(said + ": there is no property " + name);
+    it->values[name] = value == "none" ? Value::nothing("stated") : valueOf(*rule, value);
+}
+
+// ---- For people
+namespace {
+std::string three(double x) { // three digits that count
+    if (x == std::floor(x) && std::abs(x) < 1000) return shortest(x);
+    char text[40];
+    const double a = std::abs(x);
+    if (a >= 1e6 || a < 1e-3) std::snprintf(text, sizeof text, "%.1e", x);
+    else std::snprintf(text, sizeof text, "%.*f", std::max(0, 2 - int(std::floor(std::log10(a * (1 + 1e-9))))), x);
+    return text;
+}
+} // namespace
+
+std::string asTable(System& system, bool byWell) {
+    std::vector<Body*> list = system.bodies();
+    if (byWell) std::stable_sort(list.begin(), list.end(), [&](Body* a, Body* b) { return system.get(*a, "escape").number > system.get(*b, "escape").number; });
+    std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "moons"},
+                                               {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", ""}};
+    for (Body* b : list) {
+        const auto number = [&](const char* name, double times = 1) { const Value& v = system.get(*b, name); return v.is() ? three(v.number * times) + (v.origin == Origin::Stated ? "!" : "") : std::string("none"); };
+        const auto text = [&](const char* name) { return system.get(*b, name).text; };
+        std::vector<std::string> r{b->id, text("class"), number("mass"), three(system.get(*b, "radius").number * 6371) + (system.get(*b, "radius").origin == Origin::Stated ? "!" : ""), number("gravity"), number("escape")};
+        if (b->kind == Star) r.insert(r.end(), {"", "", "", "", "", number("temperature"), "", ""});
+        else r.insert(r.end(), {number("orbit", b->kind == Moon ? 1.495978707e8 : 1) + (b->kind == Moon ? " km" : " au"), number("period"), number("day"), number("tilt"), number("light"), number("balance"), text("air"), b->kind == Planet ? number("moons") : ""});
+        rows.push_back(std::move(r));
+    }
+    std::vector<size_t> wide(rows[0].size());
+    for (const auto& r : rows) for (size_t k = 0; k < r.size(); ++k) wide[k] = std::max(wide[k], r[k].size());
+    Body& star = system.star();
+    const auto s = [&](const char* name) { return three(system.get(star, name).number); };
+    std::string out = "seed " + std::to_string(system.seed) + ": a star of class " + system.get(star, "class").text + " with " + three(system.get(star, "mass").number / 332946) + " suns, " + s("age") + " of " + s("life") + " billion years old, " +
+                      s("planets") + " planets from " + s("candidates") + " candidates, frost line at " + s("frost-line") + " au, solids for " + s("solids") + " Earths\n\n";
+    for (const auto& r : rows) {
+        std::string l;
+        for (size_t k = 0; k < r.size(); ++k) { const std::string pad(wide[k] - r[k].size(), ' '); l += (k ? "  " : "") + (k < 2 || k == 12 ? r[k] + pad : pad + r[k]); }
+        l.erase(l.find_last_not_of(' ') + 1);
+        out += l + "\n";
+    }
+    return out;
+}
+
+std::string why(System& system, const std::string& id, const std::string& property) {
+    Body* b = system.find(id);
+    if (!b) throw std::runtime_error("there is no body " + id);
+    const Value& v = system.get(*b, property);
+    const Rule* rule = nullptr;
+    for (const auto& r : system.table()) if (r.bodies & b->kind && r.name == property) rule = &r;
+    std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : v.isText ? v.text : shortest(v.number) + (rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
+    if (v.origin == Origin::Stated) return out + "  somebody stated it\n";
+    out += "  " + rule->from + "\n";
+    const auto& known = b->known.at(property);
+    if (known.dice >= 0) out += "  dice " + three(known.dice) + "\n";
+    for (const auto& a : known.asked) {
+        const size_t dot = a.rfind('.');
+        Body* of = dot == std::string::npos ? b : system.find(a.substr(0, dot));
+        const Value& x = system.get(*of, a.substr(dot == std::string::npos ? 0 : dot + 1));
+        out += "  asked " + a + " = " + (!x.is() ? "none, " + x.none : x.isText ? x.text : shortest(x.number)) + "\n";
+    }
+    return out;
+}
+
+} // namespace graph
