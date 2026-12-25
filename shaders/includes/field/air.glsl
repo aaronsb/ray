@@ -91,9 +91,13 @@ float airDistance(vec2 span, float x) { return span.x+span.y*x*x*x; }
 
 // ---- Shade of the clouds along lines that leave the eye.
 
-// The lines of this frame in the map of clouds: where the eye is, the angle of
-// the first line and that between two, and the distances of their samples.
-struct Shafts { vec3 u, v; vec2 eye; float from, turn; ShaftReach reach; };
+// The lines of this frame in the map of clouds: where the eye is, how they fan
+// out from there, and the distances of their samples.
+struct Shafts { vec3 u, v; vec2 eye; ShaftFan fan; ShaftReach reach; };
+vec2 shaftCorner(Shafts s, float x, float y) {
+    vec3 dir = getCameraRay(vec2(x,y)).direction;
+    return vec2(dot(dir,s.u),dot(dir,s.v));
+}
 Shafts shaftsNow() {
     Shafts s;
     vec3 sun = cloudSun.xyz, eye = pc.camPos-vec3(standColor[1].w,0.,standColor[2].w);
@@ -102,24 +106,8 @@ Shafts shaftsNow() {
     s.eye = vec2(dot(eye,s.u),dot(eye,s.v))-cloudPlace.xy;
     float half_ = .5*float(cloudCells)*cloudPlace.z;
     s.reach = shaftReach(distance(s.eye,vec2(half_)),half_);
-    // The lines cover the view, or the whole turn if the sun or the place
-    // opposite to it is in view.
-    vec2 last = vec2(0.);
-    float at = 0., low = 0., high = 0., first = 0.;
-    for (int k=0; k<5; ++k) {
-        vec2 corner = vec2(k == 1 || k == 2 ? 1.02 : -.02,k == 2 || k == 3 ? 1.02 : -.02);
-        vec3 dir = getCameraRay(corner).direction;
-        vec2 way = vec2(dot(dir,s.u),dot(dir,s.v));
-        if (k == 0) first = atan(way.y,way.x);
-        else at += atan(last.x*way.y-last.y*way.x,dot(last,way));
-        if (k < 4) { low = min(low,at); high = max(high,at); }
-        last = way;
-    }
-    const float round_ = 6.2831853;
-    s.turn = round_/float(shaftLines);
-    // Steps of a fixed kind keep the lines where they are while the view turns.
-    if (abs(at) < 3.) s.turn *= exp2(-floor(max(0.,log2(round_*(1.-2./float(shaftLines))/max(1.e-3,high-low)))));
-    s.from = floor((first+low)/s.turn)*s.turn;
+    const float least = -shaftMargin, most = 1.+shaftMargin;
+    s.fan = shaftFan(shaftCorner(s,least,least),shaftCorner(s,most,least),shaftCorner(s,most,most),shaftCorner(s,least,most));
     return s;
 }
 // What is gone of the sun at eight heights over one place of the map. Beyond
@@ -129,7 +117,6 @@ ShadeSum shadeBeyond() {
     ShadeSum s;
     s.low = dark*(1.-clamp(shadeLow/cloudTop,0.,1.));
     s.high = dark*(1.-clamp(shadeHigh/cloudTop,0.,1.));
-    s.sheet = vec3(0.);
     return s;
 }
 ShadeSum shadeAt(Shafts s, vec2 at) {
@@ -138,15 +125,12 @@ ShadeSum shadeAt(Shafts s, vec2 at) {
     ivec2 c = ivec2(floor(cell));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return here;
     vec2 f = cell-vec2(c);
-    vec3 sheet = vec3(0.);
     vec4 low = vec4(0.), high = vec4(0.);
     float slant = max(.06,cloudSun.y);
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 one = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        vec3 over = sheetIn(q,one.w);
-        sheet += w.x*w.y*over.x*vec3(1.,over.yz);
         if (one.x <= 0.) continue;
         // Each cell on its own, as in cloudToward(). Its neighbor may hold a cloud
         // far in front. The height is that over the place of its middle.
@@ -157,29 +141,20 @@ ShadeSum shadeAt(Shafts s, vec2 at) {
     low = 1.-exp(-low);
     high = 1.-exp(-high);
     float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
-    if (sheet.x > 0.) here.sheet = known*sheetOf(sheet.x,sheet.y/sheet.x-cloudPlace.w,slant*sheet.z/sheet.x);
     here.low = mix(here.low,low,known);
     here.high = mix(here.high,high,known);
     return here;
 }
-// How many steps read the map directly, from the eye on. With the sun near the
-// horizon a ray may run along the light for 200 km and meet the shade of one
-// cloud after the other, which eight heights cannot tell. Points on the ray can,
-// and it crosses hardly any shadows there. All steps do so below 2 degrees, and
-// the first few from 4 degrees on.
-int directNow() {
-    float high = airMu(pc.camPos,cloudSun.xyz);
-    return directSteps+int(round(float(airSlices-directSteps)*(1.-smoothstep(.035,.07,high))));
-}
+// How many steps read the map directly, from the eye on.
+int directNow() { return shaftDirect(airMu(pc.camPos,cloudSun.xyz)); }
 // Pass 35: one group of 256 for each line. Each takes two samples, and all
 // together turn them into running sums.
 shared vec4 lowSums[256], highSums[256];
-shared vec3 sheetSums[256];
 void sumShafts() {
     if (!cloudy() || directNow() == airSlices) return;
-    uint line = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex, start = shaftStart+3u*line*uint(shaftSamples+1);
+    uint line = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex, start = shaftStart+2u*line*uint(shaftSamples+1);
     Shafts s = shaftsNow();
-    float angle = s.from+s.turn*float(line);
+    float angle = s.fan.from+s.fan.turn*float(line);
     vec2 way = vec2(cos(angle),sin(angle));
     ShadeSum two[2];
     for (int k=0; k<2; ++k) {
@@ -187,29 +162,24 @@ void sumShafts() {
         two[k] = shadeAt(s,s.eye+.5*(from+to)*way);
         two[k].low *= to-from;
         two[k].high *= to-from;
-        two[k].sheet *= to-from;
     }
     lowSums[lane] = two[0].low+two[1].low;
     highSums[lane] = two[0].high+two[1].high;
-    sheetSums[lane] = two[0].sheet+two[1].sheet;
     barrier();
     for (uint bit=0u; bit<8u; ++bit) {
         if ((lane >> bit & 1u) != 0u) {
             uint before = (lane >> bit << bit)-1u;
             lowSums[lane] += lowSums[before];
             highSums[lane] += highSums[before];
-            sheetSums[lane] += sheetSums[before];
         }
         barrier();
     }
-    if (lane == 0u) canopy[start] = canopy[start+1u] = canopy[start+2u] = vec4(0.);
-    uint at = start+6u*lane+3u;
+    if (lane == 0u) canopy[start] = canopy[start+1u] = vec4(0.);
+    uint at = start+4u*lane+2u;
     canopy[at] = lowSums[lane]-two[1].low;
     canopy[at+1u] = highSums[lane]-two[1].high;
-    canopy[at+2u] = vec4(sheetSums[lane]-two[1].sheet,0.);
-    canopy[at+3u] = lowSums[lane];
-    canopy[at+4u] = highSums[lane];
-    canopy[at+5u] = vec4(sheetSums[lane],0.);
+    canopy[at+2u] = lowSums[lane];
+    canopy[at+3u] = highSums[lane];
 }
 
 // A view ray among the lines.
@@ -218,13 +188,12 @@ ShadeSum shaftSum(Shaft s, float r) {
     float x = shaftWhere(s.all.reach,r)*float(shaftSamples), f = fract(s.line);
     uint k = min(uint(x),uint(shaftSamples-1)), i = uint(s.line);
     float from = shaftPlace(s.all.reach,float(k)/float(shaftSamples)), to = shaftPlace(s.all.reach,float(k+1u)/float(shaftSamples)), g = clamp((r-from)/(to-from),0.,1.);
-    ShadeSum sum = ShadeSum(vec4(0.),vec4(0.),vec3(0.));
+    ShadeSum sum = ShadeSum(vec4(0.),vec4(0.));
     for (uint q=0u; q<4u; ++q) {
-        uint at = shaftStart+3u*((i+(q & 1u))%uint(shaftLines)*uint(shaftSamples+1)+k+(q >> 1));
+        uint at = shaftStart+2u*((i+(q & 1u))%uint(shaftLines)*uint(shaftSamples+1)+k+(q >> 1));
         float w = ((q & 1u) == 0u ? 1.-f : f)*((q >> 1) == 0u ? 1.-g : g);
         sum.low += w*canopy[at];
         sum.high += w*canopy[at+1u];
-        if (eyeSet.w > 0.) sum.sheet += w*canopy[at+2u].xyz;
     }
     float last = s.all.reach.start+s.all.reach.size, over = r < s.all.reach.start ? r-s.all.reach.start : max(0.,r-last);
     if (over != 0.) {
@@ -239,15 +208,14 @@ Shaft shaftAlong(vec3 dir, float from) {
     if (!cloudy()) return s;
     s.all = shaftsNow();
     vec2 way = vec2(dot(dir,s.all.u),dot(dir,s.all.v));
-    float angle = atan(way.y,way.x)-s.all.from;
-    s.line = min((angle-6.2831853*floor(angle/6.2831853))/s.all.turn,float(shaftLines)-.001);
+    s.line = shaftLine(s.all.fan,way);
     s.across = length(way);
     s.at = from*s.across;
     s.sum = shaftSum(s,s.at);
     return s;
 }
-// The mean share of the sun on the ray from the last place asked for up to t,
-// between two heights.
+// The mean share of the sun that heaps leave on the ray from the last place asked
+// for up to t, between two heights.
 float shaftLight(inout Shaft s, float t, float from, float to) {
     if (!cloudy()) return 1.;
     float r = t*s.across, least = cloudPlace.z, size = r-s.at;
@@ -262,9 +230,7 @@ float shaftLight(inout Shaft s, float t, float from, float to) {
         size = least;
     }
     ShadeWeights w = shadeWeights(from-cloudPlace.w,to-cloudPlace.w,highestCloud-cloudPlace.w);
-    float heaps = clamp((dot(w.low,end.low-start.low)+dot(w.high,end.high-start.high))/size,0.,1.);
-    // What a sheet leaves, the heaps below it take from.
-    return (1.-heaps)*(1.-sheetLost((end.sheet-start.sheet)/size,from-cloudPlace.w,to-cloudPlace.w));
+    return 1.-clamp((dot(w.low,end.low-start.low)+dot(w.high,end.high-start.high))/size,0.,1.);
 }
 
 // Light that the air between two distances sends back along a ray, for the
@@ -322,11 +288,21 @@ float cloudsAt(vec3 dir, float a, float b, vec3 sun, int points) {
     for (int k=0; k<points; ++k) lit += sunThroughClouds(pc.camPos+mix(a,b,(float(k)+.5)/float(points))*dir,sun)/float(points);
     return lit;
 }
+// The same for the sheets alone.
+float sheetsAt(vec3 dir, float a, float b, vec3 sun) {
+    if (eyeSet.w <= 0.) return 1.;
+    float lit = 0.;
+    for (int k=0; k<sheetPoints; ++k) {
+        CloudAt cloud = cloudToward(pc.camPos+mix(a,b,(float(k)+.5)/float(sheetPoints))*dir,sun);
+        lit += mix(1.,exp(-cloud.lid),cloud.known)/float(sheetPoints);
+    }
+    return lit;
+}
 // The light of a stretch of the ray in that shade, from so many points on it, or
 // from the sums with none.
 vec3 airShaded(vec3 dir, float a, float b, vec3 sun, int points, inout AirPath path, inout vec3 left) {
     float height = airHeight(pc.camPos+b*dir), lit = 1.;
-    if (cloudy()) lit = points > 0 ? cloudsAt(dir,a,b,sun,points) : shaftLight(path.shaft,b,path.height,height);
+    if (cloudy()) lit = points > 0 ? cloudsAt(dir,a,b,sun,points) : shaftLight(path.shaft,b,path.height,height)*sheetsAt(dir,a,b,sun);
     lit *= hillsAlong(dir,a,b,path);
     path.height = height;
     return airBetween(dir,a,b,sun,lit,left);

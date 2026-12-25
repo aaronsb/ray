@@ -13,9 +13,14 @@ const int shaftLines = 1024, shaftSamples = 512;
 const int airSlices = 48;
 const float airKnee = .625, airNear = 60000., airBend = 1.6;
 // Close to the eye steps are short, so a few points in each do, and they know the
-// lower edges of clouds better than sums at eight heights can. With a low sun more
-// steps do so, see directNow() in air.glsl.
+// lower edges of clouds better than sums at eight heights can.
+//
+// With the sun near the horizon a ray may run along the light for 200 km and meet
+// the shade of one cloud after the other, which eight heights cannot tell. Points
+// on the ray can, and it crosses hardly any shadows there. All steps do so below
+// 2 degrees, and the first few from 4 degrees on. mu is the sine of the sun's height.
 const int directSteps = 6, directPoints = 4;
+int shaftDirect(float mu) { return directSteps+int(round(float(airSlices-directSteps)*(1.-smoothstep(.035,.07,mu)))); }
 float airPlace(float x, float end) {
     return x < airKnee ? airNear*pow(x/airKnee,airBend) : airNear*pow(x/airKnee,log(end/airNear)/log(1./airKnee));
 }
@@ -27,38 +32,17 @@ float airWhere(float t, float end) {
 // heights over the base of the clouds. A ray between two of them gets a mix, and
 // above all clouds nothing is gone. No single height would do, since in one
 // step of a ray near and far clouds shade it, which stand far apart along the
-// light. low has the lower four heights. A sheet over the heaps is thin and lies
-// at nearly one height, so it has numbers of its own: what is gone below it, and
-// that times the height where half of it is gone and how softly it ends.
-struct ShadeSum { vec4 low, high; vec3 sheet; };
+// light. low has the lower four heights.
+//
+// That is for the heaps. Sheets above them are wide and soft, so a few points in
+// each step find their shade.
+struct ShadeSum { vec4 low, high; };
+const int sheetPoints = 2;
 const vec4 shadeLow = vec4(-1500.,-100.,400.,900.), shadeHigh = vec4(1500.,2300.,4000.,10000.);
 
 // How much of a cloud of some depth is over a height, if its middle lies under
 // it by so many times its spread. Of the light, 1-exp(-depth) is gone.
 vec4 depthOver(float depth, vec4 under) { return depth/(1.+exp(min(vec4(40.),1.7*under))); }
-
-// What a sheet takes, as one step from light to shade. In a deep one nearly all
-// is gone close to its top. This gives the middle and the width of a step that
-// fits, for a middle of 0 and a width of 1.
-vec2 shadeEdge(float depth) {
-    float all = 1.-exp(-depth);
-    float quarter = -log(1.-.25*all)/depth, half_ = -log(1.-.5*all)/depth, most = -log(1.-.75*all)/depth;
-    return vec2(log(1./half_-1.)/1.7,(log(1./quarter-1.)-log(1./most-1.))/2.1972);
-}
-vec3 sheetOf(float depth, float high, float wide) {
-    vec2 edge = shadeEdge(max(depth,1.e-3));
-    return (1.-exp(-depth))*vec3(1.,high+wide*edge.x,wide*edge.y);
-}
-// The mean of 1/(1+exp(x)) for x that goes evenly from a to b.
-float softStep(float x) { return x > 30. ? x : log(1.+exp(max(x,-30.))); }
-float meanBelow(float a, float b) {
-    return abs(b-a) < .1 ? 1./(1.+exp(clamp(.5*(a+b),-30.,30.))) : 1.-(softStep(b)-softStep(a))/(b-a);
-}
-float sheetLost(vec3 mean, float from, float to) {
-    if (mean.x < 1.e-6) return 0.;
-    float high = mean.y/mean.x, soft = 1.7/max(5.,mean.z/mean.x);
-    return mean.x*meanBelow(soft*(from-high),soft*(to-high));
-}
 
 // How much each height counts on a stretch of a ray between two heights: the
 // integral of a tent over each of them, from far below up to h.
@@ -106,6 +90,32 @@ ShaftReach shaftReach(float off, float half_) { // from the eye to the middle of
     s.even = s.start > 0. ? 1. : .3;
     return s;
 }
+// The lines of a view: the angle of the first one on the map and that between two.
+// They reach this far beyond each edge of the picture, in parts of its size. Clouds
+// ask for the air toward their middle, which may lie outside.
+struct ShaftFan { float from, turn; };
+const float shaftMargin = .2, shaftRound = 6.2831853;
+float shaftTurn(vec2 a, vec2 b) { return atan(a.x*b.y-a.y*b.x,a.x*b.x+a.y*b.y); }
+// a to d are the corners of the view on the map, one after the other. The lines
+// take the whole turn if the sun or the place opposite to it is in view.
+ShaftFan shaftFan(vec2 a, vec2 b, vec2 c, vec2 d) {
+    float one = shaftTurn(a,b), two = one+shaftTurn(b,c), three = two+shaftTurn(c,d);
+    float low = min(min(0.,one),min(two,three)), high = max(max(0.,one),max(two,three));
+    ShaftFan fan;
+    fan.turn = shaftRound/float(shaftLines);
+    // Steps of a fixed kind keep the lines where they are while the view turns.
+    if (abs(three+shaftTurn(d,a)) < 3.) fan.turn *= pow(2.,-floor(max(0.,log(shaftRound*(1.-2./float(shaftLines))/max(1.e-3,high-low))/log(2.))));
+    fan.from = floor((atan(a.y,a.x)+low)/fan.turn)*fan.turn;
+    return fan;
+}
+// The place of a direction among the lines. Beside all of them it is the closest.
+float shaftLine(ShaftFan fan, vec2 way) {
+    float all = shaftRound/fan.turn, last = float(shaftLines)-1., x = (atan(way.y,way.x)-fan.from)/fan.turn;
+    x -= all*floor(x/all);
+    if (all < 1.5*float(shaftLines)) return min(x,last+.999); // the whole turn: the first follows the last
+    return x <= last ? x : x < .5*(last+all) ? last : 0.;
+}
+
 float shaftPlace(ShaftReach s, float x) { return s.start+s.size*x*(s.even+(1.-s.even)*x); }
 float shaftWhere(ShaftReach s, float r) {
     float q = clamp((r-s.start)/s.size,0.,1.);

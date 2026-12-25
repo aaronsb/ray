@@ -90,9 +90,8 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     return a;
 }
 
-// The share of direct sun that clouds let through to a place: for the haze, and
-// for water that mirrors the sun, so that a shaft ends where its glitter begins.
-// Matte land also gets light that clouds pass on, see cloudShade().
+// The share of direct sun that clouds let through to a place in the haze. Matte
+// land also gets light that clouds pass on, see cloudShade().
 float sunThroughClouds(vec3 p, vec3 sun) {
     if (!cloudy()) return 1.;
     CloudAt cloud = cloudToward(p,sun);
