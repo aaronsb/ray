@@ -175,5 +175,49 @@ int main() {
         }
     }
     check(faulty > 2, "all", "a mark one batch too early shows", faulty);
+    // Where the color of the last frame is quite another one, the sum is as coarse
+    // as one that begins at 0, or coarser. Ray draws in one go after a jump, but an
+    // edge in motion has this for a frame. Then each frame begins at what the one
+    // before it has shown, with other places in the splats, and must neither drift
+    // nor swing. Only cards that round toward zero draw this way.
+    towardZero = true;
+    printf("a wrong last color, of 255\n%-18s %21s %21s %21s %34s\n", "mean, worst", "black, first frame", "white, first frame", "opposite, first", "worst mean in frames 3, 6 to 30");
+    for (const auto& kind : kinds) {
+        constexpr int pixels = 150, frames = 30;
+        double mean[3][frames]{}, worst[3]{};
+        for (int k = 0; k < pixels; ++k) {
+            std::vector<Layer> layers;
+            const float base = between(.2f, .9f), behind = kind.light * between(0, 1);
+            for (int i = 0; i < kind.count; ++i) {
+                const float a = kind.alpha();
+                const bool soft = kind.clouds < 0 ? i < -kind.clouds * kind.count : between(0, 1) < kind.clouds;
+                if (a >= 1 / 255.f) layers.push_back({kind.light * std::clamp(base + between(-.15f, .15f), 0.f, 1.f), a, .5f + .02f * i, soft, 0, 0});
+            }
+            const auto right = exact(layers);
+            for (int from : {0, 1, 2}) {
+                double last = from < 2 ? from : right.color / std::max(.001, 1 - right.passes) < .5;
+                for (int n = 0; n < frames; ++n) {
+                    for (auto& l : layers) l.x = between(-3, 3), l.y = between(-3, 3);
+                    const auto now = nearToFar(layers, 16, last);
+                    const double shown = std::max(0., now.color), off = 255 * (shown + now.passes * behind - right.color - right.passes * behind);
+                    mean[from][n] += off / pixels;
+                    if (!n) worst[from] = std::max(worst[from], std::abs(off));
+                    last = std::min(1., shown / std::max(.001, 1 - now.passes));
+                }
+            }
+        }
+        double first = 0, third = 0, later = 0;
+        printf("%-18s", kind.name);
+        for (int from : {0, 1, 2}) {
+            printf(" %+12.2f %8.2f", mean[from][0], worst[from]);
+            first = std::max(first, std::abs(mean[from][0])), third = std::max(third, std::abs(mean[from][2]));
+            for (int n = 5; n < frames; ++n) later = std::max(later, std::abs(mean[from][n]));
+        }
+        printf(" %22.2f %10.2f\n", third, later);
+        // Clouds have up to 225 layers. The others only bound the loss.
+        check(first < (kind.count > 1000 ? 50 : kind.count > 225 ? 22 : 14), kind.name, "a wrong last color costs no more than this in its first frame", first);
+        check(third < (kind.count > 1000 ? 6 : .6), kind.name, "and little in the third", third);
+        check(later < .7, kind.name, "and the frames after it neither drift nor swing", later);
+    }
     return bad != 0;
 }

@@ -571,7 +571,7 @@ struct RayRenderer::SplatPass {
                 write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
                 write.pNext = &as;
             } else if ((i >= 3 && i <= 5) || i >= 14) {
-                // Without batches nothing asks for the last one, but it has to be there.
+                // Without batches nothing writes the last one, but it has to be there.
                 image.imageView = i == 14  ? layers[reflected ? 2 : 0].view
                                   : i == 15 && batched.pass ? batched.last.view
                                   : i == 3 || i == 15 ? r.m_storageImageView
@@ -697,6 +697,7 @@ struct RayRenderer::LevelPass {
     bool closes = true;               // the depths may stop camera rays, also those of a new buffer, which holds anything
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
+    float lastStep = 0; // of the eye, between the last two frames with splats
     float room = capacity / 2;        // what the splats in view may come to
     int resting = 0;                  // frames since the camera last moved
     float share = 1;                  // of the splats in view that nothing hides
@@ -2188,6 +2189,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &v = p.view.view;
     auto vk = m_devFuncs;
     if (!p.count) {
+        p.view.batched.stale = true; // nothing writes the colors of this frame
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
         return;
     }
@@ -2225,10 +2227,16 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     sendRays(cmd, pc, true);
     if (stopAfter == 31) return;
     const QVector3D eye(pc.camPosX, pc.camPosY, pc.camPosZ), forward = m_camera.forward();
-    if ((eye - v.eye).length() > 1000 || QVector3D::dotProduct(forward, v.forward) < .9f) p.view.batched.stale = true;
+    const auto right = m_camera.right();
+    const float focal = pc.height / m_camera.filmScale, step = (eye - v.eye).length();
+    // A jump can be short, as from one viewpoint in a forest to the next. No
+    // flight gets that much quicker from one frame to the next.
+    if (step > 50 || step > 2 + 3 * p.lastStep || focal != v.focal || std::min(QVector3D::dotProduct(forward, v.forward), QVector3D::dotProduct(right, v.right)) < .9f)
+        p.view.batched.stale = true;
+    p.lastStep = step;
     v.eye = eye;
-    v.focal = pc.height / m_camera.filmScale;
-    v.right = m_camera.right();
+    v.focal = focal;
+    v.right = right;
     v.down = -m_camera.up();
     v.forward = forward;
     v.gain = 1;
@@ -2238,7 +2246,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
-    v.pass = p.view.nearToFar ? 7 | 256 : 7;
+    v.pass = 7 | (p.view.nearToFar ? 256 : 0) | (p.view.batched.pass ? 512 : 0); // 512: `last` is there and takes the colors
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
     p.closes = true;

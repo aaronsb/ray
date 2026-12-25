@@ -11,12 +11,13 @@ from PIL import Image, ImageChops, ImageStat
 import gpu
 
 
-def render(scene, output, views=1, frames=16, **extra):
+def render(scene, output, views=1, frames=16):
+    args = ["./build/ray", "--scene", str(scene), "--debug", "--frames", str(frames)]
     if output.suffix == ".ply":
         args += ["--splat-out", str(output), "--splat-views", str(views)]
     else:
         args += ["--screenshot", str(output)]
-    run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6", **extra),
+    run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     gpu.check(run, output)
     return run.stdout

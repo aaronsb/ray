@@ -15,7 +15,9 @@
 // Measured on an RX 7900 XTX at 1833 x 997 on 25 December 2026, in 17 views of a
 // planet. Drawing got quicker in the eight that saved 38 layers or more, by .3 to
 // 2.4 ms. It got slower in the eight that saved up to 20, by .1 to .4 ms. One that
-// saved 24 lay between. A view with few layers can not save enough.
+// saved 24 lay between. A view with few layers can not save enough. The splats
+// had a fixed width, so a view may count otherwise in use: the forest saved 38
+// layers there and saves 18 at the width that Ray takes, which is not enough.
 struct SplatBatches {
     static constexpr size_t most = 16;
     static constexpr double worth = 28, notWorth = 22;    // layers saved to begin and to go on, a band so that it does not swing

@@ -109,13 +109,15 @@ void main() {
     }
     if((view.pass&255u)==7u) {
         vec4 over=gathered(imageLoad(splat,pixel)), under=imageLoad(displayImage,pixel);
-        if(view.pass!=7u) { // from near to far
+        const bool nearToFar=(view.pass&256u)!=0u, keeps=(view.pass&512u)!=0u;
+        if(nearToFar) {
             over.rgb=max(vec3(0.),over.rgb+lastColor(imageLoad(last,pixel).rgb));
             // What a mark has left out looks more like the splats before it than like the ground behind.
             if(over.a>=1.-openAt) over/=over.a;
         }
         // The mean and not the sum, so that the next sum is as far below 0 as light still passes.
-        imageStore(last,pixel,vec4(over.rgb/max(.001,over.a),1.));
+        // Cards that keep to one draw have no such image: this binding is then the picture itself.
+        if(keeps) imageStore(last,pixel,vec4(over.rgb/max(.001,over.a),1.));
         vec4 seen=gathered(imageLoad(geometry,pixel));
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
@@ -133,7 +135,7 @@ void main() {
         if(at<uint(levelDepth.length())-480u*270u) {
             // From near to far the sums lose a little with every layer. The third
             // one adds up the same cover, so it has lost the same share.
-            float whole=max(.001,view.pass==7u ? seen.a : seen.z/float(view.width));
+            float whole=max(.001,nearToFar ? seen.z/float(view.width) : seen.a);
             float mean=seen.x/whole, spread=sqrt(max(0.,seen.y/whole-mean*mean));
             levelDepth[at]=seen.a>(levelDepth[at]>0. ? .94 : .97) ? 2048.*(mean+2.5*spread) : 0.;
         }
