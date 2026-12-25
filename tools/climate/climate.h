@@ -316,7 +316,7 @@ inline Climate climateOf(const Body& body) {
         if (!warm && Model(causes(most, false), {}, bands, steps).run(years).white < .5) warm = true; // it thaws, and what follows is as if it had never been white
         double low = std::log(least), high = std::log(most);
         if (!warm || takes(most, true) < 1) carbon = most, out.note = "not warm enough even under one bar of carbon dioxide";
-        else if (takes(least, true) > 1) carbon = least, out.note = "too warm even with next to no carbon dioxide";
+        else if (takes(least, true) > 1) carbon = least, out.note = "rock takes up more carbon dioxide than the volcanoes give, so next to none is left";
         else {
             for (int i = 0; i < 9; ++i) { const double middle = (low + high) / 2; (takes(std::exp(middle), true) < 1 ? low : high) = middle; }
             carbon = std::exp(high), swings = takes(carbon, true) > 1.5;
