@@ -21,24 +21,37 @@ For the Earth, Köppen did that. A map of his classes, from warmth and rain, sho
 Worlds get a **standpoint classification**, after Köppen. A **standpoint** is a place on a body where someone could stand, or float where there is no ground.
 
 1. **A world is classified from the ground up.** Each standpoint gets a class from four questions. The world is the set of its classes with their shares, and a short name comes last, from the largest ones.
-2. **Köppen and Geiger's classes are the finer division** for standpoints where water falls and can be liquid. There they hold as published.
-3. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine does not depend on either.
-4. **The numbers behind the class also choose the cover of the ground.** So name and picture cannot disagree.
-5. **The standpoint classification map** is the sheet of a world: its heights, its classes in their colors, the shares and a legend. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
-6. **A star is a temperature, a radius and a distance.**
+2. **A class speaks of matter alone:** what is solid, liquid or gas here, which of these changes happen and how often, and what holds the place at its warmth. No limit in it may come from life.
+3. **Köppen and Geiger's classes are a finer division inside it,** where water falls and can be liquid. There they hold as published. Their limits carry the needs of plants: 10 degrees in the warmest month, 18 in the coldest, and a limit of dryness. Only his two at 0 °C are lines of matter.
+4. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine does not depend on either.
+5. **The numbers behind the class also choose the cover of the ground.** So name and picture cannot disagree.
+6. **The standpoint classification map** is the sheet of a world: its heights, its classes in their colors, the shares and a legend. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
+7. **A star is a temperature, a radius and a distance.**
+
+Points 2 and 3 are the operator's direction of 25 December 2026. Whether something can live at a place is read from its class and is no part of it. Plants are a module that asks, a world without life leaves it out, and other life could bring a division of its own.
 
 ### The four questions
 
 | Question | Answers | Limit |
 | --- | --- | --- |
 | What falls and pools here? | A substance, and *wet*, *dry*, *frost* or *bare* | Wet if it lies there as a liquid. Dry if more could rise than falls. Frost if it only goes between solid and gas. The freezing and boiling points at the local pressure decide |
-| How large is the swing, and on which clock? | *Even* below 10 degrees, *strong* above 50, *marked* between, and *by day*, *by year* or *by place* | The larger of the two clocks. By place where the star never moves in the sky |
+| Which lines does it cross, and on which clock? | None, *freezes and melts*, or *settles and leaves* for frost without a liquid, each *by day*, *by year* or *by place* | The freezing point of each substance, and the warmth at which its vapor settles. The larger of the two clocks. By place where the star never moves in the sky |
 | Does the air even out sun and shade? | *Yes* or *no* | How long the air keeps its warmth, against the length of the day |
 | Where does the heat come from? | *Star*, *below* or *both* | Both if neither gives more than three times the other |
 
-The limits of 10, 50 and three are ours, and pictures have to confirm them. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
+Wet or dry is a balance: the rain of a year against what the light at the ground could lift. Köppen's limit of dryness stays out of it, since it was fitted to plants. The limit of three is ours, and so is the rule that rain reaches the ground if the air there is at least a third full. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
 
-**The third question is a cause of the second.** Air that keeps its warmth for 32 days, as on Earth, evens out a day. On Mars it keeps it for .7 of a day and does not. So the third stays a step in the calculation and leaves the class. The fourth makes no other question simpler. It adds what the others miss: Io's volcanoes, Neptune, and worlds without a star.
+**Lines replace the sizes of the swing,** which were *even* below 10 degrees and *strong* above 50. Those limits were ours, and nothing in matter changes at them. The swing stays a number beside the class, since a desert with 40 degrees and a rain forest with 15 may both cross no line.
+
+**So the third question belongs to the class again.** It is a cause of the swing: air that keeps its warmth for 32 days, as on Earth, evens out a day, and on Mars it keeps it for .7 of a day. But where nothing can freeze or fall there is no line to cross, and then only the air tells Venus from the Moon. The fourth question adds what the others miss: Io's volcanoes, Neptune, and worlds without a star.
+
+**Tried on the thirteen bodies below:** Venus and the Moon stay apart, and so do Uranus and Neptune, Io's equator and its poles, and the two sides of WASP-43 b. 24 Themis and the Moon get the same class until the ground, ice or rock, completes it. Titan is wrong: methane would freeze toward its poles every winter, where lakes are seen. `standpoint.h` still gives the older words with the sizes of the swing.
+
+**Could the [phase diagrams](https://en.wikipedia.org/wiki/Phase_diagram) alone give the class?** The same bodies were tried with nothing but warmth, pressure and vapor at the ground:
+
+- Right for nine: Io, Mars, Saturn, Uranus, Neptune, WASP-43 b, and Venus, Jupiter at 1 bar and the Moon, where nothing falls.
+- Wrong for two: no rain on Titan, and none on the Earth within 19 degrees of the equator. Rain forms higher up, where it is colder, so the diagram has to be read along the column of air.
+- Not enough for two, Ganymede and 24 Themis. Their ice is solid everywhere, and what shows depends on how much is lost in a billion years.
 
 ### From an icy asteroid to a hot Jupiter
 
@@ -86,7 +99,7 @@ A value is on the list only if it changes the picture.
 | Substance and age of the surface | Color, broken pieces, craters |
 | Length of a day, tilt, or locked to its star | How the sun moves, seasons, a side of endless night |
 
-**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, strong by day*. The Earth is a *world with a sea of water, its land dry and cold*, since groups B and D have 30 and 25 % of it.
+**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, with no air to even out its day*. The Earth is a *world with a sea of water, its land dry and cold*, since groups B and D have 30 and 25 % of it.
 
 **"Ocean"** is a liquid with one level for the whole body, open to the sky. One [below ice](https://ntrs.nasa.gov/citations/20190000935) is a *buried ocean* and no part of a name, since nobody stands at it.
 
