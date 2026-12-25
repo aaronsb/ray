@@ -333,6 +333,11 @@ public:
     PhysicsWorld* physics() { return m_physics.get(); }
     bool physicsCommand(const QJsonArray& args);
     bool physicsKey(QKeyEvent* event);
+    // A saved picture is the last frame. It has to say when a command has come since.
+    void expectChange() {
+        m_outdated = true;
+        m_window->requestUpdate();
+    }
     bool saveScreenshot(const QString& filename);
 
 private:
@@ -557,6 +562,7 @@ private:
     std::array<float, 5> m_reportedOrbit{};
     std::optional<Place> m_reportedPlace;
     std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
+    bool m_outdated = false; // a command has come since that frame
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later

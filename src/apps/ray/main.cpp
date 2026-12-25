@@ -285,9 +285,11 @@ int main(int argc, char* argv[]) {
                 return false;
             if (args[0] == "cancel-export") {
                 renderer->cancelExport();
+                renderer->expectChange();
                 return true;
             }
             if (renderer->exporting()) return false;
+            if (args[0] != "save-image" && args[0] != "screenshot") renderer->expectChange();
             if (args[0] == "walk")
                 return window.setWalking(args[1].toBool());
             if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run

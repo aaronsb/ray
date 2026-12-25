@@ -25,21 +25,15 @@ def told(viewer, *commands):
     viewer.run.stdin.flush()
 
 
-def read(viewer, path):
-    """The address in a picture that is on its way."""
-    viewer.wait(path.exists)
-    time.sleep(.3)
-    with Image.open(path) as shot:
-        shot.load()
-        body, numbers = shot.info["Place"].split("@")
-    assert body == "1", shot.info
+def shown(picture):
+    """The address in a picture."""
+    body, numbers = picture.info["Place"].split("@")
+    assert body == "1", picture.info
     return tuple(map(float, numbers.split(",")))
 
 
 def here(viewer, path):
-    path.unlink(missing_ok=True)
-    viewer.send("save-image", str(path))
-    return read(viewer, path)
+    return shown(viewer.save(path))
 
 
 def check(found, wanted, what):
@@ -73,7 +67,11 @@ def test_goto(folder):
         turned = start[:3] + (10,) + start[4:]
         picture.unlink()
         told(viewer, ("goto", address(start)), ("turn", 90), ("save-image", str(picture)))
-        check(read(viewer, picture), start, "A picture of the frame before a turn")
+        viewer.wait(picture.exists)
+        with Image.open(picture) as before:
+            before.load()
+            check(shown(before), start, "A picture of the frame before a turn")
+            assert "Outdated" in before.info, before.info
         time.sleep(.5)
         check(here(viewer, picture), turned, "A turn right after goto")
 
@@ -123,8 +121,11 @@ def test_goto_on_foot(folder):
                 viewer.send("walk", False)
                 viewer.send("goto", address(low))
                 viewer.send("walk", True)
-                time.sleep(.6)
-                fallen = here(viewer, picture)
+                # One frame moves a walker by .1 s at most, so with few frames a
+                # fall takes longer. Wait for its height and not for a time.
+                end = time.monotonic() + 30
+                while (fallen := here(viewer, picture))[2] >= low[2] - .5 and time.monotonic() < end:
+                    time.sleep(.05)
                 assert ground[2] + .5 < fallen[2] < low[2] - .5, f"Not falling at {fallen[2]}"
             viewer.send("goto", address(high))
             for wait in (0, 1, 3):
