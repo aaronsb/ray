@@ -7,8 +7,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 from images import capture
 import gpu
@@ -179,6 +180,39 @@ def test_traced_depth(directory):
             assert wrong == 0, "The depth buffer drops splats that show"
 
 
+def test_batches(directory):
+    # Clouds drawn from near to far, without what lies behind closed pixels, must
+    # look like the one draw from far to near: in a storm, over snow so bright that
+    # the colors reach 1, and where many thin sheets lie in a night sky. The eye
+    # would hide a difference in brightness, so the exposure is fixed.
+    world = MEADOW.with_name("world.inc").resolve()
+    for name, stops, sun in (("weather-storm", 0, None), ("noon", 3, None), ("weather-wisps", 4, -9)):
+        text = MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"') + "(wind (speed 0) (azimuth 115))\n"
+        scene = directory / f"{name}.scene"
+        scene.write_text(re.sub(r"\(elevation [-\d.]+\)", f"(elevation {sun})", text) if sun else text)
+        pictures, shaded, took = {}, {}, {}
+        for batches in ("1", "16"):
+            with Viewer(scene, RAY_SPLAT_BATCHES=batches, RAY_LOG_BATCHES="1", RAY_LOG_TITLE="1") as viewer:
+                viewer.send("exposure", stops, False)
+                time.sleep(10)  # the light in the clouds takes that long to settle within .02 of 255
+                pictures[batches] = viewer.image(directory / f"{name}-{batches}.png")
+                viewer.wait(lambda: "\nbatches " in viewer.output(), 10)
+                counts = [line.split()[1:] for line in viewer.output().splitlines() if line.startswith("batches ")][-1]
+                took[batches] = float(re.findall(r"([\d.]+) ms GPU", viewer.output())[-1])  # only to be read, the computer may be busy
+            assert len(counts) == int(batches), f"{name} is drawn in {len(counts)} batches instead of {batches}"
+            # Each count tells what was marked before the batch, what passed and what was shaded, in layers over the picture.
+            shaded[batches] = sum(float(batch.split("/")[2]) for batch in counts)
+        # Light on the land still settles, a little differently in each run. It
+        # changes some pixels in both directions, but not the mean of all, nor most.
+        one, many = (ImageStat.Stat(pictures[batches]).mean for batches in ("1", "16"))
+        brighter = sum(many) / 3 - sum(one) / 3
+        usual = max(ImageStat.Stat(ImageChops.difference(pictures["1"], pictures["16"])).median)
+        print(f"{name}: one draw shades {shaded['1']:.0f} layers in frames of {took['1']:.1f} ms, 16 batches {shaded['16']:.0f} in {took['16']:.1f} ms. The second picture is {brighter:+.2f} of 255 brighter, and half of its pixels differ by {usual} at most.")
+        assert abs(brighter) < .3 and usual <= 1, "Batches change the picture"
+        if name == "weather-storm":
+            assert shaded["16"] < .7 * shaded["1"], "The marks drop little"
+
+
 def cover(picture, lens):
     """The light in a picture, by how much of the view each pixel sees."""
     focal, light = picture.height * lens / 24, 0
@@ -241,5 +275,5 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_cover_at_edge, test_traced_depth):
+                     test_cloud_before_glass, test_cover_at_edge, test_traced_depth, test_batches):
             test(Path(temp))

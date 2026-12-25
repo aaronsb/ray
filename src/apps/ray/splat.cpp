@@ -626,7 +626,7 @@ struct RayRenderer::SplatPass {
                 if (batches > 1) vk->vkGetQueryPoolResults(device, batched.passed, first + mostBatches + 1, batches - 1, sizeof(n) / 2 - 8, n + mostBatches + 1, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
                 printf("batches");
                 for (uint32_t k = 0; k < batches; ++k) printf(" %.3f/%.2f/%.2f", double(n[mostBatches + k]) / pixels, double(n[k]) / pixels, double(ran[k]) / pixels);
-                printf("\n");
+                printf("\n"), fflush(stdout);
             }
         }
         slot = {batches, cuts};
