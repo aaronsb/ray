@@ -148,6 +148,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/scene_editor.cpp
     src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
     src/apps/ray/ray_renderer.cpp
+    src/apps/ray/pipeline_file.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
     src/apps/ray/blend_rounding.cpp
@@ -307,6 +308,10 @@ if(BUILD_TESTING)
             set_tests_properties(body_passes PROPERTIES PROCESSORS 4)
         endif()
     endif()
+
+    add_executable(pipeline_file_test tests/pipeline_file.cpp src/apps/ray/pipeline_file.cpp)
+    target_link_libraries(pipeline_file_test PRIVATE Qt6::Core)
+    add_test(NAME pipeline_file COMMAND pipeline_file_test)
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
