@@ -251,6 +251,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 
 <!-- End of that part. -->
 
+A saved picture is the last frame that was drawn. When a command has come since, the PNG says so in the text field `Outdated`. A script that needs the picture after the command saves again until the field is gone. The file appears under its name once it is whole.
+
 ## Places on a planet
 
 Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the name of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. The name is the seed, such as `1`, and more if the scene says more of its planet, such as `3-plates-count12-sea0.6`, see [continents and seas](landforms.md#what-a-scene-can-say). A PNG that Ray saves on a planet carries the address in its text field `Place`.

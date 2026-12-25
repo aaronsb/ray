@@ -55,9 +55,8 @@ class Viewer:
             raise
 
     def start(self, scene):
-        started = scene.with_suffix(".started.png")
-        self.send("save-image", str(started))
-        self.wait(started.exists)
+        # With a new driver or new shaders the first picture has taken 146 s.
+        self.save(scene.with_suffix(".started.png"), 300)
 
     def send(self, *command):
         self.run.stdin.write(json.dumps(command) + "\n")
@@ -70,21 +69,32 @@ class Viewer:
     def wait(self, ready, seconds=60):
         end = time.monotonic() + seconds
         while not ready():
-            assert time.monotonic() < end, self.output()
+            text = self.output()  # Ray may have stopped
+            assert time.monotonic() < end, f"Nothing after {seconds} s:\n{text}"
             time.sleep(.05)
 
+    def save(self, path, seconds=60):
+        """The view with all that the commands before have changed. Ray saves the
+        frame it drew last, and marks it when a command has come since."""
+        end = time.monotonic() + seconds
+        while True:
+            path.unlink(missing_ok=True)
+            self.send("save-image", str(path))
+            self.wait(path.exists, seconds)
+            with Image.open(path) as shot:
+                shot.load()
+                if "Outdated" not in shot.info:
+                    return shot.convert("RGB")
+            assert time.monotonic() < end, f"No frame since the last command for {seconds} s"
+            time.sleep(.02)
+
     def image(self, path, unlike=None):
-        """Save the view once it has stopped changing. On a busy computer that can
-        be before a command shows, so unlike is the picture that it must change."""
+        """Save the view once it has stopped changing. Splats take a while to
+        show after their command, so unlike is the picture that they must change."""
         last = None
         for _ in range(40):
             time.sleep(.25)
-            path.unlink(missing_ok=True)
-            self.send("save-image", str(path))
-            self.wait(path.exists)
-            time.sleep(.1)
-            with Image.open(path) as shot:
-                shot = shot.convert("RGB")
+            shot = self.save(path)
             if last is not None and difference(last, shot) < .05 and (unlike is None or difference(unlike, shot) > .05):
                 return shot
             last = shot
@@ -223,13 +233,9 @@ def test_moving_mesh_keeps_bounce_light(folder):
     with Viewer(scenes[0]) as first, Viewer(scenes[1]) as second:
         time.sleep(6)
         for viewer, name in ((first, "still"), (second, "spinning")):
-            path = folder / f"{name}.png"
-            viewer.send("save-image", str(path))
-            viewer.wait(path.exists)
-            time.sleep(.3)
-            with Image.open(path) as shot:
-                width, height = shot.size
-                shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
+            shot = viewer.save(folder / f"{name}.png")
+            width, height = shot.size
+            shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
     still, spinning = shots
     assert still > 8, f"The test view has no bounce light ({still:.1f})"
     assert spinning > .85 * still, f"A small spinning mesh cut the bounce light from {still:.1f} to {spinning:.1f}"
@@ -325,9 +331,7 @@ def test_reload(folder):
     with Viewer(scene, RAY_LOG_DEVICE="1") as viewer:
         for turn in range(3):
             viewer.send("reload")
-            shot = scene.with_suffix(f".{turn}.png")
-            viewer.send("save-image", str(shot))
-            viewer.wait(shot.exists)
+            viewer.save(scene.with_suffix(f".{turn}.png"))
             time.sleep(1)  # the compositor lets go of the old pictures a little later
         assert "still attached" not in viewer.output(), viewer.output()
         viewer.wait(lambda: viewer.output().count("Vulkan device released") == 3, 10)
