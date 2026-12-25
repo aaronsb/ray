@@ -108,9 +108,8 @@ void main() {
         vec4 over=gathered(imageLoad(splat,pixel));
         vec4 seen=gathered(imageLoad(geometry,pixel));
         if(view.pass!=7u) { // drawn from near to far
-            float layers=layersDrawn(seen.z,1.-over.a,1.-seen.a);
-            over.rgb*=1.+lostEach*layers;
-            seen.xy*=1.+lostEach*layers*min(1.,max(1e-6,1.-over.a)/max(1e-6,1.-seen.a));
+            over.rgb*=colorBack(1.-over.a,1.-seen.a);
+            seen.xy*=depthBack(1.-seen.a);
         }
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
         uint at=uint(pixel.y)*view.width+uint(pixel.x);

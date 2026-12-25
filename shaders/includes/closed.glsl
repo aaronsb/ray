@@ -7,16 +7,17 @@ const float opaqueMark = .5, closedMark = 0.; // stops the first kind, and both.
 
 // From near to far each splat adds to the color what those in front let pass.
 // Where the card rounds toward zero, that loses up to half a step of a half
-// float, for every layer that still adds something. No random share can make up
-// for it, since what a splat brings is dimmed first. So the layers are counted,
-// and the color gets back what is lost on average.
-const float lostEach = .5/2048.; // of the color, the least error for the kinds in tests/blend_order.cpp
-// passes is what gets through all splats, open what gets through those of land.
-float layersDrawn(float counted, float passes, float open) {
-    // A splat of land counts only as much as the land in front of it lets pass.
-    // clear is what gets through the clouds alone.
-    float land = 1.-open, clear = min(1.,max(1e-6,passes)/max(1e-6,open));
-    if (land > .001) counted *= 1.+clear*(log(1./max(openAt,open))/land-1.);
-    // Clouds behind closed ones add nothing any more, and lose nothing.
-    return counted*min(1.,log(openAt)/log(clamp(clear,1e-7,.999)));
+// float, for every layer that still adds something. Dithering can not make up
+// for it, since what a splat brings is dimmed first. So the resolve gives back
+// what is lost on average. The number of layers follows from the transmittance
+// and a usual alpha. To count them would need another channel, and the card
+// blends clouds faster where they write nothing to the second image.
+// tests/blend_order.cpp has the kinds of layers that these figures suit best.
+const float lostEach = .5/2048., cloudAlpha = .065, landAlpha = .11;
+// passes is the transmittance of all splats, open that of the land alone.
+float layersOf(float transmittance, float alpha) { return log(1./max(openAt,transmittance))/alpha; }
+float colorBack(float passes, float open) {
+    float clear = min(1.,max(1e-6,passes)/max(1e-6,open)); // the transmittance of the clouds alone
+    return 1.+lostEach*(layersOf(clear,cloudAlpha)+clear*layersOf(open,landAlpha));
 }
+float depthBack(float open) { return 1.+lostEach*layersOf(open,landAlpha); }

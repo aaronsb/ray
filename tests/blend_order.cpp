@@ -69,7 +69,6 @@ Pixel farToNear(const std::vector<Layer>& layers, bool shares = true) {
 
 // early plants a fault: a mark that already counts the batch to come.
 Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = false) {
-    double counted = 0;
     Pixel p;
     double mark = 1, passes = 1, open = 1;
     for (size_t k = 0; k < batches; ++k) {
@@ -83,14 +82,13 @@ Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = f
             if (!((l.soft ? skipSoft : skipAll) < mark)) continue;
             const double a = covers(l), d = l.soft ? 0 : a;
             p.color = half(p.passes * half(l.alpha * l.color) + p.color), p.passes = half(p.passes * (1 - a));
-            p.depth = half(p.open * (l.soft ? 0 : half(l.alpha * l.depth)) + p.depth), counted = half(counted + p.open), p.open = half(p.open * (1 - d));
+            p.depth = half(p.open * (l.soft ? 0 : half(l.alpha * l.depth)) + p.depth), p.open = half(p.open * (1 - d));
             ++p.shaded;
         }
     }
     if (towardZero) { // as splat_resolve.comp does
-        const float layers = layersDrawn(counted, p.passes, p.open);
-        p.color *= 1 + lostEach * layers;
-        p.depth *= 1 + lostEach * layers * min(1, max(1e-6, p.passes) / max(1e-6, p.open));
+        p.color *= colorBack(p.passes, p.open);
+        p.depth *= depthBack(p.open);
     }
     return p;
 }
@@ -117,6 +115,7 @@ int main() {
                           {"land behind", 200, mixed(.6f), -.7f},     {"even .01 x 100", 100, even(.01f), 1},   {"even .01 x 400", 400, even(.01f), 1},
                           {"even .02 x 225", 225, even(.02f), 1},     {"even .02 x 400", 400, even(.02f), 1},   {"even .04 x 100", 100, even(.04f), 1},
                           {"even .04 x 225", 225, even(.04f), 1},     {"even .04 x 400", 400, even(.04f), 1},   {"even land", 400, even(.04f), 0},
+                          {"ridge behind", 700, [&] { return between(0, 1) < .3f ? between(.02f, .3f) : between(.004f, .03f); }, -.3f},
                           {"even 1/255 x 1024", 1024, even(1 / 255.f), 1},     {"storm at night", 225, mixed(.4f), 1, .03f}};
     double faulty = 0;
     for (const bool zero : {false, true}) {

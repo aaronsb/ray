@@ -27,5 +27,4 @@ void main() {
     // The square tells how far the depths in a pixel spread. Beyond 524 km it
     // no longer fits, and the mean has to do.
     if (surface.y < -1.5 && surface.y >= -2.5) geometry.y = a*min(65504.,unit*unit*surface.x*surface.x);
-    if (surface.y < -1.5) geometry.z = 1.; // counts the layers, see closed.glsl
 }
