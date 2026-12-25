@@ -118,7 +118,7 @@ Grain is the mean difference between a pixel and the median of its 3 x 3 neighbo
 
 In still water no reference is needed: a flat surface has to show the picture above it, times the share that it mirrors at that angle. From the shore, on a planet without trees, distant mountains and low clouds in the water are between 1 % darker and 4 % brighter than that. This leaves out the first 20 rows of pixels below the far shore. The light from below, taken from another picture, makes the check good to a few percent.
 
-A reference of 1024 rays of chance for each pixel fails the same check: it is 0 to 44 % too bright, mostly 20 to 35 %. Small clouds in front of the mountains are missing from it, and the mountains are too pale. So its numbers for wind say little about the mirror. They are here because there are no others:
+A reference of 1024 rays of chance for each pixel fails the same check: it is 0 to 44 % too bright, mostly 20 to 35 %. Small clouds in front of the mountains are missing from it, and the mountains are too pale. The goal was to stay within 3 % of it, and in wind the mirror misses that. Since the reference is wrong itself, its numbers say little about the mirror. They are here because there are no others:
 
 | Wind of 9 m/s, without trees | Mirror against that reference | Left, middle and right third |
 | --- | ---: | ---: |

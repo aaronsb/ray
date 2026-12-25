@@ -1512,7 +1512,7 @@ public:
             } else if (liquid && key == "ahead")
                 liquid->ahead = scalar(1, -.95, .99);
             else if (liquid && key == "density")
-                liquid->density = scalar(1, 1, 30000);
+                liquid->density = scalar(1, 10, 30000); // of a lighter one even long waves would be ripples, see waves.h
             else if (liquid && key == "tension")
                 liquid->tension = scalar(1, 1e-4, 1);
             else if (key == "emissive")

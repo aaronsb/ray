@@ -960,6 +960,13 @@ int main(int argc, char** argv) {
         CHECK(parametric::SceneLoader::loadString(pond + " (deep 0.1 0.2 0.3)) (lake (at 0 -900) (r 200) water)" + still, colored) && colored.liquids.at("water").endless()[1] == .2f);
         CHECK(!parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) stone)" + still, dry));
         // A sea of something other than water needs its material before the planet.
+        CHECK(!parametric::SceneLoader::loadString(pond + " (density 1)) (lake (at 0 -900) (r 200) water)" + still, dry));
+        parametric::SceneData light;
+        CHECK(parametric::SceneLoader::loadString(pond + " (density 10) (tension 1)) (lake (at 0 -900) (r 200) water)" + still, light));
+        for (const double fetch : {40., 400., 900.}) {
+            const parametric::Waves w(9, 0, fetch, 9.81, light.liquids.at("water"));
+            CHECK(std::isfinite(w.alongRest + w.acrossRest) && std::all_of(w.list.begin(), w.list.end(), [](const auto& one) { return std::isfinite(one.slope); }));
+        }
         const std::string methane = "(material methane (type liquid) (ior 1.27) (absorb 0.1 0.1 0.1)) ";
         parametric::SceneData titan;
         CHECK(parametric::SceneLoader::loadString(covers + methane + "(planet (seed 1) (sea 0.5 methane))", titan) && titan.planetSpec.seaOf == "methane");
