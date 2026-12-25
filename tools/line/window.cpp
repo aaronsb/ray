@@ -2,6 +2,7 @@
 // line: it sends lines of text and draws what it hears. Qt does the rest.
 #include "figure.h"
 #include "light.h"
+#include "loading.h"
 #include "panes.h"
 #include <QAction>
 #include <QApplication>
@@ -15,6 +16,7 @@
 #include <QScreen>
 #include <QStyleHints>
 #include <QTabBar>
+#include <QVBoxLayout>
 #include <cstdio>
 #include <utility>
 
@@ -71,7 +73,12 @@ int main(int argc, char** argv) {
     };
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* second = pane("Light", light, Qt::TopDockWidgetArea);
-    auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
+    // The strip takes its room from the history, so the figure stays as it is.
+    auto* lower = new QWidget;
+    auto* order = new QVBoxLayout(lower);
+    order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
+    order->addWidget(new LoadingStrip(link, look)), order->addWidget(line, 1);
+    auto* below = pane("Line", lower, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     window.splitDockWidget(top, side, Qt::Horizontal);
