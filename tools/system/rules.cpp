@@ -154,15 +154,17 @@ Value viewOfStar(Ask& a) {
     }
     if (best) return a.say("known from " + best->id), Value(ownView(*best));
     // Two planets on such paths stay apart for good with 3.5 mutual Hill radii between
-    // them (Gladman 1993). A pair that is closer even edge-on says nothing here: it
-    // is held in some other way, as by a resonance.
+    // them (Gladman 1993). A pair that is closer even edge-on is
+    // held in some other way, as by a resonance, and no simple rule says how heavy it may
+    // be. Such masses stay under twice the least ones, which is a guess.
     std::sort(seen.begin(), seen.end(), [](const Seen& x, const Seen& y) { return x.orbit < y.orbit; });
     for (size_t k = 1; k < seen.size(); ++k) {
         const Seen &x = seen[k - 1], &y = seen[k];
         const double gap = y.orbit * (1 - y.eccentricity) - x.orbit * (1 + x.eccentricity);
-        if (gap <= 0) continue;
-        const double needs = (x.least + y.least) / (3 * a("mass") * std::pow(gap / (3.46 * (x.orbit + y.orbit) / 2), 3));
-        if (needs < 1 && needs > sine) sine = needs, because = x.body->id + " and " + y.body->id + " would not stay apart";
+        const double needs = gap <= 0 ? 1 : (x.least + y.least) / (3 * a("mass") * std::pow(gap / (3.46 * (x.orbit + y.orbit) / 2), 3));
+        if (needs >= 1) {
+            if (sine < .5) sine = .5, because = x.body->id + " and " + y.body->id + ", which are close even edge-on, would weigh more than twice the least, a guess";
+        } else if (needs > sine) sine = needs, because = x.body->id + " and " + y.body->id + " would not stay apart";
     }
     const double angle = std::acos(a.dice() * std::sqrt(1 - sine * sine)) / degree;
     if (sine > .1) { char text[24]; std::snprintf(text, sizeof text, "%.0f", std::asin(sine) / degree); a.say(std::string("drawn above ") + text + " degrees only, since below that " + because); }

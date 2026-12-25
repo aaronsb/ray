@@ -332,6 +332,8 @@ static void leastMasses(long many) {
         const double gap = (of("c", "orbit") * (1 - of("c", "eccentricity")) - of("b", "orbit")) / (std::cbrt((of("b", "mass") + of("c", "mass")) / (3 * t.get(t.star(), "mass").number)) * (of("b", "orbit") + of("c", "orbit")) / 2);
         check(gap > 3.45 && of("d", "mass") < 13.001 * 317.8, "the angle of seed " + std::to_string(k) + " makes a system that cannot last");
         { const Read h = system(uint64_t(k), heavy); System u(h.seed, h.statements); check(u.get(*u.find("d"), "mass").number < 13.001 * 317.8, "a planet weighs as much as a star, seed " + std::to_string(k)); }
+        // Two that are too close at any angle, as in a resonance.
+        { const Read h = system(uint64_t(k), one + "{\"id\":\"c\",\"orbit\":0.104,\"eccentricity\":0,\"least-mass\":9}\n"); System u(h.seed, h.statements); check(u.get(*u.find("c"), "mass").number < 18.001, "a close pair gets any mass, seed " + std::to_string(k)); }
         check(t.bodies().size() >= 4 && t.conflicts().empty(), "a measured planet has no room, seed " + std::to_string(k));
     }
     const double n = double(many), off = 3 / std::sqrt(n);
