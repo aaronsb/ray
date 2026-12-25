@@ -21,7 +21,7 @@ struct Figures {
     std::optional<uint64_t> ground, forest, sky, waiting, busy, workers;
     std::optional<uint64_t> lamps, litGround;
     std::optional<uint64_t> pixelRays, splatRays, rayBudget; // the most in one frame, and what fits of each
-    std::optional<uint64_t> vram, vramBudget, ram; // bytes
+    std::optional<uint64_t> vram, vramBudget, ram, tiles, tilesBudget; // bytes. Tiles are a part of ram
     std::optional<double> cpu; // 100 is one core
     std::optional<uint64_t> threads;
     std::optional<Spot> spot; // on a planet
