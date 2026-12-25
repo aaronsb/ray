@@ -88,6 +88,10 @@ vec2 airSpan() {
     return vec2(first,sqrt(h*(2.*airRadius+h))+sqrt(airTop*(2.*airRadius+airTop))-first);
 }
 float airDistance(vec2 span, float x) { return span.x+span.y*x*x*x; }
+// From this height on each pixel follows the air on its own ray, see airLight(),
+// and nobody reads what is kept for blocks of pixels.
+const float airOwnRays = 15000.;
+bool fromHigh() { return airHeight(pc.camPos) > airOwnRays; }
 
 // ---- Shade of the clouds along lines that leave the eye.
 
@@ -151,7 +155,7 @@ int directNow() { return shaftDirect(airMu(pc.camPos,cloudSun.xyz)); }
 // together turn them into running sums.
 shared vec4 lowSums[256], highSums[256];
 void sumShafts() {
-    if (!cloudy() || directNow() == airSlices) return;
+    if (!cloudy() || fromHigh() || directNow() == airSlices) return;
     uint line = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex, start = shaftStart+2u*line*uint(shaftSamples+1);
     Shafts s = shaftsNow();
     float angle = s.fan.from+s.fan.turn*float(line);
@@ -317,7 +321,7 @@ vec3 airScale(out vec3 sun) {
 bool lampLit(); // lamps.glsl
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
-    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
+    bool high = fromHigh(); // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
@@ -358,6 +362,7 @@ void airBlocks(uint i) {
     vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
     vec2 span = airSpan();
     if (i < grid.x*grid.y) {
+        if (fromHigh()) return;
         uvec2 block = uvec2(i%grid.x,i/grid.x);
         vec2 uv = 8.*vec2(block)/vec2(pc.width,pc.height);
         vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
@@ -406,7 +411,7 @@ vec3 airDisk(vec3 dir) {
 // Light that the air sends to the camera from up to a distance.
 vec3 airLight(vec3 dir, float far) {
     float high = airHeight(pc.camPos);
-    if (high > 15000.) {
+    if (fromHigh()) {
         // From high up all air lies far off in a thin layer, which the blocks
         // miss. Little else is in view there, so each pixel follows its ray.
         const float layer = 70000.;
