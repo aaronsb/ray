@@ -55,7 +55,8 @@ void Screen::say(QString text) {
 }
 
 void Screen::draw() {
-    if (typing) printf("\r\x1b[J%s", prompt.show(std::max<int>(20, measure().ws_col), true).c_str());
+    const auto before = where.isEmpty() ? QString() : where + " ";
+    if (typing) printf("\r\x1b[J%s%s", qPrintable(before), prompt.show(std::max<int>(20, measure().ws_col - int(before.size())), true).c_str());
     fflush(stdout);
 }
 

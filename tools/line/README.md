@@ -39,6 +39,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 
 - **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
 - **An empty line repeats** the last command. Tab completes words, bodies, places, properties, settings, conditions of a filter, and files folder by folder. If there are several, it shows them. In the window, the rest of a word stands in gray behind the cursor as soon as only one fits, and Tab takes it. There, the answers to a question can be clicked.
+- **Short names go from where one is.** At `p4`, `at m1` means `p4.m1`, `why water` is the water of `p4`, and at `p12` `go coast` is its coast. `.` is the body itself, `..` what it circles, and `/` goes on from there: `at ../p12`, `why p4/m1.mass`. A whole name means the same everywhere and comes first. If a short name fits twice, the line says so and does nothing. The prompt shows where one is, such as `p4 >`, and nothing at the star.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
@@ -153,7 +154,7 @@ Around all that a command says stands its entry, once when it begins and once wh
  "details":{"columns":["body","value","before","after"],"rows":[["star","class","G","K"]],"first":11,"bodies":16}},"from":"terminal"}
 ```
 
-`by` is the pane, or empty if it was typed. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
+`by` is the pane, or empty if it was typed. `command` has whole names, so that it means the same from everywhere, and `typed` is what somebody wrote if that was shorter. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
 
 A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","of":"at p4","offers":["p4","p4.m1"]}`. `of` is the text that was asked about, since somebody may have typed on. Without `offers`, there is only one way to go on, or none if nothing was added.
 
