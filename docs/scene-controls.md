@@ -251,7 +251,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 
 <!-- End of that part. -->
 
-A saved picture is the last frame that was drawn. When a command has come since, the PNG says so in the text field `Outdated`. A script that needs the picture after the command saves again until the field is gone. The file appears under its name once it is whole.
+A saved picture is the last frame that was drawn. When a command has come since, the PNG says so in the text field `Outdated`. A script that needs the picture after the command saves again until the field is gone. The field does not tell whether tiles and light have settled, which can take many more frames. The file appears under its name once it is whole.
 
 ## Places on a planet
 

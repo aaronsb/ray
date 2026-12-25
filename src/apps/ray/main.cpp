@@ -285,6 +285,7 @@ int main(int argc, char* argv[]) {
                 return false;
             if (args[0] == "cancel-export") {
                 renderer->cancelExport();
+                renderer->expectChange();
                 return true;
             }
             if (renderer->exporting()) return false;
