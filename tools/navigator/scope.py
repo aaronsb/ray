@@ -95,7 +95,7 @@ def strokes(g, x, y, n, way, step, color, inside, *shape):
 def hatch(g, x, y, radius, kind, equator=0):
     """Lines of whole pixels inside of a circle, so that both painters show the same.
 
-    The bands of a giant follow its equator, which leans by so many radians. The orbits tab has them at the same places."""
+    A giant has circles of latitude, seen as its rings are. Its equator leans by so many radians."""
     x, y, n = round(x), round(y), int(radius)
     gap = 6 if radius > 12 else 4
     if radius < 5:
@@ -110,11 +110,8 @@ def hatch(g, x, y, radius, kind, equator=0):
         slanted(1, gap + 2, radius - 1)
         slanted(-1, gap + 2, radius - 1)
     elif kind == "giant":
-        c, s = math.cos(equator), math.sin(equator)
-        for share in (-.72, -.36, 0, .36, .72) if radius > 12 else (-.6, 0, .6):
-            up = share * radius
-            half = math.sqrt((radius - 1) ** 2 - up * up)
-            g.line(x + s * up - c * half, y - c * up - s * half, x + s * up + c * half, y - c * up + s * half, kind)
+        for up in (-.72, -.36, 0, .36, .72) if radius > 12 else (-.6, 0, .6):
+            g.path(latitude(x, y, radius, up, equator), kind)
     elif kind == "hull":
         g.path(ring(x, y, round(radius * .6)), kind)
         slanted(1, gap, radius * .6 - 1)
@@ -174,6 +171,21 @@ def lean(body):
     """How far the equator of a body leans in the figure, in radians. Upside down it leans as the right way up."""
     tilt = (body.get("tilt") or 0) % 180
     return math.radians(tilt if tilt <= 90 else tilt - 180)
+
+
+def latitude(x, y, radius, up, equator):
+    """The part of a circle of latitude that one sees. up: its height above the equator, in radii.
+
+    One looks at the equator from OPEN radii above it, as at the rings. So that of 0 is the front half of a ring at the surface.
+    """
+    c, s, flat, wide = math.cos(equator), math.sin(equator), math.sqrt(1 - OPEN * OPEN), math.sqrt(1 - up * up)
+    begins = math.asin(-up * OPEN / (wide * flat))  # there the ball hides the rest
+    out = []
+    for i in range(33):
+        turn = begins + (math.pi - 2 * begins) * i / 32
+        along, rise = radius * wide * math.cos(turn), radius * (up * flat - OPEN * wide * math.sin(turn))
+        out.append((x + s * rise + c * along, y - c * rise + s * along))
+    return out
 
 
 def reach(body, rings):
