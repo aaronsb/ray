@@ -25,6 +25,8 @@ For today’s implementation see [architecture](../architecture.md),
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
 | [019 · Places in nested frames](ADR-019-places-in-nested-frames.md) | Working draft. How a spot on a planet gets an address, and how more bodies could fit in later. |
+| [023 · Layers of a generated world](ADR-023-layers-of-a-generated-world.md) | Working draft, not built. Height, climate, water, ways, trees and litter as layers that read each other, and things with data on what they need, keep off and shed. Its [tables](../generated-world.md) are on a page of their own. |
+| [024 · Worlds classified from where one stands, and stars](ADR-024-kinds-of-planets-and-stars.md) | Working draft, all of it later work. The standpoint classification, after Köppen: four questions at each place give its class, and a world is the set of its classes with their shares. A star is a temperature, a radius and a distance |
 | [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built and measured. Storms cost more than the limit until hidden pieces are skipped. |
 
 The repository has no record numbered 007.
