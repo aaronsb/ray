@@ -208,7 +208,8 @@ vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
-    // From afar the map of shadows is as good, and it costs no ray.
+    // From afar the map of shadows has to do, since it costs no ray. It lets more
+    // light through than rays do, 9 to 28 % on two views of whole trees.
     float mapped = treeShade(p,sun);
     if (length(p-pc.camPos) > 250.) {
         if (show == showRays) showHue = showRamp[6];

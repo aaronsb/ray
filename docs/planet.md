@@ -69,7 +69,7 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Only solids and meshes that a scene brings itself use them, near the camera. For ground and plants Ray uses maps, and it remembers rays.
 
 - **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray caches the results from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
-- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
+- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Further out, trees follow one function of how dense the forest is, how high they reach in it, the sun and the view. They go over to it between about 850 m and 1.4 km, so the end of the map does not show. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
 - **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
 - **Leaves.** They pass on a part of the sunlight that falls on their far side.
 

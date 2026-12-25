@@ -81,8 +81,8 @@ Site siteOf(double x, double z, double y, double dx, double dz) {
 const std::array<std::array<float, 3>, 11> Land::coverColors{{{.17f, .13f, .07f}, {.040f, .072f, .034f}, {.050f, .082f, .036f},
     {.034f, .060f, .032f}, {.150f, .120f, .035f}, {.27f, .23f, .10f}, {.21f, .21f, .09f}, {.36f, .29f, .13f}, {.25f, .23f, .21f},
     {.18f, .17f, .16f}, {.80f, .83f, .88f}}};
-const std::array<std::array<float, 3>, 8> Land::forestColors{{{.169f, .191f, .089f}, {.152f, .214f, .085f}, {.115f, .156f, .088f},
-    {.229f, .278f, .089f}, {.546f, .334f, .095f}, {.387f, .351f, .092f}, {.206f, .214f, .089f}, {.290f, .250f, .090f}}};
+const std::array<std::array<float, 3>, 8> Land::forestColors{{{.137f, .165f, .085f}, {.123f, .184f, .081f}, {.093f, .134f, .084f},
+    {.185f, .240f, .085f}, {.442f, .288f, .090f}, {.313f, .303f, .088f}, {.167f, .184f, .085f}, {.235f, .215f, .086f}}};
 
 const std::vector<Land::Model>& Land::models() {
     static const auto list = [] {

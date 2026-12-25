@@ -275,7 +275,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
 // leaves over a unit of ground in steps of 1/16, how high the piece lies above
 // the mean of the leaves around it, in 1/128 of their spread and from -8 on, and
 // that spread in 1/64 m. A spread of directions above 1 marks them.
-void RayRenderer::LiveLand::crowns(SplatLevels& splats, const QVector3D& up, float leaves) {
+void RayRenderer::LiveLand::crowns(SplatLevels& splats, const QVector3D& up, bool stands) {
     const QVector3D u = QVector3D::crossProduct(up, std::abs(up.x()) < .7f ? QVector3D(1, 0, 0) : QVector3D(0, 0, 1)).normalized(), v = QVector3D::crossProduct(u, up);
     const auto& finest = splats.levels[0];
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
@@ -314,8 +314,16 @@ void RayRenderer::LiveLand::crowns(SplatLevels& splats, const QVector3D& up, flo
             ground += part * (x == 0 || x == w - 1 ? .5f : 1) * (z == 0 || z == h - 1 ? .5f : 1); // half of a cell at the edge lies outside
         }
         const float mean = sum.high / std::max(1e-6f, sum.area), tall = std::clamp(std::sqrt(std::max(.01f, sum.square / std::max(1e-6f, sum.area) - mean * mean)), .5f, 31.f);
-        const float over = leaves * sum.area / (std::max(.25f, ground) * cell * cell);
-        s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
+        float over = sum.area / (std::max(.25f, ground) * cell * cell), lift = 0;
+        if (stands) {
+            // One Gaussian for a stand lies in the middle of the leaves, but of
+            // trees one sees the tops, and in dense forest little else. It also
+            // has no gaps, so it takes fewer leaves to cover as much ground.
+            // Fitted to the trees that grow in eight places of the planet.
+            over *= .956f, lift = .691f + .605f * std::log(std::max(.5f, over) / 10);
+            s.area *= .47f;
+        }
+        s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + lift + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
         s.spread = 2;
     }
 }
@@ -327,7 +335,7 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
         for (const auto& p : list)
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
-    if (n.kind == Forest) crowns(n.splats, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2 ? 1.37f : 1.f); // stands know the crowns of trees, whose models have more leaves
+    if (n.kind == Forest) crowns(n.splats, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.needs = n.layout.pages;
