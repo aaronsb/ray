@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
         if (settings.all() == was) return;
         // Somebody has edited the file meanwhile, and that counts from now on.
         if (line.tell) line.tell({{"changed", "settings"}, {"to", line.remembered()}});
-        if (line.ray && settings.value("exposure") != was.value("exposure")) line.ray->tellAgain();
+        if (line.ray && settings.value("exposure") != was.value("exposure")) line.ray->expose();
     };
     writing.callOnTimeout(write);
     line.keep = [&] { writing.start(); };
@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
     Ray ray;
     line.ray = &ray;
     ray.program = options.value("ray");
-    ray.standing = [&] { return Ray::words("exposure", settings.value("exposure")); };
+    ray.exposure = [&] { return settings.value("exposure"); };
     const auto alone = [&] { // when the last window goes, and nobody can type
         const auto open = [](const auto& p) { return p && p->state() != QProcess::NotRunning; };
         return over && !ray.running() && std::none_of(windows.begin(), windows.end(), open);

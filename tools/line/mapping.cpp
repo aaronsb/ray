@@ -53,7 +53,10 @@ class Reader {
             const auto& what = next();
             if (what.text == "range") m.ranges.push_back(range(what));
             else if (what.text == "band") m.bands.push_back(band(what));
-            else throw Fault(what, "a mapping has range and band.");
+            else if (what.text == "note" && m.note.isEmpty()) {
+                if (!peek().quoted) throw Fault(peek(), "a note stands in quotes.");
+                m.note = next().text, close();
+            } else throw Fault(what, "a mapping has range, band, and one note.");
         }
         close();
         if (m.ranges.empty() && m.bands.empty()) throw Fault(begin, "it needs a range or a band.");
@@ -168,7 +171,7 @@ QJsonArray Mappings::json() const {
         QJsonArray ranges, bands;
         for (const auto& r : m.ranges) ranges << QJsonObject{{"from", pair(r.from)}, {"to", pair(r.to)}};
         for (const auto& b : m.bands) bands << QJsonObject{{"at", b.at}, {"width", b.width}, {"falloff", b.falloff}, {"to", b.to}};
-        list << QJsonObject{{"name", m.name}, {"title", m.title}, {"own", m.own}, {"file", m.file}, {"ranges", ranges}, {"bands", bands}};
+        list << QJsonObject{{"name", m.name}, {"title", m.title}, {"note", m.note}, {"own", m.own}, {"file", m.file}, {"ranges", ranges}, {"bands", bands}};
     }
     return list;
 }

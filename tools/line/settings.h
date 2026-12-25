@@ -18,6 +18,7 @@ class Settings {
     };
     static const std::vector<Known>& known();
     static const Known* find(const QString& name);
+    static QString text(const QString& name, const QString& value); // a short line for people
     // $SPLATIVERSE_SETTINGS, or splativerse in the user's folder for settings.
     static QString usual();
 
