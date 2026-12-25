@@ -14,7 +14,9 @@
 #include <array>
 #include <QVector3D>
 #include <QTimer>
+#include <QPointer>
 #include <QVulkanWindow>
+#include <QWidget>
 #include <QElapsedTimer>
 #include <QString>
 #include <vector>
@@ -795,6 +797,10 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
+    // Lets this widget around the window take the mouse and the keys for it.
+    // Otherwise the desktop gives the keyboard to the window on a click, and
+    // nobody has it once the window goes with its scene.
+    void takeInputFrom(QWidget& widget);
     // Runs a command as if it had been typed. Keys use it.
     std::function<bool(const QJsonArray&)> command;
 
@@ -863,6 +869,8 @@ private:
     bool walkKey(QKeyEvent* event, bool down);
     void walkMouse(QMouseEvent* event);
     void holdPointer(bool on);
+    void hideCursor(bool hide);
+    QPointer<QWidget> m_shell;
     void centerPointer();
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
