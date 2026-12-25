@@ -105,7 +105,21 @@ It opens with the figure above and the line below, and the border between them c
 - **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
 - **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
 
-**system** and **light** at the top are two panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+**system**, **light** and **orbits** at the top are panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+
+The orbits pane ([orbits.h](orbits.h)) shows the system in space, with the axes of Ray: x to the right, y up, z toward the viewer.
+
+| With the mouse | What happens |
+| --- | --- |
+| drag | the view spins |
+| wheel | it zooms toward the pointer |
+| Shift and drag | it moves in the plane of the picture |
+| Ctrl and drag | it moves along the plane of reference, x and z |
+| click on a body | `at p4`: the view travels there, and its moons come up on the way |
+| double click | `go p4` |
+| right click | what one can do with the body |
+
+The words at the top turn the view to a side, switch between `ortho` and `perspective`, and between two scales. In the true one the outer planets leave no room for the inner ones. In the even one the orbits stand in equal steps, and each keeps its shape and its lean, so two of them may seem to cross that do not. What lies below the plane of reference is drawn fainter. **The data do not say where a body stands, nor which way its orbit leans and points.** The pane makes these up from the name of the body, the same each time.
 
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 

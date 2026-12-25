@@ -1,0 +1,101 @@
+#pragma once
+#include "panes.h"
+#include <QElapsedTimer>
+#include <QHash>
+#include <QPointF>
+#include <array>
+#include <optional>
+
+// Orbits in space, and an eye that looks at them. Axes as in Ray: x to the
+// right, y up, z toward the viewer. The plane of reference is y = 0.
+namespace orbits {
+using Vec = std::array<double, 3>;
+inline Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+inline Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+inline Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// An ellipse with what it goes around in one focus, at the origin. Seen from
+// above a body goes around against the clock. Angles in radians.
+struct Path {
+    double size = 1, eccentricity = 0, lean = 0; // size: half of the long axis
+    double node = 0, nearest = 0, place = 0;     // where it rises through the plane, its nearest point from there, and where the body is
+    Vec at(double turn) const;                   // turn: around the middle of the ellipse, 0 at the nearest point
+    Vec body() const { return at(place); }
+};
+// What the data do not say: node, nearest and place, from the name alone.
+void invent(Path& path, const QString& id);
+
+struct View {
+    double yaw = 0, pitch = 0; // of the eye around the target
+    Vec target{};
+    double scale = 100;        // pixels for a length of 1 at the target
+    double depth = 0;          // 0 without perspective, 1 with it
+    double width = 1, height = 1;
+    Vec right() const, up() const, toward() const;
+    std::optional<QPointF> project(const Vec& p) const; // nothing for what lies behind the eye
+    void spin(double x, double y);                 // by a move of the mouse in pixels, as all of these
+    void zoom(double by, QPointF at);              // what lies at this point of the picture stays there
+    void slide(double x, double y);                // in the plane of the picture
+    void push(double x, double y);                 // to the side, and away or closer, along the plane of reference
+};
+struct Side { const char* name; double yaw, pitch; };
+extern const std::array<Side, 7> sides;
+} // namespace orbits
+
+// The orbits of the system in three dimensions, to spin and to travel in. A
+// click on a body is a word of the line, as in the figure, and the view goes
+// to wherever the line is.
+class OrbitsPane : public QWidget {
+  public:
+    OrbitsPane(Link& link, const Look& look);
+    std::function<void(QMenu&)> more;
+    std::function<void(const QString&)> send; // a line. As long as nobody says otherwise, to the command line
+    void front(bool is);
+
+  private:
+    struct Body {
+        QString id, parent, kind;
+        double radius = 1, even = 0, truly = 0; // the size of its orbit in both scales, 1 for the outermost of the star
+        orbits::Path path;
+        bool air = false;
+    };
+    struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
+    struct Spot { QString id, word; QPointF middle; double size = 0; QRectF box; };
+    Link& link;
+    const Look& look;
+    QTimer soon, moving;
+    bool seen = false, fresh = true; // fresh: another system, or none so far
+    std::vector<Body> bodies;
+    QHash<QString, size_t> index;
+    // The view stands at the body that one looks at, and `away` from it once
+    // somebody has moved it. mix: 0 for even orbits, 1 for the true scale.
+    QString at;
+    State now, from, to;
+    bool fitted = true; // as `fit` says, until somebody zooms or moves it
+    QElapsedTimer clock;
+    int lasts = 300;
+    std::vector<Spot> spots;
+    std::optional<QPointF> pressed, last;
+    bool dragging = false;
+    QString under, told; // under: the body below the mouse
+
+    void read();   // the bodies, from what the line says
+    void follow(); // the line is somewhere, or knows something new
+    double sizeOf(const Body& b, double mix) const;
+    orbits::Vec placeOf(const QString& id, double mix) const;
+    double fit(const State& s) const; // the scale that shows the body one looks at with all around it
+    void glide(const State& there, int milliseconds);
+    void step();
+    void act(const QString& word);
+    const Spot* hit(QPointF p) const;
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    void contextMenuEvent(QContextMenuEvent*) override;
+};
