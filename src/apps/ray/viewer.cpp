@@ -1,6 +1,7 @@
 #include "viewer.h"
 #include <QDateTime>
 #include <QFileInfo>
+#include <QLayout>
 #include <QVulkanFunctions>
 #include <QWidget>
 
@@ -12,6 +13,14 @@ Viewer::Viewer(Settings given) : settings(std::move(given)) {
         instance.setLayers({"VK_LAYER_KHRONOS_validation"});
         printf("Vulkan validation layers enabled\n");
     }
+}
+
+void Viewer::replace(QLayout& room, QWidget& view) {
+    while (const std::unique_ptr<QLayoutItem> before{room.takeAt(0)})
+        if (before->widget()) before->widget()->hide();
+    room.addWidget(&view);
+    room.activate(); // so that it is as large as it stays from the start
+    view.show();
 }
 
 void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {

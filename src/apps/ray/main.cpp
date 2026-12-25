@@ -205,8 +205,7 @@ int main(int argc, char* argv[]) {
             QObject::connect(viewer.window(), &QWindow::windowTitleChanged, outer.get(), &QWidget::setWindowTitle);
             QObject::connect(viewer.window(), &RayWindow::closeRequested, outer.get(), &QWidget::close);
             viewer.window()->takeInputFrom(view);
-            outer->layout()->addWidget(&view);
-            view.show();
+            Viewer::replace(*outer->layout(), view);
             // The view before still has the focus, and goes in a moment.
             QTimer::singleShot(0, &view, [&view] { view.setFocus(); });
         });

@@ -31,6 +31,9 @@ class Viewer {
     // a widget around it, which is handed over to be placed.
     void serve(SceneSession& session, std::function<void(QWidget&)> embed = {});
     RayWindow* window() const { return shown; } // the one that is there now
+    // For \p embed, where all scenes come to the same place. The view before is
+    // still there for a moment, and would share the room.
+    static void replace(QLayout& room, QWidget& view);
 
   private:
     Settings settings;

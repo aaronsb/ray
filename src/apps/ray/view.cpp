@@ -52,7 +52,7 @@ struct View::Inside {
         session->resumed = [this] {
             QTimer::singleShot(0, session.get(), [this] { if (outside.ready() && outside.onReady) outside.onReady(); });
         };
-        viewer->serve(*session, [this](QWidget& window) { host->layout()->addWidget(&window); });
+        viewer->serve(*session, [this](QWidget& window) { Viewer::replace(*host->layout(), window); });
     }
     template <class Work> Answer ask(const Work& work) {
         QStringList texts;
