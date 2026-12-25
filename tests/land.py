@@ -7,12 +7,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageChops, ImageStat
 
 from images import capture
 import gpu
 from live_splats import Viewer
+from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -42,6 +44,36 @@ def cast(on, off):
     """The share of pixels where caustics add clear green light."""
     more = ImageChops.subtract(on, off).getdata()
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
+
+
+def balls(directory, distances):
+    """The planet with continents from so many meters up, looking down on its day side. Yields the pixels of the ball."""
+    with Viewer(planet(directory, "continents")) as viewer:
+        shot = directory / "ball.png"
+        for away in distances:
+            viewer.send("goto", f"1-plates@29.3,28,{away:.0f},0,-90")
+            last, end = None, time.monotonic() + 30
+            while True:  # until the eye has got used to the light
+                time.sleep(1)
+                picture = viewer.save(shot)
+                with Image.open(shot) as saved:
+                    there = float(saved.info["Place"].split(",")[2])
+                assert abs(there / away - 1) < 1e-3, f"the camera is at {there:.0f} m instead of {away:.0f} m"
+                inside = disc(picture)
+                now = sum(map(sum, inside)) / len(inside)
+                if last is not None and abs(now - last) < 1:
+                    break
+                assert time.monotonic() < end, "the light does not come to rest"
+                last = now
+            yield away, inside
+
+
+def disc(picture):
+    """The pixels well inside of the ball, whose middle is that of the picture."""
+    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
+    x, y = picture.width / 2, picture.height / 2
+    return list(picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1))).getdata())
 
 
 def test_shared_picture(directory):
@@ -110,6 +142,25 @@ def test_far_out(directory):
     print("far out: planet covers %.0f%%, mean %.2f, worst %.1f" % (100 * lit, sum(found) / len(found), found[-1]))
     assert lit > .05, "the planet is not in the picture"
     assert sum(found) / len(found) < 1.5, "the view turns with the distance of its target"
+
+
+def test_ground_from_space(directory):
+    # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
+    # its land, so the blue in its light was lost. An address goes out to a million
+    # kilometers.
+    # Only a loss of blue fails, since the share also grows with the distance, from
+    # about .03 to .1. That is a fault of its own, named in pull request 71: far out
+    # part of the clouds counts as hidden behind the ground. Once it is repaired,
+    # this has to hold in both directions.
+    seen = []
+    for away, inside in balls(directory, (8.5e7, 1.7e8, 6e8, 1e9)):
+        mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
+        seen.append((mean[2] - mean[0]) / sum(mean))
+        print("from %.0f km: mean color %.0f %.0f %.0f of %d pixels, blue against red %.3f" % (away / 1000, *mean, len(inside), seen[-1]))
+    assert seen[0] > .02, "the picture has no sea to look for"
+    print("the share of blue changes by %+.3f on the way to 600,000 km and by %+.3f to a million" % (seen[2] - seen[0], seen[3] - seen[0]))
+    # From 170,000 km a loss is hardly larger than the noise.
+    assert min(seen[2:]) > seen[0] - .01, "the ground loses its color with the distance"
 
 
 def test_mesh_under_roof(directory):
@@ -292,6 +343,60 @@ def cover(picture, lens):
     return light
 
 
+def toward_sun(view):
+    """How much of the pattern below the sun runs along lines through it, and how much is left over."""
+    gray = view.convert("L")
+    small = gray.reduce(4)
+    sky = list(gray.crop((0, 0, gray.width, gray.height // 5)).getdata())  # above the glow of the horizon
+    y, x = divmod(sky.index(max(sky)), gray.width)
+    x, y = x / 4, y / 4
+    turns = [math.radians(85 + 40 * k / 60) for k in range(61)]
+    lines = []
+    for turn in turns:
+        places = [small.height * (.45 + .4 * k / 59) for k in range(60)]
+        lines.append([small.getpixel((int(x + r * math.cos(turn)), int(y + r * math.sin(turn)))) for r in places])
+    # The haze changes slowly with the distance and to the sides. Shafts are what differs from that.
+    across = [k / 30 - 1 for k in range(61)]
+    middle = sum(x * x for x in across) / 61
+    for k in range(60):
+        column = [line[k] for line in lines]
+        for shape in ([1] * 61, across, [x * x - middle for x in across]):
+            part = sum(a * b for a, b in zip(column, shape)) / sum(b * b for b in shape)
+            column = [a - part * b for a, b in zip(column, shape)]
+        for line, value in zip(lines, column):
+            line[k] = value
+    means = [sum(line) / 60 for line in lines]
+    along = (sum(m * m for m in means) / 61) ** .5
+    rest = (sum((v - m) ** 2 for line, m in zip(lines, means) for v in line) / 3660) ** .5
+    return along, rest
+
+
+def test_shafts(directory):
+    # The shadows of clouds in the haze run toward the sun. With one look at
+    # the clouds every few kilometers they were puffs that moved with the eye.
+    scene = directory / "shafts.scene"
+    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve())
+    with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
+        viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
+        time.sleep(3)
+        # Ray draws the map of cloud shadows again within 8 seconds as long as the
+        # last one was begun with tiles missing. After 20 quiet ones it is complete.
+        seen, quiet, end = 0, time.monotonic(), time.monotonic() + 300
+        while time.monotonic() < quiet + 20:
+            assert time.monotonic() < end, "the clouds and their shadows are not there"
+            time.sleep(.5)
+            text = viewer.output()
+            maps, missing = text.count("land maps "), re.findall(r"^stats .* waiting (\d+)", text, re.M)
+            if maps != seen or not missing or missing[-1] != "0":
+                seen, quiet = maps, time.monotonic()
+        assert seen, "Ray says nothing about its maps"
+        view = viewer.image(directory / "shafts.png")
+    along, rest = toward_sun(view)
+    print("shafts below the sun: %.2f along lines through it, %.2f left over" % (along, rest))
+    assert along > .8, "the haze shows no shadows of clouds"
+    assert along > 1.3 * rest, "the shadows in the haze do not run toward the sun"
+
+
 def test_cover_at_edge(directory):
     # A turn of the camera must not thin out a tree. The same tree stands in
     # the middle of the picture and far to the side, at the same distance
@@ -343,7 +448,7 @@ def test_cover_at_edge(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
-                     test_sun_in_haze, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
+                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud, test_sun_in_haze,
+                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
             test(Path(temp))

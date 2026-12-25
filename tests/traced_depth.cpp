@@ -19,7 +19,7 @@ uint bits(float x) {
 int main() {
     int bad = 0;
     std::mt19937 random(7);
-    std::uniform_real_distribution<double> power(-2, 8.1); // from 1 cm to beyond 100,000 km
+    std::uniform_real_distribution<double> power(-2, 10.1); // from 1 cm to beyond the reach of a ray, ten million kilometers
     std::uniform_int_distribution<int> near(-300, 300);
     int hidden = 0, dropped = 0;
     const auto test = [&](float splat, float front) {
