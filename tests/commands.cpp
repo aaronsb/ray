@@ -187,6 +187,13 @@ int main(int argc, char** argv) {
         CHECK(noEffect({"goto", valley}, h) == "goto works only on a planet.");
     }
 
+    // Things to drop have names, or follow each other.
+    for (const char* thing : {"ball", "box", "teapot", "lamp", "nothing"}) CHECK(refusal({"drop", thing}).isEmpty());
+    for (const char* thing : {"ball", "box", "teapot", "lamp"}) CHECK(refusal({"toss", thing}).isEmpty());
+    CHECK(typedAs("drop", {"drop"}) && typedAs("drop box", {"drop", "box"}) && typedAs("throw", {"throw"}));
+    CHECK(refusedWith("drop moon", "ball, box, teapot, lamp or nothing") && refusedWith("toss nothing", "ball, box, teapot or lamp") && typedAs("toss", {"toss"}) && refusedWith("drop ball box", "no more than 1 value") && refusedWith("throw ball", "takes no values"));
+    CHECK(noEffect({"drop"}, {}) == "drop works only on a land." && noEffect({"throw"}, {}) == "throw works only on a land." && noEffect({"bodies"}, {}) == "bodies works only on a land.");
+
     // Only Developer controls could set the lens before.
     for (const QJsonArray& good : {QJsonArray{"lens", 35, 6, .05}, {"lens", 5, .001, 0}, {"lens", 500, 1e6, 100}}) CHECK(refusal(good).isEmpty());
     for (const QJsonArray& bad : {QJsonArray{"lens"}, {"lens", 35, 6}, {"lens", 35, 6, 0, 0}, {"lens", 4.9, 6, 0}, {"lens", 35, 0, 0}, {"lens", 35, 6, -1}, {"lens", 35, 6, true}, {"lens", "35", 6, 0}}) CHECK(!refusal(bad).isEmpty());
@@ -218,9 +225,20 @@ int main(int argc, char** argv) {
             h.capture = on(10), h.surface = on(11), h.addedCaustics = on(12), h.planet = on(13);
             if ((h.room && h.capture) || (h.surface && !h.capture)) continue; // there is no such scene
             std::map<QString, int> uses;
+            const auto finds = [&](const Command& c, const Key& k, QKeyCombination key) { const auto p = pressedInView(key, h); return p.command == &c && p.key == &k; };
             for (const auto& c : table())
                 for (const auto& k : c.keys)
-                    if (!k.held && (!c.where || c.where->here(h)) && (!k.where || k.where->here(h))) CHECK(++uses[QKeySequence(k.key).toString()] == 1);
+                    if (!k.held && (!c.where || c.where->here(h)) && (!k.where || k.where->here(h))) {
+                        CHECK(++uses[QKeySequence(k.key).toString()] == 1);
+                        // The window finds each key without Ctrl and Alt, and on
+                        // foot also while Shift is held to run. Others go elsewhere.
+                        const auto key = QKeySequence(k.key)[0];
+                        const bool own = !(key.keyboardModifiers() & ~Qt::ShiftModifier) && c.example;
+                        CHECK(finds(c, k, key) == own);
+                        const QKeyCombination running(key.keyboardModifiers() | Qt::ShiftModifier, key.key());
+                        const bool taken = key != running && pressed(QKeySequence(running), h);
+                        if (own && !taken) CHECK(finds(c, k, running) == (key == running || h.walking));
+                    }
         }
     }
 
@@ -230,6 +248,13 @@ int main(int argc, char** argv) {
         Here walking, room, park, bench, dispenser, land, ball;
         ball.land = ball.landscape = ball.planet = true;
         CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
+        CHECK(press("B", ball) == QJsonArray{"toss"} && press("Shift+B", ball) == QJsonArray({"toss", "lamp"}) && press("T", ball) == QJsonArray{"throw"} && press("B", plain).isEmpty() && press("T", dispenser).isEmpty());
+        const auto inView = [](QKeyCombination key, const Here& here) {
+            const auto p = pressedInView(key, here);
+            return p ? pressArguments(p, {}) : QJsonArray();
+        };
+        CHECK(inView(Qt::Key_B, ball) == QJsonArray{"toss"} && inView(Qt::SHIFT | Qt::Key_B, ball) == QJsonArray({"toss", "lamp"}));
+        CHECK(inView(Qt::CTRL | Qt::Key_R, ball).isEmpty() && inView(Qt::CTRL | Qt::SHIFT | Qt::Key_B, ball).isEmpty() && inView(Qt::Key_Escape, plain).isEmpty());
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));

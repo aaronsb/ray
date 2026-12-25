@@ -105,7 +105,7 @@ public:
 
     // Keys and commands. A key looks up its command in commands.h, which changes
     // the setting that holds now.
-    bool fieldKey(int key);
+    bool fieldKey(QKeyCombination key);
     commands::Here here() const;
     QJsonArray setting(const QString& command) const;
     bool fieldCommand(const QString& name, bool on);
@@ -237,6 +237,12 @@ public:
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
     bool toggleFlight();
+    // On a land: puts a ball, a box or a teapot in front of the camera, or
+    // takes them all away with `nothing`. The remark says why not.
+    bool drop(const std::string& what, std::string* remark = nullptr);
+    bool toss(const std::string& what, std::string* remark = nullptr); // throws one along the view
+    std::string bodies() const; // where they are, for the terminal
+    bool throwWalker();
 
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
@@ -274,6 +280,8 @@ private:
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
+    bool lampShows(const std::string& what, std::string* remark) const;
+    void measureWalk(const parametric::Vec3& before, double seconds);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -473,6 +481,8 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        bool falls = false; // a body on a land, see live_fall.h
+        bool awake = false; // and in motion
         uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
@@ -605,6 +615,10 @@ private:
     FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
+    struct LiveFall; // see live_fall.h
+    std::shared_ptr<LiveFall> m_falls; // on a land
+    int m_dropped = 0;
+    QVector3D m_walkSpeed; // of the walker, in units of the scene a second
     bool m_landChanged = false, m_landStarted = false;
     bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
     void uploadLights(VkCommandBuffer cmd);

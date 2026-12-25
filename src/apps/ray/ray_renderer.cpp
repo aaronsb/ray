@@ -1,6 +1,7 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "live_fall.h"
 #include "show.h"
 #include "stats.h"
 #include "splat_sweep.h"
@@ -168,6 +169,7 @@ void RayRenderer::initResources() {
         std::map<uint32_t, uint32_t> copies;
         for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
         for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
+        if (m_land) m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -747,6 +749,7 @@ void RayRenderer::startNextFrame() {
         }
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
     const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
@@ -867,7 +870,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower
@@ -1226,7 +1229,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8;
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8;
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1277,7 +1280,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8 |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8 |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -2665,6 +2668,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_landChanged = m_land->replanted;
         m_landMoved |= m_land->replanted;
         m_treeDirty |= m_land->replanted;
+        m_falls->place(cmdBuf);
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
@@ -4054,13 +4058,13 @@ bool RayRenderer::fieldCommand(const QString& name, bool on) {
     return true;
 }
 
-bool RayRenderer::fieldKey(int key) {
+bool RayRenderer::fieldKey(QKeyCombination key) {
     const auto& run = static_cast<RayWindow*>(m_window)->command;
     if (!run) return false;
     for (const auto& [name, preset] : m_viewpoints)
-        if (key == Qt::Key_A + preset.key - 'a') return run({"viewpoint", QString::fromStdString(name)});
-    const auto press = commands::pressed(QKeySequence(key), here());
-    if (!press || !press.command->example) return false;
+        if (key == QKeyCombination(Qt::Key(Qt::Key_A + preset.key - 'a'))) return run({"viewpoint", QString::fromStdString(name)});
+    const auto press = commands::pressedInView(key, here());
+    if (!press) return false;
     const auto args = commands::pressArguments(press, setting(press.command->name));
     return !args.isEmpty() && run(args);
 }
@@ -4075,8 +4079,7 @@ void RayWindow::keyPressEvent(QKeyEvent* event) {
         if (command) command({"walk", false});
         return;
     }
-    if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&
-        m_renderer->fieldKey(event->key())) return;
+    if (m_renderer && !event->isAutoRepeat() && m_renderer->fieldKey(event->keyCombination())) return;
     if (event->key() == Qt::Key_Escape) {
         if (parent()) emit closeRequested();
         else close();

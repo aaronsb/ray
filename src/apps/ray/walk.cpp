@@ -1,4 +1,6 @@
 #include "live_land.h"
+#include "live_fall.h"
+#include "launch.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -45,7 +47,7 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {};
+    m_walkInput = {}, m_walkSpeed = {};
     if (on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
@@ -67,6 +69,7 @@ bool RayRenderer::setWalking(bool on) {
 // Begin at the camera, with nothing left of an earlier walk or fall.
 void RayRenderer::startWalker() {
     const auto eye = eyeOf(m_camera);
+    if (m_falls) m_falls->leave(*m_walker);
     if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
     else m_walker->start(eye);
     walkFromHere();
@@ -112,21 +115,31 @@ void RayRenderer::moveWalkerScenery() {
     });
 }
 
+// The mean over about .05 s, since steps and pictures do not match.
+void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
+    const auto now = m_walker->eye();
+    m_walkSpeed = carriedSpeed(m_walkSpeed, {now.x - before.x, now.y - before.y, now.z - before.z}, seconds, Walker::longest);
+}
+
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere();
+    const auto before = m_walker->eye();
     moveWalkerScenery();
-    // Tiles have no colliders. The ground below the walker will do, and one
-    // can walk through trees.
     if (m_land) {
-        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z);
-        m_walker->setFloor(ground);
+        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
+        // Close to the ground, it and the trunks are solid. Until they are
+        // made, and from high up, a floor at the height of the ground will do.
+        const bool solid = m_falls->surround(*m_walker, above);
+        m_walker->setFloor(solid ? ground - 1 : ground);
+        m_walker->bounce = std::max(0.f, m_falls->bounce);
         // The higher, the faster, or nobody would ever see the planet.
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
     m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
+    measureWalk(before, seconds);
     const auto to = m_walker->eye();
     const QVector3D eye(to.x, to.y, to.z);
     const bool planet = m_camera.frame();
