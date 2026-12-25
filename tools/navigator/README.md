@@ -37,11 +37,20 @@ A ring is a line of the data like any body, with `kind` "ring", the `parent` it 
 
 A body can have a hundred others around it. No column gets narrower than 82 pixels, and if they do not all fit, the figure shows a part of a longer strip. The body at the left stays, and everything else moves as one: scale, bodies, pictures and table. Torn edges show where the strip goes on, and how many bodies lie there. `--from 3.5` begins in the middle of the fourth column. The scale holds the part in view, while sizes and heights follow from the whole strip, so nothing jumps while somebody pans. Only what shows is drawn.
 
-A filter hands over a file with one id on a line. `--hide FILE` leaves these bodies out, and the figure says how many. `--back FILE` lets them step back: they stay in their places, but pale.
+A filter hands over a file with one id on a line. `--hide FILE` leaves these bodies out, and the figure says how many. `--back FILE` lets them step back: they stay in their places, but pale. The body at the left never does.
 
 ## For a window
 
 `--width` sets the width of the figure, and the height follows. `--mode svg` writes the light one as an SVG.
+
+`--serve` stays and draws one picture after another, for a window that pans. Each line of standard input is a JSON array with the words of a command line, and each gets one line of JSON as its answer, once all files are whole:
+
+```
+["a.jsonl", "--at", "p4", "--from", "3.5", "--raw", "/tmp/a.raw", "--map", "/tmp/a.json"]
+{"done": "/tmp/a.raw"}
+```
+
+A mistake is answered with `{"error": "why"}` and ends nothing. The process ends with its input. It reads a data file again only if that has changed, and it keeps the shapes and words that it has drawn. `--raw FILE` writes the dark picture as bare bytes, four for a pixel, since a PNG takes about as long as all the rest. While panning along a hundred moons a picture then took 18 to 27 ms on a busy desktop processor.
 
 `--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked:
 
@@ -74,7 +83,7 @@ Between rows of one system a line joins each body with itself, and it stands upr
 ## How it works
 
 - [bodies.py](bodies.py) reads the data and is the only file that knows its form. Text from a file is shown without control characters, and an id cannot lead out of the folder of pictures.
-- [painters.py](painters.py) has a figure as a list of steps with named colors, and two painters: an SVG with thin lines, and whole pixels with the font of [Ray's stats plate](../../src/apps/ray/picture_text.h).
+- [painters.py](painters.py) has a figure as a list of steps with named colors, and two painters: an SVG with thin lines, and whole pixels with the font of Ray's stats plate, of which [a copy](picture_text.h) lies here.
 - [scope.py](scope.py) draws the figure for any scope, and [wells.py](wells.py) the rows.
 
 ## What it does not do yet

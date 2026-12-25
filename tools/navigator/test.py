@@ -358,6 +358,7 @@ class Strip(unittest.TestCase):
 
     def test_a_hundred_bodies_go_on_beyond_the_edge(self):
         made = many().map()
+        self.assertAlmostEqual(many(start=3.503).start * 82, 287)  # whole pixels
         self.assertEqual({k: made["strip"][k] for k in ("from", "of", "column", "left", "right")}, {"from": 0, "of": 100, "column": 82, "left": 264, "right": 1256})
         self.assertEqual([(p["side"], p["count"]) for p in made["places"] if p["what"] == "edge"], [("behind", 88)])
         said = texts(many(start=40.6).g)
@@ -426,6 +427,7 @@ class Strip(unittest.TestCase):
         self.assertEqual([b.id for b in hidden.majors], [f"m{i}" for i in range(0, 100, 10)])
         self.assertEqual((hidden.map()["hidden"], hidden.map()["strip"]), (90, None))
         self.assertIn("90 hidden, since they do not match.", texts(hidden.g))
+        self.assertNotIn("p", many(back={"p", "m1"}).back)
         back = many(back=without)
         self.assertEqual(back.xs, many().xs)
         self.assertEqual({b["id"] for b in back.map()["bodies"] if not b.get("back")}, {"p", "m0", "m10"})
@@ -509,6 +511,38 @@ class Program(unittest.TestCase):
             self.assertEqual((made["strip"]["of"], made["hidden"]), (9, 2))  # with its moon
             self.assertAlmostEqual(made["strip"]["from"], 9 - 672 / 82)  # no further than to the end
 
+    def test_a_process_that_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, name = Path(folder, "a.jsonl"), f"{folder}/a"
+            data.write_text(KEPT.read_text())
+            Path(folder, "directory").mkdir()
+            server = subprocess.Popen([sys.executable, str(HERE / "navigator.py"), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, cwd="/")
+
+            def ask(*words, line=None):
+                server.stdin.write((line or json.dumps(words)) + "\n")
+                server.stdin.flush()
+                return json.loads(server.stdout.readline())
+
+            for wrong, why in (((str(data),), "needs --draw"), ((str(data), "--wrong", "--draw", name), "--wrong"), ((str(data), "--at", "p99", "--draw", name), "p99"),
+                               ((str(data), "--width", "wide", "--draw", name), "wide"), (("--draw", name), "file here"), ((str(data), "--help"), "command line"),
+                               (("/no/such", "--draw", name), "No such file"), ((str(data), "--from", "nan", "--draw", name), "number"),
+                               ((str(data), "--raw", f"{folder}/directory"), "directory"), ((str(data), "--serve", "--draw", name), "--serve")):
+                self.assertIn(why, ask(*wrong)["error"])
+            for wrong in ("{", "7", "[7]", '"--draw"'):
+                self.assertEqual(list(ask(line=wrong)), ["error"])
+            self.assertEqual(ask(str(data), "--mode", "dark", "--draw", name, "--raw", f"{name}.raw", "--map", f"{name}.json"), {"done": name})
+            made = json.loads(Path(f"{name}.json").read_text())
+            with Image.open(f"{name}-dark.png") as picture:
+                self.assertEqual(picture.convert("RGBA").tobytes(), Path(f"{name}.raw").read_bytes())
+                self.assertEqual(picture.size, (made["width"], made["height"]))
+            data.write_text("\n".join(l for l in KEPT.read_text().splitlines() if '"id":"p8"' not in l))
+            self.assertEqual(ask(str(data), "--raw", f"{name}.raw", "--map", f"{name}.json"), {"done": f"{name}.raw"})
+            self.assertNotIn("p8", {b["id"] for b in json.loads(Path(f"{name}.json").read_text())["bodies"]})
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["a-dark.png", "a.json", "a.jsonl", "a.raw", "directory"])
+            _, said = server.communicate(timeout=20)
+            self.assertEqual((server.returncode, said), (0, ""))
+
     def test_faults_are_one_line(self):
         for arguments, text in ((["-"], '{"id":"a"}'), (["/no/such/file"], None), ([str(KEPT), "--at", "p99", "--draw", "/tmp/x"], None)):
             done = self.run_it(*arguments, text=text)
@@ -516,6 +550,19 @@ class Program(unittest.TestCase):
 
 
 class Painters(unittest.TestCase):
+    def test_the_letters_are_those_of_ray(self):
+        original = HERE.parents[1] / "src/apps/ray/picture_text.h"
+        if not original.exists():
+            self.skipTest("this folder stands alone")
+        self.assertEqual((HERE / "picture_text.h").read_text().split("\n", 1)[1], original.read_text())
+
+    def test_what_is_kept_looks_as_if_drawn_anew(self):
+        first = np.asarray(many(start=30).g.pixels())
+        for kept in (painters.outline, painters.rows, painters.word, painters.scaled):
+            kept.cache_clear()
+        many(start=12.6).g.pixels()
+        self.assertTrue((np.asarray(many(start=30).g.pixels()) == first).all())
+
     def test_text_stays_text(self):
         g = Figure(100, 40)
         g.text(5, 20, "<b>&\x1b")

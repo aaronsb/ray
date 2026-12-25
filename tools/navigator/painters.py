@@ -9,6 +9,7 @@ import math
 import re
 import subprocess
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +18,7 @@ from PIL import Image, ImageFont
 NAMES = ("page", "ink", "thin", "faint", "accent")
 LIGHT = dict(zip(NAMES, ("#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e")))
 DARK = dict(zip(NAMES, ("#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a")))
-FONT = Path(__file__).resolve().parents[2] / "src/apps/ray/picture_text.h"
+FONT = Path(__file__).resolve().parent / "picture_text.h"
 
 # Letters that the font of the plate lacks.
 PLAIN = {"²": "2", "³": "3", "×": "x", "−": "-", "–": "-", "·": "-", "’": "'", "“": '"', "”": '"', "…": "...", "°": " deg", "›": ">"}
@@ -146,18 +147,16 @@ class Figure:
         return Image.fromarray(canvas)
 
     def _path(self, canvas, colors, points, color, dash, fill):
+        left, top = (math.floor(v) for v in points[0])
+        shape = tuple((round(x - left, 6), round(y - top, 6)) for x, y in points)
         if fill:
-            heights = [y for _, y in points]
-            for y in range(max(0, int(min(heights))), min(self.height, int(max(heights)) + 1)):
-                middle = y + .5
-                cuts = sorted(x0 + (middle - y0) * (x1 - x0) / (y1 - y0)
-                              for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]) if (y0 <= middle) != (y1 <= middle))
-                for a, b in zip(cuts[::2], cuts[1::2]):
-                    canvas[y, max(0, round(a)):min(self.width, round(b))] = colors[fill]
-        for i, (x, y) in enumerate(cells(points)):
-            on = not dash or i % sum(dash) < dash[0]
-            if on and 0 <= x < self.width and 0 <= y < self.height:
-                canvas[y, x] = colors[color]
+            for y, a, b in rows(shape):
+                if 0 <= y + top < self.height:
+                    canvas[y + top, max(0, a + left):max(0, min(self.width, b + left))] = colors[fill]
+        x, y = outline(shape, dash)
+        x, y = x + left, y + top
+        on = (x >= 0) & (x < self.width) & (y >= 0) & (y < self.height)
+        canvas[y[on], x[on]] = colors[color]
 
     def _text(self, canvas, colors, x, y, text, anchor, color, _, big):
         text = plain(text)
@@ -166,11 +165,10 @@ class Figure:
         top = round(y) - 7 * big
         if big == 1:  # lines stop before a word
             canvas[max(0, top - 1):max(0, top + 9), max(0, left - 2):max(0, left + wide + 2)] = colors["page"]
-        for i, letter in enumerate(text):
-            for row, column in np.argwhere(GLYPHS[letter].repeat(big, 0).repeat(big, 1)):
-                px, py = left + 6 * big * i + column, top + row
-                if 0 <= px < self.width and 0 <= py < self.height:
-                    canvas[py, px] = colors[color]
+        y, x = word(text, big)
+        x, y = x + left, y + top
+        on = (x >= 0) & (x < self.width) & (y >= 0) & (y < self.height)
+        canvas[y[on], x[on]] = colors[color]
 
     def _mark(self, canvas, colors, kind, x, y, color):
         shape = MARKS[kind]
@@ -178,11 +176,46 @@ class Figure:
         canvas[max(0, top):max(0, top + len(shape)), max(0, left):max(0, left + len(shape[0]))] = colors[color]
 
     def _image(self, canvas, _, x, y, width, height, data):
-        picture = Image.open(io.BytesIO(data)).convert("RGBA").resize((width, height), Image.LANCZOS)
+        picture = scaled(data, width, height)
         place = (slice(y, y + height), slice(x, x + width))
         under = Image.fromarray(canvas[place]).convert("RGBA")
         under.alpha_composite(picture)
         canvas[place] = np.asarray(under.convert("RGB"))
+
+
+# The same shapes, words and pictures come again and again, above all while somebody pans. So they are kept, shapes
+# from the whole pixel on in which they begin.
+@lru_cache(8192)
+def outline(shape, dash):
+    """Columns and rows of the pixels of a path."""
+    on = [cell for i, cell in enumerate(cells(shape)) if not dash or i % sum(dash) < dash[0]]
+    return tuple(np.array(on, int).reshape(-1, 2).T)
+
+
+@lru_cache(2048)
+def rows(shape):
+    """What a path encloses, as rows with a first pixel and one behind the last."""
+    out, heights = [], [y for _, y in shape]
+    for y in range(math.floor(min(heights)), math.floor(max(heights)) + 1):
+        middle = y + .5
+        cuts = sorted(x0 + (middle - y0) * (x1 - x0) / (y1 - y0)
+                      for (x0, y0), (x1, y1) in zip(shape, shape[1:] + shape[:1]) if (y0 <= middle) != (y1 <= middle))
+        out += [(y, round(a), round(b)) for a, b in zip(cuts[::2], cuts[1::2])]
+    return out
+
+
+@lru_cache(8192)
+def word(text, big):
+    """Rows and columns of the pixels of a text."""
+    if not text:
+        return np.zeros((2, 0), int)
+    letters = np.concatenate([np.pad(GLYPHS[letter], ((0, 0), (0, 6 - GLYPHS[letter].shape[1]))) for letter in text], 1)
+    return np.nonzero(letters.repeat(big, 0).repeat(big, 1))
+
+
+@lru_cache(256)
+def scaled(data, width, height):
+    return Image.open(io.BytesIO(data)).convert("RGBA").resize((width, height), Image.LANCZOS)
 
 
 def cells(points):
