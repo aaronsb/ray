@@ -1,0 +1,17 @@
+# A program of its own, apart from Ray's build:
+#   cmake -S tools/neighborhood -B build-neighborhood && cmake --build build-neighborhood && ctest --test-dir build-neighborhood
+cmake_minimum_required(VERSION 3.16)
+project(neighborhood CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_library(neighbors STATIC neighborhood.cpp)
+target_compile_options(neighbors PRIVATE -Wall -Wextra)
+add_executable(neighborhood main.cpp)
+target_link_libraries(neighborhood neighbors)
+add_executable(neighborhood_test test.cpp)
+target_link_libraries(neighborhood_test neighbors)
+enable_testing()
+add_test(NAME neighborhood COMMAND neighborhood_test)
