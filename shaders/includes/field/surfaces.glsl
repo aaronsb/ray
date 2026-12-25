@@ -35,9 +35,9 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n, float size) {
 // Patches cannot fill a landscape, so land and plants take plain sky light.
 // Shapes keep patches as in a room, because they can have a roof, up to where a
 // patch is 5 pixels wide: 60 m through a lens of 30 mm. Under a roof plain sky
-// light would be far too bright. There patches of twice and four times the size
-// follow, so that their size on the screen stays about the same (experiment 4 of
-// ADR-014).
+// light would be far too bright. There patches of twice the size go on to twice
+// the distance, so that their size on the screen stays about the same (experiment
+// 4 of ADR-014). Rooms still further away show the light of open sky.
 #define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
 float fieldSure = 0.; // how sure the last result is, 0 to 1
 float fieldKnown = 0.; // how many batches lie near it
@@ -160,17 +160,17 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     if (manyInstances) {
         bool plain = !hasLand || bare || ofLand(surface);
         steps = log2(max(1.e-3,distance(p,pc.camPos)/patchesReach));
-        if (!plain && steps > -.5 && steps < 3.) roof = roofed(p,n,surface,primary)*(1.-smoothstep(2.5,3.,steps));
+        if (!plain && steps > -.5 && steps < 1.) roof = roofed(p,n,surface,primary)*(1.-smoothstep(.75,1.,steps));
         if (plain || (steps > 0. && roof == 0.)) {
             fieldSure = 1.;
             return landscapeLight(p,n);
         }
     }
 #endif
-    // In the last quarter of a doubling the next size takes over, as far as it
-    // has been measured.
-    uint level = uint(clamp(ceil(steps),0.,2.));
-    float next = level < 2u ? smoothstep(float(level)-.25,float(level),steps)*step(1.e-3,roof) : 0., sure = 0.;
+    // Before the size changes, the wider patches take over as far as they have
+    // been measured.
+    uint level = steps > 0. ? 1u : 0u;
+    float next = level == 0u ? smoothstep(-.25,0.,steps)*step(1.e-3,roof) : 0., sure = 0.;
     vec3 light = vec3(0.);
     for (int k=0; k<(next > 0. ? 2 : 1); ++k) {
         vec3 one = patchLight(p,n,surface,primary,level+uint(k));
@@ -400,6 +400,10 @@ void remember(uint job, uint state, vec3 light) {
 }
 #endif
 
+// A path in a landscape goes from wall to wall until one has settled light of its
+// own. Three steps give the same light as eight, in half the time.
+const uint walkSteps = 3u;
+
 // Pass 1 measures all light that has no memory, eight patches in a workgroup.
 // Pass 21 measures remembered lamps. Its states share the bounce rays, which
 // are the same for every lamp. Pass 23 finds the lamps that shadow cells see.
@@ -463,7 +467,7 @@ void updateSurface() {
 #endif
     vec3 through = vec3(1.), sum = vec3(0.);
     bool going = busy;
-    if (walks) states = 8u;
+    if (walks) states = walkSteps;
     else if (busy) hit = bounceSurface(from,to,p,normal,albedo,light);
 #ifndef ROOM_FIELD
     if (sighting) {
@@ -477,7 +481,7 @@ void updateSurface() {
         sightLit = sightDark = 0u;
     }
 #endif
-    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : walks ? 8u : 1u); ++state) {
+    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : walks ? walkSteps : 1u); ++state) {
         if (walks) {
             hit = going && bounceSurface(from,to,p,normal,albedo,light);
             if (going && !hit) {
@@ -507,7 +511,7 @@ void updateSurface() {
                 to = cosineWeightedHemisphere(normal,rand(),rand());
             }
             // Patches read each other's light, so one bad value would spread to all.
-            if (state == 7u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
+            if (state == walkSteps-1u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
             continue;
         }
         if (remembering) remember(job,state,light);
