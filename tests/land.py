@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 from images import capture
 import gpu
@@ -153,6 +153,46 @@ def test_cloud_before_glass(directory):
     # The largest one shimmers through a thin place by 6. In the open it would be more than 100.
     assert 3 < seen[-1] < 12, "no cloud stands before the crystals, or they are not there"
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
+
+
+def hall(camera, more=""):
+    """Sunlight through an opening in the wall of a dark hall, high above the land."""
+    walls = [((800, 599.5, -150), (9, .5, 21)), ((800, 624.5, -150), (9, .5, 21)), ((791.5, 612, -150), (.5, 12, 21)),
+             ((808.5, 612, -150), (.5, 12, 21)), ((800, 612, -170.5), (8, 12, .5)), ((800, 606.3, -129.7), (8, 6.3, .3)),
+             ((800, 622, -129.7), (8, 2, .3)), ((794.15, 616.3, -129.7), (2.15, 3.7, .3)), ((805.85, 616.3, -129.7), (2.15, 3.7, .3))]
+    return (f'(include "{MEADOW.with_name("world.inc").resolve()}")\n(wind (speed 0) (azimuth 115))\n'
+            "(sun (azimuth 0) (elevation 36) (color 1 0.93 0.84) (intensity 3.6) (ambient 0.34) (radius 0.27))\n"
+            "(material stone (type diffuse) (rgb 0.55 0.52 0.46))\n" + more +
+            "".join("(shape (box (at %g %g %g) (half %g %g %g)) stone)\n" % (*at, *half) for at, half in walls) +
+            f"(camera {camera})\n(render (focal-length 24))\n")
+
+
+def soft_edge(directory):
+    """Dark dots in the edge of the light on the floor, 21 m from the sill."""
+    # The edge runs across the picture, so a row of it has one brightness.
+    picture = capture(directory, hall("(at 800.3 601.2 -146.4) (target 800.3 600 -146.7)"), 200).convert("L")
+    w, h = picture.size
+    rows = [sorted(row) for row in (picture.crop((w // 4, y, 3 * w // 4, y + 1)).tobytes() for y in range(h))]
+    return sum(sum(v < row[len(row) // 2] - 16 for v in row) for row in rows), rows[0][w // 4], rows[-1][w // 4]
+
+
+def small_shadow(directory):
+    """The middle of the shadow of a ball that covers the middle of the sun, and the light beside it."""
+    away = (0, 10 * math.sin(math.radians(36)), 10 * math.cos(math.radians(36)))
+    ball = "(shape (sphere (at %g %g %g) (r 0.038)) stone)\n" % (800.3, 600 + away[1], -152 + away[2])
+    picture = capture(directory, hall("(at 800.3 600.3 -151.93) (target 800.3 600 -152)", ball), 200).convert("L")
+    w, h = picture.size
+    middle, beside = (picture.crop((x - 5, h // 2 - 5, x + 5, h // 2 + 5)) for x in (w // 2, w // 2 - h * 2 // 5))
+    return ImageStat.Stat(middle).mean[0], ImageStat.Stat(beside).mean[0]
+
+
+def test_soft_shadows_of_shapes(directory):
+    dots, *ends = soft_edge(directory)
+    middle, beside = small_shadow(directory)
+    print(f"edge of light: {dots} dark dots, from {ends[0]} to {ends[1]}; shadow of a ball: {middle:.0f} beside {beside:.0f}")
+    assert abs(ends[0] - ends[1]) > 100, "the picture does not show the edge of the light"
+    assert dots < 100, "places in the soft edge count as dark for certain" # 465 with rays spread evenly
+    assert beside > 200 and middle < .8 * beside, "what covers only the middle of the sun casts no shadow"
 
 
 def test_glass_in_the_open(directory):
@@ -305,5 +345,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
-                     test_sun_in_haze, test_cover_at_edge, test_traced_depth):
+                     test_sun_in_haze, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
             test(Path(temp))
