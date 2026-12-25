@@ -505,6 +505,10 @@ float RayRenderer::LiveLand::outside(Node& n) const {
 // How long tiles take from the first question to the picture. One that was not
 // asked for in the last frame begins anew.
 void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before, bool early) {
+    // For the log: made because it was asked for early, and wanted after all.
+    if (early) n.foreseen |= !n.wanted;
+    else if (!n.wanted) n.wanted = true, needed += n.counted;
+    if (n.foreseen && n.made && !n.counted) n.counted = true, ++guessed, needed += n.wanted;
     if (n.ready && !n.asked) return;
     const double time = clock.nsecsElapsed() * 1e-9;
     const bool anew = !n.asked || before + 1 < now;
@@ -520,8 +524,11 @@ void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before, bool early) {
 // Asks early for the tiles that a moving eye will need in a moment. They only
 // take what the view of now leaves free.
 void RayRenderer::LiveLand::lookAhead() {
-    static const bool off = qEnvironmentVariableIsSet("RAY_LOOK_AHEAD") && qEnvironmentVariable("RAY_LOOK_AHEAD").toFloat() <= 0;
-    if (off) return;
+    // Seconds, to compare: 0 is off, and any other time stays as it is.
+    static const bool set = qEnvironmentVariableIsSet("RAY_LOOK_AHEAD");
+    static const double fixed = qEnvironmentVariable("RAY_LOOK_AHEAD").toDouble();
+    if (set && fixed <= 0) return;
+    if (set) ahead.seconds = fixed;
     const auto there = ahead.place(planet ? unit(eyeWorld) : Vec{0, 1, 0});
     if (!there) return;
     // The same rules as for the view, from the other place.
@@ -582,7 +589,7 @@ void RayRenderer::LiveLand::logCoarse() {
             latest = now, longest = std::max(longest, time - from);
         }
     const auto share = [&](int k) { return area[k] > 0 ? late[k] / area[k] : 0; };
-    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu walk %.3f ms\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started, walked);
+    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu walk %.3f ms early %llu needed %llu\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started, walked, (unsigned long long)guessed, (unsigned long long)needed);
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
