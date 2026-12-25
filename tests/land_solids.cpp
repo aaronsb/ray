@@ -1,7 +1,7 @@
 // What falls on a planet: that it meets the ground and the trunks which the
 // picture shows, wherever it is.
 #include "../src/apps/ray/land_solids.h"
-#include "../src/apps/ray/land_frame.h"
+#include "../src/apps/ray/launch.h"
 #include "../src/apps/ray/workers.h"
 #include <algorithm>
 #include <chrono>
@@ -218,7 +218,9 @@ int main() {
             f.advance(1. / 60);
             longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
             if (frames < 600) most = std::max(most, threads());
-            std::this_thread::sleep_for(std::chrono::microseconds(frames < 600 ? 2000 : 200)); // threads need real time
+            // At first beside the threads, as in the viewer. Then no body waits for them.
+            if (frames < 600) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            else crew->finish();
         }
         int moving = 0, below = 0;
         for (size_t i = 0; i < f.count(); ++i) moving += !f.body(i).rests, below += clear(*solids, f.body(i).at) > .6;
@@ -266,6 +268,34 @@ int main() {
         const double above = b.at[1] - high(b.at[0], b.at[2]);
         check(above > Fall::box - .2 && above < 3 * Fall::box, "a box lies on the flat land");
     }
+    // What is thrown leaves with 14 m/s along the view and the speed of the
+    // camera, wherever the scene lies and however fast the camera goes.
+    for (const Vec& place : {Planet::start, Vec{0, Planet::radius, 1}, Vec{-3e6, -4e6, 3.9e6}})
+        for (const float fast : {0.f, 30.f, 1000.f, 5000.f}) {
+            const auto frame = LandFrame::above(place);
+            const QVector3D ahead = QVector3D(.3f, -.5f, -.8f).normalized(), going = QVector3D(-.6f, .2f, -.7f).normalized();
+            Fall f(solids);
+            const auto high = raised(place, 5000);
+            f.drop(Kind::Ball, high, launchSpeed(frame, ahead, 14, fast * going, 1000));
+            const auto v = f.body(0).velocity;
+            double off = 0;
+            for (int k = 0; k < 3; ++k) {
+                double wanted = 0;
+                for (int j = 0; j < 3; ++j) wanted += frame.axis[j][k] * (14. * ahead[j] + double(std::min(fast, 1000.f)) * going[j]);
+                off = std::max(off, std::abs(v[size_t(k)] - wanted));
+            }
+            check(off < 2e-4, "a thing starts with its own speed and that of the camera");
+            // It moves by that in the world, too. Gravity takes over from there.
+            f.wait = true;
+            run(f, .5);
+            const auto now = f.body(0).at;
+            double strays = 0;
+            // 60 steps of 1/120 s, of which the last is still on its way.
+            const double up = size(high), t = 59 / 120., fallen = 9.81 * 59 * 60 / 2 / (120. * 120);
+            for (size_t k = 0; k < 3; ++k) strays = std::max(strays, std::abs(now[k] - high[k] - t * v[k] + fallen * high[k] / up));
+            if (strays >= .005) printf("%.4f m off at %.0f m/s\n", strays, double(fast));
+            check(strays < .005, "and goes there");
+        }
     // A sea is as solid as it looks. Nothing sinks to the ground below it.
     {
         const std::optional<Planet> wet(std::in_place, 1, .5);

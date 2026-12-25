@@ -29,6 +29,11 @@ class Workers {
         }
         wake.notify_one();
     }
+    // Until all of it is done. For tests, which must not depend on how fast that is.
+    void finish() {
+        std::unique_lock hold(lock);
+        rested.wait(hold, [this] { return jobs.empty() && idle == int(threads.size()); });
+    }
     int size() const { return count; }
 
     // For the ground below bodies: what LiveLand leaves free, 4 at most. All who
@@ -51,6 +56,7 @@ class Workers {
         std::unique_lock hold(lock);
         while (true) {
             ++idle;
+            if (jobs.empty() && idle == int(threads.size())) rested.notify_all();
             wake.wait(hold, [this] { return stop || !jobs.empty(); });
             --idle;
             if (stop) return;
@@ -64,7 +70,7 @@ class Workers {
     }
     const int count;
     std::mutex lock;
-    std::condition_variable wake;
+    std::condition_variable wake, rested;
     std::multimap<double, std::function<void()>> jobs; // by distance, and among equals in order
     std::vector<std::thread> threads;
     int idle = 0;

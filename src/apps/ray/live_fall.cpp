@@ -1,4 +1,5 @@
 #include "live_fall.h"
+#include "launch.h"
 #include "world_tree.h"
 #include "mesh/tessellate.h"
 #include <algorithm>
@@ -127,12 +128,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
     // A body that gives way is gone at once, and does not fade.
     if (fall->count() == Fall::capacity) r.markCameraMotion();
     const double speed = (carried ? thrown : dropped)[kind - names];
-    Vec v{speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])};
-    if (carried && !carried->isNull()) {
-        const float share = std::min(1.f, float(fastest) / carried->length());
-        const Vec there = land.frame.toWorld({eye.x + share * carried->x(), eye.y + share * carried->y(), eye.z + share * carried->z()});
-        for (int k = 0; k < 3; ++k) v[k] += there[k] - from[k];
-    }
+    const Vec v = launchSpeed(land.frame, r.m_camera.forward(), speed, carried ? *carried : QVector3D(), fastest);
     const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), v);
     rests.resize(fall->count()), moved.resize(fall->count());
     rests[n] = false;
