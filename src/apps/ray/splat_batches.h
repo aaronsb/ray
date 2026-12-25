@@ -8,22 +8,24 @@
 // with marks between them, and where the batches are cut. All counts are
 // shaded fragments, in layers over the picture.
 //
-// Marks cost about as much as a dozen shaded layers. What they would save can
+// Marks cost about as much as two dozen shaded layers. What they would save can
 // not be told from a frame with marks: the pixels that close are those with the
 // most layers. So the other way is drawn now and then, and the two are compared.
-// Marks can only save layers that show in the picture of a single draw. Where
-// few of them do, as in a forest that traced trees hide, there is no need to look.
+//
+// Measured on an RX 7900 XTX at 1833 x 997 on 25 December 2026, in 17 views of a
+// planet. Drawing got quicker in the eight that saved 38 layers or more, by .3 to
+// 2.4 ms. It got slower in the eight that saved up to 20, by .1 to .4 ms. One that
+// saved 24 lay between. A view with few layers can not save enough.
 struct SplatBatches {
     static constexpr size_t most = 16;
-    static constexpr double worth = 25, notWorth = 12;     // layers saved to begin and to go on, a band so that it does not swing
-    static constexpr double mayPay = 35;                   // layers that show, before it is worth a look: those saved, and those that close a pixel
+    static constexpr double worth = 28, notWorth = 22;    // layers saved to begin and to go on, a band so that it does not swing
+    static constexpr double mayPay = 30;                  // layers of a single draw, before it is worth a look
     static constexpr uint32_t lookOff = 60, lookOn = 240; // frames between two looks at the other way
 
     bool on = false;
     // Shares of the sorted list, near ones first. Batch k goes from cuts[k] to cuts[k + 1].
     std::array<double, most + 1> cuts{};
     double plain = -1, marked = -1; // the latest count of each way, below 0 if there is none
-    double shown = -1;              // and how many of the plain ones were not discarded
     uint32_t since = lookOff;       // look at once
 
     SplatBatches() {
@@ -31,12 +33,12 @@ struct SplatBatches {
     }
     // How to draw the next frame.
     bool next() {
-        if (++since < (on ? lookOn : lookOff) || (!on && shown < mayPay)) return on;
+        if (++since < (on ? lookOn : lookOff) || (!on && plain < mayPay)) return on;
         since = 0;
         return !on;
     }
     // The counts of a frame drawn in one go.
-    void drawn(double layers, double notDiscarded) { plain = layers, shown = notDiscarded, choose(); }
+    void drawn(double layers) { plain = layers, choose(); }
     // The counts of a frame with marks, and the cuts it was drawn with.
     void drawn(const std::array<double, most>& layers, const std::array<double, most + 1>& with) {
         marked = 0;

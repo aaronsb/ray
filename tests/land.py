@@ -202,8 +202,7 @@ def test_batches(directory):
                 counts = [line.split()[1:] for line in viewer.output().splitlines() if line.startswith("batches ")][-1]
                 took[batches] = float(re.findall(r"([\d.]+) ms GPU", viewer.output())[-1])  # only to be read, the computer may be busy
             assert len(counts) == int(batches), f"{name} is drawn in {len(counts)} batches instead of {batches}"
-            # Each count tells what was marked before the batch, what passed and what was shaded, in layers over the picture.
-            shaded[batches] = sum(float(batch.split("/")[2]) for batch in counts)
+            shaded[batches] = sum(map(float, counts))  # in layers over the picture
         # Light on the land still settles, a little differently in each run. It
         # changes some pixels in both directions, but not the mean of all, nor most.
         one, many = (ImageStat.Stat(pictures[batches]).mean for batches in ("1", "16"))

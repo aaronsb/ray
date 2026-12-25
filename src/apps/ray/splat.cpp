@@ -153,7 +153,7 @@ struct RayRenderer::SplatPass {
         VkPipelineLayout layout{};
         VkDescriptorPool pool{};
         VkDescriptorSet set{};
-        VkQueryPool passed{}, shaded{}; // see countBatches
+        VkQueryPool shaded{}; // see countBatches
         Image last; // the mean color of the splats in each pixel, in 8 bits
         bool empty = true, stale = true; // it holds nothing yet, or another view or brightness. Then one draw does better
     } batched;
@@ -418,7 +418,7 @@ struct RayRenderer::SplatPass {
         if (hasDepth && towardZero) {
             VkPhysicalDeviceFeatures can;
             r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(r.m_window->physicalDevice(), &can);
-            canCount = can.pipelineStatisticsQuery && can.occlusionQueryPrecise;
+            canCount = can.pipelineStatisticsQuery;
             targets[0].loadOp = targets[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // the first draw fills them
             // The marks read the picture while it is drawn.
             refs[0].layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -587,45 +587,35 @@ struct RayRenderer::SplatPass {
         }
     }
     // Tells the plan what an earlier frame shaded, and makes room for the counts
-    // of this one. With RAY_LOG_BATCHES it prints for each batch what the marks
-    // before it closed, what it drew and what it shaded, in layers over the
-    // picture. Returns the first query, or none if the card cannot count.
+    // of this one. With RAY_LOG_BATCHES it prints them for each batch, in layers
+    // over the picture. Returns the first query, or none if the card cannot count.
     uint32_t countBatches(VkCommandBuffer cmd, uint32_t batches, const std::array<double, mostBatches + 1> &cuts) {
         if (!canCount) return UINT32_MAX;
         auto &slot = counted[size_t(r.m_window->currentFrame())];
-        constexpr uint32_t each = 2 * mostBatches;
-        const uint32_t frames = uint32_t(r.m_window->concurrentFrameCount()), first = uint32_t(r.m_window->currentFrame()) * each;
-        if (!batched.passed) {
+        const uint32_t frames = uint32_t(r.m_window->concurrentFrameCount()), first = uint32_t(r.m_window->currentFrame()) * mostBatches;
+        if (!batched.shaded) {
             VkQueryPoolCreateInfo ci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            ci.queryType = VK_QUERY_TYPE_OCCLUSION;
-            ci.queryCount = frames * each;
-            check(vk->vkCreateQueryPool(device, &ci, nullptr, &batched.passed));
-            // Those that passed do not tell which others were shaded and dropped late.
             ci.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
             ci.queryCount = frames * mostBatches;
             ci.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
             check(vk->vkCreateQueryPool(device, &ci, nullptr, &batched.shaded));
         } else if (const uint32_t batches = slot.batches) {
-            uint64_t n[each]{}, ran[mostBatches]{};
+            uint64_t ran[mostBatches]{};
             const double pixels = double(view.width) * view.height;
-            if (vk->vkGetQueryPoolResults(device, batched.shaded, first / 2, batches, sizeof(ran), ran, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            if (vk->vkGetQueryPoolResults(device, batched.shaded, first, batches, sizeof(ran), ran, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
                 std::array<double, mostBatches> layers{};
                 for (uint32_t k = 0; k < batches; ++k) layers[k] = double(ran[k]) / pixels;
                 if (batches == mostBatches) plan.drawn(layers, slot.cuts);
-                else if (batches == 1 && vk->vkGetQueryPoolResults(device, batched.passed, first, 1, 8, n, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-                    plan.drawn(layers[0], double(n[0]) / pixels);
-            }
-            if (logBatches) {
-                vk->vkGetQueryPoolResults(device, batched.passed, first, batches, sizeof(n) / 2, n, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-                if (batches > 1) vk->vkGetQueryPoolResults(device, batched.passed, first + mostBatches + 1, batches - 1, sizeof(n) / 2 - 8, n + mostBatches + 1, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-                printf("batches");
-                for (uint32_t k = 0; k < batches; ++k) printf(" %.3f/%.2f/%.2f", double(n[mostBatches + k]) / pixels, double(n[k]) / pixels, double(ran[k]) / pixels);
-                printf("\n"), fflush(stdout);
+                else if (batches == 1) plan.drawn(layers[0]);
+                if (logBatches) {
+                    printf("batches");
+                    for (uint32_t k = 0; k < batches; ++k) printf(" %.2f", layers[k]);
+                    printf("\n"), fflush(stdout);
+                }
             }
         }
         slot = {batches, cuts};
-        vk->vkCmdResetQueryPool(cmd, batched.passed, first, each);
-        vk->vkCmdResetQueryPool(cmd, batched.shaded, first / 2, mostBatches);
+        vk->vkCmdResetQueryPool(cmd, batched.shaded, first, mostBatches);
         return first;
     }
     void releaseImages() {
@@ -670,7 +660,7 @@ struct RayRenderer::SplatPass {
     ~SplatPass() {
         for (auto pipeline : {sort, project, resolve, traced, wrong, batched.begin, batched.project, batched.mark})
             vk->vkDestroyPipeline(device, pipeline, nullptr);
-        for (auto pool : {dropped, batched.passed, batched.shaded}) vk->vkDestroyQueryPool(device, pool, nullptr);
+        for (auto pool : {dropped, batched.shaded}) vk->vkDestroyQueryPool(device, pool, nullptr);
         for (auto way : {pass, batched.pass}) vk->vkDestroyRenderPass(device, way, nullptr);
         vk->vkDestroyPipelineLayout(device, batched.layout, nullptr);
         vk->vkDestroyDescriptorSetLayout(device, batched.bindings, nullptr);
@@ -1085,11 +1075,6 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     begin.clearValueCount = p.hasDepth ? 3 : 2;
     begin.pClearValues = clear;
     const uint32_t firstQuery = plans || (may && p.logBatches && p.canCount) ? p.countBatches(cmd, batches, cuts) : UINT32_MAX;
-    const auto count = [&](uint32_t query, bool start) {
-        if (firstQuery == UINT32_MAX || (batches > 1 && !p.logBatches)) return;
-        if (start) vk->vkCmdBeginQuery(cmd, p.batched.passed, firstQuery + query, VK_QUERY_CONTROL_PRECISE_BIT);
-        else vk->vkCmdEndQuery(cmd, p.batched.passed, firstQuery + query);
-    };
     vk->vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
     VkViewport viewport{0, 0, float(v.width), float(v.height), 0, 1};
     vk->vkCmdSetViewport(cmd, 0, 1, &viewport);
@@ -1104,24 +1089,20 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
             const VkMemoryBarrier drawn{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, betweenBatches.srcAccessMask, betweenBatches.dstAccessMask};
             const auto wait = [&] { vk->vkCmdPipelineBarrier(cmd, betweenBatches.srcStageMask, betweenBatches.dstStageMask, betweenBatches.dependencyFlags, 1, &drawn, 0, nullptr, 0, nullptr); };
             wait();
-            count(mostBatches + k, true);
             if (marking) {
                 vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.batched.mark);
                 vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.batched.layout, 0, 1, &p.batched.set, 0, nullptr);
                 vk->vkCmdDraw(cmd, 3, 1, 0, 0);
             }
-            count(mostBatches + k, false);
             wait(); // the next batch must not write what the marks still read
             if (marking) vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &p.set, 0, nullptr);
         }
         vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.nearToFar ? p.batched.project : p.project);
         v.pass = k | shares << 8;
         push();
-        count(k, true);
-        if (firstQuery != UINT32_MAX) vk->vkCmdBeginQuery(cmd, p.batched.shaded, firstQuery / 2 + k, 0);
+        if (firstQuery != UINT32_MAX) vk->vkCmdBeginQuery(cmd, p.batched.shaded, firstQuery + k, 0);
         vk->vkCmdDrawIndirect(cmd, p.order.handle, k * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
-        count(k, false);
-        if (firstQuery != UINT32_MAX) vk->vkCmdEndQuery(cmd, p.batched.shaded, firstQuery / 2 + k);
+        if (firstQuery != UINT32_MAX) vk->vkCmdEndQuery(cmd, p.batched.shaded, firstQuery + k);
     }
     if (p.wrong) p.countWrong(cmd);
     vk->vkCmdEndRenderPass(cmd);

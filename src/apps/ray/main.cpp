@@ -240,7 +240,6 @@ int main(int argc, char* argv[]) {
             features.features.samplerAnisotropy |= offered.samplerAnisotropy;
             features.features.shaderSampledImageArrayDynamicIndexing |= offered.shaderSampledImageArrayDynamicIndexing;
             // To choose how splats are drawn, see splat_batches.h
-            features.features.occlusionQueryPrecise |= offered.occlusionQueryPrecise;
             features.features.pipelineStatisticsQuery |= offered.pipelineStatisticsQuery;
         });
 
