@@ -11,6 +11,7 @@ class LightPane : public QWidget {
     LightPane(Link& link, const Look& look, const QString& program);
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
+    void front(bool is); // Qt calls a pane behind another one visible, too
 
   private:
     struct Page;
@@ -22,14 +23,13 @@ class LightPane : public QWidget {
     QTemporaryDir folder;
     QProcess drawing;
     QTimer soon;
-    bool busy = false, stale = false;
+    bool busy = false, stale = false, seen = false, written = false; // written: its data are those of now
     std::optional<double> held; // stops, while somebody drags along the scale
     QString chosen(const QString& name, const QString& otherwise) const; // a setting
     std::pair<QString, double> exposure() const;                         // the mode, and stops from it
-    QJsonObject question() const;
+    QStringList mappings();  // all of them as files in one folder
     void draw();
     void take(const QString& error);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
-    void showEvent(QShowEvent*) override { soon.start(); }
     void contextMenuEvent(QContextMenuEvent*) override;
 };

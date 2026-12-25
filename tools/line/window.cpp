@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
     window.tabifyDockWidget(top, second);
     top->setWindowTitle("system"), second->setWindowTitle("light");
     top->raise();
+    QObject::connect(second, &QDockWidget::visibilityChanged, light, [light](bool is) { light->front(is); });
     const auto names = [&] {
         for (auto* bar : window.findChildren<QTabBar*>()) bar->setFont(letters::font(look.small, look.scale)), bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
     };
