@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
-// Running figures of performance for a terminal, with --stats. Nothing here
-// knows Qt or Vulkan. What a scene does not have stays empty and is left out.
+// Running figures of performance, for a terminal with --stats and for the plate
+// on the picture. Nothing here knows Qt or Vulkan. What a scene does not have stays empty and is left out.
 namespace stats {
 
 struct Figures {
@@ -44,10 +44,14 @@ class Frames {
     void pass(const char* name, double ms);
     void rays(std::optional<uint64_t> pixels, uint64_t splats); // that were asked for
     void place(const Vec& meters) { last().place = meters; }    // of the camera
+    void jumped() { for (auto& n : notes) n.place.reset(); }    // to somewhere else, which is no flight
     void take(Figures& to, Clock::time_point now = Clock::now()); // since the last time
-    // Over the last second, and it takes nothing away. After a rest of a few
-    // frames fps is 0, and the rest is that of the last second with frames.
-    void recent(Figures& to, Clock::time_point now = Clock::now()) const;
+    // Over the last second with frames, and it takes nothing away. While the
+    // picture is `resting`, fps and speed are 0. Only the renderer knows that,
+    // since no frame comes during a freeze either.
+    void recent(Figures& to, bool resting) const;
+    // The newest frame that recent() tells of.
+    std::optional<Clock::time_point> newest() const;
 
   private:
     struct Note {
@@ -63,7 +67,8 @@ class Frames {
     Clock::time_point taken;
     Note& last();
     using At = std::deque<Note>::const_iterator;
-    static void sum(At from, At to, Figures& out);
+    void sum(At from, At to, Figures& out) const;
+    At behindNewest() const;
 };
 
 // Memory, threads and load of this process.

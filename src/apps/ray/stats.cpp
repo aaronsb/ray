@@ -29,8 +29,9 @@ std::string whole(const char* path) {
 // ---- What a frame notes
 
 void Frames::frame(double ms, Clock::time_point now) {
-    // A second for the picture, and all that the terminal has not taken, unless nobody takes it.
-    while (!notes.empty() && notes.front().when < now - std::chrono::seconds(notes.front().taken ? 1 : 10)) notes.pop_front();
+    // A second for the picture, and all that the terminal has not taken, unless
+    // nobody takes it. The way of the first one of those begins at the one before.
+    while (notes.size() > 1 && notes.front().when < now - std::chrono::seconds(notes.front().taken ? 1 : 10) && notes[0].taken == notes[1].taken) notes.pop_front();
     notes.emplace_back();
     notes.back().when = now, notes.back().ms = ms;
 }
@@ -56,11 +57,11 @@ void Frames::rays(std::optional<uint64_t> pixels, uint64_t splats) {
     n.splatRays = std::max(n.splatRays, std::optional(splats));
 }
 
-void Frames::sum(At from, At to, Figures& out) {
+void Frames::sum(At from, At to, Figures& out) const {
     std::vector<double> times;
     double gpuSum = 0;
     uint32_t gpuCount = 0;
-    const Note *start = nullptr, *end = nullptr; // with a place
+    double way = 0, seconds = 0; // from frame to frame, without rests and jumps
     for (auto n = from; n != to; ++n) {
         if (n->ms > 0) times.push_back(n->ms);
         gpuSum += n->gpuSum, gpuCount += n->gpuCount;
@@ -70,7 +71,11 @@ void Frames::sum(At from, At to, Figures& out) {
             else found->second += ms;
         }
         out.pixelRays = std::max(out.pixelRays, n->pixelRays), out.splatRays = std::max(out.splatRays, n->splatRays);
-        if (n->place) start = start ? start : &*n, end = &*n;
+        if (n->ms > 0 && n->place && n != notes.cbegin() && std::prev(n)->place) {
+            const auto &a = *std::prev(n)->place, &b = *n->place;
+            way += std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+            seconds += std::chrono::duration<double>(n->when - std::prev(n)->when).count();
+        }
     }
     if (!times.empty()) {
         std::sort(times.begin(), times.end());
@@ -82,12 +87,7 @@ void Frames::sum(At from, At to, Figures& out) {
         out.gpuMs = gpuSum / gpuCount;
         for (auto& [name, ms] : out.passes) ms /= gpuCount;
     } else out.passes.clear();
-    if (start) {
-        const double seconds = std::chrono::duration<double>(end->when - start->when).count();
-        double way = 0;
-        for (int k = 0; k < 3; ++k) way = std::hypot(way, (*end->place)[size_t(k)] - (*start->place)[size_t(k)]);
-        out.speed = seconds > 0 ? way / seconds : 0;
-    }
+    if (seconds > 0) out.speed = way / seconds;
 }
 
 void Frames::take(Figures& to, Clock::time_point now) {
@@ -99,20 +99,28 @@ void Frames::take(Figures& to, Clock::time_point now) {
     for (auto n = notes.rbegin(); n != notes.rend() && !n->taken; ++n) n->taken = true;
 }
 
-void Frames::recent(Figures& to, Clock::time_point now) const {
-    // A frame after a rest has no time, and may be there only to show the figures.
-    const auto newest = std::find_if(notes.crbegin(), notes.crend(), [](const auto& n) { return n.ms > 0; });
-    const auto end = newest == notes.crend() ? notes.cend() : newest.base();
-    if (end == notes.cbegin()) return void(to.fps = 0);
-    const auto& last = *std::prev(end);
-    const auto from = std::find_if(notes.cbegin(), end, [&](const auto& n) { return n.when > last.when - std::chrono::seconds(1); });
+// A frame after a rest has no time, and may be there only to show the figures.
+Frames::At Frames::behindNewest() const {
+    return std::find_if(notes.crbegin(), notes.crend(), [](const auto& n) { return n.ms > 0; }).base();
+}
+
+std::optional<Frames::Clock::time_point> Frames::newest() const {
+    const auto end = behindNewest();
+    return end == notes.cbegin() ? std::nullopt : std::optional(std::prev(end)->when);
+}
+
+void Frames::recent(Figures& to, bool resting) const {
+    to.fps = 0;
+    const auto timed = behindNewest(), end = timed == notes.cbegin() ? notes.cend() : timed;
+    if (end == notes.cbegin()) return;
+    const auto since = std::prev(end)->when - std::chrono::seconds(1);
+    const auto from = std::find_if(notes.cbegin(), end, [&](const auto& n) { return n.when > since; });
     sum(from, end, to);
     double ms = 0;
     int frames = 0;
     for (auto n = from; n != end; ++n) ms += n->ms, frames += n->ms > 0;
-    const bool rests = !frames || std::chrono::duration<double, std::milli>(now - last.when).count() > std::max(300., 3 * last.ms);
-    to.fps = rests ? 0 : 1000 * frames / ms;
-    if (rests && to.speed) to.speed = 0;
+    if (resting) to.speed = 0;
+    else if (frames) to.fps = 1000 * frames / ms;
 }
 
 // ---- The process

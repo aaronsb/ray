@@ -205,7 +205,7 @@ public:
     bool hasTracks() const { return bool(m_scene); }
     bool controlTracks(bool restart) {
         if (!m_scene) return false;
-        if (restart) m_trackTime = 0;
+        if (restart) m_trackTime = 0, jumped();
         m_tracksPaused = restart ? false : !m_tracksPaused;
         if (m_tracksPaused) {
             printf("Tracks paused at %.4f\n", m_trackTime);
@@ -221,6 +221,7 @@ public:
         m_trackTime = seconds;
         m_tracksPaused = false;
         m_seeking = true;
+        jumped();
         m_window->requestUpdate();
         return true;
     }
@@ -513,6 +514,7 @@ private:
     void createMarkPools();
     std::shared_ptr<stats::Frames> m_stats; // empty unless somebody wants figures
     bool m_statsForTerminal = false;
+    void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
     struct StatsPlate;
     std::shared_ptr<StatsPlate> m_statsPlate; // empty unless they are on the picture

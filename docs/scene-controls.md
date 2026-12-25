@@ -55,19 +55,19 @@ Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk
 
 The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
 
-On a planet the line `place` says where the camera is: latitude and longitude in degrees, positive to the north and east, the height above the zero level of the planet, the height above the ground right below, and the speed of the camera over the frames since the last figures. **F3** copies the full [address](#places-on-a-planet).
+On a planet the line `place` says where the camera is: latitude and longitude in degrees, positive to the north and east, the height above the zero level of the planet, the height above the ground right below, and the speed of the camera over the frames since the last figures. A jump, as with `goto`, does not count as speed. **F3** copies the full [address](#places-on-a-planet).
 
 `tiles` counts the tiles in use and those still missing, and `workers` the threads that make tiles at that moment. `shadows` has the most rays that one frame asked for since the last figures, for pixels and for splats. Rays that pixels send to the sun on their own are not among them. Rays beyond the number that fits are not sent in that frame, and the figure turns yellow. VRAM is what the driver counts for Ray, and how much it would let Ray have. The line needs `VK_EXT_memory_budget`.
 
 A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
 
-`RAY_SHOW` paints [what the renderer decided](how-it-works.md#look-inside-yourself) over the picture. Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
+`RAY_SHOW` paints [what the renderer decided](how-it-works.md#look-inside-yourself) over the picture. Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out unless the figures are on the picture.
 
 ### On the picture
 
 **F2** or `stats` writes the most important figures into the upper right corner of the window, also in full screen and without a terminal. **F2** again takes them away, and `stats on` and `stats off` do one or the other. They stay when the scene changes.
 
-They come four times a second. The frame rate, the longest frame and the times on the GPU are those of the last second, so they can differ a little from the terminal, which has what came since its last figures. A dash means that there is no value at the moment. In a low window the last groups are left out, and on a scaled desktop or from 2,000 lines on the letters have twice the size. The figures are drawn on the window only. Saved pictures, captures and exports do not have them.
+They come four times a second. The frame rate, the longest frame and the times on the GPU are those of the last second, so they can differ a little from the terminal, which has what came since its last figures. A dash means that there is no value at the moment. The letters are 10 pixels high with their spacing. They grow in whole steps with the scale of the desktop, so they have twice the size at 200 %, and in a window of 2,000 lines or more they do at any scale. In a low window the last groups are left out. The figures are drawn on the window only. Saved pictures, captures and exports do not have them.
 
 ## Preview the root scene
 

@@ -1,5 +1,6 @@
 #include "stats_plate.h"
 #include "columns.h"
+#include <cmath>
 
 namespace stats {
 using columns::fixed;
@@ -32,7 +33,7 @@ std::vector<Row> rows(const Figures& f, std::vector<std::string>& passes) {
     group();
     if (f.spot) {
         add("above ground", Spot::length(f.spot->above)), add("height", Spot::length(f.spot->height));
-        if (f.speed) add("speed", Spot::length(*f.speed) + "/s");
+        add("speed", f.speed ? Spot::length(*f.speed) + "/s" : "-");
         add("latitude deg", fixed(f.spot->latitude, 5)), add("longitude deg", fixed(f.spot->longitude, 5));
     }
     return all;
@@ -47,8 +48,9 @@ Plate plate(std::vector<Row> rows, int windowWidth, int windowHeight, double rat
     };
     Plate out;
     const auto all = std::move(rows);
-    // Twice the size where that leaves room for one group at least.
-    for (out.scale = ratio >= 1.5 || windowHeight >= 2000 ? 2 : 1; out.scale; --out.scale) {
+    // As large as the desktop draws its own letters, in whole steps, and larger
+    // by one for each 2,000 lines. Smaller where no group would have room.
+    for (out.scale = std::max({1, int(std::lround(ratio)), 1 + windowHeight / 2000}); out.scale; --out.scale) {
         rows = (Plate::width + 2 * Plate::margin) * out.scale > windowWidth ? std::vector<Row>() : all;
         const int most = std::min(Plate::highest, windowHeight / out.scale - 2 * Plate::margin);
         while (!rows.empty() && height(rows) > most) { // the last group goes

@@ -12,7 +12,8 @@ struct RayRenderer::StatsPlate {
     std::vector<std::string> passes; // that have a row
     stats::Plate now;
     uint32_t version = 0; // of the page
-    bool rested = false;  // it says that the picture is at rest
+    bool rested = false; // it says that the picture is at rest
+    std::optional<stats::Frames::Clock::time_point> newest; // frame that it tells of
 
     // A page for each frame that can be on its way.
     static constexpr VkDeviceSize pageBytes = stats::Plate::width * stats::Plate::highest;
@@ -56,10 +57,11 @@ void RayRenderer::refreshStats() {
     if (!m_devFuncs || !m_window->isValid() || !m_totalFrames) return;
     auto& p = *m_statsPlate;
     stats::Figures f;
-    m_stats->recent(f);
-    const bool rests = f.fps && !*f.fps;
-    if (rests && p.rested) return; // or the figures themselves would keep the picture busy
-    p.rested = rests;
+    const bool rests = !m_lastFrameTime;
+    m_stats->recent(f, rests);
+    const auto newest = m_stats->newest();
+    if (rests && p.rested && p.newest == newest) return; // or the figures themselves would keep the picture busy
+    p.rested = rests, p.newest = newest;
     describe(f);
     p.process.read(f);
     const auto size = m_window->swapChainImageSize();

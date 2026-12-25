@@ -121,7 +121,7 @@ int main() {
         const auto at = [&](double ms) { return start + std::chrono::microseconds(int64_t(ms * 1000)); };
         Frames frames(start);
         Figures none;
-        frames.recent(none, start);
+        frames.recent(none, true);
         CHECK(*none.fps == 0 && !none.frameMs);
         for (int i = 1; i <= 200; ++i) { // 2 seconds of 10 ms, with a slow one in each, on the way at 30 m/s
             frames.frame(i == 50 ? 90 : i == 150 ? 40 : 10, at(10 * i));
@@ -129,16 +129,16 @@ int main() {
             frames.place({.18 * i, 100, .24 * i});
         }
         Figures picture, terminal, again, rest;
-        frames.recent(picture, at(2000));
+        frames.recent(picture, false);
         frames.take(terminal, at(2000));
-        frames.recent(again, at(2000));
+        frames.recent(again, false);
         CHECK(*picture.slowestMs == 40 && *picture.gpuMs == 4 && *picture.splatRays == 200 && std::abs(*picture.fps - 1000 * 100 / 1030.) < .01);
         CHECK(picture.passes.size() == 1 && picture.passes[0].second == 1 && std::abs(*picture.speed - 30) < 1e-6);
         CHECK(*terminal.slowestMs == 90 && *terminal.gpuMs == 3 && std::abs(*terminal.fps - 100) < 1e-6 && std::abs(*terminal.speed - 30) < 1e-6);
         CHECK(*again.fps == *picture.fps && *again.slowestMs == 40); // nobody took anything away
         // Frames that only show the figures do not end a rest, nor change them.
         frames.frame(0, at(2400)), frames.gpu(77);
-        frames.recent(rest, at(2650));
+        frames.recent(rest, true);
         CHECK(*rest.fps == 0 && *rest.slowestMs == 40 && *rest.gpuMs == 4 && *rest.speed == 0);
         frames.take(terminal = {}, at(3000));
         CHECK(*terminal.fps == 1 && !terminal.frameMs);
@@ -146,8 +146,54 @@ int main() {
         Frames slow(start);
         for (int i = 1; i <= 4; ++i) slow.frame(700, at(700 * i));
         Figures f;
-        slow.recent(f, at(2800 + 600));
+        slow.recent(f, false);
         CHECK(std::abs(*f.fps - 1000 / 700.) < 1e-6);
+    }
+
+    // The speed: a freeze is no rest, a jump is no flight, and slow frames fly as fast.
+    {
+        const auto start = Frames::Clock::time_point() + std::chrono::hours(1);
+        const auto at = [&](double ms) { return start + std::chrono::microseconds(int64_t(ms * 1000)); };
+        Frames frames(start);
+        for (int i = 1; i <= 60; ++i) frames.frame(16.7, at(16.7 * i)), frames.place({.501 * i, 0, 0});
+        Figures frozen, thawed, away, back, terminal;
+        frames.recent(frozen, false); // however late somebody asks
+        CHECK(std::abs(*frozen.fps - 1000 / 16.7) < 1e-6 && std::abs(*frozen.speed - 30) < 1e-3 && *frames.newest() == at(1002));
+        frames.frame(900, at(1902)), frames.place({57.06, 0, 0});
+        frames.recent(thawed, false);
+        CHECK(*thawed.slowestMs == 900 && std::abs(*thawed.speed - 30) < 1e-3 && *frames.newest() == at(1902));
+        frames.jumped();
+        frames.recent(away, false);
+        CHECK(!away.speed && *away.fps > 0);
+        frames.frame(20, at(1922)), frames.place({1e6, 0, 0});
+        frames.take(terminal, at(1930));
+        CHECK(!terminal.speed);
+        frames.frame(20, at(1942)), frames.place({1e6 + .6, 0, 0});
+        frames.recent(back, false);
+        frames.take(terminal = {}, at(1950));
+        CHECK(std::abs(*back.speed - 30) < 1e-3 && std::abs(*terminal.speed - 30) < 1e-3);
+        // A rest between two flights takes no time. One frame alone has no speed.
+        Figures again;
+        frames.frame(0, at(9000)), frames.place({1e6 + .6, 0, 0});
+        frames.take(terminal = {}, at(9001));
+        CHECK(!terminal.speed);
+        frames.frame(10, at(9010)), frames.place({1e6 + .9, 0, 0});
+        frames.recent(again, false);
+        CHECK(std::abs(*again.speed - 30) < 1e-3);
+
+        for (double ms : {5., 16.7, 300., 400., 600., 1500., 4000.}) {
+            Frames steady(start);
+            int frame = 0, some = 0;
+            for (int tick = 1; tick <= 60; ++tick) {
+                while (ms * (frame + 1) <= 500 * tick) ++frame, steady.frame(frame > 1 ? ms : 0, at(ms * frame)), steady.place({.03 * ms * frame, 0, 0});
+                Figures f, g;
+                steady.take(f, at(500 * tick)), steady.recent(g, false);
+                for (const auto& s : {f.speed, g.speed}) CHECK(!s || std::abs(*s - 30) < 1e-3);
+                CHECK(f.speed.has_value() == bool(f.frameMs) && g.speed.has_value() == (frame > 1));
+                some += f.speed.has_value();
+            }
+            CHECK(some >= std::min(58., 30000 / ms - 2));
+        }
     }
 
     // The letters: all there, all different, and drawn where they should be.
@@ -199,6 +245,7 @@ int main() {
         const auto has = [](const Plate& p, uint8_t tone) { return std::count(p.page.pixels.begin(), p.page.pixels.end(), tone); };
         CHECK(has(here, Plate::Label) && has(here, Plate::Value) && !has(here, Plate::Warning) && has(there, Plate::Warning));
         CHECK(plate(all, 3804, 2116, 1).scale == 2 && plate(all, 1833, 997, 2).scale == 2 && plate(all, 300, 997, 2).scale == 1);
+        CHECK(plate(all, 2493, 1201, 1.25).scale == 1 && plate(all, 2493, 1201, 1.5).scale == 2 && plate(all, 3840, 2160, 3).scale == 3 && plate(all, 7680, 4320, 1).scale == 3 && plate(all, 480, 360, .6).scale == 1);
         // The border stays free, and it fits any window or is not there.
         std::vector<Row> many = all;
         for (int i = 0; i < 80; ++i) many.push_back({"a label that is far too long", "123456789012345678901234567890", false, i % 5 == 0});

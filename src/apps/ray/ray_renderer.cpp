@@ -3990,6 +3990,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
         applyCamera(it->second.camera);
         m_camera.filmScale = 24.f / it->second.focalLength;
     }
+    jumped();
     markCameraMotion();
     return true;
 }

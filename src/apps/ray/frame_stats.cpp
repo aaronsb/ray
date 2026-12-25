@@ -1,4 +1,4 @@
-// What --stats shows of a renderer. All of it was counted anyway, or is noted
+// What --stats and the plate on the picture show of a renderer. All of it was counted anyway, or is noted
 // while a frame is recorded. Nothing here waits for the GPU or takes a lock.
 #include "stats.h"
 #include "live_land.h"
@@ -7,6 +7,10 @@
 #include <algorithm>
 
 void RayRenderer::countFrames() { m_stats = std::make_shared<stats::Frames>(), m_statsForTerminal = true; }
+
+void RayRenderer::jumped() {
+    if (m_stats) m_stats->jumped();
+}
 
 // Qt has waited for the last frame that used this place in m_feedback.
 void RayRenderer::noteFrame(double ms) {

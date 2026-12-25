@@ -46,6 +46,7 @@ bool RayRenderer::setWalking(bool on) {
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
     m_walkInput = {};
+    jumped();
     if (on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
