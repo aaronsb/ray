@@ -27,6 +27,7 @@
 #include "../../parametric/mesh/mesh.h"
 #include "../../parametric/transform.h"
 #include <string>
+#include <thread>
 #include "../../parametric/csg/csg.h"
 #include "../../parametric/csg/csg_bvh.h"
 #include "../../parametric/materials/material.h"
@@ -105,7 +106,7 @@ public:
 
     // Keys and commands. A key looks up its command in commands.h, which changes
     // the setting that holds now.
-    bool fieldKey(int key);
+    bool fieldKey(QKeyCombination key);
     commands::Here here() const;
     QJsonArray setting(const QString& command) const;
     bool fieldCommand(const QString& name, bool on);
@@ -241,6 +242,12 @@ public:
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
     bool toggleFlight();
+    // On a land: puts a ball, a box or a teapot in front of the camera, or
+    // takes them all away with `nothing`. The remark says why not.
+    bool drop(const std::string& what, std::string* remark = nullptr);
+    bool toss(const std::string& what, std::string* remark = nullptr); // throws one along the view
+    std::string bodies() const; // where they are, for the terminal
+    bool throwWalker();
 
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
@@ -278,6 +285,9 @@ private:
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
+    bool fell(bool done, std::string* remark) const;
+    bool lampShows(const std::string& what, std::string* remark) const;
+    void measureWalk(const parametric::Vec3& before, double seconds);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -316,9 +326,41 @@ private:
     };
     std::vector<MadePipeline> m_making;
     std::vector<VkShaderModule> m_makingFrom;
+    // Versions of the passes that know bodies on a land. They are made in small
+    // pieces when the land has settled, or at the first throw, and used while
+    // there are bodies. Nothing waits for them but a throw, and the end of Ray
+    // for a piece that a thread has begun.
+    struct BodyShaders {
+        enum State { Making, Ready, Failed };
+        struct Job {
+            std::vector<VkSpecializationMapEntry> entries;
+            std::vector<char> constants;
+            uint32_t pass = 0;
+            bool shape = false, taken = false;
+            std::function<VkPipeline()> make;
+            VkPipeline made = VK_NULL_HANDLE; // by a thread, before `done`
+            float seconds = 0;
+            std::atomic<bool> done{false};
+        };
+        std::vector<std::unique_ptr<Job>> plan;
+        std::vector<std::thread> workers;
+        std::atomic<size_t> next{0};
+        std::atomic<bool> stop{false};
+        VkShaderModule module = VK_NULL_HANDLE;
+        State state = Making;
+        size_t taken = 0;
+        std::map<uint32_t, VkPipeline> pass;
+        std::vector<VkPipeline> shapes;
+    } m_bodyShaders;
+    void startBodyShaders(bool urgent);
+    BodyShaders::State bodyShaders(); // takes over what is made
+    void endBodyShaders();
+    bool bodiesShow() const;
+    void lookAgain();
     QElapsedTimer m_makingSince;
     void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
                       const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    std::function<VkPipeline()> pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
     QTimer m_noticeAgain;
@@ -478,6 +520,8 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        bool falls = false; // a body on a land, see live_fall.h
+        bool awake = false; // and in motion
         uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
@@ -620,6 +664,10 @@ private:
     FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
+    struct LiveFall; // see live_fall.h
+    std::shared_ptr<LiveFall> m_falls; // on a land
+    int m_dropped = 0;
+    QVector3D m_walkSpeed; // of the walker, in units of the scene a second
     bool m_landChanged = false, m_landStarted = false;
     bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
     void uploadLights(VkCommandBuffer cmd);
@@ -745,6 +793,7 @@ public:
     // Runs a command as if it had been typed. Keys use it.
     std::function<bool(const QJsonArray&)> command;
 
+    bool stays() const { return m_screenshotFilename.isEmpty(); } // open, and not for one picture from the command line
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
         m_screenshotFilename = filename;

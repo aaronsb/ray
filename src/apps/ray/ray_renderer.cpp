@@ -1,6 +1,7 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "live_fall.h"
 #include "show.h"
 #include "stats.h"
 #include "splat_sweep.h"
@@ -168,6 +169,7 @@ void RayRenderer::initResources() {
         std::map<uint32_t, uint32_t> copies;
         for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
         for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
+        if (m_land) m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -249,11 +251,11 @@ void RayRenderer::createMarkPools() {
         if (!pool) m_devFuncs->vkCreateQueryPool(m_window->device(), &info, nullptr, &pool);
 }
 
-void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                               const void* constants, size_t size, std::function<void(VkPipeline)> keep) {
+std::function<VkPipeline()> RayRenderer::pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                                                      const void* constants, size_t size) const {
     const auto* bytes = static_cast<const char*>(constants);
-    auto make = [vk = m_devFuncs, dev = m_window->device(), module, layout, entries = std::move(entries),
-                 values = std::vector<char>(bytes, bytes + size)]() -> VkPipeline {
+    return [vk = m_devFuncs, dev = m_window->device(), module, layout, entries = std::move(entries),
+            values = std::vector<char>(bytes, bytes + size)]() -> VkPipeline {
         // For the tests: a driver that takes its time.
         if (const int delay = qEnvironmentVariableIntValue("RAY_SHADER_DELAY")) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
         const VkSpecializationInfo special{uint32_t(entries.size()), entries.data(), values.size(), values.data()};
@@ -268,8 +270,65 @@ void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, s
         VkPipeline pipeline{};
         return vk->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     };
-    m_making.push_back({std::async(std::launch::async, std::move(make)), std::move(keep)});
 }
+
+void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                               const void* constants, size_t size, std::function<void(VkPipeline)> keep) {
+    m_making.push_back({std::async(std::launch::async, pipelineMaker(module, layout, std::move(entries), constants, size)), std::move(keep)});
+}
+
+// ---- Shaders that know bodies on a land
+
+void RayRenderer::startBodyShaders(bool urgent) {
+    auto& b = m_bodyShaders;
+    if (b.plan.empty()) return;
+    if (!b.module) {
+        b.module = createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/ray.spv");
+        for (auto& job : b.plan) job->make = pipelineMaker(b.module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
+    } else if (!urgent || b.workers.size() >= b.plan.size()) return;
+    // Two at first, beside all else that goes on. When somebody waits, one for each.
+    while (b.workers.size() < (urgent ? b.plan.size() : 2))
+        b.workers.emplace_back([&b] {
+            for (size_t i; !b.stop && (i = b.next++) < b.plan.size();) {
+                QElapsedTimer timer;
+                timer.start();
+                b.plan[i]->made = b.plan[i]->make();
+                b.plan[i]->seconds = float(timer.nsecsElapsed() * 1e-9);
+                b.plan[i]->done = true;
+            }
+        });
+}
+
+RayRenderer::BodyShaders::State RayRenderer::bodyShaders() {
+    auto& b = m_bodyShaders;
+    if (b.state == BodyShaders::Ready) return b.state;
+    for (auto& job : b.plan) {
+        if (job->done && !job->taken) {
+            job->taken = true, ++b.taken;
+            if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS")) printf("Shader for bodies, pass %u: %.1f s\n", job->pass, double(job->seconds)), fflush(stdout);
+            if (job->shape && job->made) b.shapes.push_back(job->made);
+            else if (job->made) b.pass[job->pass] = job->made;
+            else if (std::exchange(b.state, BodyShaders::Failed) != BodyShaders::Failed)
+                printf("The driver cannot make the shaders for things on a land, so nothing can be thrown here.\n"), fflush(stdout);
+        }
+    }
+    if (b.taken && b.taken == b.plan.size() && b.state == BodyShaders::Making) b.state = BodyShaders::Ready;
+    return b.state;
+}
+
+// Waits for no more than the pieces that a thread has begun.
+void RayRenderer::endBodyShaders() {
+    auto& b = m_bodyShaders;
+    b.stop = true;
+    for (auto& w : b.workers) w.join();
+    for (auto& job : b.plan)
+        if (job->made) m_devFuncs->vkDestroyPipeline(m_window->device(), job->made, nullptr);
+    if (b.module) m_devFuncs->vkDestroyShaderModule(m_window->device(), b.module, nullptr);
+    b.plan.clear(), b.workers.clear(), b.pass.clear(), b.shapes.clear();
+    b.module = VK_NULL_HANDLE, b.next = 0, b.taken = 0, b.stop = false, b.state = BodyShaders::Making;
+}
+
+bool RayRenderer::bodiesShow() const { return m_falls && m_falls->count() && m_bodyShaders.state == BodyShaders::Ready; }
 
 // True once all pipelines are there. Waits for them that long, or to the end below zero.
 bool RayRenderer::pipelinesReady(int milliseconds) {
@@ -286,7 +345,8 @@ bool RayRenderer::pipelinesReady(int milliseconds) {
 }
 
 bool RayRenderer::preparing() const {
-    return std::any_of(m_making.begin(), m_making.end(), [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; });
+    const auto open = [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; };
+    return std::any_of(m_making.begin(), m_making.end(), open);
 }
 
 // A frame with a few words, made of nothing but filled rectangles, since there
@@ -331,7 +391,11 @@ void RayRenderer::showNotice(const QString& text) {
     if (!marks.empty()) m_devFuncs->vkCmdClearAttachments(cmd, 1, &ink, uint32_t(marks.size()), marks.data());
     m_devFuncs->vkCmdEndRenderPass(cmd);
     m_window->frameReady();
-    // Look again soon, without drawing at full speed beside the compiler.
+    lookAgain();
+}
+
+// Soon, without drawing at full speed beside the compiler.
+void RayRenderer::lookAgain() {
     if (!m_noticeAgain.isActive()) {
         if (!m_noticeAgain.isSingleShot()) m_noticeAgain.callOnTimeout(m_window, [window = m_window] { window->requestUpdate(); });
         m_noticeAgain.setSingleShot(true);
@@ -354,7 +418,7 @@ void RayRenderer::initSwapChainResources() {
     initSplatPass();
     m_prevCamValid = false;
     m_frameIndex = 0;
-    m_needsImageTransition = true;
+    m_needsImageTransition = m_outdated = true; // no frame is in the new image yet
 }
 
 void RayRenderer::releaseSwapChainResources() {
@@ -390,11 +454,13 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     if (preparing()) printf("The driver still compiles shaders. Ray ends when it is done.\n"), fflush(stdout);
     pipelinesReady(-1);
+    endBodyShaders();
     if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
     m_levelPass.reset();
     if (m_land) m_land->releaseBuffers();
+    if (m_falls) m_falls->release();
     m_landStarted = false;
     m_memoryPass.reset();
     m_shadowPass.reset();
@@ -709,6 +775,17 @@ void RayRenderer::startNextFrame() {
                                       {900, 700}, {2560, 1400}, {800, 600}};
         m_window->resize(sizes[(m_frameIndex / 20) % 6]);
     }
+    // For the tests, as after the loss of the graphics card: once the file with
+    // this name exists, everything on the card goes and is made anew, one time.
+    if (static const auto when = qEnvironmentVariable("RAY_TEST_RELEASE"); !when.isEmpty() && QFile::exists(when)) {
+        static bool done = false;
+        if (!std::exchange(done, true)) {
+            m_devFuncs->vkDeviceWaitIdle(m_window->device());
+            releaseSwapChainResources(), releaseResources();
+            initResources(), initSwapChainResources();
+            return startNextFrame();
+        }
+    }
 
     adoptSplats();
     if (m_land) {
@@ -755,6 +832,10 @@ void RayRenderer::startNextFrame() {
         }
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    // The shaders for bodies wait until the tiles of the land are there, and nobody
+    // needs them for a picture from the command line.
+    if (advance && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
+    if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
     const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
@@ -875,7 +956,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower
@@ -1234,7 +1315,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8;
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8;
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1285,7 +1366,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8 |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8 |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -1529,6 +1610,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t ownMeshes;
         VkBool32 hasLand;
         VkBool32 shapesMove;
+        VkBool32 bodies;
         uint32_t show;
     };
     const auto& nodes = m_csgScene.nodes();
@@ -1548,6 +1630,7 @@ void RayRenderer::createComputePipeline() {
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
         m_scene && m_scene->animated.count("shape"),
+        false,
         uint32_t(showing())
     };
     const std::vector<VkSpecializationMapEntry> entries = {
@@ -1564,6 +1647,7 @@ void RayRenderer::createComputePipeline() {
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
+        {13, offsetof(DisplaySettings, bodies), sizeof(VkBool32)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const auto whole = [this](VkPipeline p) {
@@ -1572,6 +1656,16 @@ void RayRenderer::createComputePipeline() {
     };
     if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
     else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
+    // Bodies only matter to some passes, which light and show the picture. Those get
+    // a second version, each of its own, which is quicker to make than all in one.
+    static constexpr uint32_t bodyPasses[] = {RAY_BODY_PASSES}; // from CMakeLists.txt
+    const auto forBodies = [&](DisplaySettings own, uint32_t pass, bool shape = false) {
+        own.onlyPass = pass, own.bodies = true;
+        auto job = std::make_unique<BodyShaders::Job>();
+        const auto* bytes = reinterpret_cast<const char*>(&own);
+        job->entries = entries, job->constants.assign(bytes, bytes + sizeof(own)), job->pass = pass, job->shape = shape;
+        if (m_falls) m_bodyShaders.plan.push_back(std::move(job));
+    };
     const auto& materials = m_materials.materials();
     // Only what covers the land has to be matte. Shapes may be of anything, and
     // so may meshes that an instance gives a material. The one on their
@@ -1597,6 +1691,7 @@ void RayRenderer::createComputePipeline() {
             own.shares = shares;
             own.matteShapes = matteShapes;
             makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
+            if (std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
         };
         const auto forPass = [this](uint32_t pass) { return [this, pass](VkPipeline p) { if (p) m_passPipelines[pass] = p; }; };
         // The other passes ask for the shadows of shapes everywhere.
@@ -1608,10 +1703,14 @@ void RayRenderer::createComputePipeline() {
                 make(0, false, matteShapes, [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); });
         }
     }
+    for (uint32_t pass : bodyPasses)
+        if (std::none_of(m_bodyShaders.plan.begin(), m_bodyShaders.plan.end(), [&](const auto& job) { return job->pass == pass; })) forBodies(settings, pass);
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
 void RayRenderer::bindPass(VkCommandBuffer cmd, uint32_t pass) const {
+    if (bodiesShow())
+        if (const auto own = m_bodyShaders.pass.find(pass); own != m_bodyShaders.pass.end()) return m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own->second);
     const auto own = m_passPipelines.find(pass);
     m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == m_passPipelines.end() ? m_computePipeline : own->second);
 }
@@ -2674,6 +2773,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_landChanged = m_land->replanted;
         m_landMoved |= m_land->replanted;
         m_treeDirty |= m_land->replanted;
+        m_frameLog.step("bodies");
+        m_falls->place(cmdBuf);
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
@@ -2809,7 +2910,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     // Never import camera samples from another view, edit, or pupil.
-    const bool aa = showing() == Show::Picture && !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+    // No shader for bodies smooths edges, since a land has levels of splats instead.
+    const bool aa = showing() == Show::Picture && !bodiesShow() && !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
         !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
@@ -2915,7 +3017,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    for (auto pipeline : m_shapePipelines) {
+    for (auto pipeline : bodiesShow() ? m_bodyShaders.shapes : m_shapePipelines) {
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
@@ -2935,6 +3037,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 stages, 0, 1, &ready, 0, nullptr, 0, nullptr);
             pc.updateGI = pass;
+            bindPass(cmdBuf, pass);
             m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             if (pass == 10)
                 m_devFuncs->vkCmdDispatch(cmdBuf, LightField::opticalBudget / 256, 1, 1);
@@ -2969,6 +3072,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             m_bakePC.fieldFlags &= 4u | 16u | 512u | 8192u; // scene state, no display filters or debug overlays
             post(11);
         }
+        bindPass(cmdBuf, UINT32_MAX); // live splats bind none of their own
     }
 
     mark(cmdBuf, "edges");
@@ -3678,7 +3782,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
     if (!ply) {
         transitionImageLayout(cmdBuf, m_storageImage,
-                              VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              std::exchange(m_needsImageTransition, false) ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                               VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy region{};
@@ -4082,13 +4186,14 @@ bool RayRenderer::fieldCommand(const QString& name, bool on) {
     return true;
 }
 
-bool RayRenderer::fieldKey(int key) {
+bool RayRenderer::fieldKey(QKeyCombination key) {
     const auto& run = static_cast<RayWindow*>(m_window)->command;
     if (!run) return false;
+    const auto now = here();
     for (const auto& [name, preset] : m_viewpoints)
-        if (key == Qt::Key_A + preset.key - 'a') return run({"viewpoint", QString::fromStdString(name)});
-    const auto press = commands::pressed(QKeySequence(key), here());
-    if (!press || !press.command->example) return false;
+        if (commands::meansPlain(key, Qt::Key(Qt::Key_A + preset.key - 'a'), now)) return run({"viewpoint", QString::fromStdString(name)});
+    const auto press = commands::pressedInView(key, now);
+    if (!press) return false;
     const auto args = commands::pressArguments(press, setting(press.command->name));
     return !args.isEmpty() && run(args);
 }
@@ -4103,8 +4208,7 @@ void RayWindow::keyPressEvent(QKeyEvent* event) {
         if (command) command({"walk", false});
         return;
     }
-    if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&
-        m_renderer->fieldKey(event->key())) return;
+    if (m_renderer && !event->isAutoRepeat() && m_renderer->fieldKey(event->keyCombination())) return;
     if (event->key() == Qt::Key_Escape) {
         if (parent()) emit closeRequested();
         else close();
