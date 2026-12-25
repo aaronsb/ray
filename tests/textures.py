@@ -123,6 +123,32 @@ def test_mirror(directory):
     print("reflected colors match at", len(POINTS), "points")
 
 
+def test_far(directory):
+    # Every pixel sees many squares of a fine pattern, straight and in a mirror.
+    # It has to show their mean light, without a grain of its own.
+    write_panel(directory, "map_Kd images/fine.png", (1, 1, 1))
+    fine = Image.new("RGB", (64, 64), (60, 60, 60))
+    for y in range(64):
+        for x in range(y % 2, 64, 2):
+            fine.putpixel((x, y), (250, 250, 250))
+    fine.save(directory / "images" / "fine.png")
+    wanted = display([(a + b) / 2 for a, b in zip(linear((60,) * 3), linear((250,) * 3))], 1)
+    mirror = """(material mirror (type metal) (rgb 1 1 1) (roughness 0))
+(shape (box (at 0 0 -0.1) (half 3 3 0.1)) mirror)
+"""
+    for name, view in (("straight", "(camera (at 0 0 40) (target 0 0 0))\n(instance panel (at 0 0 0) (scale 0.5) file-materials)\n"),
+                       ("mirror", mirror + "(camera (at 0 0 10) (target 0 0 0))\n(instance panel (at 0 0 30) (scale 0.5) file-materials)\n")):
+        run(directory, EVEN + view, directory / "far.png")
+        with Image.open(directory / "far.png") as image:
+            frame = image.convert("RGB")
+        w, h = frame.size
+        box = frame.crop((round(w/2 - .015*h), round(h/2 - .015*h), round(w/2 + .015*h), round(h/2 + .015*h)))
+        stat = ImageStat.Stat(box)
+        print("a fine pattern far away,", name, stat.mean, "wanted", wanted, "grain", max(stat.stddev))
+        near(stat.mean, wanted, 3, name)
+        assert max(stat.stddev) < 2, "a far pattern shows grain"
+
+
 def test_missing(directory):
     write_panel(directory, "map_Kd images/absent.png")
     log = run(directory, FRONT, directory / "missing.png")
@@ -338,7 +364,7 @@ def test_baked(directory):
 
 if __name__ == "__main__":
     # Each test waits for its own screenshots, so none may see another's.
-    for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+    for test in (test_orientation, test_mirror, test_far, test_missing, test_bounce, test_moved, test_buried,
                  test_settled_edges, test_cutout, test_baked):
         with tempfile.TemporaryDirectory() as temp:
             test(Path(temp))
