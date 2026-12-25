@@ -235,11 +235,12 @@ void RayRenderer::WorldTree::createCanopy() {
         }
     }
     // After the clouds, the light in the air along each block of pixels, the
-    // tables of the air, and a map of the sky, as in field/air.glsl.
+    // tables of the air, a map of the sky, the shadows of hills, and the shade
+    // of clouds along lines from the eye, as in field/air.glsl.
     const AirTables air(r.m_lights.haze());
-    constexpr VkDeviceSize blocks = 480 * 271 * 16 * 16, map = 192 * 108 * 16;
+    constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
     const VkDeviceSize clouded = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16; // the map of clouds and its coarse level
-    r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
     memcpy(data, &head, sizeof(head));
@@ -459,7 +460,7 @@ void RayRenderer::createWorldTree() {
     t.createShade();
     t.createLamps();
     createBuffer(WorldTree::sunBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                     (m_stats ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // for figures, which can be wanted later
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.sun, t.sunMemory);
     if (m_land) {
         t.instances.resize(t.count);

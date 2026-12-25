@@ -63,6 +63,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    plate_color.frag
     traced_depth_vertex.vert
     traced_depth_color.frag
     blend_probe_color.frag
@@ -180,6 +181,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/terminal.cpp
     src/apps/ray/console.cpp
     src/apps/ray/frame_stats.cpp
+    src/apps/ray/stats_plate.cpp
+    src/apps/ray/picture_stats.cpp
 )
 
 # ============ CLI TOOLS ============
@@ -336,6 +339,10 @@ if(BUILD_TESTING)
     add_executable(projected_area_test tests/projected_area.cpp)
     target_link_libraries(projected_area_test PRIVATE Qt6::Gui)
     add_test(NAME projected_area COMMAND projected_area_test)
+    add_executable(shafts_test tests/shafts.cpp)
+    add_test(NAME shafts COMMAND shafts_test)
+    add_executable(sun_disc_test tests/sun_disc.cpp)
+    add_test(NAME sun_disc COMMAND sun_disc_test)
     add_executable(cloud_shade_test tests/cloud_shade.cpp)
     target_link_libraries(cloud_shade_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME cloud_shade COMMAND cloud_shade_test)
@@ -344,7 +351,7 @@ if(BUILD_TESTING)
     add_executable(cloud_between_test tests/cloud_between.cpp)
     target_link_libraries(cloud_between_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME cloud_between COMMAND cloud_between_test)
-    add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
+    add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp src/apps/ray/stats_plate.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(frame_log_test tests/frame_log.cpp)
     target_link_libraries(frame_log_test PRIVATE Threads::Threads)
