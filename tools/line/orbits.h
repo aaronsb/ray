@@ -20,11 +20,13 @@ inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1]
 struct Path {
     double size = 1, eccentricity = 0, lean = 0; // size: half of the long axis
     double node = 0, nearest = 0, place = 0;     // where it rises through the plane, its nearest point from there, and where the body is
+    double axis = 0;                             // which way the axis of the body leans
     Vec at(double turn) const;                   // turn: around the middle of the ellipse, 0 at the nearest point
     Vec body() const { return at(place); }
 };
-// What the data do not say: node, nearest and place, from the name alone.
+// What the data do not say: node, nearest, place and axis, from the name alone.
 void invent(Path& path, const QString& id);
+Vec axisOf(const Path& path, double tilt); // of the body's own turning, one long
 
 struct View {
     double yaw = 0, pitch = 0; // of the eye around the target
@@ -53,6 +55,7 @@ class OrbitsPane : public QWidget {
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> send; // a line. As long as nobody says otherwise, to the command line
     void front(bool is);
+    void active(bool is) { awake = is, update(); } // only the pane that gets the keys has its accent
 
   private:
     struct Body {
@@ -61,6 +64,7 @@ class OrbitsPane : public QWidget {
         double au = 0;
         QJsonObject data;
         orbits::Path path;
+        double tilt = 0;
         bool air = false;
     };
     struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
@@ -73,16 +77,16 @@ class OrbitsPane : public QWidget {
     QHash<QString, size_t> index;
     double most = 1; // au for a length of 1 in the true scale
     QHash<QString, std::vector<std::pair<double, double>>> steps; // au and the even size, for what circles a body
-    // The view stands at the body that one looks at, and `away` from it once
-    // somebody has moved it. mix: 0 for even orbits, 1 for the true scale.
-    QString at;
+    // The view stands at a body, and `away` from it once somebody has moved it.
+    // That is the one where the line is, until somebody zooms to another. mix: 0 for even orbits, 1 for the true scale.
+    QString at, stand;
     State now, from, to;
     bool fitted = true; // as `fit` says, until somebody zooms or moves it
     QElapsedTimer clock;
     int lasts = 300;
     std::vector<Spot> spots;
     std::optional<QPointF> pressed, last;
-    bool dragging = false;
+    bool dragging = false, awake = true;
     QString under, held, told; // the body below the mouse, and the one whose card stays
     QElapsedTimer closing;     // of the reticle
 
@@ -95,7 +99,9 @@ class OrbitsPane : public QWidget {
     double extents(const State& s) const;                                // the scale that shows the whole system
     double scaleFor(double reach, double pitch) const;
     void card(QPainter& g, const Body& b, QPointF at, double size);
-    double fit(const State& s) const; // the scale that shows the body one looks at with all around it
+    double fit(const State& s, const QString& id, bool all = false) const; // the scale that shows a body with what circles it
+    void visit(const QString& id, bool all = false);
+    void stepOut();
     void glide(const State& there, int milliseconds);
     void step();
     void act(const QString& word);
