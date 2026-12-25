@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPalette>
 #include <QScreen>
 #include <QStyleHints>
 #include <QTabBar>
@@ -33,8 +34,10 @@ int main(int argc, char** argv) {
         const auto was = look;
         look = light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
         look.small = was.small, look.large = was.large, look.scale = was.scale;
+        const QPalette rest{QColor(look.page)}; // scroll bars and menus
+        app.setPalette(rest);
         app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LightPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
-                                  "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
+                                  "QTextEdit { color: %3 } QLineEdit { placeholder-text-color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
                                   "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
                                   // The names of panes that lie behind each other, as the figure underlines the body one looks at.
                                   "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: 6px 0 2px 24px; padding: 2px 0 }"
