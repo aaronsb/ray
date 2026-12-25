@@ -16,6 +16,7 @@ class Past : public QAbstractScrollArea {
     int note(const QString& text);                   // from nobody's command. Returns its place
     void picture(int place, const QImage& of);       // in the place of a note
     void clear() { items.clear(), arrange(); }
+    void active(bool is) { if (resting == is) resting = !is, arrange(); } // gray signs, while another pane gets the keys
     int lines(int count) const { return count * u(17); }
     int room() const;                                // for a picture, in Qt's pixels
     std::function<void(const QString& text)> copy;   // takes a command
@@ -42,6 +43,7 @@ class Past : public QAbstractScrollArea {
     struct Spot { QRect at; int item, what; QString text; }; // what: 0 opens it, 1 the rest, 2 copies the text
     const Look& look;
     QString amount = "summary";
+    bool resting = false;
     std::vector<Item> items;
     std::vector<Piece> pieces;
     std::vector<Spot> spots;

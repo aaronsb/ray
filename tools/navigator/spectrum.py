@@ -453,7 +453,7 @@ class Light:
         return y + 2
 
     def map(self):
-        return {"width": self.g.width, "height": self.g.height, "places": self.places}
+        return {"width": self.g.width, "height": self.g.height, "places": self.places, "accents": self.g.accents()}
 
 
 @lru_cache(4)
