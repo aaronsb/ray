@@ -808,6 +808,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         // A window shows coarse land early and refines it. A picture for a
         // file waits for all of it.
         if (!r.m_capturePending && begun.elapsed() > early && !shown[Ground].empty()) break;
+        r.m_frameLog.step("wait");
         std::unique_lock hold(lock);
         done.wait_for(hold, std::chrono::milliseconds(2));
     }

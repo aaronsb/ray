@@ -38,10 +38,20 @@ int main() {
     const auto sleeps = figures(line, "sleeps"), works = figures(line, "works");
     check(sleeps[0] >= 29 && sleeps[1] < 15, "sleeping", line);
     check(works[0] >= 29 && works[1] >= 29 && works[1] <= works[0] + 1, "working", line);
-    check(sleeps[2] >= 0 && works[2] >= 0 && works[1] + works[2] <= works[0] + 1, "the wait for a core", line);
+    // Where the system does not count it there is a "-", which reads as -1 here.
+    check((sleeps[2] >= 0) == (works[2] >= 0) && works[1] + works[2] <= works[0] + 1, "the wait for a core", line);
     check(line.find("next") == std::string::npos, "a step that has not ended", line);
     check(line.find(" tiles 3") != std::string::npos, "a figure", line);
     check(log.take().find("works") == std::string::npos, "the last line", line);
+    // A step that comes again adds to the first, and the line stays short.
+    for (int k = 0; k < 50; ++k) {
+        log.step("again");
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        log.step("other");
+    }
+    log.step("next");
+    const auto many = log.take();
+    check(many.find("again") == many.rfind("again") && figures(many, "again")[0] >= 9, "a step that comes many times", many);
     printf("%s\n", line.c_str());
     return bad != 0;
 }
