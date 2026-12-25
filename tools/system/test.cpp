@@ -343,6 +343,7 @@ static void leastMasses(long many) {
         const Value& view = s.get(s.star(), "view");
         check(view.origin == Origin::Follows && std::abs(view.number - 30) < 1e-3, "a known angle is not taken for the system");
         check(std::abs(s.get(*s.find("b"), "mass").number - 10) < 1e-3 && std::abs(s.get(*s.find("d"), "mass").number - 4 / std::sin(80 * M_PI / 180)) < 1e-3, "a planet does not use the angle that counts for it");
+        check(why(s, "b", "mass").find("measured at least 5, angle of view known for the system 30 degrees") != std::string::npos, "nobody says how a mass came from a least one");
         const Read passes = system(5, one + "{\"id\":\"c\",\"orbit\":0.9,\"transits\":\"yes\"}\n");
         System edge(passes.seed, passes.statements);
         check(edge.get(*edge.find("b"), "mass").number == 5, "a planet that passes before its star does not give the angle");

@@ -124,6 +124,7 @@ class Ask {
     double up(const char* property) { return number(*body.parent, body.parent->id + ".", property); }
     double star(const char* property) { return number(system.star(), "star.", property); }
     const Value& value(const char* property) { return value(body, "", property); }
+    const Value& starValue(const char* property) { return value(system.star(), "star.", property); }
     const Value& upValue(const char* property) { return value(*body.parent, body.parent->id + ".", property); }
     Kind kind() const { return body.kind; }
     Kind upKind() const { return body.parent->kind; }

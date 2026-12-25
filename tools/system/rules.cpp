@@ -182,7 +182,13 @@ bool watched(System& system, Body&) {
 std::function<bool(System&, Body&)> onlyIfStated(const char* name) { return [name](System&, Body& b) { return b.stated.count(name) || b.given.count(name); }; }
 
 double weigh(Ask& a) {
-    if (a.kind() == Planet && a.stated(named::leastMass) && a.value(named::leastMass).is()) return a(named::leastMass) / std::sin(std::max(a(named::view), .01) * degree);
+    if (a.kind() == Planet && a.stated(named::leastMass) && a.value(named::leastMass).is()) {
+        const double least = a(named::leastMass), angle = a(named::view);
+        char text[120];
+        std::snprintf(text, sizeof text, "measured at least %.4g, angle of view %s %.3g degrees", least, ownView(a.self()) >= 0 ? "of its own" : a.starValue(named::view).origin == Origin::Drawn ? "drawn" : "known for the system", angle);
+        a.say(text);
+        return least / std::sin(std::max(angle, .01) * degree);
+    }
     double u = a.dice();
     for (const Sort& s : stepTo(a.kind()).sorts) {
         const double chance = s.chance(a);
