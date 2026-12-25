@@ -127,6 +127,7 @@ Line::Line() {
              if (keep) keep();
              if (tell) tell({{"changed", "settings"}, {"to", remembered()}});
              if (Settings::find(w[1])->quiet) return {};
+             answer.setting = {w[1], was, is};
              said = Settings::text(w[1], is);
              if (const auto lacks = Ray::lacks(w[1], is); !lacks.isEmpty()) said += "\n" + lacks;
              if (w[1] == "exposure" && ray) ray->expose(true);
@@ -158,11 +159,14 @@ Line::Line() {
              const auto was = now(w[1], w[2]);
              const auto from = causes(w[1], w[2]);
              const auto old = bodies;
+             const auto were = data();
              QString table;
              if (const auto why = change(next, table); !why.isEmpty()) return why;
              said = w[1] + "." + w[2] + ": " + was + " -> " + now(w[1], w[2]);
              if (!from.isEmpty()) said += "\nIt no longer follows from " + from.join(", ") + ", so the two can contradict each other. undo lets it follow again.";
              if (!body(w[1])) said = w[1] + " has no room any more.";
+             answer = compared(were, data(), {w[1], shown}, w[1] + "." + w[2]);
+             if (!from.isEmpty()) answer.details["text"] = "It no longer follows from " + from.join(", ") + ". undo lets it follow again.";
              for (const auto& row : differences(old, {w[1], shown}, w[1] + "." + w[2])) said += "\n" + row;
              return {};
          }},
@@ -205,6 +209,7 @@ Line::Line() {
              const auto kept = before;
              const auto now = state;
              const auto were = bodies;
+             const auto had = data();
              if (const auto why = change(old, said); !why.isEmpty()) return why;
              if (old.seed == now.seed && old.stated != now.stated) { // the same bodies, so what differs says more than the table
                  QStringList of{shown};
@@ -212,6 +217,7 @@ Line::Line() {
                      for (auto it = stated.begin(); it != stated.end(); ++it)
                          if (old.stated.value(it.key()) != now.stated.value(it.key())) of.prepend(it.key().section('.', 0, -2));
                  if (const auto rows = differences(were, of); !rows.isEmpty()) said = rows.join('\n');
+                 answer = compared(had, data(), of);
              }
              before = kept;
              before.pop_back();
@@ -224,6 +230,15 @@ Line::Line() {
          [this](const QStringList& w, QString&) -> QString {
              if (!Ray::knows(w[1])) return "Ray has no word " + w[1] + ". help ray lists them.";
              return ray ? ray->run(w.mid(1).join(' ')) : "Ray is not here.";
+         }},
+        {"show", "show [NUMBER]", "All that an answer holds, by the number behind it. Alone, it takes the last one that has more to say.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             bool number = w.size() < 2;
+             const int id = w.value(1).toInt(&number) * (w.size() > 1);
+             if (w.size() > 1 && !number) return w[1] + " is no number.";
+             said = entries.text(id);
+             answer.open = true;
+             return said.isEmpty() ? w.size() > 1 ? "There is no answer " + w[1] + "." : "No answer has more to say." : QString();
          }},
         {"help", "help [WORD]", "All words, or one of them. help ray lists those of Ray.", none,
          [this](const QStringList& w, QString& said) -> QString {
@@ -454,7 +469,7 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["running"] = ray && ray->running(), o["plates"] = plates, o["settings"] = remembered(), o["mappings"] = mappings.json();
+    o["running"] = ray && ray->running(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
     return {{"now", o}};
 }
 
@@ -493,7 +508,7 @@ void Line::cancel(const QString& from) {
     ask({});
 }
 
-bool Line::take(const QString& text, const QString& from) {
+bool Line::take(const QString& text, const QString& from, const QString& pane) {
     auto all = split(text);
     if (!waiting.isEmpty()) {
         if (all.isEmpty()) return cancel(from), true;
@@ -516,10 +531,15 @@ bool Line::take(const QString& text, const QString& from) {
         }
     waiting.clear();
     ask({});
-    return finish(all, from);
+    return finish(all, from, pane);
 }
 
-bool Line::finish(const QStringList& all, const QString& from) {
+QString Line::outline() const {
+    const auto star = bodies.empty() ? QString() : now(bodies[0].id, "class").section(',', 0, 0);
+    return (state.file.isEmpty() ? "system " + state.seed : state.seed.section('/', -1)) + ", " + (star.isEmpty() || star == "none" ? QString() : "star " + star + ", ") + QString("%1 bodies").arg(bodies.size());
+}
+
+bool Line::finish(const QStringList& all, const QString& from, const QString& pane) {
     const auto* word = find(all[0]);
     // As one would type it, so that the history is a script.
     auto written = all;
@@ -531,19 +551,51 @@ bool Line::finish(const QStringList& all, const QString& from) {
         return why.isEmpty();
     }
     if ((all[0] == "state" || all[0] == "why") && all.size() > 2) written[1] += "." + written.takeAt(2);
-    last = written.join(' ');
+    const auto command = written.join(' ');
+    if (pane.isEmpty()) last = command; // an empty line repeats what somebody typed
     // Many small moves are one.
-    if (all[0] == "pan" && !history.isEmpty() && history.last().startsWith("pan ") && !last.contains('+') && !last.contains('-')) history.last() = last;
-    else if (all[0] == "set" && all.size() > 2 && !history.isEmpty() && history.last().startsWith("set " + all[1] + " ")) history.last() = last;
-    else history << last;
-    if (tell) tell({{"line", last}, {"from", from}});
+    if (all[0] == "pan" && !history.isEmpty() && history.last().startsWith("pan ") && !command.contains('+') && !command.contains('-')) history.last() = command;
+    else if (all[0] == "set" && all.size() > 2 && !history.isEmpty() && history.last().startsWith("set " + all[1] + " ")) history.last() = command;
+    else history << command;
+    // Between the two states of its entry stands all that a command says, as text for
+    // scripts. Who draws entries leaves that out.
+    const auto hear = [&](const char* key, const QString& text) {
+        if (!text.isEmpty() && tell) tell({{key, text}, {"from", from}});
+    };
+    answer = {};
+    if (const auto e = entries.begin(all, command, pane); tell) tell({{"entry", e}, {"from", from}});
+    hear("line", command);
     QString said, why;
     if (word) why = word->run(all, said);
     else if (!Ray::knows(all[0])) why = "There is no word " + all[0] + ". help lists them.";
-    else why = ray ? ray->run(last) : "Ray is not here.";
-    if (!why.isEmpty() && tell) tell({{"refused", why}, {"from", from}});
-    if (!said.isEmpty() && tell) tell({{"said", said}, {"from", from}});
-    if (const auto more = std::exchange(news, {}); !more.isEmpty() && tell) tell({{"said", more.join('\n')}, {"from", from}});
+    else why = ray ? ray->run(command) : "Ray is not here.";
+    hear("refused", why), hear("said", said);
+    answer.refused = why, answer.notes = std::exchange(news, {});
+    hear("said", answer.notes.join('\n'));
+    const auto kind = all[0];
+    if (why.isEmpty() && answer.summary.isEmpty()) {
+        if (kind != "show" && said.contains("\nbody ")) { // the figure shows what this table says
+            if (kind == "at" || kind == "up") {
+                const auto around = std::count_if(bodies.begin(), bodies.end(), [&](const auto& b) { return b.parent == state.at; });
+                answer.summary = "looks at " + state.at + (around ? QString(", with %1 around it").arg(around) : QString());
+            } else answer.summary = kind == "sort" ? "by " + QString(state.sort == "orbit" ? "orbit" : "gravity well") : outline();
+            answer.details["text"] = said;
+        } else if (kind == "help" && all.size() < 2) answer.summary = "all words", answer.details["text"] = said, answer.open = true;
+        else if (kind == "set" && all.size() < 2) answer.summary = "all settings", answer.details["text"] = said, answer.open = true;
+        else if (kind == "set") answer.summary = said.section('\n', 0, 0), answer.notes = said.section('\n', 1).split('\n', Qt::SkipEmptyParts) + answer.notes;
+        else {
+            answer.read(said);
+            if (kind == "help" || kind == "why" || kind == "show") answer.open = true;
+        }
+        if (kind == "pan") {
+            QMap<double, QString> around;
+            for (const auto& b : bodies)
+                if (b.parent == state.at) around[b.data["orbit"].toObject()["value"].toDouble()] = b.id;
+            const auto names = around.values();
+            if (!names.isEmpty()) answer.summary = "strip moved to " + names[std::clamp(int(this->from), 0, int(names.size()) - 1)];
+        }
+    }
+    if (const auto e = entries.end(answer); tell) tell({{"entry", e}, {"from", from}});
     return why.isEmpty();
 }
 

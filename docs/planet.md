@@ -18,15 +18,21 @@ The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](..
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
-For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
+For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1) (snow "earth.snow"))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
 
 ## What you see
 
-The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin, and snow lies some 600 m above that. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
+The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin. Snow lies above some 2,100 m around the valley, above 5,200 m at the equator, and down to the level of the sea near the poles. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
 
 [![Clouds around white mountains with patches of rock, and the shadows of clouds on the snow](media/planet-noon.png)](media/planet-noon.png)
 
 [noon.scene](../scenes/planet/noon.scene) starts on the other side of the pole, at 71 degrees north, where the sun stands 70 degrees high. The sun is the same as in the valley, where it stands at 31 degrees. Day, dusk and night come from the place on the ball.
+
+## Snow
+
+[earth.snow](../scenes/planet/earth.snow) is a table of plain numbers: for each of 19 latitudes and 25 heights the share of the year for which snow lies there. [snow.h](../src/parametric/land/snow.h) reads it once, when the scene opens, and keeps two heights for each latitude. Open ground is white above the height where snow lies for more than half of the year. A forest gives way above the height where it stays all year. In between, the trees stand as they do elsewhere. Ground that is too steep for snow stays rock.
+
+Ray does not know why snow lies where it does. Another table makes another planet, and [the scene format](scene-format.md#snow-on-a-planet) describes how to write one. Without a table snow begins some 600 m above the forest everywhere, also at the equator, and forests grow at the poles. The table is for land only, and a sea does not freeze.
 
 ## Land in tiles
 
@@ -95,7 +101,7 @@ A mesh has seven copies at most, because Ray treats a mesh with eight or more as
 
 ### Automatic exposure
 
-The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
+The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. High up, where white clouds fill the view, it falls earlier, and the dark of space does not count. That rule takes over little by little between 10 and 20 km. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
 ### Glass and mirrors
 
@@ -113,7 +119,7 @@ Once the camera has been still for 15 frames, the number of Gaussians grows bit 
 
 ## Controls
 
-Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
+Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. **B** drops a ball, a box or a teapot, and **T** throws you: see [bodies on a land](physics.md#bodies-on-a-land). Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
 
 ## How the build grows the plants
 
@@ -126,9 +132,9 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
-- **No physics.** The loader refuses a planet together with physics.
+- **No physics scenes.** The loader refuses a planet together with the `physics` form. [Bodies on a land](physics.md#bodies-on-a-land) need no form.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.
-- **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
+- **You walk through branches.** The ground and the trunks stop you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
 - **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.

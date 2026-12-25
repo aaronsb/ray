@@ -1,4 +1,5 @@
 #include "panes.h"
+#include "past.h"
 #include "figure.h"
 #include "known.h"
 #include <QApplication>
@@ -6,6 +7,7 @@
 #include <QDir>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -13,8 +15,6 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QTextCursor>
-#include <QTextEdit>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QUrl>
@@ -44,17 +44,19 @@ void Link::hear() {
         const auto o = QJsonDocument::fromJson(socket.readLine()).object();
         if (o.contains("now")) {
             now = o["now"].toObject();
-            for (const auto& h : now["history"].toArray()) history << h.toString();
+            for (const auto& e : now["entries"].toArray())
+                if (e.toObject()["by"].toString().isEmpty()) history << e.toObject()["command"].toString();
         }
         if (const auto key = o["changed"].toString(); !key.isEmpty()) now[key] = o["to"];
         if (o.contains("prompt")) now["prompt"] = o["prompt"], now["asks"] = o["asks"], now["options"] = o["options"];
-        if (o.contains("line")) history << o["line"].toString();
+        // What the arrow up brings back is what somebody typed.
+        if (const auto e = o["entry"].toObject(); !e.isEmpty() && !e["done"].toBool() && e["by"].toString().isEmpty()) history << e["command"].toString();
         for (const auto& listener : listeners) listener(o);
     }
 }
 
 void Link::menu(QMenu& menu, const QString& id) {
-    const auto word = [this](QMenu* in, const QString& label, const QString& text) { in->addAction(label, [this, text] { send(text); }); };
+    const auto word = [this](QMenu* in, const QString& label, const QString& text) { in->addAction(label, [this, text] { send(text, text.isEmpty() ? "" : "system"); }); };
     const auto no = [&](const QString& text) { menu.addAction(text)->setEnabled(false); };
     if (!history.isEmpty()) word(&menu, "Repeat: " + history.last(), "");
     menu.addSection(id);
@@ -135,7 +137,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
-    page->chosen = [this](const QString& id) { this->link.send(this->link.now["asks"].toString() == "body" ? id : "at " + id); };
+    page->chosen = [this](const QString& id) { this->link.now["asks"].toString() == "body" ? this->link.send(id) : this->link.send("at " + id, "system"); };
     page->pulled = [this](double columns, bool over) {
         if (!moving) moving = true, begun = page->strip["from"].toDouble();
         move(begun + columns, over);
@@ -169,7 +171,7 @@ void FigurePane::move(double to, bool over) {
     from = std::clamp(to, 0., most);
     if (!over) return draw();
     moving = false, settle.stop();
-    link.send("pan " + QString::number(from, 'f', 2));
+    link.send("pan " + QString::number(from, 'f', 2), "system");
 }
 
 void FigurePane::wheelEvent(QWheelEvent* e) {
@@ -255,10 +257,11 @@ struct LinePane::Entry : QLineEdit {
 };
 
 LinePane::LinePane(Link& link, const Look& look, const QString& program)
-    : link(link), look(look), program(program), past(new QTextEdit), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
+    : link(link), look(look), program(program), past(new Past(look)), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
     past->installEventFilter(entry);
-    past->setReadOnly(true), past->setFont(letters::font(look.small, look.scale)), past->document()->setMaximumBlockCount(2000), past->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    past->setMinimumHeight(2 * QFontMetrics(past->font()).lineSpacing());
+    past->setMinimumHeight(past->lines(2));
+    past->copy = [this](const QString& text) { QGuiApplication::clipboard()->setText(text), note("Copied: " + text); };
+    if (link.tell) past->tell = [this, last = QString()](const QString& text) mutable { if (std::exchange(last, text) != text) this->link.tell(QJsonDocument(QJsonObject{{"past", text}}).toJson(QJsonDocument::Compact)); };
     choices->setFont(letters::font(look.small, look.scale)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
     choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();
     prompt->setFont(letters::font(look.large, look.scale)), entry->setFont(letters::font(look.large, look.scale));
@@ -281,26 +284,35 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
         entry->setFocus(), offer(this->link.now["options"].toArray());
     });
     past->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(past, &QTextEdit::customContextMenuRequested, this, [this](const QPoint& at) {
-        const std::unique_ptr<QMenu> menu(past->createStandardContextMenu());
-        if (more) menu->addSeparator(), more(*menu);
-        menu->exec(past->mapToGlobal(at));
+    connect(past, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        QMenu menu(this);
+        menu.addAction("Copy all that shows", [this] { QGuiApplication::clipboard()->setText(past->text()); });
+        auto* how = menu.addMenu("How much shows");
+        const auto is = this->link.now["settings"].toObject()["lines"].toString("summary");
+        for (const auto& [word, what] : {std::pair{"quiet", "What was typed, and faults"}, {"summary", "Also what the panes did"}, {"all", "Everything, also how the view moved"}}) {
+            auto* one = how->addAction(what, [this, word] { this->link.send(QString("set lines ") + word, "line"); });
+            one->setCheckable(true), one->setChecked(is == word);
+        }
+        if (more) menu.addSeparator(), more(menu);
+        menu.exec(past->mapToGlobal(at));
     });
     link.listeners.push_back([this](const QJsonObject& change) { hear(change); });
 }
 
-int LinePane::lowest() const { return 5 * QFontMetrics(past->font()).lineSpacing() + 12 + entry->sizeHint().height() + 4; }
+int LinePane::lowest() const { return past->lines(7) + 12 + entry->sizeHint().height() + 4; }
 
 void LinePane::hear(const QJsonObject& o) {
-    if (o.contains("now"))
-        for (const auto& h : std::as_const(link.history)) note("> " + h);
+    if (o.contains("now")) {
+        past->showing(link.now["settings"].toObject()["lines"].toString());
+        for (const auto& e : link.now["entries"].toArray()) past->entry(e.toObject());
+    }
+    if (o["changed"] == "settings") past->showing(o["to"].toObject()["lines"].toString());
     if (o.contains("now") || o.contains("prompt")) ask();
-    if (o.contains("line")) note("> " + o["line"].toString());
-    // The figure shows what a table would say.
-    if (const auto said = o["said"].toString(); !said.isEmpty() && !said.contains("\nbody ")) note(said);
+    if (o.contains("entry")) past->entry(o["entry"].toObject()), inside = !o["entry"].toObject()["done"].toBool();
+    for (const char* key : {"said", "refused"}) // the entry says it, unless no command did
+        if (!inside && o.contains(key)) note(o[key].toString());
     if (o.contains("picture")) put(o["of"].toString());
     if (o.contains("completed")) entry->setText(o["completed"].toString()), offer(o["offers"].toArray());
-    if (o.contains("refused")) note(o["refused"].toString());
 }
 
 void LinePane::ask() {
@@ -317,14 +329,7 @@ void LinePane::offer(const QJsonArray& options) {
     choices->setText(links.join("&nbsp; ")), choices->setVisible(!links.isEmpty());
 }
 
-void LinePane::note(const QString& text) {
-    // Plain text, and no markup that somebody may have written.
-    QTextCursor end(past->document());
-    end.movePosition(QTextCursor::End);
-    if (!past->document()->isEmpty()) end.insertBlock();
-    end.insertText(text);
-    past->verticalScrollBar()->setValue(past->verticalScrollBar()->maximum());
-}
+void LinePane::note(const QString& text) { past->note(text); }
 
 // Drawn here once more, for the width of the history, since letters of whole
 // pixels do not shrink well. It stays as it was.
@@ -332,26 +337,16 @@ void LinePane::put(const QString& of) {
     if (!pictures++ && grow) grow();
     const auto file = folder.filePath(QString("snapshot-%1").arg(pictures));
     if (const auto why = figure::write(file + ".jsonl", link.now, of); !why.isEmpty()) return note(why);
-    note("");
-    QTextCursor place(past->document()); // more lines may come before it is drawn
-    place.movePosition(QTextCursor::End);
-    place.setKeepPositionOnInsert(true);
+    const int place = past->note("the figure is being drawn"); // more lines may come before it is there
     const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF()); // pixels of the picture for one of Qt's
-    const int room = int((past->viewport()->width() - past->verticalScrollBar()->sizeHint().width() - 2 * past->document()->documentMargin()) * fine);
+    const int room = int(past->room() * fine);
     auto* run = new QProcess(this);
-    connect(run, &QProcess::finished, this, [=, this](int) mutable {
+    connect(run, &QProcess::finished, this, [=, this](int) {
         QImage picture(file + "-" + look.mode + ".png");
         picture.setDevicePixelRatio(fine);
-        const int height = picture.deviceIndependentSize().toSize().height();
         run->deleteLater();
-        if (picture.isNull()) return place.insertText("The snapshot cannot be drawn.");
-        const QUrl name("snapshot:" + file);
-        past->document()->addResource(QTextDocument::ImageResource, name, picture);
-        place.insertImage(name.toString());
-        // Its end, or its beginning if it is taller than the pane.
-        auto* bar = past->verticalScrollBar();
-        bar->setValue(bar->maximum());
-        if (height > past->viewport()->height()) bar->setValue(bar->value() + past->cursorRect(place).bottom() - height - QFontMetrics(past->font()).lineSpacing());
+        if (picture.isNull()) return void(note("The snapshot cannot be drawn."));
+        past->picture(place, picture);
         if (link.tell) link.tell(QString("{\"snapshot\":\"%1\",\"width\":%2,\"room\":%3}").arg(of).arg(picture.width()).arg(room));
     });
     run->start("python3", figure::arguments(program, file + ".jsonl", link.now, of, look.mode, room, file));
@@ -368,7 +363,7 @@ ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), t
     all->setContentsMargins(0, 0, 0, 0), all->setSpacing(0), all->addWidget(title), all->addWidget(rows, 1);
     connect(rows, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* row) {
         if (row->data(0, Qt::UserRole).toBool()) return whole = !whole, QTimer::singleShot(0, this, [this] { show(); });
-        this->link.send("why " + this->link.now["at"].toString() + "." + row->text(0));
+        this->link.send("why " + this->link.now["at"].toString() + "." + row->text(0), "values");
     });
     connect(rows, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         const auto* row = rows->itemAt(at);
@@ -376,8 +371,8 @@ ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), t
         const auto name = this->link.now["at"].toString() + "." + row->text(0);
         QMenu menu(this);
         menu.addSection(name);
-        menu.addAction("State it", [this, name] { this->link.send("state " + name); });
-        menu.addAction("Why", [this, name] { this->link.send("why " + name); });
+        menu.addAction("State it", [this, name] { this->link.send("state " + name, "values"); });
+        menu.addAction("Why", [this, name] { this->link.send("why " + name, "values"); });
         menu.exec(rows->viewport()->mapToGlobal(at));
     });
     link.listeners.push_back([this](const QJsonObject& o) {

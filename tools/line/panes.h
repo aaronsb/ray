@@ -14,7 +14,7 @@
 class QLabel;
 class QMenu;
 class QScrollArea;
-class QTextEdit;
+class Past;
 class QTreeWidget;
 
 // The colors of the figure (tools/navigator/painters.py).
@@ -36,7 +36,8 @@ class Link {
     std::function<void(const QString&)> tell; // for tests
 
     bool open(const QString& path);
-    void send(const QString& text) { socket.write(text.toUtf8() + "\n"); }
+    // pane: the name of the one that sends it, since nobody typed it.
+    void send(const QString& text, const QString& pane = {}) { socket.write(((pane.isEmpty() ? pane : "@" + pane + " ") + text).toUtf8() + "\n"); }
     void hear();
     // What one can do with a body, each as a word of the line.
     void menu(QMenu& menu, const QString& id);
@@ -89,11 +90,12 @@ class LinePane : public QWidget {
     Link& link;
     const Look& look;
     QString program;
-    QTextEdit* past;
+    Past* past;
     QLabel *prompt, *choices;
     Entry* entry;
     QTemporaryDir folder;
     int pictures = 0;
+    bool inside = false; // a command speaks, and its entry will say the same
     void hear(const QJsonObject& change);
     void ask();
     void offer(const QJsonArray& options);

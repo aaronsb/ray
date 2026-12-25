@@ -23,6 +23,7 @@ const Place views{"with viewpoints, in a capture or in the projection room", [](
 const Place notRoom{"outside the projection room", [](const Here& h) { return !h.room; }};
 const Place onFoot{"while walking", [](const Here& h) { return h.walking; }};
 const Place overLand{"while walking on a land", [](const Here& h) { return h.walking && h.land; }};
+const Place land{"on a land", [](const Here& h) { return h.land; }};
 const Place notOnFoot{"when not walking", [](const Here& h) { return !h.walking; }};
 const Place planet{"on a planet", [](const Here& h) { return h.planet; }};
 const Place landscape{"in a landscape", [](const Here& h) { return h.landscape; }};
@@ -53,9 +54,30 @@ Argument address() {
     };
     return a;
 }
+// How the exposure is found. These words may stand in front of the stops.
+QStringList meters() { return {"eye", "camera", "fixed"}; }
+Argument stops() {
+    Argument a = number("STOPS", -10, 10);
+    a.choices = meters;
+    return a;
+}
 Argument scene() {
     Argument a = word("NAME", 1);
     a.choices = [] { return sceneNames(QDir(QStringLiteral(RAY_SCENE_DIR))); };
+    return a;
+}
+Argument falling() {
+    Argument a = word("THING");
+    a.wrong = [](const QString& text) {
+        return QStringList{"ball", "box", "teapot", "lamp", "nothing"}.contains(text) ? QString() : QString("THING must be ball, box, teapot, lamp or nothing.");
+    };
+    return a;
+}
+Argument thrown() {
+    Argument a = word("THING");
+    a.wrong = [](const QString& text) {
+        return QStringList{"ball", "box", "teapot", "lamp"}.contains(text) ? QString() : QString("THING must be ball, box, teapot or lamp.");
+    };
     return a;
 }
 Argument optional(Argument a) { return a.optional = true, a; }
@@ -90,11 +112,11 @@ const std::vector<Command>& table() {
         {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
          {}, "copy-address", {{"F3", "copy address"}}, &planet},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the exposure adapts to the light.",
-         {control(number("STOPS", -10, 10), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
+         {control(stops(), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
           control(optional(toggle("ADAPTS")), "Automatic exposure",
                   "Rises under trees and at night, and falls in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
-         "While it adapts, more than 4 stops count as 4."},
+         "While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now."},
         {"stats", "view", "Show stats on the picture", "Show the running figures in the upper right corner of the picture, or take them away.",
          {optional(onOff())}, "stats on", {{"F2", "stats on the picture", 0}}, nullptr, "Without a value it switches over. Saved pictures never have them."},
         {"lens", "view", "Lens", "Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units.",
@@ -153,6 +175,17 @@ const std::vector<Command>& table() {
          {whole("INDEX", 0, maxInt), number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "move 0 0 1 0"},
         {"impulse", "physics", "Apply impulse", "Push a body by its number from 0.",
          {whole("BODY", 0, maxInt), number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "impulse 0 0 2 0", {}, &physics},
+
+        {"drop", "physics", "Drop a thing", "Drop a ball, a box, a teapot or a lamp in front of the camera, or remove all of them with nothing.",
+         {optional(falling())}, "drop ball", {}, &land,
+         "THING is ball, box, teapot, lamp or nothing. Without it the first three follow each other."},
+        {"toss", "physics", "Throw a thing", "Throw a ball, a box, a teapot or a lamp along the view. While you walk or fly, it also gets your speed.",
+         {optional(thrown())}, "toss lamp", {{"B", "throw a thing"}, {"Shift+B", "throw a light", 0, 0, "lamp"}}, &land,
+         "THING is ball, box, teapot or lamp. Without it the first three follow each other."},
+        {"bodies", "physics", "List the bodies", "Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop.",
+         {}, "bodies", {}, &land},
+        {"throw", "physics", "Throw yourself", "Throw yourself up and ahead, to fall and land on foot. Starts walking if needed.",
+         {}, "throw", {{"T", "throw yourself"}}, &land},
 
         {"scene", "files", "Change the scene", "Open a scene by its name or a part of it, or list the scenes.", {optional(scene())}, "scene pendant", {}, nullptr,
          "A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one."},
@@ -267,6 +300,11 @@ QString refusal(const QJsonArray& args) {
     const auto* c = find(name);
     if (!c) return unknown(name);
     if (!typed(*c)) return name + " is not a command but a key in the window: " + c->keys.front().key + ".";
+    if (name == "exposure" && (args.size() == 1 || args[1].isString())) {
+        if (args.size() > 1 && !meters().contains(args[1].toString())) return mustBe(c->arguments[0]);
+        if (args.size() > 3) return "exposure " + args[1].toString() + " takes no more than the stops.";
+        return args.size() == 3 && !fits(c->arguments[0], args[2]) ? mustBe(c->arguments[0]) : QString();
+    }
     const size_t given = size_t(args.size()) - 1, all = c->arguments.size();
     const size_t needed = size_t(std::count_if(c->arguments.begin(), c->arguments.end(), [](const auto& a) { return !a.optional; }));
     if (!all && given) return name + " takes no values.";
@@ -312,8 +350,10 @@ Parsed parse(const QString& line) {
     if (!quote.isNull()) return {{}, QString("A quote is still open: ") + quote};
     Parsed result{{words[0]}, {}};
     const auto* c = find(words[0]);
-    for (int i = 1; i < words.size(); ++i) {
-        const auto* a = c && size_t(i) <= c->arguments.size() ? &c->arguments[size_t(i) - 1] : nullptr;
+    int first = 1;
+    if (words[0] == "exposure" && meters().contains(words.value(1))) result.args.append(words[1]), first = 2;
+    for (int i = first; i < words.size(); ++i) {
+        const auto* a = c && size_t(i) <= c->arguments.size() + first - 1 ? &c->arguments[size_t(i) - first] : nullptr;
         const auto v = a ? value(*a, words[i]) : QJsonValue(words[i]);
         if (v.isNull()) return {{}, mustBe(*a)};
         result.args.append(v);
@@ -367,6 +407,18 @@ Press pressed(const QKeySequence& key, const Here& here) {
         for (const auto& k : c.keys)
             if (applies(c, k, here) && sequences(k).contains(key)) return {&c, &k};
     return {};
+}
+
+Press pressedInView(QKeyCombination key, const Here& here) {
+    if (key.keyboardModifiers() & ~Qt::ShiftModifier) return {};
+    auto press = pressed(QKeySequence(key), here);
+    if (!press && here.walking) press = pressed(QKeySequence(key.key()), here);
+    return press && press.command->example ? press : Press{};
+}
+
+bool meansPlain(QKeyCombination key, Qt::Key plain, const Here& here) {
+    if (key == QKeyCombination(plain)) return true;
+    return here.walking && key == (Qt::SHIFT | plain) && !pressed(QKeySequence(key), here);
 }
 
 QJsonArray pressArguments(const Press& press, const QJsonArray& now) {

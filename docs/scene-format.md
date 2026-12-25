@@ -325,6 +325,24 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Snow on a planet
+
+```lisp
+(planet (seed 1) (snow "earth.snow"))
+```
+
+`snow` names a file, relative to the file with this line. It says for which share of the year snow lies, by latitude and height:
+
+```text
+# From the south pole over the equator to the north pole
+snow 3 4 2000
+1 1    1 1
+0 0    0 1
+1 1    1 1
+```
+
+The first line has the number of latitudes, the number of heights, and the meters between two heights. A line for each latitude follows, evenly from the south pole to the north, with a share from 0 to 1 for each height, from the sea up. What follows a `#` is left out. Between two latitudes the height of the snow changes evenly. [How the planet uses it](planet.md#snow) is on the page about planets.
+
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```
@@ -366,6 +384,8 @@ are fine. Other plants, and the ground itself, stay as they were.
   then also roll and change, and the view never comes to rest.
   `(blown 62)` starts the scene as if the wind had blown for 62 seconds,
   which gives other clouds. A second `wind` replaces the first.
+- `(bounce 0.7)` sets how much of its speed a body keeps when it hits the
+  ground of a land, from 0 to 1. See [bodies on a land](physics.md#bodies-on-a-land).
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.

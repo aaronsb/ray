@@ -259,6 +259,68 @@ int pointer() {
     return 0;
 }
 
+// A piece of land: level for 8 m to the west of 0, then a cliff 6 m high, and
+// level again. A trunk stands at the foot of it.
+int land(float h) {
+    const float u = h / 1.6f;
+    Solids::Piece piece;
+    const auto face = [&](float x0, float y0, float x1, float y1) {
+        const std::array<float, 3> a{x0 * u, y0 * u, -8 * u}, b{x1 * u, y1 * u, -8 * u}, c{x0 * u, y0 * u, 8 * u}, d{x1 * u, y1 * u, 8 * u};
+        for (const auto& p : {a, d, b, a, c, d}) piece.corners.push_back(p);
+    };
+    face(-8, 6, 0, 6), face(0, 6, .5f, 0), face(.5f, 0, 20, 0);
+    piece.posts.push_back({{8 * u, -1 * u, 0}, {8 * u, 5 * u, 0}, .3f * u});
+    Walker w(h);
+    w.addGround(7, piece, {});
+    w.start({-3 * u, 6 * u + h, 0});
+    hold(w, .5, {});
+    CHECK(w.grounded() && !w.floating() && near(w.eye().y, 6 * u + h, .03f * u));
+    // Toward +X over the edge: it falls, as fast as anything does, and lands.
+    const float east = -float(M_PI) / 2;
+    hold(w, 1.8, {1}, east);
+    CHECK(!w.grounded() && w.eye().y < 6 * u + h - .05f * u);
+    hold(w, 2, {});
+    CHECK(w.grounded() && near(w.eye().y, h, .03f * u) && w.eye().x > .5f * u);
+    // Up the cliff there is no way back, and through the trunk neither.
+    const float foot = w.eye().x;
+    hold(w, 2, {1}, -east);
+    CHECK(near(w.eye().y, h, .6f * u) && w.eye().x > 0 && w.eye().x < foot);
+    w.start({4 * u, h, 0});
+    hold(w, 4, {1}, east);
+    CHECK(near(w.eye().x, (8 - .3f - .25f) * u, .05f * u));
+    // The scene moves, and the land with it. Nobody notices.
+    parametric::Transform moved;
+    moved.px = 30 * u, moved.py = -2 * u;
+    const Vec3 before = w.eye();
+    w.moveGround(7, moved), w.shift({before.x + 30 * u, before.y - 2 * u, before.z});
+    hold(w, .5, {});
+    CHECK(w.grounded() && near(w.eye().x, before.x + 30 * u, 1e-3f * u) && near(w.eye().y, before.y - 2 * u, .01f * u));
+    w.moveGround(7, {}), w.shift(before);
+
+    // Thrown up and along by 5 and 4 m/s: half a second up, a second in all.
+    w.start({3 * u, h, 4 * u});
+    hold(w, .2, {});
+    w.push({4 * u, 5 * u, 0});
+    const float top = hold(w, 1.2, {});
+    CHECK(near(top, h + 25 / 19.6f * u, .06f * u));
+    CHECK(near(w.eye().x, (3 + 4 * 10 / 9.8f) * u, .6f * u));
+    hold(w, 2, {});
+    CHECK(w.grounded() && !w.step(1. / 60, {}, 0, 0));
+    // From 6 m onto ground that gives half of the speed back: up to 1.5 m, and
+    // then to rest.
+    w.bounce = .5f;
+    w.start({4 * u, 6 * u + h, 4 * u});
+    hold(w, 1.15, {});
+    CHECK(near(hold(w, 1.2, {}), h + 1.5f * u, .1f * u));
+    hold(w, 5, {});
+    CHECK(w.grounded() && near(w.eye().y, h, .03f * u));
+    // Without its land the walker floats.
+    w.removeGround(7);
+    hold(w, .1, {});
+    CHECK(w.floating());
+    return 0;
+}
+
 // A jump to another place on a land, whose ground is somewhere else.
 int arrival() {
     const float h = 1.8f;
@@ -290,9 +352,10 @@ int form() {
     const double h = 0;
     SceneData plain, sized;
     CHECK(SceneLoader::loadString("(background 0 0 0)", plain) && plain.walkHeight == 1.6f);
+    CHECK(plain.bounce < 0 && SceneLoader::loadString("(bounce 0.8)", plain) && plain.bounce == .8f);
     CHECK(SceneLoader::loadString("(let tall 0.64)(walk (height $tall))", sized) && sized.walkHeight == .64f);
     for (const char* text : {"(walk)", "(walk 1.6)", "(walk (height 0))", "(walk (height 1))(walk (height 2))",
-                             "(walk (speed 1))"}) {
+                             "(walk (speed 1))", "(bounce)", "(bounce 1.5)", "(bounce -1)"}) {
         SceneData bad;
         CHECK(!SceneLoader::loadString(text, bad));
     }
@@ -302,6 +365,6 @@ int form() {
 
 int main() {
     for (float h : {1.6f, .64f, 16.f})
-        if (walk(h) || ledge(h) || flight(h)) return 1;
+        if (walk(h) || ledge(h) || flight(h) || land(h)) return 1;
     return resize() || pointer() || arrival() || form();
 }

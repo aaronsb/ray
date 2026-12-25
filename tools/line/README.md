@@ -30,6 +30,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
+| `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
@@ -108,7 +109,23 @@ It opens with the figure above and the line below, and the border between them c
 
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 
+## How much shows
+
+Each command is an entry in the history. A long answer is a summary there, such as `star G to K, p12 light 0.99 to 0.13, water frozen   190 more`, and in the window a caret opens the rest: a table of what changed, with the bodies that matter first. In a terminal the summary ends with `show 12`, which prints it. What a pane does has an entry too, with the name of the pane in front. While a hand drags something, that entry changes, and settings from one pane in a row are one entry.
+
+`set lines` says how much shows, and a right click on the history does the same:
+
+| `set lines` | What shows |
+| --- | --- |
+| `quiet` | what somebody typed, with its answers, and faults |
+| `summary` | also what the panes did, if nothing else is set |
+| `all` | also how the view moved, and in a terminal every answer whole |
+
+A script, or `--json`, gets every answer whole in any case.
+
 ## Over the socket
+
+A line that a pane sends begins with `@` and its name: `@light set exposure camera -1`. The line cuts that off, and the entry says that nobody typed it.
 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
@@ -123,6 +140,18 @@ Qt's docks do this, and the arrangement is remembered. Each pane is a view that 
 {"said":"Ray has crashed.","from":"ray"}
 {"ray":"any line of Ray's output, which neither the terminal nor the window shows"}
 ```
+
+Around all that a command says stands its entry, once when it begins and once when it is done. `now` has the last 400 of them as `entries`:
+
+```json
+{"entry":{"id":2,"by":"","command":"state star.mass 0.6 sun","done":false},"from":"terminal"}
+{"line":"state star.mass 0.6 sun","from":"terminal"}
+{"said":"star.mass: 3.306e+05 earth, drawn -> 1.998e+05 earth, stated\n...","from":"terminal"}
+{"entry":{"id":2,"by":"","command":"state star.mass 0.6 sun","done":true,"summary":"star G to K, p12 light 0.99 to 0.13, water frozen","more":190,
+ "details":{"columns":["body","value","before","after"],"rows":[["star","class","G","K"]],"first":11,"bodies":16}},"from":"terminal"}
+```
+
+`by` is the pane, or empty if it was typed. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
 
 A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","offers":["p4","p4.m1"]}`.
 

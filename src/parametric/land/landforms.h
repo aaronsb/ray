@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "snow.h"
 
 namespace parametric {
 
@@ -68,6 +69,7 @@ struct PlanetSpec {
     std::string landforms = "noise";
     std::map<std::string, double> values; // the parameters that the scene sets
     double sea = 0;                       // share of the surface under water, 0 to 1
+    std::shared_ptr<const Snow> snow;     // or none, for snow above one height everywhere
     // For addresses. Two planets that differ have different names, and a planet
     // that sets nothing but its seed is called by that.
     std::string name() const {
