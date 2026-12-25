@@ -42,9 +42,9 @@ def write_room(folder):
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
 
-    def __init__(self, scene, **more):
+    def __init__(self, scene, options=(), **more):
         self.log = open(scene.with_suffix(".log"), "w+")
-        self.run = subprocess.Popen(["./build/ray", "--view", "--debug", "--control-stdin", "--scene", str(scene)],
+        self.run = subprocess.Popen(["./build/ray", "--view", "--debug", "--control-stdin", "--scene", str(scene), *options],
                                     env=gpu.environment(QT_SCALE_FACTOR="0.6", **more), stdin=subprocess.PIPE,
                                     stdout=self.log, stderr=subprocess.STDOUT, text=True)
         try:
