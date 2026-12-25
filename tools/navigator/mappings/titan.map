@@ -1,5 +1,0 @@
-(mapping titan "Titan"
-  (note "Three windows between the bands of methane, where light reaches the ground of Titan.")
-  (band (at 2030) (width 60) (falloff 20) (to 610))
-  (band (at 1590) (width 60) (falloff 20) (to 549))
-  (band (at 1270) (width 40) (falloff 20) (to 465)))

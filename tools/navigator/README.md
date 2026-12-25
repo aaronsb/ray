@@ -96,17 +96,23 @@ Between rows of one system a line joins each body with itself, and it stands upr
 
 ## The light at a body
 
-`spectrum.py` draws which part of the light becomes which color on the screen. It takes the same system files, and `--serve`, `--raw`, `--map`, `--draw` and `--width` as `navigator.py` does.
+`spectrum.py --serve` draws which part of the light becomes which color on the screen. It stays and draws one picture after another, as `navigator.py` does, but each line of standard input is an object. What a line leaves out stays as it was, and a line with a mistake changes nothing.
 
-```sh
-python3 tools/navigator/spectrum.py system.jsonl --at p12 --mapping vegetation --exposure camera --stops 1 --draw light --mode dark
+```json
+{"width": 1280, "mode": "dark", "raw": "/dev/shm/x/light", "map": "/dev/shm/x/map", "body": "p12", "star": "star", "kelvin": 5747, "light": 0.986, "air": null,
+ "mapping": "vegetation", "exposure": "camera", "stops": -1, "mappings": [{"name": "vegetation", "title": "Vegetation", "ranges": [],
+ "bands": [{"at": 850, "width": 100, "falloff": 20, "to": 610}, {"at": 660, "width": 40, "falloff": 10, "to": 549}, {"at": 560, "width": 40, "falloff": 10, "to": 465}]}]}
 ```
 
-- **Above** lies the spectrum that a screen can show, **below** the light of the star from 300 to 2,500 nm. Pins join what a mapping takes with the color it becomes.
-- **What an eye sees is filled, everything else is lines.** Each range beyond has a pattern and a color of its own.
-- **The air** is known for Earth only, from the table ASTM G173-03 in [air.csv](air.csv). For another body with air the figure shows the light of the star and says that the air is not known.
-- **Mappings** are files in [mappings](mappings), or in the folder that `--mappings` names. A `band` goes to one wavelength of the screen, and a `range` to as many as lie between two. `falloff` is the slope on both sides, in nm.
-- `--drawn` names the mapping that Ray draws. If another one is chosen, the figure says so.
-- `--map` says what can be clicked: `{"what": "mapping", "to": "titan", "x": ..., "y": ..., "width": ..., "height": ...}`, and the same with `exposure` and `stops`.
+The answer is `{"done": FILE}` once all files are whole, or `{"error": "why"}`.
 
-`python3 tools/navigator/spectrum_test.py` checks it.
+| Key | What it says |
+| --- | --- |
+| `raw`, `draw` | the dark picture as bare bytes, 4 for each pixel, or `NAME-dark.png` and `NAME-light.png`, by `mode` |
+| `map` | a file for the size of the picture and its `places`, what can be clicked: a `mapping`, an `exposure`, and `stops` as one scale whose value goes evenly from its left edge to its right one |
+| `kelvin`, `light` | the temperature of the star, and the light at the body, where that of Earth is 1 |
+| `air` | `"earth"` for the table in [air.csv](air.csv), `"none"` if there is no air, `null` if nobody knows. Then the figure shows the light of the star and says so |
+| `mappings`, `mapping` | all that can be chosen, and the chosen one. A band goes to one wavelength of the screen, a range `from` two `to` two others. All in nm, and `falloff` is the slope on both sides. `note` is a sentence below the figure |
+| `drawn` | the mapping that Ray draws, `"eye"` if left out. If another one is chosen, the figure says that Ray does not draw it |
+
+What an eye sees is filled, and everything else is lines. Each range beyond has a pattern and a color of its own. `python3 tools/navigator/spectrum_test.py` checks the program.
