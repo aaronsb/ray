@@ -485,6 +485,17 @@ void RayRenderer::WorldTree::write(uint32_t i) {
     inst.accelerationStructureReference = levels[r.m_meshLevels[rec.meshId]];
 }
 
+void RayRenderer::WorldTree::forgetSun(VkCommandBuffer cmd) {
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, compute, transfer, 0, 1, &b, 0, nullptr, 0, nullptr);
+    r.m_devFuncs->vkCmdFillBuffer(cmd, sun, 0, VK_WHOLE_SIZE, 0);
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, transfer, compute, 0, 1, &b, 0, nullptr, 0, nullptr);
+    sunStale = false;
+}
+
 void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     auto& t = *m_worldTree;
     const int frame = m_window->currentFrame();
@@ -533,15 +544,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto building = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     m_devFuncs->vkCmdPipelineBarrier(cmd, compute | building, building, 0, 1, &b, 0, nullptr, 0, nullptr);
-    if (t.sunStale || m_meshDirty) {
-        VkMemoryBarrier forget{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
-        m_devFuncs->vkCmdPipelineBarrier(cmd, compute, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &forget, 0, nullptr, 0, nullptr);
-        m_devFuncs->vkCmdFillBuffer(cmd, t.sun, 0, VK_WHOLE_SIZE, 0);
-        forget.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        forget.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, compute, 0, 1, &forget, 0, nullptr, 0, nullptr);
-        t.sunStale = false;
-    }
+    if (t.sunStale || m_meshDirty) t.forgetSun(cmd);
     m_vkCmdBuildAccelerationStructuresKHR(cmd, 1, &build, &ranges);
     b.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     b.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;

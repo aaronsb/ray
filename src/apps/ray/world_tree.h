@@ -17,6 +17,7 @@ struct RayRenderer::WorldTree {
     static constexpr uint32_t sunBudget = 1 << 19; // rays at once
     static constexpr VkDeviceSize sunBytes = 16 + (1 << 24) * 4ull + sunBudget * 32ull;
     bool sunStale = true;
+    void forgetSun(VkCommandBuffer cmd); // all places ask again
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through
     std::vector<char> left;              // instances that no ray needs now, or empty

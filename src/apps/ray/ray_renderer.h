@@ -633,6 +633,9 @@ private:
     Focus focus() const;
     bool shapesReflect() const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
+    void doubtShadows(VkCommandBuffer cmd, RayPushConstants& pc);
+    bool m_treesLate = false;     // and rays from before they came still count
+    uint32_t m_forgotFrame = 0;   // when they last made all places ask again
     void pickLevels();
     bool levelsSettling() const;
     void settleLevels(); // go on drawing until a change has blended in

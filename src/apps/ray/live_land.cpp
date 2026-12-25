@@ -715,12 +715,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     const bool picture = first && r.m_capturePending;
     if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
+    // So that a test can have trees come late, by so many frames.
+    static const auto treesLate = uint64_t(std::max(0, qEnvironmentVariableIntValue("RAY_TREES_LATE")));
+    const auto barred = [&](const Node& n) { return room.barred(n) || (n.kind == Forest && !n.tile.level && uint64_t(now) < treesLate); };
     for (;;) {
         // Bring what the threads made to the GPU, the nearest first.
         std::vector<Node*> made;
         for (auto& kind : nodes)
             for (auto& [key, n] : kind)
-                if (!n->ready && n->used + 2 >= now && !room.barred(*n) && n->made.load(std::memory_order_acquire)) made.push_back(n.get());
+                if (!n->ready && n->used + 2 >= now && !barred(*n) && n->made.load(std::memory_order_acquire)) made.push_back(n.get());
         std::sort(made.begin(), made.end(), [](auto* a, auto* b) { return a->tile.level > b->tile.level; });
         QElapsedTimer spent;
         spent.start();
@@ -820,6 +823,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             late |= !first && !n->tile.level && n->away < 250 && n->seen + 1 < now;
             n->seen = now;
         }
+    if (late && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land tiles came late\n");
     for (int k = 0; k < kinds; ++k) {
         for (auto& a : after) a.clear();
         list(k, after);
