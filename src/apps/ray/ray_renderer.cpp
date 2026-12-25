@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QImage>
 #include <QSaveFile>
+#include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
@@ -1194,8 +1195,13 @@ void RayRenderer::createMeshBuffers() {
     // it has room. Tiles of land go on being written from here, over the
     // resizable BAR. RAY_MESHES_IN_RAM=1 leaves them in system memory to compare.
     const auto [used, budget] = videoMemory();
-    const bool fits = meshesFitOnCard(vertSize + triSize + nodeSize, used, budget, bool(m_land));
-    if (!fits) printf("The meshes stay in system memory, since the graphics card has little room. Rays that meet them take longer.\n");
+    uint64_t pixels = 0; // of the largest screen
+    for (const auto* screen : QGuiApplication::screens()) {
+        const auto size = screen->size() * screen->devicePixelRatio();
+        pixels = std::max(pixels, uint64_t(size.width()) * uint64_t(size.height()));
+    }
+    const bool fits = meshesFitOnCard(vertSize + triSize + nodeSize, used, budget, bool(m_land), pixels);
+    if (!fits && !m_meshTriangles.empty()) printf("The meshes stay in system memory, since the graphics card has little room. Rays that meet them take longer.\n");
     const bool direct = fits && !qEnvironmentVariableIntValue("RAY_MESHES_IN_RAM");
     const auto place = [&](VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
         if (!direct || !createDirectBuffer(size, usage, buffer, memory))

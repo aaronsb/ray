@@ -138,7 +138,7 @@ There is a shorter way. A card shows a part of its memory to the processor throu
 | What | Size | How it is used |
 | --- | ---: | --- |
 | Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | A finished tile is written straight into a gap that no frame reads which the card still works on. See `LiveLand::store` |
-| Corners and triangles of all meshes, which rays look up where they hit | 632 MB for a planet | A finished tile of ground is written into a slot that no frame reads. If the card would keep less than 5.5 GB for the rest of a land, they stay in system memory. |
+| Corners and triangles of all meshes, which rays look up where they hit | 632 MB for a planet | A finished tile of ground is written into a slot that no frame reads. If the card would keep less than 5.1 GB and 130 bytes for each pixel of the screen for the rest of a land, they stay in system memory. |
 | Maps of shadows, leaves, hills and clouds | 128 MiB for the shadows of plants alone | Threads draw a new map and write it into a spare buffer on the card. When it is done, the card copies it over the old one. See `refreshMaps` |
 | Photographed scenes | 144 bytes for each splat | Written once when the scene loads. See `createDirectBuffer` |
 
