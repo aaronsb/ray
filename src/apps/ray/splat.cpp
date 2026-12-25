@@ -515,12 +515,15 @@ struct RayRenderer::LevelPass {
     // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
     // picture is left.
     static constexpr int blend = 72;
+    static constexpr float hold = 1.15f; // the change of width that a level outlasts
     struct Visible {
         uint32_t instance;
         const Asset *asset;
         float pixels, margin;
         float focus; // of the detail in the middle, this much
+        uint32_t id; // of its level in the frame before, in lastLevel
     };
+    std::vector<uint8_t> lastLevel; // by instance, then for the clouds and forest in `far`
     std::vector<Visible> visible;
     size_t pickBytes = 0, mostPicked = 0;
 
@@ -650,22 +653,22 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, focus.at(d, radius)});
+            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, focus.at(d, radius), i});
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a, uint32_t instance) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id) {
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius)});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
             std::vector<uint32_t> needed;
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n));
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
@@ -691,13 +694,13 @@ struct RayRenderer::LevelPass {
             near = std::move(needed);
         }
         if (!r.m_land || !r.m_land->weather)
-            for (const auto &a : far) farGroup(a, still);
+            for (size_t i = 0; i < far.size(); ++i) farGroup(far[i], still, uint32_t(r.m_meshInstances.size() + i));
         else { // each stands for many clouds
             for (const auto *n : r.m_land->shown[LiveLand::High])
-                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n));
             for (const auto *n : r.m_land->shown[LiveLand::Sky]) {
                 if (n->tile.level > parametric::Weather::cloudLevel) {
-                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n));
                     continue;
                 }
                 if (n->plants.empty() || !inView(r.m_land->middle(*n) + drift - eye, n->radius())) continue;
@@ -705,7 +708,8 @@ struct RayRenderer::LevelPass {
                     const auto &a = far[n->plants[i].model];
                     const float scale = n->plants[i].scale, radius = a.radius * scale;
                     const auto d = n->middles[i] + drift - eye;
-                    if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius)});
+                    const uint32_t id = r.m_land->skyBase(*n) + uint32_t(i);
+                    if (inView(d, radius)) visible.push_back({id, &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius), id});
                 }
             }
         }
@@ -745,7 +749,7 @@ struct RayRenderer::LevelPass {
         };
         const uint32_t ago = r.m_window->concurrentFrameCount();
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
-            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.f);
+            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.2f); // above 1 where things keep a finer level
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
         used = std::max(used, least);
@@ -765,15 +769,26 @@ struct RayRenderer::LevelPass {
         if (settling) --settling;
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
 
+        lastLevel.resize(r.m_meshInstances.size() + far.size(), 255);
+        uint32_t switched = 0;
         for (const auto &v : visible) {
-            const size_t level = pickFor(v, used);
+            const auto &levels = v.asset->levels;
+            size_t level = pickFor(v, used);
+            // A thing keeps its level until another suits it clearly better, or
+            // a small turn would switch it back and forth.
+            if (const size_t last = lastLevel[v.id]; last < levels.size()) {
+                const float width = std::max(finest, used / v.focus), at = levels[std::max(level, last)].sigma * v.pixels;
+                if (last + 1 == level ? at * hold > width : last == level + 1 && at < width * hold) level = last;
+                switched += level != last;
+            }
+            lastLevel[v.id] = uint8_t(level);
             v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
                 out[drawn++] = {v.instance, first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
                 count += groups;
             });
         }
-        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu room %.0f ms %.2f\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, room, r.m_gpuFrameMs);
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu room %.0f ms %.2f of %.2f switched %u\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, room, r.m_gpuFrameMs, refresh, switched);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;

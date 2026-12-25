@@ -103,11 +103,11 @@ Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scen
 
 ## Detail where the camera looks
 
-Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
+Ray draws up to 4 million Gaussians. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
 
 The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first. After that whole trees give way, though never closer than 200 m.
 
-Once the camera has been still for 15 frames, the number of Gaussians grows bit by bit up to 4 million, as long as a frame takes the graphics card less than 15 ms.
+The time that the graphics card needs decides on that limit, which never falls below 2 million. While a frame takes less than 80 % of a refresh of the screen, the limit grows bit by bit, also while the camera moves. Above 92 % it falls. Once the camera has been still for 15 frames, a frame may take 15 ms.
 
 ## Controls
 
