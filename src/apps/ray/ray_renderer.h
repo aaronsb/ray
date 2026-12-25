@@ -738,6 +738,7 @@ public:
     // in event(), which ~QWindow no longer reaches. A widget around the window
     // does the same, but a window of its own has none.
     ~RayWindow() override { destroy(); }
+    bool event(QEvent* event) override;
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }
