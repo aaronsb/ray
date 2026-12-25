@@ -439,6 +439,13 @@ public:
     }
 
     void substitute(SExp& value, std::optional<size_t> index = {}) {
+        // What takes the place of a name or a sum stands in its line.
+        const int line = value.line;
+        replace(value, index);
+        value.line = line;
+    }
+
+    void replace(SExp& value, std::optional<size_t> index) {
         if (value.isList()) {
             const bool box = value.size() && value[0].isSymbol() && value.head() == "box";
             for (auto& child : value.asList()) {
@@ -462,6 +469,15 @@ public:
     }
 
     void processTopLevel(const SExp& source) {
+        try {
+            readTopLevel(source);
+        } catch (const Misplaced& e) {
+            // What a loop has made has no line of its own.
+            refuse(e, source.line);
+        }
+    }
+
+    void readTopLevel(const SExp& source) {
         if (!source.isList() || source.size() == 0)
             throw std::runtime_error("Expected a scene form");
         const auto& cmd = source.head();
@@ -513,14 +529,13 @@ public:
             PhysicsScene::arity(source, cmd == "seed" ? 1 : 2);
             SExp value = source[source.size() - 1];
             substitute(value);
-            if (!value.isNumber())
-                throw std::runtime_error(cmd + " requires a number");
+            const double number = value.asNumber();
             if (cmd == "seed")
-                math_.seed(value.asNumber());
+                math_.seed(number);
             else {
                 auto name = PhysicsScene::symbol(source[1]);
                 if (name.front() == '$' || data_.variables.count(name) ||
-                    !constants_.emplace(name, value.asNumber()).second)
+                    !constants_.emplace(name, number).second)
                     throw std::runtime_error("Invalid or duplicate constant " + name);
             }
             return;
@@ -764,6 +779,12 @@ public:
             throw std::runtime_error("Unknown scene form " + cmd);
     }
 
+    [[noreturn]] void refuse(const Misplaced& e, int around) const {
+        if (!e.line && !around) throw e;
+        SExp at;
+        at.line = e.line ? e.line : around;
+        refuse(at, e.text);
+    }
     [[noreturn]] void refuse(const SExp& at, const std::string& what) const {
         throw std::runtime_error((file_.empty() ? "Line " : std::filesystem::path(file_).filename().string() + ", line ") + std::to_string(at.line) + ": " + what);
     }
@@ -1186,15 +1207,15 @@ public:
         includedFiles_.insert(fullPath);
         activeIncludes_.insert(fullPath);
 
-        SExpList expressions;
+        std::string text;
         if (auto draft = data_.includeSources.find(fullPath); draft != data_.includeSources.end()) {
-            expressions = parseSExp(draft->second);
+            text = draft->second;
         } else {
             std::ifstream file(fullPath);
             if (!file) throw std::runtime_error("Cannot open include file: " + fullPath);
             std::stringstream buffer;
             buffer << file.rdbuf();
-            expressions = parseSExp(buffer.str());
+            text = buffer.str();
         }
 
         // Get directory for nested includes
@@ -1209,6 +1230,12 @@ public:
         // Parse and process included file
         std::string savedBase = basePath_, savedFile = std::exchange(file_, fullPath);
         basePath_ = nestedBase;
+        SExpList expressions;
+        try {
+            expressions = parseSExp(text);
+        } catch (const Misplaced& e) {
+            refuse(e, 0); // with the name of this file
+        }
         for (const auto& e : expressions) {
             processTopLevel(e);
         }

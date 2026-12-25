@@ -1,4 +1,4 @@
-// What --stats shows of a renderer. All of it was counted anyway, or is noted
+// What --stats and the plate on the picture show of a renderer. All of it was counted anyway, or is noted
 // while a frame is recorded. Nothing here waits for the GPU or takes a lock.
 #include "stats.h"
 #include "live_land.h"
@@ -6,11 +6,16 @@
 #include <QVulkanFunctions>
 #include <algorithm>
 
-void RayRenderer::countFrames() { m_stats = std::make_shared<stats::Frames>(); }
+void RayRenderer::countFrames() { m_stats = std::make_shared<stats::Frames>(), m_statsForTerminal = true; }
+
+void RayRenderer::jumped() {
+    if (m_stats) m_stats->jumped();
+}
 
 // Qt has waited for the last frame that used this place in m_feedback.
 void RayRenderer::noteFrame(double ms) {
     m_stats->frame(ms);
+    if (m_land && m_land->planet) m_stats->place(m_land->camera());
     if (!m_worldTree || !(m_levelPass || m_worldTree->lampCount)) return;
     uint32_t* asked = m_feedback + raysAsked(m_window->currentFrame()) / sizeof(uint32_t);
     m_stats->rays(m_worldTree->lampCount ? std::optional<uint64_t>(asked[0]) : std::nullopt, asked[1]);
@@ -18,8 +23,12 @@ void RayRenderer::noteFrame(double ms) {
 }
 
 void RayRenderer::readStats(stats::Figures& to) {
-    if (!m_stats || !m_devFuncs || !m_window->isValid()) return;
+    if (!m_statsForTerminal || !m_devFuncs || !m_window->isValid()) return;
     m_stats->take(to);
+    describe(to);
+}
+
+void RayRenderer::describe(stats::Figures& to) {
     levelStats(to);
     if (m_splats) to.splatsLoaded = m_splats->count;
     if (liveSplats()) to.splatsPlaced = liveSplatCount();

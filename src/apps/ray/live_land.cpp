@@ -624,6 +624,7 @@ bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
 void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
     const Place to = *std::exchange(going, {});
     eyeWorld = to.world();
+    r.jumped();
     if (movable()) {
         move(cmd, Frame::above(eyeWorld));
         r.m_frameMoved = false;

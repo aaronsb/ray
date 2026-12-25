@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     app.processEvents();
 
     // Each switch has the words and the key of its command, and sends it.
-    for (const char* name : {"antialias", "shadow-cache", "light-memory", "show-splats", "walk"}) {
+    for (const char* name : {"antialias", "stats", "shadow-cache", "light-memory", "show-splats", "walk"}) {
         auto* box = session.findChild<QCheckBox*>(name);
         CHECK(box && box->text() == commands::title(name) && box->toolTip() == commands::tooltip(name));
         box->click();

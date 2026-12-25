@@ -110,6 +110,8 @@ const std::vector<Command>& table() {
                   "Rises under trees and at night, and falls in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
          "While it adapts, more than 4 stops count as 4."},
+        {"stats", "view", "Show stats on the picture", "Show the running figures in the upper right corner of the picture, or take them away.",
+         {optional(onOff())}, "stats on", {{"F2", "stats on the picture", 0}}, nullptr, "Without a value it switches over. Saved pictures never have them."},
         {"lens", "view", "Lens", "Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units.",
          {number("FOCAL", 5, 500), number("FOCUS", .001, 1e6), number("APERTURE", 0, 100)}, "lens 35 6 0.05", {}, nullptr, "An aperture of 0 keeps everything sharp."},
         {"antialias", "view", "Antialias when settled",
