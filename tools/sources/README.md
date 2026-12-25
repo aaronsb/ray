@@ -45,7 +45,7 @@ On 25 December 2026, of 4,877 hosts with 6,488 planets:
 
 The form is that of `tools/system`, with more beside each value: `source`, `at` (its address), `edition`, `error` as lower and upper.
 
-- **A limit is no value.** Most planets near us were found by their pull along our line of sight, which gives a least mass. It stands as `"mass":{"value":null,"least":1.055,...}`, and `most` is the other kind. 927 masses are of this sort.
+- **A limit is no value.** Most planets near us were found by their pull along our line of sight, which gives a least mass. It stands as `"mass":{"value":null,"least":1.055,...}`, and `most` is the other kind. 942 masses are of this sort. Where the archive has only a bounded mass and beside it what the pull says, the latter counts.
 - **A guess of the archive is left out,** and the system says so under `left out`. It works out 3,037 masses from the radius, and many radii from the mass. The generator has its own relation for that.
 - **Not known** does not appear at all.
 - **Path and period** at times come from different papers. If they do not fit the mass of the star, the period stays, which is measured far better.
@@ -57,9 +57,9 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 The generator keeps what is stated and draws the rest, but knows no limits. `settle.py` turns them into values first. Nothing is tried until it fits: each is one draw that is valid by the way it is made.
 
 - **A least mass** is the true one times the sine of the angle between the axis of the path and our line of sight. One angle is drawn for the whole system, with its cosine even between 0 and 1, as for axes that point anywhere. All masses follow from it. Half of all draws lie within 1.155 times the least mass.
-- **It is not drawn where it is known:** from a stated angle, from a planet with both masses stated, or from a transit, which means close to 90 degrees. A planet that lies more than 10 degrees out of the plane of the others is named under `line of sight`.
+- **It is not drawn where it is known:** from a stated angle, from a planet of which one paper states both masses, or from a transit, which means close to 90 degrees. A planet that lies more than 10 degrees out of the plane of the others is named under `line of sight`.
 - **The range ends before the draw** where a planet would weigh more than 13 Jupiters, or two neighbors would come closer than 3.5 of their mutual Hill radii ([Gladman 1993](https://ui.adsabs.harvard.edu/abs/1993Icar..106..247G)), which holds for round paths.
 - **Any other limit,** such as "older than 7 billion years", is drawn evenly between it and a plain bound. The bounds are a free choice.
 - **A further planet of the generator** has no room if it pulls the star harder than the faintest known one and goes around in less than 4,000 days. It would have been found. That is a rough stand-in for how well somebody looked.
 
-Such a value goes into the generator as a stated one, with `least` beside it and `"how":"least mass, angle drawn"`. All 61 systems within 10 parsecs go through, with every known value unchanged.
+Such a value goes into the generator as a stated one, with `least` beside it and `"how":"least mass, angle drawn"`. All 4,850 systems with a known distance go through, with every known value unchanged. A planet with a period but no mass gets its path from the period and the star.

@@ -17,7 +17,7 @@ SPELLED = {"alf": "alp", "tet": "the", "ksi": "xi", "alpha": "alp", "beta": "bet
            "kappa": "kap", "lambda": "lam", "omicron": "omi", "sigma": "sig", "upsilon": "ups", "omega": "ome"}
 
 
-VALUE_COLUMNS = ["pl_orbincl", "pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
+VALUE_COLUMNS = ["pl_masse", "pl_msinie", "pl_orbincl", "pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
 
 
 # ---- Names. A key is a list and a number, and the letter of a star in a double one.
@@ -149,6 +149,15 @@ def value(row, column, unit, archive, convert=lambda x: x):
     return out
 
 
+def mass(p, archive):
+    """A true mass, or what bounds it. Seen by the pull along our line of sight it is a least one."""
+    v, by_pull = value(p, "pl_bmasse", "earth", archive), p["pl_bmassprov"] == "Msini"
+    if v and v["value"] is None and (pulled := value(p, "pl_msinie", "earth", archive)) and pulled["value"] is not None:
+        v, by_pull = pulled, True  # a mass that is only bounded, but what the pull says is known
+    if not v or not by_pull or v["value"] is None: return v
+    return {"value": None, "unit": "earth", "least": v["value"], "of": "mass times the sine of the angle", **{k: v[k] for k in ("error", "source", "at", "edition") if k in v}}
+
+
 def write_system(host, join, about):
     rows, row = join.hosts[host], join.star.get(host)
     archive = about.get("planets", {}).get("name", "planets") + ", " + about.get("planets", {}).get("edition", "")
@@ -159,17 +168,14 @@ def write_system(host, join, about):
     lines, left_out = [star], []
     for p in rows:
         body = {"id": p["pl_letter"] or p["pl_name"]}
-        if v := value(p, "pl_bmasse", "earth", archive):
-            if p["pl_bmassprov"] == "Msini" and v["value"] is not None:
-                # Seen by the pull along our line of sight alone.
-                v = {"value": None, "unit": "earth", "least": v["value"], "of": "mass times the sine of the angle", **({"error": v["error"]} if "error" in v else {}), **{k: v[k] for k in ("source", "at", "edition") if k in v}}
-            body["mass"] = v
+        if v := mass(p, archive): body["mass"] = v
         elif p["pl_bmasse"]: left_out.append(p["pl_name"] + ": the mass is a guess of the archive from the radius")
         for to, column, unit in (("radius", "pl_rade", "earth"), ("orbit", "pl_orbsmax", "au"), ("period", "pl_orbper", "day"), ("eccentricity", "pl_orbeccen", ""),
                                  ("angle", "pl_orbincl", "degree")):  # angle: between the axis of the path and our line of sight
             if v := value(p, column, unit, archive): body[to] = v
         if p["tran_flag"] == "1": body["transits"] = True
-        if p["pl_bmassprov"] == "Mass" and p["pl_masse"] and p["pl_msinie"]: body["sine"] = float("%.6g" % (float(p["pl_msinie"]) / float(p["pl_masse"])))
+        if p["pl_masse"] and p["pl_msinie"] and p["pl_masselim"] == p["pl_msinielim"] == "0" and p["pl_masse_reflink"] == p["pl_msinie_reflink"]:
+            body["sine"] = float("%.6g" % (float(p["pl_msinie"]) / float(p["pl_masse"])))  # of the angle, if one paper gives both masses
         path, period, weight = body.get("orbit", {}).get("value"), body.get("period", {}).get("value"), star.get("mass", {}).get("value")
         if path and period and weight and abs(period / 365.25 / math.sqrt(path ** 3 / weight) - 1) > .015:
             # The two come from different papers. The period is measured far better.
@@ -209,17 +215,18 @@ def main():
         for what, says in (("stars", "the list of stars"), ("planets", "the archive's own distance")):
             far = [f"{h} ({join.others(h)[what]:.3g}, not {join.distance(h)[0]:.3g})" for h in join.hosts if join.distance(h)[1] == "parallax" and off(join.others(h).get(what), join.distance(h)[0])]
             print(f"{says} is off by more than a fifth from the parallax: {len(far)} hosts, such as {', '.join(far[:4])} parsecs")
-        limits = sum(p["pl_bmassprov"] == "Msini" for p in rows); guess = sum("Calculated" in p["pl_bmasse_reflink"] for p in rows)
-        return print(f"masses: {sum(bool(p['pl_bmasse']) for p in rows) - limits - guess} stated, {limits} at least, {guess} left out as a guess from the radius")
+        weights = [mass(p, "") for p in rows]
+        kinds = {"stated": sum(bool(v) and v["value"] is not None for v in weights), "least by the pull": sum(bool(v) and "of" in v for v in weights), "otherwise bounded": sum(bool(v) and v["value"] is None and "of" not in v for v in weights),
+                 "left out as a guess from the radius": sum("Calculated" in p["pl_bmasse_reflink"] for p in rows)}
+        return print("masses: " + ", ".join(f"{n} {k}" for k, n in kinds.items()))
     near = sorted((join.distance(h)[0], h) for h in join.hosts if join.distance(h)[0] <= o.near)
     print(f"{'host':<18}{'parsec':>7}{'stars':>8} {'archive':>8}  {'joined by':<26}planets, mass in Earths (> at least, < at most, ? none)")
     for d, h in near:
         cells = []
         for p in join.hosts[h]:
-            v = value(p, "pl_bmasse", "", "")
-            least = v and p["pl_bmassprov"] == "Msini"
+            v = mass(p, "")
             x = v and (v["value"] if v["value"] is not None else v.get("least", v.get("most")))
-            cells.append(p["pl_letter"] + (f" {'>' if least or 'least' in v else '<' if 'most' in v else ''}{x:.3g}" if v else " ?") + ("*" if p["pl_controv_flag"] == "1" else ""))
+            cells.append(p["pl_letter"] + (f" {'>' if 'least' in v else '<' if 'most' in v else ''}{x:.3g}" if v else " ?") + ("*" if p["pl_controv_flag"] == "1" else ""))
         cell = lambda x: f"{x:.2f}" + ("!" if off(x, d) else " ") if x else "- "
         others = join.others(h)
         joined = ", ".join(join.by_name.get(h, ["in doubt" if h in join.doubt else "not in the list"]))

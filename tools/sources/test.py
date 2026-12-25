@@ -14,7 +14,7 @@ def star(i, **more): return {**dict.fromkeys(("hip", "hd", "hr", "gl", "flam", "
 
 
 def planet(host, letter, **more):
-    row = {**dict.fromkeys(("hip_name", "hd_name", "pl_controv_flag", "tran_flag", "pl_masse", "pl_msinie"), ""), **{v + e: "" for v in VALUE_COLUMNS for e in ("", "err1", "err2", "lim", "_reflink")},
+    row = {**dict.fromkeys(("hip_name", "hd_name", "pl_controv_flag", "tran_flag"), ""), **{v + e: "" for v in VALUE_COLUMNS for e in ("", "err1", "err2", "lim", "_reflink")},
            "hostname": host, "pl_letter": letter, "pl_name": f"{host} {letter}", "sy_dist": "5", "sy_plx": "", "ra": "15", "dec": "10", "pl_bmassprov": "Mass", "st_mass": "0.5", "st_masslim": "0"}
     row.update({k: str(v) for k, v in more.items()})
     return row
@@ -74,6 +74,12 @@ assert "eccentricity" not in known["b"], "what is not known does not appear"
 torn = Join(STARS, [planet("HD 201", "b", hd_name="HD 201", pl_orbper=3, pl_orbperlim=0, pl_orbsmax=.05, pl_orbsmaxlim=0)])
 torn = lines(write_system("HD 201", torn, ABOUT))
 assert "orbit" not in torn["b"] and torn["b"]["period"]["value"] == 3 and "contradicts" in torn["title"]["left out"][0]
+
+# Two masses give the angle only if one paper states both. If the mass is but bounded, what the pull says counts.
+both = lambda other, limit=0: lines(write_system("HD 201", Join(STARS, [planet("HD 201", "b", hd_name="HD 201", pl_orbper=3, pl_bmasse=4, pl_bmasselim=limit, pl_bmasse_reflink=PAPER,
+    pl_masse=4, pl_masselim=limit, pl_masse_reflink=PAPER, pl_msinie=2, pl_msinielim=0, pl_msinie_reflink=other)]), ABOUT))["b"]
+assert both(PAPER)["sine"] == .5 and both(PAPER)["mass"]["value"] == 4 and "sine" not in both("<a>Roe 2001</a>")
+assert both(PAPER, -1)["mass"]["least"] == 2 and both(PAPER, -1)["mass"]["of"].startswith("mass times") and "sine" not in both(PAPER, -1)
 
 # One angle for a system, and every least mass follows from it.
 def system(*planets, **star): return [{"title": "Made up"}, {"id": "star", "mass": {"value": .5, "unit": "sun"}, **star}, *planets]

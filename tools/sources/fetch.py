@@ -17,7 +17,7 @@ NAMES = "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslooku
 NEAR = 10  # parsecs. The archive answers for one host at a time, so ask for few
 # One planet a row, each value from the publication that `reflink` names. A
 # value may be worked out by the archive, which `prov` tells for the mass.
-VALUES = ["pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_orbincl", "pl_masse", "pl_msinie", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
+VALUES = ["pl_masse", "pl_msinie", "pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_orbincl", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
 PLAIN = ["pl_name", "pl_letter", "hostname", "hd_name", "hip_name", "tic_id", "gaia_dr3_id", "gaia_dr2_id", "sy_snum", "sy_dist", "sy_plx", "ra", "dec",
          "discoverymethod", "disc_year", "pl_controv_flag", "tran_flag", "pl_bmassprov", "st_spectype"]
 COLUMNS = PLAIN + [v + end for v in VALUES for end in ("", "err1", "err2", "lim", "_reflink")]
