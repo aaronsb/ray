@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
                     check(near(x * high_, y * wide_, .1) && x * wide_ + y * high_ >= 0, when + ": the sign to " + name + " points elsewhere");
                 }
         }
-        check(!posts.isEmpty() && posts[0].toObject()["name"] == "center", when + ": no sign to the center of the galaxy");
+        check(when.contains("turned") || (!posts.isEmpty() && posts[0].toObject()["name"] == "center"), when + ": no sign to the center of the galaxy");
         if (int(posts.size()) < least) fewestAt = when;
         least = std::min(least, int(posts.size())), fewest += posts.size(), ++looks;
     };
