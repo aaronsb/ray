@@ -20,7 +20,7 @@ QJsonObject find(const QJsonArray& bodies, const QString& id) {
 }
 QJsonValue value(const QJsonObject& body, const char* name) { return body[name].toObject()["value"]; }
 QString number(double x) { return QString::number(x, 'g', 4); }
-QString percent(double share) { return QString::number(100 * share, 'g', 2) + " %"; }
+QString percent(double share) { return (share < .095 ? QString::number(100 * share, 'g', 2) : QString::number(100 * share, 'f', 0)) + " %"; } // 100 with two digits would be 1e+02
 
 // A moon has the orbit of its planet.
 QJsonObject around(QJsonObject body, const QJsonArray& bodies) {
@@ -305,7 +305,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     }
     const auto lights = wish.sky && !wish.names ? starsOf(now, star["seed"].toDouble()) : QString();
     QString table;
-    const auto c = sky::colorOf(body);
+    const auto c = groundColor(body).value_or(sky::colorOf(body));
     const auto bare = " (bare " + three({c[0], c[1], c[2]}, 4) + ")";
     constexpr const char *white = "snow 2 2 1000\n1 1\n1 1\n", *none = "snow 2 2 1000\n0 0\n0 0\n";
     if (wet) {
@@ -314,14 +314,14 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         const auto own = named.match(text);
         table = own.hasMatch() && !wish.names ? snow(bodies, id) : QString();
         if (table.isEmpty() && !open) table = white;
-        if (own.hasMatch()) text.replace(own.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + own.captured(1) : snowFile) + "\")" + (open ? QString() : bare + " (ice 0.62 0.7 0.78)"));
+        if (own.hasMatch()) text.replace(own.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + own.captured(1) : snowFile) + "\")" + cloudsOf(body) + (open ? QString() : bare + " (ice 0.62 0.7 0.78)"));
     } else {
         static const QRegularExpression planet(R"(\(planet .*\))"), home(R"(\(camera .*\))");
         if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no planet any more."};
         table = ground == Ground::Ice ? white : none;
         // An older Ray has no word for bare ground. There it is at least a clearing, though not everywhere.
         const auto look = wish.bare ? bare + ")" : QString(")\n(clear (box -10000000 -10000000 10000000 10000000))");
-        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\") (weather wisps) (cover .05)" + (wish.air && value(body, "air").toString() == "lost" ? " (air 0)" : "") + look);
+        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\")" + cloudsOf(body) + (wish.air && value(body, "air").toString() == "lost" ? " (air 0)" : "") + look);
         text.replace(home, "(camera (at 0 500 900) (target 200 350 -600))"); // as in planet.scene
     }
     if (!putSun(text, frame, now.sun, light, wish.toward)) return {{}, {}, {}, {}, {}, noSun};
@@ -343,6 +343,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     said << light.said();
     const auto water = value(body, "water").toString();
     if (value(body, "air").toString() == "lost") said << (wish.air ? id + " has no air, so its sky is black by day." : id + " has no air. The sky and the clouds are a stand-in.");
+    else if (const auto cloud = value(body, "cloud"); cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percent(cloud.toDouble()) + " of it, as its climate says.");
+    if (glows(body) && !open) said << "The ground would glow. Ray cannot draw that yet, so it is painted orange.";
     if (ground == Ground::Ice) said << (water == "frozen" ? "Its water is frozen, so the ground is white all year." : "Its ground is of ice and rock, drawn white.");
     else if (ground == Ground::Rock) said << QString(water.startsWith("boils") ? "Its water boils away, so the ground is bare." : "Its ground is bare rock.") + (wish.bare ? "" : " This Ray gives it the colors of the Earth.");
     else {

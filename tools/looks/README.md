@@ -30,7 +30,7 @@ Ray's own ground stands in for that of every body, with its own size and air. `s
 | Ice, and no sea | Mountains without a sea | White all year, steep rock shows |
 | Only rock, or the water boils away | The same mountains | Bare rock without snow |
 
-Bare rock has the color and the brightness that the ball of the body has in the sky. The first two have a `coast`. The other two have a `surface`, a summit with an open view. Their clouds are few and high. Where the air is lost, a Ray whose `--forms` name `air` for `planet` gets `(air 0)`, a black sky without clouds. With another one the sky is a stand-in, and `said` tells so. A Ray without the words `bare` and `ice` shows the greens of the Earth there, with a clearing around the start, and open water in place of ice. `said` tells so.
+Bare ground has the color of the row `ground-color`, or without one that of the ball of the body in the sky. Above 1,000 K it would glow. Ray's ground has no light of its own, so it is painted in the color of that glow, and `said` calls it paint. The first two have a `coast`. The other two have a `surface`, a summit with an open view. Clouds cover the share that the row `cloud` says, from .05 to .95. Below that, and on dry or frozen ground without such a row, they are few and high, and a sea without it has those of Ray. Where the air is lost, a Ray whose `--forms` name `air` for `planet` gets `(air 0)`, a black sky without clouds. With another one the sky is a stand-in, and `said` tells so. A Ray without the words `bare` and `ice` shows the greens of the Earth there, with a clearing around the start, and open water in place of ice. `said` tells so.
 
 ## Giants
 

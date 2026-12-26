@@ -935,7 +935,7 @@ if sys.argv[1] == "--map":
         stars = Path(whole.read("ray.args").splitlines()[-1]).with_name("sky.lights").read_text().splitlines()
         assert '(far-lights "sky.lights")' in day and len(stars) > 5000 and len(stars[1].split()) == 7
         until(lambda: '["viewpoint","surface"]\n' in whole.read("ray.in"), "no surface")
-        assert "(bare 0.4869 0.4869 0.4869)" in day and "(sea " not in day and "(ice " not in day, "a moon of ice has a sea, or plants"
+        assert "(bare 0.3500 0.3500 0.3500)" in day and "(sea " not in day and "(ice " not in day, "a moon of ice has a sea, or plants"
         whole.type("go p4.m1 orbit")  # the same hour, so the same scene
         until(lambda: '["viewpoint","orbit"]\n' in whole.read("ray.in"), "no orbit")
         assert '["scene"' not in whole.read("ray.in"), "the orbit loads another scene"
