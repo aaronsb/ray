@@ -51,12 +51,14 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
         const double made = spent.nsecsElapsed() * 1e-9;
-        weather.emplace(seed, look, *planet, home);
-        for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
-        heaps = rows[look.of.empty() ? 0 : 2];
-        if (weather->kinds())
-            high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
-                                                        [this](const Vec& up) { return weather->along(up); }, [this](const Tile& t) { return weather->storms(t); }, seed});
+        if (r.m_air > 0) { // or there is nothing for a cloud to float in
+            weather.emplace(seed, look, *planet, home);
+            for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
+            heaps = rows[look.of.empty() ? 0 : 2];
+            if (weather->kinds())
+                high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
+                                                            [this](const Vec& up) { return weather->along(up); }, [this](const Tile& t) { return weather->storms(t); }, seed});
+        }
         if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("planet %s made in %.2f s, its weather in %.2f s\n", body.c_str(), made, spent.nsecsElapsed() * 1e-9 - made);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
@@ -541,11 +543,17 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 }
 
 // The scene file knows only the frame of the start.
-void RayRenderer::LiveLand::cameraFromStart() {
-    if (planet) r.m_camera.onPlanet(start, frame);
+void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
+    if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
 void RayRenderer::LiveLand::sunFromStart() {
-    if (planet && frame.at != start.at) turnSun(start, frame);
+    if (!planet) return;
+    if (auto& sun = r.m_lights.sun; sun.ofPlanet) {
+        const auto toward = start.turned({sun.toward[0], sun.toward[1], sun.toward[2]});
+        sun.elevation = std::asin(std::clamp(toward.y(), -1.f, 1.f)) * float(180 / M_PI);
+        sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+    }
+    if (frame.at != start.at) turnSun(start, frame);
 }
 
 // Everything goes to its place in the new frame, and the sun reads differently
@@ -706,6 +714,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->walk();
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
+            if (!r.m_ground) continue;
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
                 if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;

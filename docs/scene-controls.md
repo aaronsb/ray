@@ -31,6 +31,7 @@ Run these commands from the repository root.
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
 | `--stats live`, `--stats log`, `--stats off` | Show [figures, keys and a prompt](#the-terminal) in the terminal, or only figures as lines, or nothing. In a terminal `live` is the default, but not for captures and not with `--control-stdin`. |
 | `--commands` | List all [commands and keys](#commands-and-keys) and exit. |
+| `--forms` | List the forms of a [scene file](scene-format.md) that this Ray reads and exit, for programs that write scenes. It needs no display. Each line has the name of a form. The parts that it takes follow for `distant`, `planet` and `sun`. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -232,7 +233,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
 | `goto ADDRESS` | `["goto","1@43.6907387,-10.0435876,500.06,7.59,-5.67"]` | Go to a place on the planet and look the same way as there. An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
-| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
+| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
 | `stats [on/off]` | `["stats",true]` | Show the running figures in the upper right corner of the picture, or take them away. Without a value it switches over. Saved pictures never have them. |
 | `lens FOCAL FOCUS APERTURE` | `["lens",35,6,0.05]` | Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units. An aperture of 0 keeps everything sharp. FOCAL is a number from 5 to 500. FOCUS is a number from 0.001 to 1000000. APERTURE is a number from 0 to 100. |
 | `antialias on/off` | `["antialias",false]` | Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still. |

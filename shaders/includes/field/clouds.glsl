@@ -35,7 +35,7 @@ const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds sh
 #include "cloud_cell.glsl"
 #include "blend_cells.glsl"
 vec3 airGain(vec3 p, vec3 sun);
-vec3 airDay(float mu);
+vec3 airDayShare(float mu);
 float airMu(vec3 p, vec3 sun);
 float airHeight(vec3 p);
 bool cloudy() { return cloudPlace.w > -1.e8; }
@@ -229,7 +229,7 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     // Blue from the sky above, dimmer near the base, and some light from below.
     float rise = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
     vec3 day = vec3(1.), tint = mix(kept,throws,many);
-    if (standColor[4].w > 0.) day = airDay(airMu(p,sun))/airDay(standColor[4].w);
+    if (standColor[4].w > 0.) day = airDayShare(airMu(p,sun));
     float open = mix(mix(.42,1.05,rise),mix(1.05,.25+.8*through,deep),slab);
     vec3 around = day*pc.skyAmbient*vec3(.62,.80,1.08)*open + .035*color*vec3(1.,.9,.65)*(1.-rise);
     // Below a sheet that is not its own, a heap gets the light that the sheet

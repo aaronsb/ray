@@ -74,7 +74,8 @@ bool RayRenderer::setWalking(bool on) {
 void RayRenderer::startWalker() {
     const auto eye = eyeOf(m_camera);
     if (m_falls) m_falls->leave(*m_walker);
-    if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
+    // Nobody can stand on a ground that is left out.
+    if (m_land) m_flying = m_walker->startAbove(eye, m_ground ? m_land->height(eye.x, eye.z) : -1e30f);
     else m_walker->start(eye);
     walkFromHere();
 }
@@ -120,9 +121,8 @@ void RayRenderer::moveWalkerScenery() {
 }
 
 // The mean over about .05 s, since steps and pictures do not match.
-void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
-    const auto now = m_walker->eye();
-    m_walkSpeed = carriedSpeed(m_walkSpeed, {now.x - before.x, now.y - before.y, now.z - before.z}, seconds, Walker::longest);
+void RayRenderer::measureWalk(const QVector3D& moved, double seconds) {
+    m_walkSpeed = carriedSpeed(m_walkSpeed, moved, seconds, Walker::longest);
 }
 
 // Between flight and foot, by a touch of the ground and by Space held down.
@@ -176,13 +176,15 @@ void RayRenderer::advanceWalk(double seconds) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
         // made, and from high up, a floor at the height of the ground will do.
-        const bool solid = m_falls->surround(*m_walker, above);
+        const bool solid = m_ground && m_falls->surround(*m_walker, above);
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
-        if (hero) heroics(above, seconds);
+        if (hero && m_ground) heroics(above, seconds);
         // The higher, the faster, or nobody would ever see the planet.
-        m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
+        // Near another ball that one counts.
+        m_walker->haste = float(std::clamp(std::min(m_ground ? double(m_walker->eye().y - ground) : 1e300, toDistant()) / 10, 1., 5e5));
         if (m_launch) m_walker->haste = std::max(m_walker->haste, 8.f);
+        if (!m_ground) m_walker->setFloor(-1e30f);
     }
     m_walker->ease = !hero ? 0 : m_flying ? .35f : .14f;
     if (m_roll != 0 && !(hero && !m_flying)) {
@@ -193,9 +195,12 @@ void RayRenderer::advanceWalk(double seconds) {
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
+    // A hundred kilometers from the origin of the scene nothing solid is near.
+    const bool clear = m_walker->clear = m_flying && m_camera.frame() && std::hypot(before.x, before.y, before.z) > 1e5f;
     m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)}) || m_roll != 0;
-    measureWalk(before, seconds);
-    const auto to = m_walker->eye();
+    const auto to = m_walker->eye(), went = m_walker->went();
+    const QVector3D stride = clear ? QVector3D(went.x, went.y, went.z) : QVector3D(to.x - before.x, to.y - before.y, to.z - before.z);
+    measureWalk(stride, seconds);
     Gait::Pose pose;
     if (hero) {
         const double unit = m_walkHeight / 1.6;
@@ -210,11 +215,16 @@ void RayRenderer::advanceWalk(double seconds) {
     const bool planet = m_camera.frame();
     // On a planet the camera adds up the steps in doubles. The walker counts in
     // floats, and thousands of kilometers up those are meters apart.
-    const auto by = eye - (planet ? m_walkEye : m_camera.position());
+    const auto by = clear ? stride : eye - (planet ? m_walkEye : m_camera.position());
     const float moved = std::max({std::abs(by.x()), std::abs(by.y()), std::abs(by.z())});
     // Rounding must not restart the refinement of a still view.
-    if (moved > 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0)) {
-        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye;
+    if (moved > (clear ? 0 : 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0))) {
+        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye, keepOutside();
+        if (clear) {
+            m_walkEye = m_camera.position();
+            const auto stands = m_walkEye - m_gaitAway;
+            m_walker->shift({stands.x(), stands.y(), stands.z()});
+        }
         else m_camera.standAt(eye);
         markCameraMotion();
     }
@@ -307,7 +317,7 @@ bool RayWindow::steeredBy(int key) const { return walking() && m_holding && stee
 
 // Wayland gives an embedded window the keyboard only on a click. Until then its
 // container has it, and passes on what arrives.
-bool RayWindow::eventFilter(QObject*, QEvent* event) {
+bool RayWindow::eventFilter(QObject* object, QEvent* event) {
     const bool direct = QGuiApplication::focusWindow() == this;
     switch (event->type()) {
     case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
@@ -317,16 +327,42 @@ bool RayWindow::eventFilter(QObject*, QEvent* event) {
         return event->isAccepted();
     case QEvent::KeyPress:
     case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseMove:
+    case QEvent::Wheel: // the widget is as large as the window, so places are the same
+        if (object != m_shell) return false;
+        // A window would get a press for the second click as well, and a widget does not.
+        if (event->type() == QEvent::MouseButtonDblClick) {
+            const auto* second = static_cast<QMouseEvent*>(event);
+            QMouseEvent press(QEvent::MouseButtonPress, second->position(), second->scenePosition(), second->globalPosition(), second->button(), second->buttons(), second->modifiers(), second->pointingDevice());
+            QCoreApplication::sendEvent(this, &press);
+            return true;
+        }
+        QCoreApplication::sendEvent(this, event);
+        return event->type() != QEvent::MouseButtonPress; // which gives the widget the keys
     default: return false;
     }
+}
+
+void RayWindow::takeInputFrom(QWidget& widget) {
+    m_shell = &widget;
+    setFlag(Qt::WindowTransparentForInput);
+    widget.setMouseTracking(true);
+}
+
+void RayWindow::hideCursor(bool hide) {
+    if (m_shell) hide ? m_shell->setCursor(Qt::BlankCursor) : m_shell->unsetCursor();
+    else hide ? setCursor(Qt::BlankCursor) : unsetCursor();
 }
 
 // Hide the cursor and keep it in the middle. Where the desktop refuses to move
 // it, dragging turns.
 void RayWindow::holdPointer(bool on) {
     m_holding = on;
-    if (!on) return unsetCursor();
-    setCursor(Qt::BlankCursor);
+    hideCursor(on);
+    if (!on) return;
     const auto at = mapFromGlobal(QCursor::pos());
     if (m_pointer.enter({float(at.x()), float(at.y())}, pointerCenter())) centerPointer();
 }
@@ -340,7 +376,7 @@ void RayWindow::walkMouse(QMouseEvent* event) {
     const auto at = event->position();
     const auto moved = m_pointer.move({float(at.x()), float(at.y())}, pointerCenter());
     if (!m_pointer.usable()) {
-        unsetCursor();
+        hideCursor(false);
         if (event->buttons() == Qt::NoButton) return;
     }
     if (moved.x || moved.y) m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);

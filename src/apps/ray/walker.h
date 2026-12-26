@@ -50,6 +50,8 @@ class Walker {
     bool step(double seconds, const Input& input, const Ways& ways);
     bool step(double seconds, const Input& input, float azimuth, float elevation); // the same with y up
     parametric::Vec3 eye() const;
+    // How far the last step led while the way was `clear`.
+    parametric::Vec3 went() const;
     // The same place under another name, when the scene moves.
     void shift(const parametric::Vec3& eye);
     // Fly instead of walk, also with ground below.
@@ -60,6 +62,9 @@ class Walker {
     float haste = 1; // and this the speed of flight
     float ease = 0; // seconds until a new way or speed holds, 0 for at once
     float bounce = 0; // how much speed a fall leaves over
+    // Nothing solid is near. A flight then goes on without a look at the scene, and `went`
+    // has its way instead of `eye`: far out, a step is less than a float can add to a place.
+    bool clear = false;
 
   private:
     struct Impl;

@@ -1,0 +1,19 @@
+#pragma once
+// The forms that a scene can have, for programs that write scenes and have to
+// know what this Ray reads. `ray --forms` prints them. After the name come the
+// parts that it takes, for those forms where somebody had to ask so far.
+// tests/distant.cpp holds this against the loader.
+
+namespace parametric {
+inline constexpr const char* sceneForms[] = {
+    "action", "background", "body", "bounce", "bounds", "buffer", "camera", "choice", "clear", "collider", "control",
+    "distant at r axis turn color light picture rings",
+    "emitter",
+    "far-lights",
+    "floor", "gaussians", "include", "instance", "lamp", "land", "let", "light", "material", "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
+    "planet seed landforms sea snow bare ice air ground weather cover substance",
+    "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance",
+    "sun azimuth elevation direction toward color intensity radius ambient haze",
+    "track", "var", "view", "viewpoint", "walk", "wind",
+};
+} // namespace parametric

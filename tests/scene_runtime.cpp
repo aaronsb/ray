@@ -918,7 +918,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover and substance, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
@@ -931,6 +931,24 @@ int main(int argc, char** argv) {
         }
         std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
         CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        {
+            const std::string folder = garden.path().toStdString();
+            std::ofstream(folder + "/cold.snow") << "# cold\nsnow 2 2 1000\n1 1\n0 1\n";
+            std::ofstream(folder + "/short.snow") << "snow 2 2 1000\n1 1\n0\n";
+            std::ofstream(folder + "/cold.inc") << "(planet (seed 1) (snow \"cold.snow\"))\n";
+            const auto cold = described("(include \"" + folder + "/cold.inc\")", &why).snow;
+            CHECK(cold && cold->at(-M_PI / 2).open < 0 && cold->at(M_PI / 2).open == 500);
+            CHECK(!described("(planet (seed 1))", &why).snow);
+            CHECK(!described("(planet (seed 1)\n(snow \"" + folder + "/none.snow\"))", &why).snow && why.rfind("Line 3: there is no table of snow", 0) == 0);
+            CHECK(!described("(planet (seed 1) (snow \"" + folder + "/short.snow\"))", &why).snow && why.find("short.snow: a table of snow needs 2 shares") != std::string::npos);
+            const auto bare = described("(planet (seed 1) (bare .12 .11 0.1))", &why).bare;
+            CHECK(bare && (*bare)[0] == .12f && (*bare)[2] == .1f && !described("(planet (seed 1))", &why).bare);
+            for (const char* wrong : {"(bare)", "(bare .1)", "(bare .1 .1 2)", "(bare a b c)"})
+                CHECK(!described(std::string("(planet (seed 1) ") + wrong + ")", &why).bare && why.find("takes red, green and blue from 0 to 1") != std::string::npos);
+            const auto ice = described("(planet (seed 1) (landforms plates) (ice .6 .7 .8))", &why);
+            CHECK(ice.ice && (*ice.ice)[1] == .7f && !ice.bare && ice.name() == "1-plates");
+            CHECK(!described("(planet (seed 1) (snow 7))", &why).snow && why.rfind("Line 2: snow of a planet takes the name of a file", 0) == 0);
+        }
         // Numbers as people write them, and a message that finds what is no number.
         {
             const auto rises = [](const std::string& elevation, std::string* why) {
@@ -1506,7 +1524,7 @@ int main(int argc, char** argv) {
     CHECK(session.command({"show-splats", true}) && last[0] == "show-splats" && last[1].toBool());
     CHECK(!session.command({"show-splats"}) && !session.command({"show-splats", 1}));
     CHECK(session.command({"exposure", -1.5}) && session.command({"exposure", 2, false}) && last[2] == false);
-    CHECK(!session.command({"exposure"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
+    CHECK(!session.command({"exposure", "spot"}) && !session.command({"exposure", 17}) && !session.command({"exposure", 0, 1}));
     CHECK(session.command({"splat-count", 3000000}) && last[1] == 3000000);
     CHECK(!session.command({"splat-count", 0}) && !session.command({"splat-count", 5000000}));
     CHECK(session.command({"splat-size", .3}) && last[1] == .3);

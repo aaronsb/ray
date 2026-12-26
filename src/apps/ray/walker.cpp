@@ -85,6 +85,7 @@ struct Walker::Impl {
     bool floats = false, flies = false;
     btVector3 going{0, 0, 0}; // the way it goes now, as a share of full speed
     float ran = 0;            // and how much of that is a run
+    btVector3 went{0, 0, 0};  // the way of the last step, while nothing is near
 
     explicit Impl(float eyeHeight) : scale(eyeMeters / eyeHeight) {
         world.setForceUpdateAllAabbs(false); // scenery only moves through moveInstance and setShapes
@@ -446,6 +447,7 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     const btVector3 before = w.at;
     const float shown = w.shownY;
     w.bounce = bounce;
+    w.went.setZero();
     w.spare += std::min(seconds, longest);
     while (w.spare >= tick) {
         w.spare -= tick;
@@ -456,7 +458,9 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         const float share = ease > 0 ? 1 - std::exp(-tick / ease) : 1;
         w.going += (move - w.going) * share, w.ran += (float(in.run) - w.ran) * share;
         if ((move - w.going).length2() < 1e-6f) w.going = move;
-        w.advance(w.going * (tick * pace * (w.floats ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran)), in.jump || w.leap);
+        const btVector3 way = w.going * (tick * pace * (w.floats ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran));
+        if (clear && w.flies) w.floats = true, w.grounds = false, w.went += way;
+        else w.advance(way, in.jump || w.leap);
         w.leap = false;
         // Ease the eyes over steps, which lift the body at once.
         w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
@@ -470,10 +474,16 @@ Vec3 Walker::eye() const {
     const auto p = impl->at / impl->scale;
     return {p.x(), impl->shownY / impl->scale, p.z()};
 }
+Vec3 Walker::went() const {
+    const auto p = impl->went / impl->scale;
+    return {p.x(), p.y(), p.z()};
+}
 void Walker::shift(const Vec3& eye) {
     auto& w = *impl;
     const btVector3 to = w.scale * btVector3(eye.x, eye.y, eye.z);
-    w.at = {to.x(), w.at.y() + to.y() - w.shownY, to.z()};
+    // The eyes may still ease over a step. Far out a float has no digits left for that.
+    const float lag = std::abs(w.shownY) < 1e5f ? w.shownY - w.eyeY() : 0;
+    w.at = {to.x(), to.y() - lag - eyeMeters + skin + bodyMeters / 2, to.z()};
     w.shownY = to.y();
 }
 void Walker::fly(bool on) { impl->flies = on; }

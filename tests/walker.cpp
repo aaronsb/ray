@@ -187,6 +187,14 @@ int flight(float h) {
     w.haste = 5;
     hold(w, 1, {1});
     CHECK(slow > u && near(-w.eye().z - slow, 5 * slow, .1f * slow));
+    // With nothing near, the same flight tells its steps, also where a float could not add them up.
+    w.clear = true;
+    double far = 0;
+    w.shift({6e11f * u, 6e11f * u, 0});
+    const Walker::Ways ways{{0, 0, -1}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}};
+    for (int i = 0; i < 60; ++i) w.step(1. / 60, {1}, ways), far -= w.went().z;
+    CHECK(near(far, 5 * slow, .1f * slow));
+    w.clear = false;
     // Another name for the same place, and it goes on from there.
     w.shift({1000 * u, 60 * u, 7 * u});
     CHECK(near(w.eye().x, 1000 * u, .01f * u) && near(w.eye().y, 60 * u, .01f * u) && near(w.eye().z, 7 * u, .01f * u));

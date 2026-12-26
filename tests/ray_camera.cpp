@@ -195,12 +195,19 @@ int main() {
             for (int k = 0; k < 3; ++k) target[k] = std::round((eye[k] + ahead * way[k]) * 1000) / 1000, d[k] = eye[k] - target[k];
             RayCamera camera;
             camera.circle(QVector3D(float(target[0]), float(target[1]), float(target[2])), float(std::hypot(d[0], d[1], d[2])), float(std::atan2(d[0], d[2])), float(std::atan2(d[1], std::hypot(d[0], d[2]))));
-            camera.onPlanet(start, start);
+            camera.onPlanet(start, start, &eye);
             return camera;
         };
         const auto apart = [&](const Vec& eye, const Vec& look, const char* what) {
             const auto near = from(eye, look, 6.4), far = from(eye, look, 4e6);
             const double turned = between(near.worldForward(), far.worldForward()) / degree, rolled = between(near.worldUp(), far.worldUp()) / degree;
+            // The place comes from the file, however far away the target is.
+            for (const double ahead : {6.4, 4e6, 3.8e8, 6e11}) {
+                Vec there = start.at;
+                for (int k = 0; k < 3; ++k) there = sum(there, eye[size_t(k)], start.axis[k]);
+                const Vec off = sum(from(eye, look, ahead).world(), -1, there);
+                check(dot(off, off) < 1e-6, "the distance of the target does not move the camera");
+            }
             printf("%s: a target far ahead turns the view by %.3f degrees and the top of the picture by %.3f\n", what, turned, rolled);
             check(turned < .1 && rolled < .1, "the distance of the target does not turn the view");
             return near;
@@ -252,6 +259,23 @@ int main() {
         const Vec at = camera.world();
         camera.turn(20), camera.nudge(1e-4f, 1e-4f), camera.look(.1f, 0);
         check(camera.world() == at, "and turns on the spot");
+        // The same around something as far away as a giant from its moon.
+        {
+            RayCamera far = camera;
+            far.setDistance(2e8f);
+            const Vec middle = far.worldTarget(), from = far.world();
+            const auto apart = [&] { const Vec w = sum(far.world(), -1, middle); return std::sqrt(dot(w, w)); };
+            far.rotate(.7f, .3f);
+            check(std::abs(apart() / 2e8 - 1) < 1e-6 && far.world() != from, "it circles what is far away");
+            far.zoom(3, 6e7f);
+            check(std::abs(apart() / (2e8 * std::exp(-.3)) - 1) < 1e-6, "the wheel nears it by a share of the way");
+            far.zoom(300, 6e7f);
+            check(std::abs(apart() / 6e7 - 1) < 1e-6, "and stops before it");
+            far.zoom(-20, 6e7f);
+            check(apart() > 4e8, "and goes away again");
+            const Vec now = sum(far.worldTarget(), -1, middle);
+            check(dot(now, now) < 1e4, "while its middle stays");
+        }
         // Its own pixels: what the shaders get gives the axes it has here.
         const auto ahead = (camera.aim() - camera.position()).normalized(), side = QVector3D::crossProduct(ahead, camera.over()).normalized();
         check((ahead - camera.forward()).length() < 1e-4f && (side - camera.right()).length() < 1e-4f, "the shaders see the same axes");

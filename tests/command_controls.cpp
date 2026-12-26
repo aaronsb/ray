@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
     // A typed line runs the same way, and says why it did nothing.
     CHECK(session.run("exposure -1").isEmpty() && (last == QJsonArray{"exposure", -1}));
     last = {};
-    CHECK(session.run("exposure 11").contains("-10 to 10") && session.run("expsure 1").contains("exposure") && last.isEmpty());
+    CHECK(session.run("exposure 17").contains("-10 to 16") && session.run("expsure 1").contains("exposure") && last.isEmpty());
     CHECK(session.run("set nothing 1").contains("radius") && session.run("set radius 1.25").isEmpty());
     CHECK(session.run("").contains("starts with its name"));
     willing = false;

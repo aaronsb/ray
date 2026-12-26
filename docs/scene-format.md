@@ -325,6 +325,36 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Snow on a planet
+
+```lisp
+(planet (seed 1) (snow "earth.snow"))
+```
+
+`snow` names a file, relative to the file with this line. It says for which share of the year snow lies, by latitude and height:
+
+```text
+# From the south pole over the equator to the north pole
+snow 3 4 2000
+1 1    1 1
+0 0    0 1
+1 1    1 1
+```
+
+The first line has the number of latitudes, the number of heights, and the meters between two heights. A line for each latitude follows, evenly from the south pole to the north, with a share from 0 to 1 for each height, from the sea up. What follows a `#` is left out. Between two latitudes the height of the snow changes evenly. [How the planet uses it](planet.md#snow) is on the page about planets.
+
+### Bare ground
+
+```lisp
+(planet (seed 1) (bare 0.28 0.25 0.23))
+```
+
+With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it. The scene still has to bring the models of all plants.
+
+`(air 0)` in the same place takes the air away, and with it all clouds and the weather. The sky is black by day, the sun is white at any height, and only the sun, the ground around and the faint light of the night reach a place. A number between 0 and 1 makes the air so many times thinner than that of the Earth, 1 without the word, and keeps the clouds. The sun of the scene keeps its color and intensity as they would arrive at the ground of the Earth where it stands 30 degrees high, so one sun serves for all bodies of a system.
+
+`(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
+
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```
@@ -337,12 +367,50 @@ crown or a tuft can lean over the edge. Forest in the distance leaves out the
 same places. Repeat the form for more boxes. They may overlap, and thousands
 are fine. Other plants, and the ground itself, stay as they were.
 
+### Beyond the planet
+
+```lisp
+(planet (seed 1))
+(distant ringed (at 0 30000000 -90000000) (r 2600000) (axis 0.3 0.9 0.2) (turn 30)
+  (picture "ringed.png") (rings (inner 3400000) (outer 6000000) (picture "rings.png")))
+(distant gray (at 384400000 0 0) (r 1737400) (color 0.12 0.12 0.12))
+(far-lights "sky.lights")
+```
+
+`distant` puts a ball into the sky. It needs a name, a place and a radius.
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `at` | | Meters from the center of the planet. y leads to its north pole, and longitude 0 lies toward +z |
+| `r` | | Radius in meters |
+| `axis` | 0 1 0 | Toward the north pole of the ball |
+| `turn` | 0 | Degrees that the ball is turned to the east around its axis |
+| `color` | 1 1 1 | The share of red, green and blue that it sends back |
+| `picture` | | An image around the ball, from 180 degrees west on the left to 180 east, with north at the top. `color` multiplies it |
+| `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
+| `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
+
+The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
+
+`far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:
+
+```text
+# x y z, lux, red green blue
+0.31 0.80 -0.51  0.0000025  1 0.95 0.9
+```
+
+The first three numbers are a direction along the axes of the planet. Lux is the light that arrives before any air, and of the color only the ratio counts. Exponents such as `2.5e-6` work in this file. A light fills few pixels and keeps its brightness at any size of the picture. Such lights are faint. They show at night, when the [exposure](planet.md#automatic-exposure) opens.
+
+With `(planet (seed 1) (ground off))` the planet itself is not there, and neither are its air and its clouds. The scene then holds nothing but the balls and lights beyond it, for example a giant with its moons. All places still count from the middle of that planet. The camera circles its `target` when you drag the mouse, at any distance, and the wheel goes nearer and further. So a `target` in the middle of a ball lets you look at it from all sides. A flight with **F7** gets slower on the way to a ball and ends above it.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
-  can replace the angles.
+  can replace the angles. On a planet `(toward x y z)` can replace them too: the way to the sun along the axes
+  of the planet, as for a [distant body](#beyond-the-planet), wherever the scene starts. `color` and `intensity` then
+  say how its light arrives at the ground where it stands 30 degrees high.
   `(haze 0.000025)` is the part of the light that haze takes away per meter
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where

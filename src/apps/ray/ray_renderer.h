@@ -15,7 +15,9 @@
 #include <array>
 #include <QVector3D>
 #include <QTimer>
+#include <QPointer>
 #include <QVulkanWindow>
+#include <QWidget>
 #include <QElapsedTimer>
 #include <QString>
 #include <vector>
@@ -124,8 +126,12 @@ public:
     bool showLevels(bool on);
     // The eye of a landscape adapts to the light, and a correction in stops comes
     // on top. One that does not adapt stays at ordinary daylight.
-    bool setExposure(float stops, bool adapts);
-    void setInitialExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
+    // It adapts to the whole picture, or mostly to its middle, as a camera does.
+    bool setExposure(float stops, bool adapts, bool centered);
+    void setInitialExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
+    bool centered() const { return m_centered; }
+    QString exposureWords() const; // or nothing, where it has no effect
+    float meter() const { return !m_eyeAdapts ? 1.f : m_centered ? -1.f : 0.f; } // as the shader takes it
     float exposure() const { return m_exposure; }
     bool eyeAdapts() const { return m_eyeAdapts; }
     void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
@@ -139,6 +145,7 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
+    float nearestZoom() const; // how near the camera may come to what it circles
     // The driver still compiles, so letting go of this renderer would wait for it.
     bool preparing() const;
     float fps() const { return m_fps; }
@@ -303,7 +310,7 @@ private:
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     bool fell(bool done, std::string* remark) const;
     bool lampShows(const std::string& what, std::string* remark) const;
-    void measureWalk(const parametric::Vec3& before, double seconds);
+    void measureWalk(const QVector3D& moved, double seconds);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -456,7 +463,7 @@ private:
     bool liveSplats() const { return !m_levelPass && m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
     float m_exposure = 0;
-    bool m_eyeAdapts = true, m_exposureChanged = false;
+    bool m_eyeAdapts = true, m_centered = false, m_exposureChanged = false;
     float m_shownGpuMs = 0; // smoothed for the title
     void adoptSplats();
     void bindLiveSplats();
@@ -489,6 +496,22 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
+    bool m_ground = true; // or the scene has nothing but what lies beyond the planet
+    double m_air = 1; // the density of the air of a planet against that of the Earth
+    float startSun() const; // the sine of the height of the sun that its color counts for
+    struct DistantSky; // distant.cpp: balls and lights beyond the planet
+    std::shared_ptr<DistantSky> m_distant;
+    void takeDistant(parametric::SceneData& scene);
+    std::vector<QString> distantPictures() const;
+    void createDistantBuffer(std::vector<uint32_t> pictures);
+    VkBuffer distantBuffer() const;
+    void releaseDistant();
+    // How far the camera is from the nearest ball beyond the planet, or a very
+    // large number.
+    double toDistant() const;
+    void keepOutside(); // of those balls
+    bool distantShown() const; // in the last picture
+    void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     static constexpr VkDeviceSize cameraHeader = 96 + sizeof(LightField::Changes); // before the probe, see CameraHistory in scene_buffers.glsl
@@ -810,6 +833,10 @@ public:
     bool startWalking();
     bool freePointer();
     bool steeredBy(int key) const; // while the picture has the pointer
+    // Lets this widget around the window take the mouse and the keys for it.
+    // Otherwise the desktop gives the keyboard to the window on a click, and
+    // nobody has it once the window goes with its scene.
+    void takeInputFrom(QWidget& widget);
     // Runs a command as if it had been typed. Keys use it.
     std::function<bool(const QJsonArray&)> command;
 
@@ -831,7 +858,7 @@ public:
     void showStats(bool on) { m_showStats = on; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
-    void setExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
+    void setExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
@@ -844,7 +871,7 @@ signals:
     void lightMemoryChanged(bool on);
     void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
-    void exposureChanged(float stops, bool adapts);
+    void exposureChanged(float stops, bool adapts, bool centered);
     void statsChanged(bool shown);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
@@ -878,6 +905,8 @@ private:
     bool walkKey(QKeyEvent* event, bool down);
     void walkMouse(QMouseEvent* event);
     void holdPointer(bool on);
+    void hideCursor(bool hide);
+    QPointer<QWidget> m_shell;
     void centerPointer();
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
@@ -891,7 +920,7 @@ private:
     bool m_countFrames = false, m_showStats = false;
     bool m_orbitOnStart = false;
     float m_exposure = 0;
-    bool m_eyeAdapts = true;
+    bool m_eyeAdapts = true, m_centered = false;
     float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default
 

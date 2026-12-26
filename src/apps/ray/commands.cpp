@@ -54,6 +54,13 @@ Argument address() {
     };
     return a;
 }
+// How the exposure is found. These words may stand in front of the stops.
+QStringList meters() { return {"eye", "camera", "fixed"}; }
+Argument stops() {
+    Argument a = number("STOPS", -10, 16);
+    a.choices = meters;
+    return a;
+}
 Argument scene() {
     Argument a = word("NAME", 1);
     a.choices = [] { return sceneNames(QDir(QStringLiteral(RAY_SCENE_DIR))); };
@@ -108,11 +115,11 @@ const std::vector<Command>& table() {
         {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
          {}, "copy-address", {{"F3", "copy address"}}, &planet},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the exposure adapts to the light.",
-         {control(number("STOPS", -10, 10), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
+         {control(stops(), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
           control(optional(toggle("ADAPTS")), "Automatic exposure",
                   "Rises under trees and at night, and falls in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
-         "While it adapts, more than 4 stops count as 4."},
+         "While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now."},
         {"stats", "view", "Show stats on the picture", "Show the running figures in the upper right corner of the picture, or take them away.",
          {optional(onOff())}, "stats on", {{"F2", "stats on the picture", 0}}, nullptr, "Without a value it switches over. Saved pictures never have them."},
         {"lens", "view", "Lens", "Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units.",
@@ -296,6 +303,11 @@ QString refusal(const QJsonArray& args) {
     const auto* c = find(name);
     if (!c) return unknown(name);
     if (!typed(*c)) return name + " is not a command but a key in the window: " + c->keys.front().key + ".";
+    if (name == "exposure" && (args.size() == 1 || args[1].isString())) {
+        if (args.size() > 1 && !meters().contains(args[1].toString())) return mustBe(c->arguments[0]);
+        if (args.size() > 3) return "exposure " + args[1].toString() + " takes no more than the stops.";
+        return args.size() == 3 && !fits(c->arguments[0], args[2]) ? mustBe(c->arguments[0]) : QString();
+    }
     const size_t given = size_t(args.size()) - 1, all = c->arguments.size();
     const size_t needed = size_t(std::count_if(c->arguments.begin(), c->arguments.end(), [](const auto& a) { return !a.optional; }));
     if (!all && given) return name + " takes no values.";
@@ -341,8 +353,10 @@ Parsed parse(const QString& line) {
     if (!quote.isNull()) return {{}, QString("A quote is still open: ") + quote};
     Parsed result{{words[0]}, {}};
     const auto* c = find(words[0]);
-    for (int i = 1; i < words.size(); ++i) {
-        const auto* a = c && size_t(i) <= c->arguments.size() ? &c->arguments[size_t(i) - 1] : nullptr;
+    int first = 1;
+    if (words[0] == "exposure" && meters().contains(words.value(1))) result.args.append(words[1]), first = 2;
+    for (int i = first; i < words.size(); ++i) {
+        const auto* a = c && size_t(i) <= c->arguments.size() + first - 1 ? &c->arguments[size_t(i) - first] : nullptr;
         const auto v = a ? value(*a, words[i]) : QJsonValue(words[i]);
         if (v.isNull()) return {{}, mustBe(*a)};
         result.args.append(v);

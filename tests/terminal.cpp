@@ -308,7 +308,7 @@ int main(int argc, char** argv) {
         p.type("\r");
         CHECK(p.sees("> exposure -1\nran exposure -1") && p.complete("> type a command, or help"));
         p.type("exposure 99\n");
-        CHECK(p.sees("STOPS must be a number from -10 to 10.") && p.complete("> type a command, or help"));
+        CHECK(p.sees("STOPS must be a number from -10 to 16.") && p.complete("> type a command, or help"));
         p.type("\x1b[A\x7f\x7f" "2");
         CHECK(p.complete("> exposure 2"));
         p.type("\n");

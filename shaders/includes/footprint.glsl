@@ -2,6 +2,7 @@
 // tests/texture.cpp compiles this file as C++, where OUT is a reference.
 #ifndef OUT
 #define OUT(T) out T
+#define INOUT(T) inout T
 #endif
 
 // A pixel sees an ellipse. width is that of its ray, and the wall draws it out
