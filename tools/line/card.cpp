@@ -41,7 +41,11 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     std::vector<std::pair<QString, QString>> rows;
     const auto row = [&](const QString& name, const QString& value) { if (!value.isEmpty()) rows.push_back({name, value}); };
     row(body["kind"].toString(), said(body, "class"));
-    row("distance", said(body, "orbit", distance));
+    if (body["kind"] == "belt") {
+        const auto au = [](double km) { return digits(km / kilometers) + " au"; };
+        row("from", said(body, "inner", au)), row("to", said(body, "outer", au)), row("mass, Earth 1", said(body, "mass"));
+        row("above 1 km", said(body, "bodies", [](double n) { return n < 1e6 ? digits(n) : digits(n / 1e6) + " million"; }));
+    } else row("distance", said(body, "orbit", distance));
     row("period", said(body, "period", [](double days) { return days < 2 ? digits(days * 24) + " h" : days < 1000 ? digits(days) + " d" : digits(days / 365.25) + " y"; }));
     row("radius", said(body, "radius", [](double earths) { return digits(std::round(earths * 6371)) + " km"; }));
     if (body["parent"].toString().isEmpty()) row("temperature", said(body, "temperature", [](double k) { return digits(k) + " K"; }));

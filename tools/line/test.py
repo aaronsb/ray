@@ -86,6 +86,10 @@ def by_text():
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
+    # A belt is one of the bodies around its star, with its edges where others have one distance.
+    said = "\n".join(all_of(script(f"load {ROOT}/tools/system/kept-278.jsonl\nlist\ntree\ngrep belt\nat b2\nup\nfilter kind=belt\n"), "said"))
+    assert "10 planets, 2 belts, 1 with air" in said and said.count("1.74 to 6.94 au") == 2 and '2 bodies for "belt"' in said and "2 of 30 bodies: b2, b1" in said, said
+
     # The generator says where the bodies stand, and nobody here makes it up.
     placed = changed(script("at star\n"), "bodies")[-1]
     assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"

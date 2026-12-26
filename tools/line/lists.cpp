@@ -15,6 +15,7 @@ QString number(int n, const QString& one, const QString& many = {}) { return QSt
 QString distance(const QJsonObject& body) {
     const auto orbit = body["orbit"].toObject();
     const double v = orbit["value"].toDouble();
+    if (const double from = body["inner"].toObject()["value"].toDouble(), to = body["outer"].toObject()["value"].toDouble(); body["kind"] == "belt" && from > 0) return QString::number(from / 149597870.7, 'g', 3) + " to " + QString::number(to / 149597870.7, 'g', 3) + " au";
     if (!orbit["value"].isDouble()) return {};
     return orbit["unit"] == "au" && v < .01 ? QLocale(QLocale::English, QLocale::UnitedStates).toString(std::round(v * 149597.8707) * 1000, 'f', 0) + " km" : QString::number(v, 'g', 3) + " " + orbit["unit"].toString();
 }
@@ -80,7 +81,7 @@ QString Line::around(const QString& id, QString& said) {
         clicks << "at " + b.id;
     }
     QStringList says;
-    for (const char* kind : {"planet", "moon", "ring"})
+    for (const char* kind : {"planet", "moon", "ring", "belt"})
         if (const int n = count.take(kind)) says << number(n, kind);
     for (auto it = count.begin(); it != count.end(); ++it) says << number(it.value(), it.key());
     auto summary = says.isEmpty() ? back ? "None of the " + number(back, "body", "bodies") + " around " + id + " passes the filter " + filter.text() + "." : "Nothing circles " + id + "." : says.join(", ");

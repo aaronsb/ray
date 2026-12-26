@@ -178,13 +178,18 @@ void OrbitsPane::front(bool is) {
 }
 
 void OrbitsPane::read() {
-    bodies.clear(), index.clear(), steps.clear(), rings.clear();
+    bodies.clear(), index.clear(), steps.clear(), rings.clear(), belts.clear();
     QHash<QString, std::vector<size_t>> around;
     for (const auto& v : link.now["bodies"].toArray()) {
         const auto o = v.toObject();
         if (o["kind"] == "ring") {
             const auto from = value(o, "inner", 0), to = value(o, "outer", 0);
             if (from > 0 && to > from) rings[o["parent"].toString()].push_back({from / 6371, to / 6371, kindOf(o)});
+            continue;
+        }
+        if (o["kind"] == "belt") {
+            const Belt b{o["id"].toString(), o["parent"].toString(), kindOf(o), value(o, "inner", 0) / card::kilometers, value(o, "outer", 0) / card::kilometers, o, {}, {}};
+            if (b.from > 0 && b.to > b.from && !o["room"].toObject()["value"].isNull()) belts.push_back(b);
             continue;
         }
         Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, false};
@@ -214,7 +219,37 @@ void OrbitsPane::read() {
         if (b.even > 0) steps[b.parent].push_back({b.au, b.even});
     }
     for (auto& all : steps) std::sort(all.begin(), all.end());
-    if (!index.contains(held)) held.clear();
+    std::erase_if(belts, [&](const Belt& b) { return !index.contains(b.parent); });
+    for (auto& b : belts) scatter(b);
+    if (!index.contains(held) && !beltAt(held)) held.clear();
+}
+
+// A sample that follows from the seed of the star and the name of the belt: paths evenly spread between
+// its edges, in the logarithm, which are bent and lean as much as the data say of the mean.
+void OrbitsPane::scatter(Belt& belt) const {
+    std::uint64_t h = 14695981039346656037ull;
+    for (const char c : (QString::number(bodies[index[belt.parent]].data["seed"].toVariant().toULongLong()) + "/" + belt.id).toUtf8()) h = (h ^ std::uint8_t(c)) * 1099511628211ull;
+    const auto dice = [&] { // splitmix64
+        std::uint64_t z = h += 0x9e3779b97f4a7c15ull;
+        z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ull, z = (z ^ z >> 27) * 0x94d049bb133111ebull;
+        return double((z ^ z >> 31) >> 11) / 9007199254740992.;
+    };
+    const auto spread = [&](double mean) { return mean * std::sqrt(4 / pi) * std::sqrt(-std::log(1 - dice())); }; // a Rayleigh curve with this mean
+    const double bent = value(belt.data, "eccentricity", .07), leans = value(belt.data, "inclination", 2) * pi / 180;
+    for (int k = 0; k < 600; ++k) {
+        const double au = belt.from * std::pow(belt.to / belt.from, dice()), node = 2 * pi * dice(), lean = std::min(spread(leans), pi / 2), turn = 2 * pi * dice(), c = std::cos(turn), s = std::sin(turn);
+        const Vec rises{std::cos(node), 0, -std::sin(node)}, over{-std::sin(node) * std::cos(lean), std::sin(lean), -std::cos(node) * std::cos(lean)};
+        Path path;
+        path.eccentricity = std::min(spread(bent), .9), path.nearest = rises * c + over * s, path.ahead = over * c - rises * s;
+        const double mean = 2 * pi * dice(); // evenly in time
+        double at = mean;
+        for (int i = 0; i < 30; ++i) at -= (at - path.eccentricity * std::sin(at) - mean) / (1 - path.eccentricity * std::cos(at));
+        belt.dots.push_back({path.at(at), lengthOf(belt.parent, au, 0), lengthOf(belt.parent, au, 1)});
+    }
+}
+const OrbitsPane::Belt* OrbitsPane::beltAt(const QString& id) const {
+    const auto found = std::find_if(belts.begin(), belts.end(), [&](const Belt& b) { return b.id == id; });
+    return found == belts.end() ? nullptr : &*found;
 }
 
 double OrbitsPane::sizeOf(const Body& b, double mix) const { return b.even > 0 && b.truly > 0 ? std::exp((1 - mix) * std::log(b.even) + mix * std::log(b.truly)) : 0; }
@@ -258,12 +293,18 @@ size_t lastOf(const std::vector<std::pair<double, double>>& sizes) {
 }
 constexpr double beyond = 1.3; // the room around the orbits, for the signs
 } // namespace
-double OrbitsPane::reachOf(const QString& id, double mix, bool all) const {
-    std::vector<std::pair<double, double>> sizes; // of the orbit, and its farthest point
+std::vector<std::pair<double, double>> OrbitsPane::sizesOf(const QString& id, double mix) const {
+    std::vector<std::pair<double, double>> sizes;
     for (const auto& b : bodies)
         if (b.parent == id) sizes.push_back({sizeOf(b, mix), sizeOf(b, mix) * (1 + b.path.eccentricity)});
-    if (sizes.empty()) return 0;
+    for (const auto& b : belts)
+        if (b.parent == id) sizes.push_back({lengthOf(id, b.to, mix), lengthOf(id, b.to, mix) * (1 + value(b.data, "eccentricity", .07))});
     std::sort(sizes.begin(), sizes.end());
+    return sizes;
+}
+double OrbitsPane::reachOf(const QString& id, double mix, bool all) const {
+    const auto sizes = sizesOf(id, mix);
+    if (sizes.empty()) return 0;
     const size_t last = all ? sizes.size() - 1 : lastOf(sizes);
     double reach = 0;
     for (size_t k = 0; k <= last; ++k) reach = std::max(reach, sizes[k].second);
@@ -279,11 +320,8 @@ double OrbitsPane::ownSize(const Body& b, double mix) const {
 
 // A fifth beyond the main group, but nearer to it than to a body that is very far out.
 double OrbitsPane::postsAt(const QString& id, double mix) const {
-    std::vector<std::pair<double, double>> sizes;
-    for (const auto& b : bodies)
-        if (b.parent == id) sizes.push_back({sizeOf(b, mix), 0});
+    const auto sizes = sizesOf(id, mix);
     if (sizes.empty()) return 0;
-    std::sort(sizes.begin(), sizes.end());
     const auto last = lastOf(sizes);
     const double at = 1.2 * reachOf(id, mix, false);
     return last + 1 < sizes.size() ? std::min(at, std::sqrt(sizes[last].first * sizes[last + 1].first)) : at;
@@ -301,6 +339,7 @@ double OrbitsPane::fit(const State& s, const QString& id, Step step) const {
         for (const auto& one : rings.value(id)) wide = std::max(wide, one.to < 4 * b.radius ? 1.1 * one.to / b.radius : 0);
         return std::max(scaleFor(wide * ownSize(b, s.mix), s.view.pitch, true), extents(s));
     }
+    if (const auto* belt = beltAt(cloud); step == Cloud && belt) return std::max(scaleFor(beyond * lengthOf(id, belt->to, s.mix), s.view.pitch), extents(s));
     double reach = beyond * reachOf(id, s.mix, step == All);
     if (reach <= 0 && index.contains(id)) reach = .55 * sizeOf(bodies[index[id]], s.mix); // nothing circles it, so its neighborhood
     return std::max(scaleFor(reach, s.view.pitch), extents(s));
@@ -317,16 +356,21 @@ void OrbitsPane::follow() {
     const auto next = link.now["at"].toString();
     if (std::exchange(fresh, false)) {
         moving.stop();
-        at = stand = next, now.away = {}, now.view.scale = fit(now, stand, shows = Main), fitted = true;
+        at = stand = next, now.away = {}, shows = Main;
+        if (const auto* belt = beltAt(next)) stand = belt->parent, cloud = next, shows = Cloud;
+        now.view.scale = fit(now, stand, shows), fitted = true;
         return update();
     }
-    if (!index.contains(stand)) stand = next;
+    if (!index.contains(stand)) stand = beltAt(next) ? beltAt(next)->parent : next;
     if (std::exchange(at, next) == next) return update();
     visit(at);
 }
 
-// The view goes to a body, and shows so much of it.
-void OrbitsPane::visit(const QString& id, Step step) {
+// The view goes to a body, and shows so much of it. At a belt it is the star that stands in the middle.
+void OrbitsPane::visit(const QString& to_, Step step) {
+    const auto* belt = beltAt(to_);
+    const auto id = belt ? belt->parent : to_;
+    if (belt) cloud = to_, step = Cloud;
     // The same place, told from the body where the view will stand.
     const auto was = placeOf(stand, now.mix) + now.away;
     auto there = moving.isActive() ? to : now;
@@ -351,9 +395,9 @@ QString OrbitsPane::inView(const Spot* spot) const {
 void OrbitsPane::stepOut(const QString& body) {
     const auto& goal = moving.isActive() ? to : now;
     QString last;
-    for (QString id = body; index.contains(id); last = id, id = bodies[index[id]].parent)
+    for (QString id = beltAt(body) ? beltAt(body)->parent : body; index.contains(id); last = id, id = bodies[index[id]].parent)
         for (const auto step : {Alone, Main, All})
-            if ((step == Alone ? id == body : steps.contains(id)) && fit(goal, id, step) < .97 * goal.view.scale) return visit(id, step);
+            if ((step == Alone ? id == body && index.contains(body) : steps.contains(id)) && fit(goal, id, step) < .97 * goal.view.scale) return visit(id, step);
     if (!last.isEmpty()) visit(last, All); // there is nothing beyond, but it may have been moved
 }
 
@@ -420,6 +464,8 @@ QJsonArray OrbitsPane::drawSigns(QPainter& g, const std::vector<Sign>& signs, st
     for (const auto& b : bodies)
         for (int k = 0; b.parent == stand && k < 240; ++k)
             if (const auto p = view.project(here + b.path.at(k * pi / 120) * sizeOf(b, now.mix)); p && room.contains(*p)) lines.push_back(*p);
+    for (const auto& b : belts)
+        if (b.parent == stand) lines.insert(lines.end(), b.drawn.begin(), b.drawn.end());
     for (const auto& s : signs) {
         const double flat = std::hypot(s.way[0], s.way[2]);
         const Vec foot = here + (flat > 1e-9 ? Vec{s.way[0] / flat, 0, s.way[2] / flat} : Vec{1, 0, 0}) * out;
@@ -585,6 +631,31 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         const double r = sizeOf(b, now.mix) * view.scale;
         room[b.parent] = room.contains(b.parent) ? std::min(room[b.parent], r) : r, reach[b.parent] = std::max(reach.value(b.parent), r);
     }
+    // A belt is a cloud of dots, a sample of its bodies, behind all else.
+    QJsonArray clouds;
+    for (auto& b : belts) {
+        const auto middle = placeOf(b.parent, now.mix);
+        const bool chosen = b.id == at || b.id == under || b.id == held;
+        const auto strong = pale(b.id) ? faint : chosen ? colorOf(b.kind, light) : mixed(colorOf(b.kind, light), page, .85), weak = mixed(strong, page, .6);
+        const double wide = std::max(1., std::round(big));
+        double least = 1e9, most_ = 0;
+        b.drawn.clear();
+        for (const auto& d : b.dots) {
+            const auto off = d.way * std::exp((1 - now.mix) * std::log(d.even) + now.mix * std::log(d.truly));
+            least = std::min(least, length(off)), most_ = std::max(most_, length(off));
+            const auto spot = view.project(middle + off);
+            if (!spot || !rect().contains(spot->toPoint())) continue;
+            b.drawn.push_back(*spot), g.fillRect(QRectF(std::round(spot->x()), std::round(spot->y()), wide, wide), off[1] < 0 ? weak : strong);
+        }
+        // Its name stands where it is near to the viewer, to the left, away from the names of the rings.
+        const Vec side = view.right() * -.8 + Vec{std::sin(view.yaw), 0, std::cos(view.yaw)} * .6;
+        if (const auto spot = view.project(middle + side * lengthOf(b.parent, std::sqrt(b.from * b.to), now.mix))) {
+            if (b.drawn.size() > 20) labels.push_back({*spot, b.id});
+            spots.push_back({b.id, {}, {}, *spot, 0, {}});
+        }
+        if (link.tell) clouds << QJsonObject{{"belt", b.id}, {"dots", int(b.drawn.size())}, {"from", least}, {"to", most_}, {"first", b.drawn.empty() ? QJsonArray() : QJsonArray{b.drawn[0].x(), b.drawn[0].y()}}};
+    }
+
     struct Shown { const Body* body; Vec place; QPointF at; double depth, size; };
     std::vector<Shown> all;
     for (const auto& b : bodies) {
@@ -673,7 +744,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         return box.right();
     };
     QStringList path;
-    for (QString id = at; index.contains(id) && path.size() < 8; id = bodies[index[id]].parent) path.prepend(id);
+    if (beltAt(at)) path << at;
+    for (QString id = beltAt(at) ? beltAt(at)->parent : at; index.contains(id) && path.size() < 8; id = bodies[index[id]].parent) path.prepend(id);
     double x = 24;
     for (const auto& id : path) {
         if (x > 24) g.setPen(faint), g.drawText(QPointF(x, 7 + std::round(17 * big)), ">"), x += std::round(16 * big);
@@ -736,10 +808,20 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         spots.push_back({{}, {}, {}, {}, 0, drawn.box}); // nobody clicks through it
         for (const auto& way : drawn.ways) spots.push_back({{}, way.name, way.line, {}, 0, way.box});
     }
+    for (const auto& b : belts) {
+        const auto spot = std::find_if(spots.begin(), spots.end(), [&](const Spot& s) { return s.id == b.id && s.box.isNull(); });
+        const bool stays = b.id == held;
+        if (spot == spots.end() || (b.id != under && !stays) || (!stays && !held.isEmpty())) continue;
+        const auto drawn = card::draw(g, look, accent, b.data, spot->middle, 9, QRectF(8, strip() + 2, width() - 16, height() - strip() - 30), stays ? std::vector<card::Way>{{"near", "at " + b.id, {}}} : std::vector<card::Way>());
+        if (!stays) continue;
+        spots.push_back({{}, {}, {}, {}, 0, drawn.box});
+        for (const auto& way : drawn.ways) spots.push_back({{}, way.name, way.line, {}, 0, way.box});
+        break;
+    }
     if (!link.tell) return;
     QJsonArray places;
     for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"size", s.size}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
-    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"posts", posts}, {"names", names}, {"places", places}}).toJson(QJsonDocument::Compact);
+    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"posts", posts}, {"belts", clouds}, {"names", names}, {"places", places}}).toJson(QJsonDocument::Compact);
     if (std::exchange(told, QString::fromUtf8(text)) != QString::fromUtf8(text)) link.tell(told);
 }
 
@@ -753,6 +835,11 @@ const OrbitsPane::Spot* OrbitsPane::hit(QPointF p) const {
         const double far = std::hypot(p.x() - s.middle.x(), p.y() - s.middle.y());
         if (s.box.isNull() && s.middle.y() > strip() && far <= std::max(16., s.size + 10) && far <= least) found = &s, least = far;
     }
+    // Or a dot of a belt.
+    for (const auto& b : belts)
+        if (!found && p.y() > strip() && std::any_of(b.drawn.begin(), b.drawn.end(), [&](QPointF dot) { return std::hypot(p.x() - dot.x(), p.y() - dot.y()) < 8; }))
+            for (const auto& s : spots)
+                if (s.id == b.id && s.box.isNull()) found = &s;
     return found;
 }
 
