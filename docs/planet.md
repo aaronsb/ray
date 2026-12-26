@@ -129,7 +129,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
+- **One size and one air.** Those of the Earth are fixed in the code, but a scene can [thin the air or take it away](scene-format.md#bare-ground). A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics scenes.** The loader refuses a planet together with the `physics` form. [Bodies on a land](physics.md#bodies-on-a-land) need no form.

@@ -168,21 +168,23 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
     return {head.x, head.z, head.cell};
 }
 
+// A planet that starts at night counts its sun as it is by day, since at dusk the
+// same number would mean less light. The same where the scene gives the sun along
+// the axes of the planet, or has another air than the Earth. Such a scene may start
+// at sunrise, and the light must not depend on that.
+float RayRenderer::startSun() const {
+    float x, sine, z;
+    m_lights.sun.getDirection(x, sine, z);
+    return sine < .02f || m_lights.sun.ofPlanet || m_air < 1 ? .5f : sine;
+}
+
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
     struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
-    if (r.m_land && r.m_land->planet) {
-        float x, z;
-        r.m_lights.sun.getDirection(x, head.color[4][3], z);
-        // Above 0 means a planet. One that starts at night counts its sun as
-        // it is by day, since at dusk the same number would mean less light.
-        // The same where the scene gives the sun along the axes of the planet.
-        // It may start at sunrise then, and the light must not depend on that.
-        if (head.color[4][3] < .02f || r.m_lights.sun.ofPlanet) head.color[4][3] = .5f;
-    }
+    if (r.m_land && r.m_land->planet) head.color[4][3] = r.startSun(); // above 0 means a planet
     std::vector<std::array<float, 4>> cells;
     const auto place = fillCanopy(standing(), {}, cells);
     head.x = place[0], head.z = place[1], head.cell = place[2];
@@ -240,7 +242,7 @@ void RayRenderer::WorldTree::createCanopy() {
     // After the clouds, the light in the air along each block of pixels, the
     // tables of the air, a map of the sky, the shadows of hills, and the shade
     // of clouds along lines from the eye, as in field/air.glsl.
-    const AirTables air(r.m_lights.haze());
+    const AirTables air(r.m_lights.haze(), r.m_air);
     constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
     const VkDeviceSize clouded = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16; // the map of clouds and its coarse level
     r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);

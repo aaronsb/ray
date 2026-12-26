@@ -108,7 +108,8 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
 bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }
 
 // Blue from above, the ground's warm reflection from below, and the green
-// light that leaves pass on to each other. ambient scales all of it.
+// light that leaves pass on to each other, which there are none of without air.
+// ambient scales all of it.
 vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
@@ -117,7 +118,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         // follows the table of light that the air scatters.
         float mu = airMu(p,sunward);
         over = normalize(p+vec3(0.,airRadius,0.));
-        day = airDay(mu)/airDay(standColor[4].w);
+        day = airDayShare(mu);
         sun *= airGain(p,sunward);
         night = vec3(3.e-6,3.6e-6,5.e-6); // moon and stars
         sunward -= (dot(sunward,over)-mu)*over;
@@ -129,7 +130,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     float toward = dot(n,normalize(sunward+(.3-high)*over));
     sky *= 1.+.5*toward*vec3(1.,.9,.7);
     vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
-    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*airThick*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
 // What comes from one direction where nothing stands in the way.
@@ -139,7 +140,7 @@ vec3 openSky(vec3 p, vec3 d) {
     if (standColor[4].w > 0.) {
         float mu = airMu(p,sunward);
         over = normalize(p+vec3(0.,airRadius,0.));
-        day = airDay(mu)/airDay(standColor[4].w);
+        day = airDayShare(mu);
         night = vec3(3.e-6,3.6e-6,5.e-6);
         sunward -= (dot(sunward,over)-mu)*over;
     }

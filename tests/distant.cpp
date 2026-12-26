@@ -346,6 +346,34 @@ int main(int count, char** argument) {
     }
     printf("thin rings change by %.1f %% while the view turns by a pixel\n", 100 * (flicker - 1));
 
+    // Along their plane a pixel sees very far, and nothing of it is rings. Their
+    // thin average there once made a line as wide as they are.
+    {
+        glsl::ringHides = .9f;
+        Camera c = out;
+        c.film = .8, c.wide = 320, c.high = 180;
+        const double far = 3e7, tilt = 12 * distant::pi / 180;
+        auto d = ball(1e7 + far, 6e6);
+        d.axis = {0, std::cos(tilt), std::sin(tilt)};
+        d.rings.emplace().inner = 8e6, d.rings->outer = 1.4e7;
+        for (const double side : {1., -1.}) { // the sun above the rings and below
+            const auto p = take({d}, c, unit(Vec{.2, side, .5}), plain);
+            double beyond = 0, on = 0;
+            int places = 0;
+            for (int y = 0; y < c.high; ++y)
+                for (int x = 0; x < c.wide; ++x) {
+                    const double a = (x + .5 - c.wide / 2.) * c.film / c.high, b = (y + .5 - c.high / 2.) * c.film / c.high;
+                    const Vec dir{a, -b, -1}, eye{0, 0, far};
+                    const double t = -dot(eye, d.axis) / dot(dir, d.axis);
+                    const double r = t > 0 ? std::sqrt(std::pow(t * dir[0], 2) + std::pow(t * dir[1], 2) + std::pow(eye[2] + t * dir[2], 2)) : 1e30;
+                    const double light = std::max<double>(p.light[size_t(y * c.wide + x)].y, 1 - p.left[size_t(y * c.wide + x)]);
+                    if (r > 1.6e7 && std::hypot(a, b) > .25) beyond = std::max(beyond, light), ++places;
+                    else if (r < 1.3e7) on = std::max(on, light);
+                }
+            check(places > 1000 && on > .1 && beyond < .01, "no line stands where the plane of the rings has its horizon", beyond);
+        }
+    }
+
     // ---- Lights without a distance
 
     {
@@ -443,6 +471,13 @@ int main(int count, char** argument) {
             check(one && sun.distant[0].light && sun.distant[0].light->toward[2] == -1 && sun.distant[0].light->strength == 385, "a light of its own", 0);
             const bool two = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4)) (sun (azimuth 10) (elevation 20))", after, base);
             check(two && !after.lights.sun.ofPlanet && after.lights.sun.elevation == 20, "a second sun with angles takes its place", after.lights.sun.elevation);
+        }
+        {
+            parametric::SceneData none, some;
+            const std::string models = " (obj-mesh covers \"covers.obj\")";
+            check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
+            check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
+            check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed;
