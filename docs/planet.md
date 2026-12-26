@@ -95,7 +95,7 @@ A mesh has seven copies at most, because Ray treats a mesh with eight or more as
 
 ### Automatic exposure
 
-The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
+The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. High up, where white clouds fill the view, it falls earlier, and the dark of space does not count. That rule takes over little by little between 10 and 20 km. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
 ### Glass and mirrors
 
@@ -113,7 +113,7 @@ Once the camera has been still for 15 frames, the number of Gaussians grows bit 
 
 ## Controls
 
-Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
+Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. **B** drops a ball, a box or a teapot, and **T** throws you: see [bodies on a land](physics.md#bodies-on-a-land). Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
 
 ## How the build grows the plants
 
@@ -126,9 +126,9 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
-- **No physics.** The loader refuses a planet together with physics.
+- **No physics scenes.** The loader refuses a planet together with the `physics` form. [Bodies on a land](physics.md#bodies-on-a-land) need no form.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.
-- **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
+- **You walk through branches.** The ground and the trunks stop you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
 - **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.

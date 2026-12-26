@@ -461,11 +461,49 @@ def test_cover_at_edge(directory):
             assert abs(share - 1) < .06, "the cover of a tree depends on its place in the picture"
 
 
+def test_same_light_at_every_start(directory):
+    # Trees get their numbers in the order in which their tiles arrive, and that
+    # changes from start to start. More things in the scene move all numbers up,
+    # which has the same effect every time. The light on merged leaves must not
+    # follow the number. It shows best in the second frame, the first one with
+    # shadows on them, before the rays of many frames are averaged.
+    source = Path("scenes/planet/forest.scene")
+    (directory / "speck.obj").write_text("v 0 0 0\nv 0 0 .01\nv 0 .01 0\nf 1 2 3\n")
+    text = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    text += '(wind (speed 0) (azimuth 115))\n(obj-mesh speck "speck.obj")\n(material speck (type diffuse) (rgb 0.5 0.5 0.5))\n'
+    shots = {"first": {}, "again": {}, "moved": {}}  # by the number of frames, as a window can draw one or two more than asked for
+    for _ in range(8):
+        for name, seen in shots.items():
+            scene, output = directory / f"{name}.scene", directory / f"{name}.png"
+            scene.write_text(text + "".join(f"(instance speck (at {k} -300 0) speck)\n" for k in range(4 if name == "moved" else 1)))  # below the ground
+            run = subprocess.run(["./build/ray", "--view", "--scene", str(scene), "--frames", "2", "--screenshot", str(output)],
+                                 env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+            gpu.check(run, output)
+            with Image.open(output) as shot:
+                seen[int(re.search(r"Frames: (\d+)", run.stdout)[1])] = shot.convert("RGB")
+        both = set.intersection(*map(set, shots.values()))
+        if both:
+            break
+    assert both, "no two starts draw the same number of frames"
+    drawn = min(both)
+    # Only the middle, where merged trees stand. Around it are ground and leaves
+    # drawn as triangles, which differ from start to start by themselves, on an
+    # RTX 4060 Ti by more than all that this test is about.
+    # The limit: with the light tied to the number, the larger share is 24.1 or
+    # more on that card and on AMD graphics. Without that tie it is 8.9 at most.
+    wide, high = shots["first"][drawn].size
+    shots = {name: seen[drawn].crop((wide // 5, high // 5, wide * 4 // 5, high * 3 // 5)) for name, seen in shots.items()}
+    share = {name: 1000 * sum(max(p) > 8 for p in ImageChops.difference(shots["first"], shots[name]).getdata()) /
+             (shots["first"].width * shots["first"].height) for name in ("again", "moved")}
+    print("light at every start, after %d frames: %.1f of 1,000 pixels in the middle differ at a second start, %.1f with other numbers" % (drawn, share["again"], share["moved"]))
+    assert max(share.values()) < 15, "the light on merged leaves depends on the number of their tree"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
                      test_high_clouds_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
-                     test_traced_depth):
+                     test_traced_depth, test_same_light_at_every_start):
             test(Path(temp))

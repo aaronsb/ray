@@ -92,6 +92,7 @@ struct SceneData {
     };
     std::map<std::string, Viewpoint> viewpoints;
     float walkHeight = 1.6f; // eye height of the first-person camera
+    float bounce = -1;       // of the ground, the share of its speed that a fall leaves over. Below 0 it is as soft as usual
     std::set<std::string> animated;
     bool playing(double time) const {
         for (const auto& [name, track] : tracks)
@@ -733,6 +734,9 @@ public:
             PhysicsScene::arity(expr[1], 1);
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "bounce") {
+            PhysicsScene::arity(expr, 1);
+            data_.bounce = float(PhysicsScene::number(expr[1], 0, 1, "bounce"));
         } else if (cmd == "planet") {
             processPlanet(expr);
         } else if (cmd == "clear") {

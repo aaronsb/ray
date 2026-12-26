@@ -23,6 +23,7 @@ class QMenu;
 class QLabel;
 class QVBoxLayout;
 class QSocketNotifier;
+class QWindow;
 
 // A session owns the current window. Scene files, the inspector, and a parent
 // process share the same validated definitions and runtime command interface.
@@ -49,6 +50,9 @@ class SceneSession : public QMainWindow {
     bool save(bool saveAs = false);
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
+    // The same from a key in the window. If it does nothing for a reason that
+    // only this scene has, the terminal and the status bar tell it.
+    bool press(const QJsonArray& args);
     // A command as typed, such as "exposure -1". Returns why it did nothing.
     QString run(const QString& line);
     void ready();
@@ -158,6 +162,8 @@ class SceneSession : public QMainWindow {
     bool inspect, accepting = false;
     Values values;
     Window window;
+    void appear(QWindow& fresh);
+    QSize windowed; // the last size of the bare window that was neither maximized nor full screen
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
     QTimer* arrival = nullptr; // runs while others wait for the end of a goto
