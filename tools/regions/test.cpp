@@ -86,6 +86,9 @@ int main(int count, char** argument) {
             check(isSea == !c.toObject().contains("warmth") && (isSea ? before == -2 : c["warmth"].toDouble() > before), name + ": from cold to warm");
             if (!isSea) before = c["warmth"].toDouble();
         }
+        // p12 of seed 190 leans by 79 degrees, p4 of 1797 by 102. The note is only for these.
+        const bool leans = body["says"].toVariant().toStringList().join(' ').contains("poles get more light");
+        check(leans == (name.rfind("p12", 0) == 0 || name.rfind("p4", 0) == 0), name + ": warm poles are explained");
         double all = 0;
         for (const auto& [k, s] : cells) all += s;
         check(std::abs(all - 1) < 1e-3, name + ": the shares are of the whole globe");

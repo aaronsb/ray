@@ -195,6 +195,11 @@ int run(int count, char** argument) {
     const auto own = climate::printedValue(body, "sea");
     if (known) says << "Warmth: the climate of " + id + (own.isDouble() ? ", which has " + percent(own.toDouble()) + " sea." : ".") << "No rain is known.";
     else says << "No climate is known: " + QString::fromStdString(c.outside) + ".";
+    // Over a year a pole and the equator get the same light at a tilt of 54 degrees. 102 is as 78, with north below.
+    if (const double tilt = climate::printedValue(body, "tilt").toDouble(); known && std::min(tilt, 180 - tilt) > 54) {
+        says << "Tilt " + QString::number(tilt, 'f', 0) + ": over the year the poles get more light than the equator.";
+        reasons << "The axis leans by " + QString::number(tilt, 'f', 0) + " degrees" + (tilt > 90 ? ", which counts as " + QString::number(180 - tilt, 'f', 0) : QString()) + ". From about 54 on, the poles get more light over the year than the equator.";
+    }
     out["reasons"] = reasons;
     out["classes"] = classes;
     return print();
