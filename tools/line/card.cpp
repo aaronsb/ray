@@ -34,7 +34,7 @@ std::vector<Way> waysOf(const Link& link, const QString& id) {
     return ways;
 }
 
-Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways) {
+Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways, const std::vector<std::pair<QString, QString>>& more) {
     g.setFont(letters::font(look.small, look.scale));
     const QFontMetrics letter(g.font());
     const auto u = [&](double figure) { return figure * letters::unit(look.small, look.scale); }; // all lengths follow the letters
@@ -46,6 +46,7 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     row("radius", said(body, "radius", [](double earths) { return digits(std::round(earths * 6371)) + " km"; }));
     if (body["parent"].toString().isEmpty()) row("temperature", said(body, "temperature", [](double k) { return digits(k) + " K"; }));
     row("light, Earth 1", said(body, "light")), row("air", said(body, "air")), row("water", said(body, "water"));
+    rows.insert(rows.end(), more.begin(), more.end());
 
     const auto name = body["id"].toString();
     int left = 0, right = 0;
@@ -55,6 +56,7 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     const double line = u(letters::line), wide = std::max({left + u(14) + right, all - u(16), double(letter.horizontalAdvance(name))}) + u(20), high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + u(14);
     QRectF box(std::round(at.x() + size + u(12)), std::round(at.y() - u(20)), wide, high);
     if (box.right() > room.right()) box.moveRight(std::round(at.x() - size - u(12)));
+    if (box.left() < room.left() || room.top() > at.y() + size) box.moveLeft(room.left());
     box.moveTop(std::clamp(box.top(), room.top(), std::max(room.top(), room.bottom() - high)));
     g.setPen(QColor(look.faint)), g.setBrush(QColor(look.page)), g.drawRect(box), g.setBrush(Qt::NoBrush);
     double y = box.top() + u(6) + letter.ascent();

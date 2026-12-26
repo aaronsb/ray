@@ -209,6 +209,20 @@ int main(int argc, char** argv) {
         }
         return {file, made.ground, Ray::places(made.text), made.said, {}};
     };
+    // What the words under a map say in short.
+    line.surface = [&](const QJsonArray& bodies, const QString& of, QString& said) -> QString {
+        QProcess run;
+        run.start(QCoreApplication::applicationDirPath() + "/regions", {of});
+        for (const auto& b : bodies) run.write(json(b.toObject()));
+        run.closeWriteChannel();
+        if (!run.waitForFinished(20000)) return run.kill(), run.waitForFinished(), "The map cannot be read: " + run.errorString() + ".";
+        const auto o = QJsonDocument::fromJson(run.readAllStandardOutput()).object();
+        if (o.isEmpty()) return "The map cannot be read: " + QString::fromUtf8(run.readAllStandardError()).trimmed();
+        QStringList rows;
+        for (const auto& r : o[o["reasons"].toArray().isEmpty() ? "says" : "reasons"].toArray()) rows << r.toString();
+        said = rows.join('\n');
+        return {};
+    };
     int snapshots = 0;
     line.snapshot = [&](const QJsonObject& now, const QString& of, QString& png) -> QString {
         const auto name = own.filePath(QString("%1-%2").arg(++snapshots).arg(QString(of).replace('/', '_')));

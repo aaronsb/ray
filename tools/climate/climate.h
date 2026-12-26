@@ -204,13 +204,14 @@ public:
     // What a year does to land of a band at one height: kg/m2 it adds, and the share of the year under snow or frost
     struct Year { double adds = 0, covered = 0; };
     // For heights 0, rise, 2 rise ... Each month climbs once: along dry air until its vapor condenses, then along moist air.
-    std::vector<Year> heights(const Band& band, double rise, int count) const {
-        std::vector<Year> out(count); std::vector<double> change(size_t(count) * m); std::vector<char> frozen(size_t(count) * m);
+    // `warmth`, if given, gets the K of each height and step of the year.
+    std::vector<Year> heights(const Band& band, double rise, int count, std::vector<double>* warmth = nullptr) const {
+        std::vector<Year> out(count); std::vector<double> change(size_t(count) * m); std::vector<char> frozen(size_t(count) * m); if (warmth) warmth->assign(size_t(count) * m, 0.);
         const double R = gas / c.molar, Rv = gas / c.falls.molar, dry = c.gravity / c.heat, days = c.year / m, melts = c.falls.triple, most = c.falls.boils, more = c.falls.melts;
         for (int s = 0; s < m; ++s) {
             double t = band.land[s], p = c.pressure; const double held0 = k.humid * vaporAt(t);
             for (int h = 0; h < count; ++h) {
-                const size_t at = size_t(h) * m + s;
+                const size_t at = size_t(h) * m + s; if (warmth) (*warmth)[at] = t;
                 if (hasSea()) change[at] = days * (fallsAt(t) * below(t - melts, k.changes) - 86400 * k.melting * positive(t - melts, k.changes) / c.falls.melts);
                 frozen[at] = band.frost[s] > 1 || (c.carbon > 0 && t <= dioxide.frost(c.carbon * p / c.pressure));
                 const int parts = std::max(1, int(std::ceil(rise / 250)));
@@ -284,6 +285,7 @@ struct Climate {
     double warmth = NAN;           // K, of the ground at the height of the sea, mean of the ball and the year
     std::array<double, places> latitudes; // the same for each latitude
     std::array<std::array<double, heights>, places> snow; // share of the year under snow or frost, for land of a latitude and height
+    std::array<std::array<std::array<float, 12>, heights>, places> months; // K, of land of a latitude and height, for each twelfth of the year from the spring of the north
     std::array<double, places> snowLine;  // m, where snow of a year outlasts it. HUGE_VAL if that is above all heights here
     double equator = NAN, poles = NAN;    // K
     double warmest = NAN;          // K, the warmest half month of any latitude, on low land or at sea
@@ -291,7 +293,7 @@ struct Climate {
     double carbonDioxide = NAN, pressure = NAN;    // bar, as given or as they came to be
     std::string freezes;           // which substances lie frozen somewhere in the year: water, carbon dioxide, both or none
     bool settled = false;          // the years repeat
-    Climate() { latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); }
+    Climate() { latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); for (auto& at : months) for (auto& s : at) s.fill(NAN); }
 };
 inline Climate climateOf(const Body& body) {
     constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
@@ -334,8 +336,8 @@ inline Climate climateOf(const Body& body) {
     for (int i = 0; i < Climate::places; ++i) { // each place lies on the edge of two bands
         const Band &a = r.bands[std::max(0, i - 1)], &b = r.bands[std::min(bands - 1, i)]; Band here = a; double sum = 0;
         for (int s = 0; s < steps; ++s) here.land[s] = (a.land[s] + b.land[s]) / 2, here.frost[s] = (a.frost[s] + b.frost[s]) / 2, sum += ((1 - a.sea) * a.land[s] + a.sea * a.water[s] + (1 - b.sea) * b.land[s] + b.sea * b.water[s]) / 2;
-        const auto column = model.heights(here, Climate::rise, Climate::heights);
-        for (int h = 0; h < Climate::heights; ++h) out.snow[i][h] = column[h].covered;
+        std::vector<double> warm; const auto column = model.heights(here, Climate::rise, Climate::heights, &warm);
+        for (int h = 0; h < Climate::heights; ++h) { out.snow[i][h] = column[h].covered; for (int s = 0; s < 12; ++s) out.months[i][h][s] = float((warm[h * steps + 2 * s] + warm[h * steps + 2 * s + 1]) / 2); }
         out.latitudes[i] = sum / steps, out.snowLine[i] = Model::line(column, Climate::rise); if (out.snowLine[i] > 1e8) out.snowLine[i] = HUGE_VAL;
     }
     out.equator = out.latitudes[9], out.poles = (out.latitudes[0] + out.latitudes[18]) / 2;

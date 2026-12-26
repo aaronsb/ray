@@ -152,6 +152,27 @@ int main(int, char** argv) {
         check(std::abs(high(sunOf(night.text), place(night.text, "orbit")[0]) - high(sun, place(day.text, "orbit")[0])) < .01, "the orbit has light at any hour");
         const auto above = looks::scene(kept, id, scenes, {.sky = true, .place = "orbit"});
         check(above.text == day.text && above.said.join(" ").contains(QString("stands %1 degrees high over the ground").arg(high(sun, place(day.text, "orbit")[0]), 0, 'f', 0)), "the words about the orbit are those of the orbit");
+        // Any other place has its own morning, by the same rule.
+        for (const auto& [north, east] : {std::pair{31.5, -14.}, {-33.8, 152.5}, {5.3, -179.5}}) {
+            const auto ground = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east}});
+            const auto over = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east, true}});
+            const double n = north * places::pi / 180, e = east * places::pi / 180, n0 = 29.3039 * places::pi / 180, e0 = 27.9987 * places::pi / 180;
+            const places::Vec up{std::cos(n) * std::sin(e), std::sin(n), std::cos(n) * std::cos(e)};
+            // From the axes of the scene, which begins at 29.3 degrees north and 28 east, to those of the planet.
+            const auto from = [&](const places::Vec& v) {
+                const double ahead = v[1] * std::cos(n0) + v[2] * std::sin(n0);
+                return places::Vec{ahead * std::sin(e0) + v[0] * std::cos(e0), v[1] * std::sin(n0) - v[2] * std::cos(n0), ahead * std::cos(e0) - v[0] * std::sin(e0)};
+            };
+            const auto eye = place(ground.text, "there")[0], above = place(over.text, "there")[0];
+            const auto middle = [&](places::Vec v) { v[1] += 6371000; return from(v); };
+            check(angle(middle(eye), up) < 1e-3 && angle(middle(above), up) < 1e-3 && std::abs(places::length(middle(above)) - 11371000) < 1, "the camera is above the place");
+            check(ground.stand && !ground.stand->height && over.stand->height == 5e6 && over.stand->pitch == -90 && over.stand->heading == 0, "on the ground, or high above and straight down");
+            const auto s = from(sunOf(ground.text));
+            const double height = std::asin(places::dot(s, up)) * 180 / places::pi, most = 90 - std::abs(north - std::asin(s[1]) * 180 / places::pi);
+            check(std::abs(height - std::min(10.4, most)) < .01, "the sun is as low there as at the coast");
+            check(places::dot(s, places::Vec{std::cos(e), 0, -std::sin(e)}) > -1e-6, "and in the east");
+            check(ground.said.join(" ").contains("The hour is our choice"), "the hour is said");
+        }
         check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
         const auto here = standsAt(id);
         double worst = 0, wrong = 0, mirrored = 0;
