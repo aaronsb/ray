@@ -23,9 +23,9 @@ CONSTANTS = {1: 1, 2: 1, 4: 1, 5: 1, 7: 0, 8: 0, 9: 0, 10: 1, 11: 1, 12: 1, 20: 
 PASS, BODIES = 6, 13
 # First each function goes into its callers, once for all passes. Else the constant would
 # count in a pass when a function asks for it that others share.
-INLINE = """--wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive --eliminate-dead-functions --private-to-local
-    --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive --ssa-rewrite --eliminate-dead-code-aggressive
-    --redundancy-elimination --simplify-instructions --eliminate-dead-code-aggressive --merge-blocks --compact-ids""".split()
+INLINE = """--wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive --eliminate-dead-functions
+    --eliminate-dead-code-aggressive --compact-ids --private-to-local --eliminate-local-single-block --eliminate-local-single-store
+    --eliminate-dead-code-aggressive --compact-ids --ssa-rewrite --eliminate-dead-code-aggressive --compact-ids""".split()
 OPTIMIZE = """--fold-spec-const-op-composite --ccp --eliminate-dead-branches --merge-blocks --eliminate-dead-functions --private-to-local
     --eliminate-local-single-block --eliminate-local-single-store --ssa-rewrite --ccp --eliminate-dead-branches --eliminate-dead-code-aggressive""".split()
 
