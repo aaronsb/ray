@@ -27,6 +27,7 @@ static Read read(const QString& text) {
     const auto m = QRegularExpression(R"(\(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient \S+\) \(radius (\S+)\))").match(text);
     return {m.captured(1).toDouble(), m.captured(2).toDouble(), m.captured(3).toDouble(), m.captured(4).toDouble(), m.captured(5).toDouble()};
 }
+static double angleOf(const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)); }
 static bool near(double a, double b) { return std::abs(a - b) <= 1e-3 * std::abs(b); }
 
 int main(int, char** argv) {
@@ -79,6 +80,26 @@ int main(int, char** argv) {
         for (const auto& line : file.readAll().split('\n')) if (const auto b = QJsonDocument::fromJson(line).object(); b.contains("kind")) kept << b;
         break;
     }
+    // A planet between its moon and the star. The name says where a moon stands, so one is looked for behind its planet.
+    {
+        QJsonArray line = system(5772, 109.1, 1, 1);
+        places::Path planet, moon;
+        places::invent(planet, "p1");
+        double apart = 4;
+        QString name;
+        for (int k = 1; k < 200 && apart > .5; ++k) {
+            name = QString("p1.m%1").arg(k), moon = {}, places::invent(moon, name.toStdString());
+            apart = angleOf(moon.body(), planet.body());
+        }
+        const double far = .002;
+        auto big = line[1].toObject(), small = line[2].toObject();
+        // As large as it takes to reach the line, and then a little smaller.
+        for (const double share : {1.05, .95}) {
+            big["radius"] = v(share * std::sin(apart) * far * 149597870.7 / 6371), small["radius"] = v(.3), small["id"] = name, line[1] = big, line[2] = small;
+            const bool said = looks::scene(line, name, scenes, {.sky = true}).said.join(" ").contains("p1 stands before the star");
+            check(said == (share > 1), "a planet before the star is said, and only then");
+        }
+    }
     int climates = 0;
     for (const auto& b : kept) {
         const auto body = b.toObject();
@@ -121,7 +142,7 @@ int main(int, char** argv) {
         }
         return at;
     };
-    const auto angle = [](const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)) * 180 / places::pi; };
+    const auto angle = [](const places::Vec& a, const places::Vec& b) { return angleOf(a, b) * 180 / places::pi; };
     for (const QString id : {"p12", "p6", "p3", "p4.m1", "p13.m1"}) {
         const auto day = looks::scene(kept, id, scenes, {.sky = true}), night = looks::scene(kept, id, scenes, {.sky = true, .place = "night"});
         const auto shore = place(day.text, "coast")[0], sun = sunOf(day.text);

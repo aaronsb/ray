@@ -26,6 +26,7 @@ struct Other {
     Vec at;                      // from the middle of the body one stands on, along its axes, y to its north pole, in meters
     Vec axis;                    // its own, of length 1
     double radius = 0;           // in meters
+    double reach = 0;            // the same, or that of its rings
     std::array<double, 3> color; // the share of light that it sends back
     Vec sun;                     // the way from it to its star, of length 1
     double light = 1;            // which it gets from there, against the light on the body one stands on
