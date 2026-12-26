@@ -678,13 +678,13 @@ def sizes(folder):
     """Letters and figures get larger while the window is open, and the next window has them so too."""
     with Whole(folder) as whole:
         one = Navigator(folder)
-        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().splitlines() if "size" in (t := json.loads(line))]
+        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().split("\n")[:-1] if "size" in (t := json.loads(line))]
         try:
             before = one.follows("star")["width"]
             whole.type("set size 1.5")
             until(lambda: told(one)[-1:] == [1.5] and one.shows()[-1]["width"] >= 1.5 * 960 > before * .9, f"the figure does not get larger: {before}, {one.shows()[-1:]}", 20)
             whole.type("set size 1.3")
-            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().splitlines()), "a size between the quarters is not refused")
+            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().split("\n")[:-1]), "a size between the quarters is not refused")
             assert told(one)[-1] == 1.5
             two = Navigator(folder)
             try:
