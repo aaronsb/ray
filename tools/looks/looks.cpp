@@ -113,8 +113,8 @@ const sky::Other& find(const sky::Sky& now, const QString& id) { return *std::fi
 constexpr double spaceHalf = 31 * degree; // of a lens of 20 mm
 std::optional<Space> space(const QJsonArray& bodies, const QString& id) {
     using places::operator+, places::operator*;
-    // Ray takes places of a camera up to 100,000 km and flies 750 km in a second out there.
-    // So the body is 40 seconds away, whatever its size.
+    // Ray takes places of a camera up to 100,000 km and flies about 1,200 km in a second out there.
+    // So the body is 25 seconds away, whatever its size.
     constexpr double height = 9e7, away = 3e7, up = 50 * degree;
     auto made = sky::before(bodies, id, away);
     if (!made) return {};

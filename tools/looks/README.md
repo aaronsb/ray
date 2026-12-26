@@ -37,6 +37,6 @@ Bare rock has the color and the brightness that the ball of the body has in the 
 A giant or a planet hulled in hydrogen has no ground. With `sky` in the wish it has one place, `orbit`, from where it is 40 degrees wide, or its rings 60. The star stands 60 degrees to the side, so three quarters of the disc have light. Of all such places it is one that is a little above the sunlit side of the rings and has moons in the picture.
 
 - **Around the camera.** Ray takes a camera only up to 100,000 km from its own planet, and has no scene without one. So the camera hangs 90,000 km above that planet, looks away from it, and the system stands around the camera. The planet of Ray then is a small ball below and behind.
-- **Lengths** are scaled so that the giant is 30,000 km away, whatever its size. All angles are true from the start of the scene, and the way there takes 40 seconds at the fastest flight. Nobody can land.
+- **Lengths** are scaled so that the giant is 30,000 km away, whatever its size. All angles are true from the start of the scene, and the way to its middle takes about 25 seconds in flight without a run. Nothing stops the camera there: it goes in, sees nothing of the giant from inside, and comes out behind it.
 - **Light** is drawn at half to one and a half times that of the Earth, since nothing else is lit there and a camera would set itself to the giant.
 - Ray draws giants round, though they are a little flat, and one ring of several.
