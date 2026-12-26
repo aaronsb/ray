@@ -320,7 +320,7 @@ void FigurePane::draw() {
     if (look.mode == "dark") words.replace(words.indexOf("--draw"), "--raw");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
     drawing.write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n");
-    busy = true;
+    busy = true, asked = now["at"].toString();
 }
 
 void FigurePane::take(const QString& error) {
@@ -345,7 +345,7 @@ void FigurePane::take(const QString& error) {
     if (drawn) drawn(page->size());
     if (!link.tell) return;
     const auto plates = std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); });
-    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"title", title}, {"mode", look.mode}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
+    link.tell(QJsonDocument(QJsonObject{{"shows", asked}, {"title", title}, {"mode", look.mode}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
                                                  {"back", int(std::count_if(bodies.begin(), bodies.end(), [](const auto& b) { return b.toObject()["back"].toBool(); }))}}).toJson(QJsonDocument::Compact));
 }
 

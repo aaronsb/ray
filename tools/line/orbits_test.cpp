@@ -105,7 +105,12 @@ int main(int argc, char** argv) {
     QStringList sent;
     pane.send = [&](const QString& text) { sent << text; };
     pane.resize(1240, 620), pane.show();
-    const auto wait = [&](int ms) { for (QElapsedTimer t = [] { QElapsedTimer t; t.start(); return t; }(); t.elapsed() < ms;) app.processEvents(QEventLoop::AllEvents, 10); pane.repaint(); };
+    // So long, and from 400 on until the view stands still, which takes longer on a busy machine.
+    const auto wait = [&](int ms) {
+        QElapsedTimer t;
+        for (t.start(); t.elapsed() < ms || (ms >= 400 && told["moving"].toBool() && t.elapsed() < 9000);) app.processEvents(QEventLoop::AllEvents, 10);
+        pane.repaint();
+    };
     const auto say = [&](const char* key, const QJsonValue& to) { link.now[key] = to; for (const auto& l : link.listeners) l({{"changed", key}, {"to", to}}); };
     link.now = {{"at", "star"}, {"bodies", bodies}, {"worlds", QJsonObject{{"p12", QJsonArray{"coast", "orbit", "home"}}}}};
     for (const auto& l : link.listeners) l({{"now", link.now}});
@@ -116,6 +121,11 @@ int main(int argc, char** argv) {
         for (const auto& p : told["places"].toArray())
             if (p.toObject()[kind] == name) return QPointF(p.toObject()["x"].toDouble(), p.toObject()["y"].toDouble());
         return QPointF(-1, -1);
+    };
+    const auto sizeOf = [&](const QString& name) {
+        for (const auto& p : told["places"].toArray())
+            if (p.toObject()["body"] == name) return p.toObject()["size"].toDouble();
+        return -1.;
     };
     const auto mouse = [&](QEvent::Type type, QPointF at, Qt::KeyboardModifiers keys = {}) {
         const bool move = type == QEvent::MouseMove;
@@ -163,9 +173,12 @@ int main(int argc, char** argv) {
     check(told["under"] == "p4" && told["held"] == "", "the pointer does not find p4");
     sent.clear(), click(start), wait(20), keep("card");
     check(place("word", "near").x() > 0 && place("word", "orbit").x() < 0 && place("word", "surface").x() < 0, "a giant that Ray cannot show has only one place");
-    click(place("word", "near")), say("at", "p4"), wait(350), keep("on the way");
+    click(place("word", "near")), say("at", "p4");
     // It comes straight to the middle, and does not run out of the picture first.
-    const auto half = place("body", "p4") - QPointF(620, 328.5), whole = start - QPointF(620, 328.5);
+    const auto whole = start - QPointF(620, 328.5);
+    auto half = whole;
+    for (int k = 0; k < 500 && std::hypot(half.x(), half.y()) >= .9 * std::hypot(whole.x(), whole.y()); ++k) wait(5), half = place("body", "p4") - QPointF(620, 328.5);
+    keep("on the way");
     check(told["moving"].toBool() && std::hypot(half.x(), half.y()) < .9 * std::hypot(whole.x(), whole.y()) && near(half.x() * whole.y(), half.y() * whole.x(), 100), "the way to p4 is not straight");
     wait(500);
     const auto middle = place("body", "p4");
@@ -191,11 +204,28 @@ int main(int argc, char** argv) {
     sent.clear(), click(place("body", "p4"), Qt::ControlModifier), wait(800), keep("in");
     check(told["stands"] == "p4" && told["orbits"] == "star" && near(place("body", "p4").x(), 620, 1) && place("body", "p4.m1").x() > 0, "Ctrl and a click do not fit p4 with its moons");
     click(place("body", "p4.m1"), Qt::ControlModifier), wait(800);
-    check(told["stands"] == "p4.m1", "nor a moon");
-    click({900, 500}, Qt::ShiftModifier), wait(800);
-    check(told["stands"] == "p4" && near(place("body", "p4").x(), 620, 1), "Shift and a click do not go out to the planet");
+    wait(400), keep("in moon");
+    check(told["stands"] == "p4.m1" && near(place("body", "p4.m1").x(), 620, 1) && sizeOf("p4.m1") > 150 && sizeOf("p4.m1") < 290, QString("a moon does not fill the view: %1 pixels").arg(sizeOf("p4.m1")));
+    click({900, 60}, Qt::ShiftModifier), wait(1200);
+    check(told["stands"] == "p4" && near(place("body", "p4").x(), 620, 1) && sizeOf("p4") < 40, "Shift and a click do not go out to the planet with its moons");
+    // The planet by itself, and back.
+    click(place("body", "p4"), Qt::ControlModifier), wait(1200), keep("in planet");
+    check(told["stands"] == "p4" && sizeOf("p4") > 150, "a second click does not come to the planet itself");
+    click(place("body", "p4"), Qt::ShiftModifier), wait(1200);
+    check(told["stands"] == "p4" && sizeOf("p4") < 40, "nor does Shift lead back to its moons");
     click(place("body", "p4"), Qt::ShiftModifier), wait(800);
     check(told["stands"] == "star" && near(place("body", "star").x(), 620, 1), "nor to the star");
+    // Somebody who came by the wheel goes out from what is in view.
+    const auto turn = [&](QPointF at, int notches) {
+        QWheelEvent e(at, pane.mapToGlobal(at), {}, {0, 120 * notches}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&pane, &e), pane.repaint();
+    };
+    wait(400), turn(place("body", "p4"), 24);
+    check(told["stands"] == "star" && place("body", "p4.m1").x() > 0, "the wheel does not come to p4");
+    click({900, 60}, Qt::ShiftModifier), wait(1200); // beside all bodies
+    check(told["stands"] == "p4" && sizeOf("p4") < 40, "after the wheel, Shift leaves out the moons of p4");
+    click({900, 60}, Qt::ShiftModifier), wait(1200);
+    check(told["stands"] == "star", "and then the star");
     click(place("body", "p12"), Qt::ControlModifier), wait(800), click(place("path", "star")), wait(800);
     check(told["stands"] == "star" && sent.isEmpty() && told["held"] == "", "the way back does not lead back, or it is a word of the line: " + sent.join(", "));
     sent = {"at star"};
