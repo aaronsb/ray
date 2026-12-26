@@ -1,5 +1,6 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
+#include "air.h"
 #include "../neighborhood/neighborhood.h"
 #include "../system/places.h"
 #include <QDir>
@@ -30,12 +31,46 @@ static Read read(const QString& text) {
 static double angleOf(const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)); }
 static bool near(double a, double b) { return std::abs(a - b) <= 1e-3 * std::abs(b); }
 
+// The light of the scene's sun above the air, as Ray works it out: it takes the numbers of the scene as the light at the
+// sea below a sun as high as that of the scene. The way through the air is added up here step by step, without the table.
+static std::array<double, 3> shareAtSea(double sine) {
+    constexpr double radius = 6371000, top = 100000;
+    if (sine < .02) sine = .5; // such a sun counts as one at 30 degrees
+    const double far = -radius * sine + std::sqrt(radius * radius * sine * sine + top * (2 * radius + top));
+    std::array<double, 3> depth{}, out;
+    constexpr int steps = 4000;
+    for (int k = 0; k < steps; ++k) {
+        const double t = far * std::pow((k + .5) / steps, 2), dt = far * (2 * k + 1.) / steps / steps, h = std::sqrt(radius * radius + t * t + 2 * radius * sine * t) - radius;
+        const double thin = std::exp(-h / 8000), low = air::haze * std::exp(-h / 1200), ozone = std::max(0., 1 - std::abs(h - 25000) / 15000);
+        const double scattered[]{5.802e-6, 13.558e-6, 33.1e-6}, kept[]{1.9e-6, 1.6e-6, .17e-6};
+        for (int c = 0; c < 3; ++c) depth[c] += dt * (scattered[c] * thin + low + kept[c] * ozone);
+    }
+    for (int c = 0; c < 3; ++c) out[c] = std::max(1e-3, std::exp(-depth[c]));
+    return out;
+}
+static double startOf(const QString& text) { return std::sin(QRegularExpression(R"(\(sun \(azimuth \S+\) \(elevation (\S+)\))").match(text).captured(1).toDouble() * places::pi / 180); }
+static std::array<double, 3> aboveAir(const QString& text) {
+    const auto s = read(text);
+    const auto left = shareAtSea(startOf(text));
+    return {s.r * s.strength / left[0], s.g * s.strength / left[1], s.b * s.strength / left[2]};
+}
+static bool alike(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    bool all = true;
+    for (int c = 0; c < 3; ++c) all &= std::abs(a[c] / b[c] - 1) < .015;
+    return all;
+}
+
 int main(int, char** argv) {
     const QString scenes = argv[1];
     const auto earth = looks::scene(system(5772, 109.1, 1, 1), "p1", scenes);
     const auto e = read(earth.text);
     check(earth.refused.isEmpty(), "the Earth gets a scene");
-    check(near(e.r, 1) && near(e.g, .83) && near(e.b, .58) && near(e.strength, 3.6) && near(e.size, .27), "the Earth's light is that of continents.scene");
+    QFile own(scenes + "/planet/continents.scene");
+    check(own.open(QIODevice::ReadOnly), "the scene of Ray");
+    const auto its = QString::fromUtf8(own.readAll());
+    check(alike(aboveAir(earth.text), aboveAir(its)) && near(e.strength, 3.6) && near(e.size, .27), "the Earth's light is that of continents.scene");
+    check(its.contains(QString("(haze %1)").arg(air::haze, 0, 'f', 6)), "with the haze for which the numbers in air.h hold");
+    check(air::carried(std::sin(31 * places::pi / 180), std::sin(31 * places::pi / 180)) == air::Light{1, 1, 1}, "and the same height changes nothing");
 
     // Seed 190 with a star of .6 suns
     const auto cool = looks::scene(system(3900, 66, .993, .132, "rock", "frozen"), "p1", scenes);
@@ -55,7 +90,8 @@ int main(int, char** argv) {
     check(near(read(outside.text).strength, .02 * 3.6) && outside.said.join(" ").contains("stronger"), "too little light is raised, and said");
 
     for (const auto& one : {c, hot, read(close.text), read(outside.text)}) check(near(one.sky / one.strength, e.sky / e.strength), "the light of the sky follows the star");
-    check(near(e.sky, .34), "and at the Earth it is that of continents.scene");
+    const double carried = air::carriedSky(std::sin(31 * places::pi / 180), startOf(earth.text));
+    check(std::abs(e.sky / .34 / carried - 1) < 2e-3, "and at the Earth it is that of continents.scene, as bright as at that hour");
 
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
@@ -149,12 +185,18 @@ int main(int, char** argv) {
     for (const QString id : {"p12", "p6", "p3", "p4.m1", "p13.m1"}) {
         const auto day = looks::scene(kept, id, scenes, {.sky = true}), night = looks::scene(kept, id, scenes, {.sky = true, .place = "night"});
         const auto shore = place(day.text, "coast")[0], sun = sunOf(day.text);
-        check(std::abs(high(sun, shore) - 10.4) < .01, "the sun stands 10.4 degrees high at the coast");
+        check(high(sun, shore) > 7.4 && high(sun, shore) < 28, "the sun stands low at the coast");
         check(high(sunOf(night.text), shore) < -16 + .01, "and well below the horizon at night");
         check(place(night.text, "night")[0] == shore, "the night is at the same coast");
         check(std::abs(high(sunOf(night.text), place(night.text, "orbit")[0]) - high(sun, place(day.text, "orbit")[0])) < .01, "the orbit has light at any hour");
         const auto above = looks::scene(kept, id, scenes, {.sky = true, .place = "orbit"});
         check(above.text == day.text && above.said.join(" ").contains(QString("stands %1 degrees high over the ground").arg(high(sun, place(day.text, "orbit")[0]), 0, 'f', 0)), "the words about the orbit are those of the orbit");
+        // How high the sun stands at a place, from the scene, which begins at 29.3 degrees north and 28 east.
+        const auto sunAt = [&](const QString& text, double north, double east) {
+            const auto v = sunOf(text);
+            const double n = north * places::pi / 180, e = east * places::pi / 180, n0 = 29.3039 * places::pi / 180, e0 = 27.9987 * places::pi / 180, ahead = v[1] * std::cos(n0) + v[2] * std::sin(n0);
+            return std::asin(places::dot({ahead * std::sin(e0) + v[0] * std::cos(e0), v[1] * std::sin(n0) - v[2] * std::cos(n0), ahead * std::cos(e0) - v[0] * std::sin(e0)}, {std::cos(n) * std::sin(e), std::sin(n), std::cos(n) * std::cos(e)})) * 180 / places::pi;
+        };
         // Any other place has its own morning, by the same rule.
         for (const auto& [north, east] : {std::pair{31.5, -14.}, {-33.8, 152.5}, {5.3, -179.5}}) {
             const auto ground = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east}});
@@ -172,7 +214,7 @@ int main(int, char** argv) {
             check(ground.stand && !ground.stand->height && over.stand->height == 5e6 && over.stand->pitch == -90 && over.stand->heading == 0, "on the ground, or high above and straight down");
             const auto s = from(sunOf(ground.text));
             const double height = std::asin(places::dot(s, up)) * 180 / places::pi, most = 90 - std::abs(north - std::asin(s[1]) * 180 / places::pi);
-            check(std::abs(height - std::min(10.4, most)) < .01, "the sun is as low there as at the coast");
+            check(height > std::min(10.4, most) - 3.01 && height < 28, "the sun is low there too, or as high as it gets");
             check(places::dot(s, places::Vec{std::cos(e), 0, -std::sin(e)}) > -1e-6, "and in the east");
             const auto said = ground.said.join(" ");
             check(said.contains(height > 0 ? "The hour is our choice" : "The sun does not rise there"), "the hour is said, or that the sun stays down");
@@ -181,6 +223,27 @@ int main(int, char** argv) {
             const auto ahead = from(places::unit(places::operator-(look[1], look[0]))), east_ = places::Vec{std::cos(e), 0, -std::sin(e)};
             const auto azimuth = [&](const places::Vec& v) { return std::atan2(places::dot(v, east_), places::dot(v, places::cross(up, east_))); };
             if (!id.contains('.')) check(std::abs(std::remainder(azimuth(ahead) - azimuth(s), 2 * places::pi)) < 1e-3, "one looks toward the sun");
+        }
+        // The star stays the same above the air, wherever the sun stands at the start: below the horizon, low, or high.
+        if (id == "p12" || id == "p4.m1") {
+            const auto same = aboveAir(day.text);
+            int down = 0, low = 0, high = 0;
+            double most = 0;
+            for (int north = -60; north <= 75; north += 45)
+                for (int east = -180; east < 180; east += 30)
+                    for (const bool orbit : {false, true}) {
+                        const auto one = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{double(north), double(east), orbit}});
+                        const double start = startOf(one.text);
+                        ++(start < .02 ? down : start < .258 ? low : high);
+                        if (!orbit) most = std::max(most, one.stand ? std::abs(sunAt(one.text, north, east)) : 90);
+                        check(alike(aboveAir(one.text), same), "one star has one light above the air at every hour");
+                        const auto is = air::sky(start), was = air::sky(std::sin(31 * places::pi / 180));
+                        const double sky = read(one.text).sky / read(one.text).strength * 3.6 / .34;
+                        check(sky * was[2] / is[2] < 1.51 && sky * was[1] / is[1] < 1.01, "no hour has a sky that is much too blue or too bright");
+                    }
+            check(down > 5 && high > 5 && !low, "the sun has set at the start, or stands well above the horizon");
+            printf("%s: at a place on the ground the sun stands %.0f degrees high at most\n", qPrintable(id), most);
+            check(alike(aboveAir(night.text), same), "the night has the same star");
         }
         check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
         const auto here = standsAt(id);
