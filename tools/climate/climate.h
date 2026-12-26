@@ -33,7 +33,8 @@ struct Substance {
     State at(double t, double p) const { return full(t) > p ? Gas : t < triple ? Solid : p < pressure ? Gas : Liquid; }
 };
 constexpr Substance water{"water", .018015, 273.16, 611.7, 3.34e5, 2.50e6}, dioxide{"carbon dioxide", .04401, 216.6, 5.18e5, 2.05e5, 3.88e5},
-    methane{"methane", .01604, 90.7, 1.17e4, 5.87e4, 5.3e5}, ammonia{"ammonia", .01703, 195.4, 6060, 3.32e5, 1.48e6};
+    methane{"methane", .01604, 90.7, 1.17e4, 5.87e4, 5.3e5}, ammonia{"ammonia", .01703, 195.4, 6060, 3.32e5, 1.48e6},
+    nitrogen{"nitrogen", .02801, 63.15, 12520, 2.57e4, 2.17e5}; // over ice as in tools/system
 
 struct Causes {
     double light = 1361;       // of the star at the mean distance, W/m2
@@ -48,10 +49,15 @@ struct Causes {
     double sea = .71;          // share of the ball
     std::vector<double> seas;  // or the share for each band, from the south pole to the north. It then counts instead
     double start = 288;        // K, everywhere
+    bool faces = false;        // one side always faces the star. Then a latitude is 90 degrees less the angle from the point under it, so the north pole is that point, and tilt and day count for nothing
+    double star = 5772;        // K. Counts only for a side that faces it: red light makes ice darker
 };
 
 // The only numbers that were chosen. Tuned to the Earth where it says so.
 struct Constants {
+    // Only where one side always faces the star. None is tuned
+    double carryAway = 6.5;    // W/(m2 K) under 1 bar of moist air. Half of the 13 that Checlair and others 2017 found in a model of the whole air (table 1): theirs is a rate back to the mean, and for a warm and a cold side that is twice this
+    double redStar = 3000, redWhite = .27 / .55; // ice sends back this much less under a star of 3000 K than under the Sun (Turbet and others 2016). Evenly between the two, a free choice
     double carry = .50;        // W/(m2 K). Tuned. Williams and Kasting have .58, for one mixed surface
     double exchange = 23;      // W/(m2 K) between the air of land and of sea at one latitude. Tuned to the swing of the seasons
     double grayDry = 1.18e-4;   // greenhouse of carbon dioxide, for sqrt(partial pressure * pressure) in Pa. Tuned
@@ -96,6 +102,7 @@ public:
             vapor[i] = std::min(e, 1e8), wet[i] = std::pow(k.humid * vapor[i], k.wetPower) * k.grayWet;
         }
         frostAt = c.carbon > 0 ? dioxide.frost(c.carbon) : 0;
+        if (c.faces) k.white *= 1 - (1 - k.redWhite) * std::clamp((5772 - c.star) / (5772 - k.redStar), 0., 1.);
     }
 
     double vaporAt(double t) const { return read(vapor, t); }
@@ -122,7 +129,7 @@ public:
         }
         seaShare = all, light(r, sun, slant);
         // How much the air carries, by the rule of Williams and Kasting, and how it holds warmth
-        const double carry = k.carry * (c.pressure / 101325) * (c.heat / 1005) * std::pow(.02897 / c.molar, 2) * std::pow(c.day / 24, 2);
+        const double carry = (c.faces ? k.carryAway : k.carry * std::pow(c.day / 24, 2)) * (c.pressure / 101325) * (c.heat / 1005) * std::pow(.02897 / c.molar, 2);
         const double exchange = k.exchange * (c.pressure / 101325) * (c.heat / 1005);
         const double air = .5 * c.pressure * c.heat / c.gravity, onLand = air + k.ground * std::sqrt(full / tau), onSea = k.mixed * 4.2e6 + air;
         const double clearX = k.clear * c.pressure / 101325 * 9.81 / c.gravity, clear = clearX / (1 + clearX), melts = c.falls.triple;
@@ -255,6 +262,10 @@ private:
             const double M = begins + tau * (s + .5) / m; double E = M; for (int q = 0; q < 12; ++q) E -= (E - e * std::sin(E) - M) / (1 - e * std::cos(E));
             const double place = 2 * std::atan2(std::sqrt(1 + e) * std::sin(E / 2), std::sqrt(1 - e) * std::cos(E / 2)), away = 1 - e * std::cos(E);
             const double down = std::asin(std::sin(obliquity) * std::sin(place + near));
+            if (c.faces) {
+                for (int i = 0; i < n; ++i) slant[i * m + s] = std::max(0., std::sin(r.bands[i].lat)), sun[i * m + s] = c.light / (away * away) * slant[i * m + s];
+                continue;
+            }
             for (int i = 0; i < n; ++i) {
                 const double lat = r.bands[i].lat, x = std::clamp(-std::tan(lat) * std::tan(down), -1., 1.), half = std::acos(x);
                 const double mean = (half * std::sin(lat) * std::sin(down) + std::cos(lat) * std::cos(down) * std::sin(half)) * 2 / tau;
@@ -270,6 +281,7 @@ struct Body {
     double eccentricity = 0, tilt = 0; // the tilt in degrees
     double day = 24, period = 365.25;  // hours for one turn, days for a year. A moon has the year of its planet
     bool faces = false;            // one side always faces the star
+    double star = 5772;            // K, how hot the star is. Counts only for a body that faces it
     double gravity = 9.81, pressure = 1.013; // m/s2, and bar at the ground
     double nitrogen = 1, carbonDioxide = 4e-4, methane = 0, airWeight = 28.97; // shares of the molecules, and g/mol
     double sea = 0;                // share of the ground under a sea
@@ -293,19 +305,46 @@ struct Climate {
     double carbonDioxide = NAN, pressure = NAN;    // bar, as given or as they came to be
     std::string freezes;           // which substances lie frozen somewhere in the year: water, carbon dioxide, both or none
     bool settled = false;          // the years repeat
-    Climate() { latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); for (auto& at : months) for (auto& s : at) s.fill(NAN); }
+    // Only where one side always faces the star. Such a body has no latitudes, heights and months
+    std::array<double, places> fromNoon; // K, each 10 degrees from the point under the star to the one opposite
+    double thawed = NAN;           // share of the ball where the mean lies above the freezing point of water
+    Climate() { fromNoon.fill(NAN), latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); for (auto& at : months) for (auto& s : at) s.fill(NAN); }
 };
-inline Climate climateOf(const Body& body) {
+inline Climate nothing(const char* why) { Climate out; out.outside = why; return out; }
+// Would air of carbon dioxide freeze onto the side that never sees the star? Wordsworth 2015, equation 43 and table 2,
+// from a model of the whole air for .2 to 3 times the Earth's light and for 1 and 10 Earth masses. Between the two it
+// goes by gravity here, and beyond them the nearer one holds: free choices.
+inline bool fallsOut(double light, double gravity, double pressure) { // W/m2, m/s2, Pa
+    const double F = std::min(light, 3 * 1366.);
+    if (F <= .2 * 1366) return true; // at every pressure that was tried, up to 10 bar
+    const double one = ((-.84e-10 * F + .73e-6) * F - .0022) * F + 6.01, ten = ((-.81e-10 * F + .63e-6) * F - .0017) * F + 6.34;
+    return std::log10(pressure) < one + (ten - one) * std::clamp((gravity - 9.8) / (27.8 - 9.8), 0., 1.);
+}
+// What the balance by angle leaves out, where that counts, or nullptr. Each line was found against a model of the whole
+// air, and none of them says anything about a body that turns under its star. README.md, "One side always faces the star".
+inline const char* missing(const Causes& c, const Result& r) {
+    constexpr double mostCarbon = 5500; // Pa, the root of carbon dioxide times pressure. The greenhouse here agrees with equation A18 of Williams and Kasting 1997 up to .003 bar in 1 bar of air, and is 20 to 60 K too warm beyond .01
+    constexpr double mostVapor = .1;    // of the pressure, over the warmest sea. A free choice between 1 bar, where the model holds, and .01 bar, where it does not
+    const auto mean = [](const Band& b) { double sum = 0; for (size_t s = 0; s < b.land.size(); ++s) sum += (1 - b.sea) * b.land[s] + b.sea * b.water[s]; return sum / b.land.size(); };
+    if (c.carbon > .5 * c.pressure && fallsOut(c.light, c.gravity, c.pressure)) return "its air of carbon dioxide would freeze on the side that never sees the star";
+    if (std::sqrt(c.carbon * c.pressure) > mostCarbon) return "more carbon dioxide than the greenhouse of the model holds for";
+    if (!(c.sea > 0)) return "one side always faces the star, and without a sea the model makes the other side too warm";
+    if (water.full(mean(r.bands.back())) > mostVapor * c.pressure) return "one side always faces the star, and under so little air the vapor of the sea carries the warmth, which the model does not know";
+    double coldest = 1e9; for (const Band& b : r.bands) for (size_t s = 0; s < b.land.size(); ++s) coldest = std::min({coldest, b.water[s], b.sea < 1 ? b.land[s] : 1e9});
+    if (c.carbon > 0 && coldest <= dioxide.frost(c.carbon) + .5) return "the carbon dioxide in its air would freeze on the side that never sees the star";
+    if (c.pressure > c.carbon && coldest <= nitrogen.frost(c.pressure - c.carbon) + .5) return "its air would freeze on the side that never sees the star";
+    return nullptr;
+}
+inline Climate workedOut(const Body& body) { // for any body. climateOf and climateFacing are the ways in
     constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
-    Climate out; const auto beyond = [&](const char* why) { out.outside = why; return out; };
-    if (body.pressure > 2) return beyond("denser air than the model was tried on");
-    if (body.pressure > 0 && !(body.airWeight > 0)) return beyond("a pressure is stated for an air that the body does not keep, so nothing says what it is made of");
-    if (body.methane > .001 || body.falls != "water") return beyond("the greenhouse of methane is not in the model");
-    if (body.faces) return beyond("one side always faces the star, and the model knows no longitudes");
+    Climate out;
+    if (body.pressure > 2) return nothing("denser air than the model was tried on");
+    if (body.pressure > 0 && !(body.airWeight > 0)) return nothing("a pressure is stated for an air that the body does not keep, so nothing says what it is made of");
+    if (body.methane > .001 || body.falls != "water") return nothing("the greenhouse of methane is not in the model");
     double sea = body.sea; if (sea > 0 && body.pressure * 1e5 < water.pressure) sea = 0, out.note = "no sea lies under so little air";
     const double given = body.carbonDioxide * body.pressure * 1e5, rest = body.pressure * 1e5 - given; // Pa
     const auto causes = [&](double carbon, bool warm) {
-        Causes c; c.light = 1361 * body.light, c.round = body.eccentricity, c.nearest = 0, c.tilt = body.tilt, c.day = body.day, c.year = body.period, c.gravity = body.gravity, c.sea = sea, c.start = warm ? 288 : 210;
+        Causes c; c.light = 1361 * body.light, c.round = body.eccentricity, c.nearest = 0, c.tilt = body.tilt, c.day = body.day, c.year = body.period, c.gravity = body.gravity, c.sea = sea, c.start = warm ? 288 : 210, c.faces = body.faces, c.star = body.star;
         const double all = rest + carbon, more = all > 0 ? (carbon - given) / all : 0; // what came to the air as it was given
         c.pressure = all, c.carbon = carbon, c.molar = (body.airWeight * (1 - more) + 44.01 * more) / 1000;
         const double n = std::max(0., 1 - (all > 0 ? carbon / all : 0)) * 28.01, o = (all > 0 ? carbon / all : 0) * 44.01; c.heat = n + o > 0 ? (n * 1040 + o * 790) / (n + o) : 1005; // J/(kg K), each gas by its weight, near 250 K
@@ -327,13 +366,27 @@ inline Climate climateOf(const Body& body) {
         }
     }
     const Causes c = causes(carbon, warm); Model model(c, {}, bands, steps); const Result r = model.run(years);
-    if (sea > 0 && r.mean > 330) return beyond("hotter than any sea the model was tried on");
-    if (c.pressure < 100 && out.note.empty()) out.note = "with so little air days are far hotter than nights, and this is their mean";
+    if (body.faces) if (const char* why = missing(c, r)) return nothing(why);
+    if (sea > 0 && r.mean > 330) return nothing("hotter than any sea the model was tried on");
+    if (c.pressure < 100 && out.note.empty() && !body.faces) out.note = "with so little air days are far hotter than nights, and this is their mean";
     if (swings) out.note = "it swings between green and white, and this is the green state";
     out.warmth = r.mean, out.white = r.white, out.cloud = r.cloud, out.albedo = r.albedo, out.settled = r.settled && !swings, out.carbonDioxide = c.carbon / 1e5, out.pressure = c.pressure / 1e5;
     bool wet = false, dry = false; out.warmest = 0;
     for (const Band& b : r.bands) for (int s = 0; s < steps; ++s) out.warmest = std::max({out.warmest, b.sea < 1 ? b.land[s] : 0., b.sea > 0 ? b.water[s] : 0.}), wet |= b.snow[s] > 1 || (b.sea > 0 && b.floe[s] > .01), dry |= b.frost[s] > 1 && c.carbon < dioxide.pressure;
     out.freezes = wet && dry ? "water, carbon dioxide" : wet ? "water" : dry ? "carbon dioxide" : "none";
+    if (body.faces) {
+        std::vector<double> mean(bands, 0.); // by band, from the point opposite to the star
+        for (int i = 0; i < bands; ++i) for (int s = 0; s < steps; ++s) mean[i] += ((1 - sea) * r.bands[i].land[s] + sea * r.bands[i].water[s]) / steps;
+        const auto at = [&](double angle) { // degrees from the point under the star, evenly between the middles of the bands
+            const double x = std::clamp((180 - angle) / 180 * bands - .5, 0., bands - 1.); const int i = std::min(int(x), bands - 2);
+            return mean[i] + (x - i) * (mean[i + 1] - mean[i]);
+        };
+        for (int i = 0; i < Climate::places; ++i) out.fromNoon[i] = at(10 * i);
+        out.thawed = 0;
+        for (int i = 0; i < 720; ++i) if (at((i + .5) / 4) > water.triple) out.thawed += (std::cos(i / 720. * M_PI) - std::cos((i + 1) / 720. * M_PI)) / 2;
+        out.note += std::string(out.note.empty() ? "" : ". ") + "by the angle from the point under the star, without winds, currents and the clouds that gather there";
+        return out;
+    }
     for (int i = 0; i < Climate::places; ++i) { // each place lies on the edge of two bands
         const Band &a = r.bands[std::max(0, i - 1)], &b = r.bands[std::min(bands - 1, i)]; Band here = a; double sum = 0;
         for (int s = 0; s < steps; ++s) here.land[s] = (a.land[s] + b.land[s]) / 2, here.frost[s] = (a.frost[s] + b.frost[s]) / 2, sum += ((1 - a.sea) * a.land[s] + a.sea * a.water[s] + (1 - b.sea) * b.land[s] + b.sea * b.water[s]) / 2;
@@ -343,6 +396,15 @@ inline Climate climateOf(const Body& body) {
     }
     out.equator = out.latitudes[9], out.poles = (out.latitudes[0] + out.latitudes[18]) / 2;
     return out;
+}
+// By latitude, for whoever draws a map or a table of snow. None where one side always faces the star.
+inline Climate climateOf(const Body& body) {
+    Climate c = workedOut(body); return body.faces && c.outside.empty() ? nothing("one side always faces the star, so nothing goes by latitude") : c;
+}
+// Where one side always faces the star: by the angle from the point under it. Any other body as above.
+inline Climate climateFacing(const Body& body) {
+    if (body.faces && !(body.pressure > 0)) return nothing("one side always faces the star, and without air the other is as cold as space");
+    return workedOut(body);
 }
 
 } // namespace climate

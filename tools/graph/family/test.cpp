@@ -42,6 +42,30 @@ int main() try {
         Entry* ben = g.find("ben");
         check(ben && ben->parent->id == "anna" && g.conflicts().empty(), "a child that stands before its mother is lost");
     }
+    {   // A search finds whom one finds by asking everybody, in the same order, and counts all of them.
+        std::string by;
+        long blue = 0, families = 0;
+        for (uint64_t seed = 1; seed <= 60; ++seed) {
+            Graph g(family(), seed);
+            const long before = blue;
+            for (Entry* e : g.entries()) if (g.get(*e, "eyes").text == "blue" && g.get(*e, "age").number < 50 && g.get(*e, "children").number != 0 && g.get(g.root(), "born").number >= 1725 && ++blue <= 5) by += std::to_string(seed) + " " + e->id + "\n";
+            families += blue > before;
+        }
+        const std::string out = search(family(), {queryOf(family(), "young: eyes=BLUE age<50 children founder.born>=1725"), queryOf(family(), "eyes=blu"), queryOf(family(), "eyes!=blue kind=child")}, {}, 60, {}, 5);
+        std::string got, line;
+        std::vector<std::string> counts;
+        for (std::istringstream lines(out); std::getline(lines, line);) {
+            if (line.find("{\"query\"") == 0) { counts.push_back(line); continue; }
+            if (line.find("\"found\":\"young\"") == std::string::npos) continue;
+            const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find_first_of(",\"", at) - at); };
+            got += after("\"seed\":") + " " + after("\"id\":\"") + "\n";
+        }
+        check(blue > 5 && got == by, "a search finds others than one who asks everybody:\n" + got + "and not\n" + by);
+        check(counts.size() == 3 && counts[0] == "{\"query\":\"young\",\"conditions\":\"eyes=BLUE age<50 children founder.born>=1725\",\"looked\":60,\"bodies\":" + std::to_string(blue) + ",\"systems\":" + std::to_string(families) + "}", "a search counts wrong: " + (counts.empty() ? out : counts[0]));
+        check(counts.size() == 3 && counts[1].find("\"bodies\":0,") == std::string::npos && counts[2].find("\"bodies\":0,") == std::string::npos, "a part of a word finds nobody, or what is not a word does");
+        refuses("There is no property hats", [] { queryOf(family(), "hats>2"); }), refuses("There is no property founder.lived", [] { queryOf(family(), "founder.lived"); });
+        refuses("needs a number", [] { queryOf(family(), "age<old"); }), refuses("is no condition", [] { queryOf(family(), "age=>3"); }), refuses("needs a condition", [] { queryOf(family(), " "); });
+    }
     check(deep > 0, "nobody has great-grandchildren");
     check(brown > people * .7 && brown < people * .8, "brown eyes are not three in four");
     std::printf("%ld people, %.1f %% with brown eyes\n", people, 100. * double(brown) / double(people));

@@ -71,6 +71,25 @@ Line::Line() {
         {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, belt, liquid. It hides nothing, filter does that.",
          [](const QStringList& w) { return w.size() < 2 ? Ask{"grep for what?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) { return search(w.mid(1).join(' '), said); }},
+        {"find", "find [SYSTEMS] KIND | CONDITION ...", "Look through the systems of the seeds from 1 on, 1,000 of them if no number says otherwise, for bodies of a kind, such as lakes, or that meet all conditions, as for filter: class=rock air sea<.2. star.class=G asks about the star. find kinds counts all kinds.",
+         [this](const QStringList& w) {
+             QStringList names{"kinds"};
+             for (const auto& k : kinds()) names << k.first;
+             bool number = false;
+             w.value(1).toInt(&number);
+             return w.size() < (number ? 3 : 2) ? Ask{"find what?", "kind", names} : Ask{};
+         },
+         [this](const QStringList& w, QString& said) { return findBodies(w.mid(1), said); },
+         [this](const QStringList& w, const QString& start) {
+             bool number = false;
+             w.value(1).toInt(&number);
+             QStringList all = Filter::offers(start, allProperties(), values());
+             if (w.size() == (number ? 2 : 1)) {
+                 all.prepend("kinds");
+                 for (const auto& k : kinds()) all << k.first;
+             }
+             return all;
+         }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body: one of those in list places, or any by latitude and longitude, such as go p12 31.5 N 14 W. With orbit behind it, high above that place.",
          [this](const QStringList& w) {
              if (w.size() < 2) return Ask{"go to which body?", "body", reachable()}; // Tab offers the places here too
@@ -209,15 +228,17 @@ Line::Line() {
              before.push_back({state, step});
              return {};
          }},
-        {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
+        {"seed", "seed NUMBER [BODY]", "Make another system, and look at a body in it. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
              bool number = false;
              const auto seed = w[1].toULongLong(&number);
              if (!number) return w[1] + " is no whole number.";
              State next;
-             next.seed = QString::number(seed), next.sort = state.sort;
-             return change(next, said);
+             next.seed = QString::number(seed), next.sort = state.sort, next.at = w.value(2);
+             if (const auto why = change(next, said); !why.isEmpty()) return why;
+             if (!next.at.isEmpty() && state.at != next.at) news << "There is no body " + next.at + " in this system.";
+             return {};
          }},
         {"state", "state BODY.PROPERTY VALUE", "State one value, with a unit if it is not the usual one. What depends on it follows.",
          [this, value](const QStringList& w) {

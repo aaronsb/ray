@@ -124,7 +124,8 @@ class OrbitsPane : public QWidget {
     double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
     double postsAt(const QString& id, double mix) const;                 // how far from a body the signs stand: just outside of the main group
     std::vector<Sign> signsOf(const QString& id) const;
-    QJsonArray drawSigns(QPainter& g, const std::vector<Sign>& signs, std::vector<QRectF>& taken) const; // and what it drew. taken: where something is
+    QJsonArray drawSigns(QPainter& g, const std::vector<Sign>& signs) const; // and what it drew, for the test
+    mutable QHash<QString, bool> turned; // the signs whose words run against the arrow
     double extents(const State& s) const;                                // the scale that shows the whole system
     double scaleFor(double reach, double pitch, bool ball = false) const;
     int strip() const { return 14 + int(std::lround(48 * letters::unit(look.small, look.scale))); } // for the words at the top

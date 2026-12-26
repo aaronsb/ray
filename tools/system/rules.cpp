@@ -7,6 +7,7 @@
 #include "glow.h"
 #include "places.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -356,6 +357,20 @@ double underSea(double depth, double gravity) {
     }
     return .5 * std::erfc(-high / std::sqrt(2.));
 }
+// Shares of red, green and blue light (640, 550 and 440 nm) that the bare ground sends back.
+Value groundColor(Ask& a) {
+    if (a("hydrogen") > 0) return Value::nothing("there is no ground");
+    using Three = std::array<double, 3>; // hues, with a mean of 1
+    static const Three gray{1, 1, 1}, moon{1.15, 1.01, .84}, rust{1.48, 1, .52};
+    const bool air = a.value("air").text == "can stay";
+    const double cold = smooth(.05, .2, a("ice")), whole = std::min(a("albedo"), .35); // more than that is cloud
+    const auto mixed = [&](const Three& hue, double bright) { std::vector<double> out; for (int k = 0; k < 3; ++k) out.push_back(std::min(1., bright * hue[k] * (1 - cold) + whole * gray[k] * cold)); return Value(std::move(out)); };
+    if (cold > .5) return a.say("ice, as gray as the row albedo has it"), mixed(gray, whole);
+    if (!air) return a.say("rock without air, darkened and reddened by the wind of the star, as on the Moon"), mixed(moon, whole);
+    if (a("pressure") > 10 && a.value("water-by-light").text == "boils away") return a.say("dark and gray, as basalt so hot as on Venus"), mixed(gray, .1);
+    if (a("iron") < .01) return a.say("no iron that could rust"), mixed(gray, whole);
+    return a.say("iron in the rock has rusted under the air, as on Mars"), mixed(rust, .68 * whole); // Mars sends back more of the infrared
+}
 bool hasAir(Ask& a) { return a.value("air").text == "can stay"; }
 
 // The year of the planet, also for its moons: light comes from the star.
@@ -547,6 +562,7 @@ std::vector<Rule> rules() {
         // ---- Warmth and air, without weather
         {"albedo", "", world, "odds: what it sends back of the light, .3 to .5 with a hull of hydrogen, .4 to .8 with ice outside, else .08 to .35. A climate would work it out", [](Ask& a) {
             const double u = a.dice(); const double cold = smooth(.05, .2, a("ice")); return a("hydrogen") > 0 ? .3 + .2 * u : cold * (.4 + .4 * u) + (1 - cold) * (.08 + .27 * u); }},
+        {"ground-color", "", world, "from ice, iron, air and albedo: the shares of red, green and blue light that bare ground sends back. Without air the hue of soil from the Moon (sample 62231 in Pieters 1999), under air the rust of Mars (Mallama and others 2017), gray for ice, and dark gray where it is as hot as on Venus (Pieters and others 1986)", groundColor},
         {"balance", "K", world, "warmth in balance with the light. Not that of the ground: air keeps more, 34 K on the Earth", [](Ask& a) { return balanceOf(a("light"), a("albedo")); }},
         {"air", "", world, "can it keep one: light under .43 (escape / 5.03)^4, the line through Mars (Zahnle and Catling 2017). Below 30 K even nitrogen lies on the ground", [](Ask& a) {
             if (a("hydrogen") > 0) return "hydrogen";

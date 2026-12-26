@@ -101,6 +101,21 @@ def by_text():
     said = "\n".join(all_of(script(f"load {ROOT}/tools/system/kept-278.jsonl\nlist\ntree\ngrep belt\nat b2\nup\nfilter kind=belt\n"), "said"))
     assert "10 planets, 2 belts, 1 with air" in said and said.count("1.74 to 6.94 au") == 2 and '2 bodies for "belt"' in said and "2 of 30 bodies: b2, b1" in said, said
 
+    # Bodies from many systems. Each row leads to one, and a kind is a name for conditions.
+    lines = script("find 300 sea>.9 water=liquid\nfind 300 ocean\nfind 300 kinds\nfind 3 hot-giant\n")
+    said = all_of(lines, "said")
+    rows = lambda text: [row.split() for row in text.splitlines()[2:]]
+    assert "of 300 systems" in said[0] and "seed" in said[0].splitlines()[1] and rows(said[0]), said[0]
+    assert [r[:2] for r in rows(said[1])] == [r[:2] for r in rows(said[0])] and "of the kind ocean" in said[1], said[1]
+    table = {r[0]: int(r[1].replace(",", "")) for r in rows(said[2])}
+    assert len(table) == 13 and table["ocean"] == len(rows(said[1])) and table["ice"] > 500, table
+    assert said[3].startswith("No body of the kind hot-giant in 3 systems"), said[3]
+    seed, body = rows(said[1])[0][:2]
+    lines = script(f"seed {seed} {body}\n")
+    assert changed(lines, "at")[-1] == body and changed(lines, "seed")[-1] == seed and value(lines, body, "sea")["value"] >= .9 and "liquid" in value(lines, body, "water")["value"], lines
+    refused = all_of(script("find hats>3\nfind 0 ocean\n", code=1), "refused")
+    assert refused == ["There is no property hats.", "find looks through 1 to 20,000 systems."], refused
+
     # The generator says where the bodies stand, and nobody here makes it up.
     placed = changed(script("at star\n"), "bodies")[-1]
     assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"

@@ -8,6 +8,7 @@ cmake -S tools/climate -B build-climate && cmake --build build-climate && ctest 
 ./build-climate/climate tilt=60              # warmer at the poles than at the equator
 ./build-climate/climate distance=1.15        # white
 ./build-climate/climate distance=1.15 volcanoes=1   # green again: carbon dioxide gathers until it is warm enough
+./build-climate/climate faces=1 star=3000 light=.7 period=11.5 sea=1   # one side always faces a red star: an eye of open water
 ```
 
 [rows.cpp](rows.cpp) adds it to the star systems of [tools/system](../system/README.md), as rows that are worked out when somebody asks. The header itself knows nothing of them.
@@ -16,7 +17,7 @@ One header without libraries, C++17. It rolls no dice and keeps no memory, so th
 
 ## What goes in and what comes out
 
-`climateOf(body)` is the short way in. Names and units are those of [tools/system](../system/README.md).
+`climateOf(body)` is the short way in, and `climateFacing(body)` the same with an answer also where one side always faces the star. Names and units are those of [tools/system](../system/README.md).
 
 | In | Unit |
 | --- | --- |
@@ -24,6 +25,7 @@ One header without libraries, C++17. It rolls no dice and keeps no memory, so th
 | `eccentricity`, `tilt` | tilt in degrees |
 | `day`, `period` | hours for one turn, days for a year. A moon has the year of its planet |
 | `faces` | one side always faces the star |
+| `star` | K, how hot the star is. Counts only with `faces` |
 | `gravity`, `pressure` | m/s², bar at the ground |
 | `nitrogen`, `carbonDioxide`, `methane`, `airWeight` | shares of the molecules, g/mol |
 | `sea`, `falls` | share of the ground under a sea, and what it is made of |
@@ -37,6 +39,8 @@ One header without libraries, C++17. It rolls no dice and keeps no memory, so th
 | `warmth` | K, mean of the ground at the height of the sea |
 | `warmest` | K, the warmest half month of any latitude, on low land or at sea. An extreme, so good only to tell whether anything thaws |
 | `latitudes`, `equator`, `poles` | K, 19 values, each 10 degrees from the south pole to the north |
+| `fromNoon` | K, only with `faces`: 19 values, each 10 degrees from the point under the star to the one opposite. Then there are no latitudes, snow, heights and months |
+| `thawed` | only with `faces`: share of the ball where the mean lies above freezing |
 | `snow` | share of the year under snow or frost, for 19 latitudes and 25 heights, each 500 m from the height of the sea up |
 | `snowLine` | m, where snow outlasts the year, for 19 latitudes. Infinite if that is above 12 km |
 | `white`, `cloud` | shares of the ball under snow or ice, and under cloud |
@@ -72,6 +76,36 @@ It keeps planets away from the edge. Of 864 with other light, air, tilt, sea and
 
 A planet that started white thaws in the same way, so the start no longer matters. Far out or with little light some planets swing between green and white. The green state is given then, and `note` says so. This takes 20 to 60 ms for a planet. How much carbon dioxide is needed is a rough number, since the greenhouse here was tried only on the Earth and on Mars.
 
+## One side always faces the star
+
+Then warmth depends mainly on the angle from the point under the star. The same balance runs over that angle, as in Checlair and others 2017, with light on one half only and without seasons. Three things differ from a body that turns:
+
+- **How much the air carries:** 6.5 W/(m² K) under 1 bar. Checlair and others found a rate of 13 back to the mean in a model of the whole air, and for a warm and a cold side that is twice our number. It grows with pressure as for other bodies. It does not change with the length of the day.
+- **Ice under a red star is darker.** Turbet and others 2016 give .55 for ice under the Sun and .27 under a star of 3000 K. Our white ground is made darker by the same share. That it goes evenly in between is a free choice. Bodies that turn do not have this yet, so that their numbers stay as they were.
+- **Nothing is known of winds, currents and the clouds that gather under the star.** `note` says so beside the numbers.
+
+The check is Proxima b with a sea under 1 bar of nitrogen. The limits were set before the first run, and nothing was tuned afterwards.
+
+| | Here | Model of the whole air | Limit |
+| --- | ---: | ---: | --- |
+| Mean | 265 K | 252 K | 15 K apart |
+| Warmest point | 293 K | 303 K | 25 K apart |
+| Share of the ball with open water | .29 | about .27, an edge near 60 to 65 degrees read off the map | none was set |
+| Far side | 247 K | 205 to 240 K, read off the map | none was set |
+
+So the far side is too warm, and the mean only just holds. The two means and the 303 K are quoted by Ramirez 2023. The paper of Turbet and others shows them only as a map. With ice as white as under the Sun the mean would be 256 K, and a white start would stay white at 192 K.
+
+Where the model is known to fail for such a body, it gives a reason and no number:
+
+| Reason | Where the line lies |
+| --- | --- |
+| Air of carbon dioxide freezes on the far side | Wordsworth 2015, equation 43: below .14 bar at the light of the Earth, and at any pressure below a fifth of it. Turbet and others see it still at 1 bar around Proxima, on dry ground. Used for air that is more than half carbon dioxide. Between 1 and 10 Earth masses it goes by gravity, a free choice |
+| Too much carbon dioxide for the greenhouse | above 5500 Pa for the root of carbon dioxide times pressure, .003 bar in 1 bar of air. Up to there the greenhouse agrees within 14 K with equation A18 of Williams and Kasting 1997. Beyond .01 bar it is 20 to 60 K too warm |
+| Vapor carries the warmth | where vapor over the warmest sea is more than a tenth of the air, a free choice. At .01 bar the model lets the sea boil at 410 K, and its carbon dioxide freeze on the far side. Turbet and others have 200 to 225 K there, and nothing freezes |
+| No sea | under 1 bar of nitrogen the far side gets 217 K. The map of Turbet and others has 145 to 175 K |
+
+In 2,000 systems 4,963 bodies have air. 122 of them had a climate, and with these 143 have one. Of the 632 that always face their star and get light for liquid water, 21 have one now, and 12 of these have an eye of open water. The others wait for a better greenhouse, for vapor that carries warmth, and for denser air.
+
 ## What holds
 
 The limits were set before the first run. `ctest` checks them.
@@ -96,7 +130,9 @@ The limits were set before the first run. `ctest` checks them.
 - **Methane, as on Titan,** is outside of its range as well: 66 K instead of 94.
 - **Near an edge,** where carbon dioxide does not follow. If snow sent back a tenth more light, the Earth would be white. Other constants matter less, and Mars moves by less than 2 K for a tenth of any of them.
 - **The share of cloud** was fitted by its brightness. The Earth gets .42, and about two thirds are seen from space.
-- **A side that always faces the star** is outside of its range, since the light is spread over all longitudes. Without air days are far hotter than nights, and `note` says that the numbers are their mean.
+- **Much carbon dioxide** makes it too warm, see the table above. Bodies that turn still get numbers there: 52 of the 122 in 2,000 systems lie beyond that line.
+- **A side that always faces the star** works only with a sea, about 1 bar and little carbon dioxide.
+- **Days and nights** are not told apart on bodies that turn. Without air days are far hotter than nights, and `note` says that the numbers are their mean.
 - **Winds, currents, rain shadows and flowing ice** are missing, so ice follows latitude and height, and not east or west.
 - **Six of 604 bodies** in the test swing or creep on after 400 years and say `settled = false`.
 
@@ -111,5 +147,7 @@ The code and the constants are our own, but for what is named here.
 - The balance by latitude: [North, Cahalan and Coakley 1981](https://eisenman.ucsd.edu/courses/2024-sioc224/files/north-1981.pdf), a review of such models since Budyko and Sellers.
 - How much warmth the air carries, by pressure, heat capacity, weight and rotation, and the sea of 50 m and the sea ice that follow the year: [Williams and Kasting 1997](https://wwwuser.oats.inaf.it/exobio/climates/WilliamsKasting97.pdf), equation 9 and appendix D.
 - Carbon dioxide that follows the warmth: [Walker, Hays and Kasting 1981](https://sseh.uchicago.edu/doc/Walker_et_al-1981-Journal_of_Geophysical_Research-_Solid_Earth_%281978-2012%29.pdf), equation 1. Only bare land above freezing takes part, as in Williams and Kasting.
+- One side that always faces the star: the balance by angle and how much the air carries from [Checlair, Menou and Abbot 2017](https://arxiv.org/abs/1705.08904), equation 8 and table 1. Proxima b and ice under a red star from [Turbet and others 2016](https://arxiv.org/abs/1608.06827), figures 2, 3 and 6, with the two numbers as quoted by [Ramirez 2023](https://arxiv.org/abs/2310.15992). Air that freezes from [Wordsworth 2015](https://arxiv.org/abs/1412.5575), equation 43 and table 2.
+- How far the greenhouse holds: Williams and Kasting 1997, equation A18.
 - The last ice age, 6.1 °C colder: [Tierney and others 2020](https://link.springer.com/article/10.1038/s41586-020-2617-x), read as an abstract. The 19 Pa of carbon dioxide for it, against 28 before industry, are common values without a source of our own.
 - The search for the constants: differential evolution, after Storn and Price 1997.

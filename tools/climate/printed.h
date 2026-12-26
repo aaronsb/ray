@@ -19,6 +19,7 @@ inline Body fromPrinted(const QJsonArray& bodies, const QString& id) {
     Body b;
     b.period = printedValue(round, "period").toDouble(), b.eccentricity = printedValue(round, "eccentricity").toDouble();
     b.light = of("light"), b.tilt = of("tilt"), b.day = of("day"), b.gravity = of("gravity"), b.faces = !printedValue(body, "sun-day").isDouble();
+    for (const auto& s : bodies) if (s.toObject()["kind"] == "star") b.star = printedValue(s.toObject(), "temperature").toDouble();
     b.pressure = of("pressure");
     if (b.pressure > 0) b.nitrogen = of("nitrogen"), b.carbonDioxide = of("carbon-dioxide"), b.methane = of("methane"), b.airWeight = of("air-weight");
     b.sea = of("sea"), b.volcanoes = of("volcanoes"), b.warm = printedValue(body, "start").toString() == "warm";
