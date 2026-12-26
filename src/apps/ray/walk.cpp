@@ -47,7 +47,7 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {}, m_walkSpeed = {}, m_roll = 0;
+    m_walkInput = {}, m_walkSpeed = {}, m_roll = 0, m_walkWaits.reset();
     jumped();
     if (on) {
         setOrbitSpeed(0);
@@ -124,7 +124,21 @@ void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
 
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
-    if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere();
+    if (!m_camera.stands(m_walkCamera)) {
+        m_walker->start(eyeOf(m_camera)), walkFromHere();
+        // A view may lie half a planet away. The scene follows once the light
+        // there is known, and until then that place is far below a floor that
+        // would throw the walker out into space.
+        const auto eye = m_walker->eye();
+        if (m_camera.frame() && std::hypot(eye.x, eye.z) > 5e4f) m_walkWaits = m_camera.frame()->at;
+        else if (m_land) startWalker(); // in the air or on foot, as one arrives
+    }
+    if (m_walkWaits) {
+        m_walkBusy = true;
+        if (m_camera.frame() && m_camera.frame()->at == *m_walkWaits) return;
+        m_walkWaits.reset();
+        startWalker();
+    }
     const auto before = m_walker->eye();
     moveWalkerScenery();
     if (m_land) {

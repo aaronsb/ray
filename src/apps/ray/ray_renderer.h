@@ -282,6 +282,7 @@ private:
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
     float m_roll = 0;
+    std::optional<LandFrame::Vec> m_walkWaits; // the middle of the scene as long as it has not followed a far jump
     RayCamera m_walkCamera;           // the last camera that the walker set
     QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
