@@ -4041,7 +4041,7 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
     if (!m_renderer || drag != Drag::None)
         return;
     if (walking()) {
-        if (!m_holding) holdPointer(true);
+        if (!m_holding) m_wantsPointer = true, holdPointer(true);
         m_lastMousePos = event->position();
         return;
     }
@@ -4051,7 +4051,8 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
     } else if (event->button() == Qt::RightButton) {
         drag = Drag::Ground;
     } else if (event->button() == Qt::LeftButton) {
-        drag = pointerRay(m_lastMousePos, true) ? Drag::Grab : Drag::Orbit;
+        // An object turns in the hand. On a land one stands, and looks around.
+        drag = pointerRay(m_lastMousePos, true) ? Drag::Grab : m_renderer->here().land ? Drag::Look : Drag::Orbit;
         requestUpdate();
     }
 }
@@ -4083,6 +4084,7 @@ void RayWindow::focusOutEvent(QFocusEvent* event) {
     if (walking()) {
         m_walkKeys.clear();
         m_renderer->setWalkInput({});
+        m_renderer->setRoll(0);
         holdPointer(false);
     }
     QVulkanWindow::focusOutEvent(event);
@@ -4090,7 +4092,7 @@ void RayWindow::focusOutEvent(QFocusEvent* event) {
 
 void RayWindow::focusInEvent(QFocusEvent* event) {
     m_keyboard = true;
-    if (walking()) holdPointer(true);
+    if (walking() && m_wantsPointer) holdPointer(true);
     QVulkanWindow::focusInEvent(event);
 }
 
@@ -4106,6 +4108,8 @@ void RayWindow::mouseMoveEvent(QMouseEvent* event) {
         requestUpdate();
         return;
     }
+    if (drag == Drag::Look)
+        cam.look(-delta.x() * .0025f, delta.y() * .0025f); // as while walking
     if (drag == Drag::Orbit)
         cam.rotate(-delta.x() * .005f, -delta.y() * .005f);
     if (drag == Drag::Pan)
@@ -4234,7 +4238,7 @@ void RayWindow::keyReleaseEvent(QKeyEvent* event) {
 void RayWindow::keyPressEvent(QKeyEvent* event) {
     if (walking() && walkKey(event, true)) return;
     if (event->key() == Qt::Key_Escape && walking()) { // also with Shift held to run
-        if (command) command({"walk", false});
+        if (!freePointer() && command) command({"walk", false});
         return;
     }
     if (m_renderer && !event->isAutoRepeat() && m_renderer->fieldKey(event->keyCombination())) return;

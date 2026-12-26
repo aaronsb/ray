@@ -73,6 +73,7 @@ int main(int argc, char* argv[]) {
     QCommandLineOption secondsOption("seconds", "Optional idle refinement limit in seconds (0 = until settled).",
                                      "duration", "0");
     parser.addOption(secondsOption);
+    parser.addOption({"walk", "Walk or fly from the start on a land or planet. This is so without --control-stdin."});
     parser.addOption({"view", "Open just the scene viewer without an editor."});
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
@@ -164,6 +165,8 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(dispersionOption)) settings.dispersion = dispersion;
     settings.spin = parser.isSet(spinOption);
     settings.orbit = parser.isSet(orbitOption);
+    // A program that steers Ray says itself whether it wants this.
+    settings.walk = !capturing && (parser.isSet("walk") || (direct && !settings.spin && !settings.orbit && !parser.isSet("control-stdin")));
     settings.causticGrid = parser.value(causticGridOption).toUInt();
     if (capturing)
         settings.capture = {parser.value(bake ? splatOut : screenshotOption),

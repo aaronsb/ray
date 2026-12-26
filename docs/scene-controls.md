@@ -142,7 +142,8 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 
 | Gesture | Result |
 | --- | --- |
-| Left-drag empty space or middle-drag | Orbit |
+| Left-drag empty space | Orbit. On a land or a planet, look around from where the camera is |
+| Middle-drag | Orbit |
 | Shift+middle-drag | Pan in the screen plane |
 | Right-drag or Ctrl+right-drag | Move along the ground or vertically |
 | Wheel | Zoom |
@@ -320,9 +321,12 @@ On a land or a planet you start in flight when the camera is more than 30 m abov
 | Mouse | Look around |
 | Shift | Run |
 | Space | Jump |
-| Space twice | On a land, start or end flight. Space also rises then, and the speed grows with the height over the ground |
+| Space twice | On a land, start or end flight. The speed of flight grows with the height over the ground |
+| Space, Ctrl | In flight, rise and sink |
+| Q, E | Roll to the left and right. In flight the view keeps its lean until you roll it back or land |
 | Wheel | Change the walking speed |
-| F7 or Esc | Return to the camera path, or to orbiting from where you stand |
+| Esc | Free the pointer and go on. A click into the picture gives it back |
+| F7, or Esc with a free pointer | Return to the camera path, or to orbiting from where you stand |
 
 The cursor is hidden and held in the window until you leave or switch to
 another window. If your desktop does not let Ray move the cursor, hold a

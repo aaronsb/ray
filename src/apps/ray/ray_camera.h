@@ -126,7 +126,7 @@ class RayCamera {
     void move(QVector3D by, double share) {
         const Vec d = outward(m_body->frame, by);
         for (int k = 0; k < 3; ++k) m_body->at[k] += d[k];
-        level(share, 1 - freedom(height()));
+        level(share, 1 - looseness());
     }
     double height() const { return std::sqrt(land_math::dot(m_body->at, m_body->at)) - parametric::Planet::radius; }
 
@@ -144,6 +144,20 @@ class RayCamera {
         rotate(left, down), standAt(eye);
     }
     // The same around the target.
+    // Rolls the view, as a pilot does. From then on it turns as in space, and
+    // no horizon levels it, until it is rolled back to level or righted. A
+    // camera that circles a target cannot lean, and turns instead.
+    void roll(float left) {
+        if (!m_body) return look(left, 0);
+        const double before = lean();
+        m_body->turn = (Attitude::about(worldForward(), -left) * m_body->turn).unit();
+        const double now = lean();
+        // Far out nothing is level, and the way down shall find its horizon.
+        m_body->rolled = freedom(height()) < 1 && (std::abs(now) > .02 || std::abs(now) > std::abs(before));
+    }
+    // Lets the horizon level itself again while the camera moves.
+    void righten() { if (m_body) m_body->rolled = false; }
+    bool rolled() const { return m_body && m_body->rolled; }
     void rotate(float left, float down) {
         if (m_body) {
             const Vec around = ahead(m_distance);
@@ -264,7 +278,7 @@ class RayCamera {
         const auto side = right();
         QVector3D level(side.z(), 0, -side.x());
         level = level.length() > 1e-3f ? level.normalized() : QVector3D(0, 0, -1);
-        const float free = float(freedom(height()));
+        const float free = float(looseness());
         const auto over = (1 - free) * QVector3D(0, 1, 0) + free * up();
         return {level, look, side, over.length() > 1e-3f ? over.normalized() : up()};
     }
@@ -274,7 +288,16 @@ class RayCamera {
         Vec at;        // meters from the center of the planet
         Attitude turn; // from the picture, with x right, y up and z toward the viewer
         LandFrame frame;
+        bool rolled = false; // by hand, so that nothing levels it
     };
+    // 0 where the horizon holds the camera level, 1 where nothing does.
+    double looseness() const { return m_body->rolled ? 1 : freedom(height()); }
+    // How far the picture leans against the horizon, in radians.
+    double lean() const {
+        using namespace land_math;
+        const Vec side = m_body->turn({1, 0, 0}), look = worldForward(), wanted = cross(look, unit(m_body->at));
+        return std::atan2(dot(look, cross(side, wanted)), dot(side, wanted));
+    }
     std::optional<Body> m_body;
     float m_distance = 18.0f;
     float m_azimuth = 0.3f; // these three only without a planet
@@ -295,7 +318,7 @@ class RayCamera {
 
     void turnBy(double left, double down) {
         using namespace land_math;
-        const double free = freedom(height());
+        const double free = looseness();
         const Vec up = unit(m_body->at), top = worldUp(), side = m_body->turn({1, 0, 0});
         const bool upright = dot(top, up) >= -1e-6; // straight down it is 0, but for rounding
         // Near the ground the view turns around the vertical, and stops short
@@ -316,10 +339,10 @@ class RayCamera {
     // steep view has hardly a horizon, and levelling would spin it.
     void level(double share, double hold) {
         using namespace land_math;
-        const Vec up = unit(m_body->at), look = worldForward(), side = m_body->turn({1, 0, 0}), wanted = cross(look, up);
+        const Vec up = unit(m_body->at), look = worldForward(), wanted = cross(look, up);
         const double steep = std::sqrt(dot(wanted, wanted));
         if (hold <= 0 || steep < 1e-6) return;
-        const double lean = std::atan2(dot(look, cross(side, wanted)), dot(side, wanted));
+        const double lean = this->lean();
         // All at once it happens or not. A part of the way would lean, and on
         // the far side of the ball a part of 180 degrees is one way or the other.
         const double held = share < 1 ? std::clamp((steep - .07) / .2, 0., 1.) : steep > .01;

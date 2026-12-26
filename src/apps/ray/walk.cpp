@@ -47,7 +47,7 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {}, m_walkSpeed = {};
+    m_walkInput = {}, m_walkSpeed = {}, m_roll = 0;
     jumped();
     if (on) {
         setOrbitSpeed(0);
@@ -137,9 +137,15 @@ void RayRenderer::advanceWalk(double seconds) {
         // The higher, the faster, or nobody would ever see the planet.
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }
+    if (m_roll != 0) {
+        m_camera.roll(m_roll * float(std::min(seconds, Walker::longest)) * 1.2f);
+        if (!m_flying) m_camera.righten(); // on foot one leans only while the key is down
+        m_walkCamera = m_camera;
+        markCameraMotion();
+    }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
-    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
+    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)}) || m_roll != 0;
     measureWalk(before, seconds);
     const auto to = m_walker->eye();
     const QVector3D eye(to.x, to.y, to.z);
@@ -169,6 +175,11 @@ void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     markCameraMotion();
 }
 
+void RayRenderer::setRoll(float left) {
+    m_roll = left;
+    m_window->requestUpdate();
+}
+
 void RayRenderer::setWalkInput(const Walker::Input& input) {
     // A tap can end before the next frame.
     if (input.jump && !m_walkInput.jump) m_walker->jump();
@@ -179,6 +190,7 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
 bool RayRenderer::toggleFlight() {
     if (!m_walking || !m_land) return false;
     m_flying = !m_flying;
+    if (!m_flying) m_camera.righten();
     m_walker->fly(m_flying);
     return true;
 }
@@ -196,9 +208,36 @@ bool RayWindow::setWalking(bool on) {
     drag = Drag::None;
     // An embedded viewer may still be waiting for the keyboard. focusInEvent
     // holds the pointer then.
+    m_wantsPointer = on;
     holdPointer(on && m_keyboard);
     return true;
 }
+
+// As the first thing in a scene: the keys work, and the pointer stays free until
+// a click into the picture. Another window may be in use beside this one.
+bool RayWindow::startWalking() {
+    if (walking() || !setWalking(true)) return false;
+    m_wantsPointer = false;
+    holdPointer(false);
+    return true;
+}
+
+// Gives the pointer back and goes on walking. False if it was free already.
+bool RayWindow::freePointer() {
+    if (!walking() || !m_holding) return false;
+    m_wantsPointer = false;
+    holdPointer(false);
+    return true;
+}
+
+namespace {
+bool steers(int key) {
+    static const QSet<int> keys{Qt::Key_W,  Qt::Key_A,    Qt::Key_S,    Qt::Key_D,     Qt::Key_Up,   Qt::Key_Down,
+                                Qt::Key_Left, Qt::Key_Right, Qt::Key_Space, Qt::Key_Shift, Qt::Key_Q,    Qt::Key_E,
+                                Qt::Key_Control};
+    return keys.contains(key);
+}
+} // namespace
 
 // Wayland gives an embedded window the keyboard only on a click. Until then its
 // container has it, and passes on what arrives.
@@ -207,6 +246,9 @@ bool RayWindow::eventFilter(QObject* object, QEvent* event) {
     switch (event->type()) {
     case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::FocusOut: if (!direct) focusOutEvent(static_cast<QFocusEvent*>(event)); return false;
+    case QEvent::ShortcutOverride: // a key that steers is no shortcut meanwhile
+        if (walking() && m_holding && steers(static_cast<QKeyEvent*>(event)->key())) event->accept();
+        return event->isAccepted();
     case QEvent::KeyPress:
     case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
     case QEvent::MouseButtonPress:
@@ -259,11 +301,12 @@ void RayWindow::walkMouse(QMouseEvent* event) {
 }
 
 bool RayWindow::walkKey(QKeyEvent* event, bool down) {
-    static const QSet<int> keys{Qt::Key_W,  Qt::Key_A,    Qt::Key_S,    Qt::Key_D,     Qt::Key_Up,   Qt::Key_Down,
-                                Qt::Key_Left, Qt::Key_Right, Qt::Key_Space, Qt::Key_Shift};
     const int key = event->key();
-    if (!keys.contains(key)) return false;
-    if (down && event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+    if (!steers(key)) return false;
+    // Ctrl leads down. Its combinations with letters stay shortcuts, except
+    // while the picture has the pointer: then nobody means Ctrl+D as one.
+    const auto other = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    if (down && key != Qt::Key_Control && other && !(m_holding && other == Qt::ControlModifier)) return false;
     if (event->isAutoRepeat()) return true;
     if (down && key == Qt::Key_Space) {
         // Twice in a row starts and ends flight.
@@ -277,8 +320,10 @@ bool RayWindow::walkKey(QKeyEvent* event, bool down) {
     Walker::Input input;
     input.forward = held(Qt::Key_W, Qt::Key_Up) - held(Qt::Key_S, Qt::Key_Down);
     input.right = held(Qt::Key_D, Qt::Key_Right) - held(Qt::Key_A, Qt::Key_Left);
-    input.up = input.jump = m_walkKeys.contains(Qt::Key_Space);
+    input.jump = m_walkKeys.contains(Qt::Key_Space);
+    input.up = float(input.jump) - float(m_walkKeys.contains(Qt::Key_Control));
     input.run = m_walkKeys.contains(Qt::Key_Shift);
     m_renderer->setWalkInput(input);
+    m_renderer->setRoll(float(m_walkKeys.contains(Qt::Key_Q)) - float(m_walkKeys.contains(Qt::Key_E)));
     return true;
 }
