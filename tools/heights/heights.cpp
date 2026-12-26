@@ -73,13 +73,32 @@ std::vector<int16_t> unpacked(const QByteArray& file) {
 // Every wet place of an even net looks west for its shore, and the best of them all is taken.
 using Vec = Planet::Vec;
 Vec unitOf(const Vec& v) { const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); return {v[0] / l, v[1] / l, v[2] / l}; }
-struct Coast { double latitude = 0, longitude = 0, height = 0, score = -1e9, open = 0; };
+struct Coast { double latitude = 0, longitude = 0, height = 0, score = -1e9, open = 0, trees = 0; };
 Vec beside(const Vec& up, double azimuth, double meters) { // clockwise from north
     const Vec east = unitOf(Vec{up[2], 0, -up[0]}), north{up[1] * east[2] - up[2] * east[1], up[2] * east[0] - up[0] * east[2], up[0] * east[1] - up[1] * east[0]};
     const double a = meters / Planet::radius, s = std::sin(azimuth), c = std::cos(azimuth);
     Vec out;
     for (int k = 0; k < 3; ++k) out[k] = up[k] * std::cos(a) + (east[k] * s + north[k] * c) * std::sin(a);
     return unitOf(out);
+}
+// How much of the view to the sea trees take, from 0 to 1. One close to the eye takes all.
+double hidden(const Planet& planet, const Vec& at) {
+    std::vector<Planet::Tile> tiles;
+    for (int a = 45; a <= 135; a += 30)
+        for (const double far : {0., 90., 180.})
+            if (const auto tile = Planet::under(beside(at, a * M_PI / 180, far), 1); std::find(tiles.begin(), tiles.end(), tile) == tiles.end()) tiles.push_back(tile);
+    double angle = 0;
+    const Vec east = unitOf({at[2], 0, -at[0]}), north{at[1] * east[2] - at[2] * east[1], at[2] * east[0] - at[0] * east[2], at[0] * east[1] - at[1] * east[0]};
+    for (const auto& tile : tiles) {
+        const auto ground = planet.ground(tile, true);
+        for (const auto& t : planet.plants(ground)) {
+            const Vec p{ground.origin[0] + t.at[0] - at[0] * Planet::radius, ground.origin[1] + t.at[1] - at[1] * Planet::radius, ground.origin[2] + t.at[2] - at[2] * Planet::radius};
+            const double x = p[0] * east[0] + p[1] * east[1] + p[2] * east[2], y = p[0] * north[0] + p[1] * north[1] + p[2] * north[2], far = std::hypot(x, y);
+            if (far < 6) return 1;
+            if (far < 250 && std::abs(std::atan2(y, x)) < M_PI / 4) angle += 5 / far; // a crown is about 5 m wide
+        }
+    }
+    return std::min(1., angle / (M_PI / 2));
 }
 Coast coastOf(const Planet& planet) {
     const double sea_ = planet.seaLevel(), west = -M_PI / 2;
@@ -91,12 +110,13 @@ Coast coastOf(const Planet& planet) {
         if (std::abs(y) > .7) continue; // the sun has to rise there all year
         if (const Vec up{r * std::cos(turn), y, r * std::sin(turn)}; over(up, 4096) < 0) wet.push_back(up);
     }
-    Coast best;
+    struct Found { Coast coast; Vec at; };
+    std::vector<Found> found;
     for (size_t n = 0; n < std::min(wet.size(), size_t(most)); ++n) {
         Vec sea_side = wet[wet.size() <= most ? n : n * wet.size() / most], land = sea_side;
-        bool found = false;
-        for (int k = 0; k < 200 && !found; ++k) land = beside(sea_side, west, 4000), found = over(land, 2048) > 0, sea_side = found ? sea_side : land;
-        if (!found) continue;
+        bool dry = false;
+        for (int k = 0; k < 200 && !dry; ++k) land = beside(sea_side, west, 4000), dry = over(land, 2048) > 0, sea_side = dry ? sea_side : land;
+        if (!dry) continue;
         for (double wide = 4000; wide > 4; wide /= 2) { // from the wet side to the dry one
             const auto middle = beside(sea_side, west, wide / 2);
             if (over(middle, std::max(8., wide / 16)) > 0) land = middle;
@@ -111,7 +131,15 @@ Coast coastOf(const Planet& planet) {
             for (const double far : {back + 60, back + 200, 600., 1500., 4000., 10000.}) open += over(beside(land, a * M_PI / 180, far), std::max(16., far / 40)) < 0, ++all;
         const double north = globe::latitude(land) * 180 / M_PI, share = double(open) / all;
         const double score = 100 * share - back / 10 - .2 * std::abs(std::abs(north) - 25);
-        if (score > best.score && over(land, 2) > 2) best = {north, globe::longitude(land) * 180 / M_PI, planet.height(land, 2), score, share};
+        if (over(land, 2) > 2) found.push_back({{north, globe::longitude(land) * 180 / M_PI, planet.height(land, 2), score, share}, land});
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.coast.score > b.coast.score; });
+    Coast best;
+    for (const auto& one : found) {
+        if (one.coast.score <= best.score) break; // trees only make it worse
+        auto with = one.coast;
+        with.trees = hidden(planet, one.at), with.score -= 100 * with.trees;
+        if (with.score > best.score) best = with;
     }
     return best;
 }
@@ -132,7 +160,7 @@ int shares() {
         });
     for (auto& t : pool) t.join();
     // The coast that people know from continents.scene stays.
-    rows[usual].coast = {26.2541144, -162.4922130, 5.79, 0, 1};
+    rows[usual].coast = {26.2541144, -162.4922130, 5.79, 0, 1, 0};
     std::printf("// Made by tools/heights --shares. Ray's own planet of seed 1 with plates, for each whole percent of sea: where it starts\n"
                 "// (Planet::home(), in meters from its middle, along its axes), and a coast with the sea in the east: degrees, and the meters\n"
                 "// of the ground there above the zero level. No program without Ray's sources can work these out.\n#pragma once\n#include <algorithm>\n\nnamespace looks {\n"
@@ -140,7 +168,7 @@ int shares() {
     for (int p = 1; p <= last; ++p) {
         const auto& r = rows[size_t(p)];
         std::printf("        {{%.17g, %.17g, %.17g}, %.7f, %.7f, %.2f},%s\n", r.start[0], r.start[1], r.start[2], r.coast.latitude, r.coast.longitude, r.coast.height, p % 5 ? "" : (" // " + std::to_string(p)).c_str());
-        std::fprintf(stderr, "%2d %%: sea level %.1f m, coast %.2f %.2f, %.0f %% of the view open\n", p, r.level, r.coast.latitude, r.coast.longitude, 100 * r.coast.open);
+        std::fprintf(stderr, "%2d %%: sea level %.1f m, coast %.2f %.2f, %.0f %% of the view open, trees before %.0f %%\n", p, r.level, r.coast.latitude, r.coast.longitude, 100 * r.coast.open, 100 * r.coast.trees);
     }
     std::printf("    };\n    return all[std::clamp(percent, 1, %d) - 1];\n}\n} // namespace looks\n", last);
     return 0;

@@ -12,7 +12,7 @@ build-heights/heights --shares > tools/looks/shares.h              # where each 
 
 The second value is the commit that the file will name. Take one that others have too. `--check` works out every 97th cell again and ends with 1 if one of them is another now. After a change of the planet, write all of them anew. Each takes a minute of one core at most.
 
-`--shares` looks at all whole percents from 1 to 95 and takes about 40 minutes of one core, so it runs on half of them. A coast has open sea from north-east to south-east, where the sun rises, and a beach that is not steep. It looks for the shore west of up to 240 wet places on each planet and takes the best. For 71 % it writes the coast of continents.scene.
+`--shares` looks at all whole percents from 1 to 95 and takes about 40 minutes of one core, so it runs on half of them. A coast has open sea from north-east to south-east, where the sun rises, a beach that is not steep, and no trees before the view. It looks for the shore west of up to 240 wet places on each planet and takes the best. For 71 % it writes the coast of continents.scene.
 
 ## The form
 
