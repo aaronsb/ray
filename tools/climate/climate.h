@@ -60,7 +60,7 @@ struct Constants {
     double redStar = 3000, redWhite = .27 / .55; // ice sends back this much less under a star of 3000 K than under the Sun (Turbet and others 2016). Evenly between the two, a free choice
     double carry = .50;        // W/(m2 K). Tuned. Williams and Kasting have .58, for one mixed surface
     double exchange = 23;      // W/(m2 K) between the air of land and of sea at one latitude. Tuned to the swing of the seasons
-    double grayDry = 1.18e-4;   // greenhouse of carbon dioxide, for sqrt(partial pressure * pressure) in Pa. Tuned
+    double grayDry = .2405;    // greenhouse of the carbon dioxide of the Earth. Tuned. More or less of it goes by carbonDepth
     double grayWet = .227;     // greenhouse of vapor, for pressure of vapor to the power below. Tuned
     double wetPower = .141;    // Tuned, with the 6 K of the last ice age
     double humid = .8;         // how full of vapor the air is
@@ -74,6 +74,23 @@ struct Constants {
     double melting = 9.3;       // W/(m2 K) that a warm air gives to snow, 2.4 kg a day and K for water. Tuned
     double changes = 1.07;      // K by which days differ from the mean of their month. Tuned to the snow line
 };
+
+// W/m2 that leave a planet with ground of this warmth under 1 bar of nitrogen and p bar of carbon dioxide, full of vapor:
+// Williams and Kasting 1997, equation A18 with their 14.06 for clouds. For 1e-5 to 10 bar and 190 to 380 K
+inline double leaves(double p, double T) {
+    const double f = std::log(p / 3.3e-4), f2 = f * f, f3 = f2 * f, f4 = f3 * f, T2 = T * T, T3 = T2 * T;
+    return 9.468980 - 7.714727e-5 * f - 2.794778 * T - 3.244753e-3 * f * T - 3.547406e-4 * f2 + 2.212108e-2 * T2 + 2.229142e-3 * f2 * T + 3.088497e-5 * f * T2
+         - 2.789815e-5 * f2 * T2 - 3.442973e-3 * f3 - 3.361939e-5 * T3 + 9.173169e-3 * f3 * T - 7.775195e-5 * f3 * T2 - 1.679112e-7 * f * T3 + 6.590999e-8 * f2 * T3
+         + 1.528125e-7 * f3 * T3 - 3.367567e-2 * f4 - 1.631909e-4 * f4 * T + 3.663871e-6 * f4 * T2 - 9.255646e-9 * f4 * T3 - 14.06;
+}
+// The greenhouse of carbon dioxide over ground of this warmth: that of the Earth, and how much more or less leaves by the
+// equation above. That for other air the root of carbon dioxide times pressure counts, in Pa, is a free choice, and so is
+// that it goes to nothing evenly below their 1e-5 bar.
+inline double carbonDepth(double root, double T, double earth) {
+    constexpr double least = 316.2, ours = 2038; // Pa: of 1e-5 bar in 1 bar, and of the Earth
+    const auto depth = [&](double x) { x /= 1e5; const double t = std::clamp(T, 210., 310.); return sigma * t * t * t * t / leaves((std::sqrt(1 + 4 * x * x) - 1) / 2, t) / .75; };
+    return std::max(0., earth + depth(std::max(root, least)) - depth(ours)) * std::min(1., root / least);
+}
 
 struct Band {
     double lat = 0, sea = 0;                 // of its middle, in radians
@@ -101,12 +118,14 @@ public:
             const double t = 20 + i * .5, e = c.falls.full(t);
             vapor[i] = std::min(e, 1e8), wet[i] = std::pow(k.humid * vapor[i], k.wetPower) * k.grayWet;
         }
+        const double root = std::sqrt(c.carbon * c.pressure);
+        for (int i = 0; i < 12; ++i) carbon[i] = carbonDepth(root, 205 + 10 * i, k.grayDry);
         frostAt = c.carbon > 0 ? dioxide.frost(c.carbon) : 0;
         if (c.faces) k.white *= 1 - (1 - k.redWhite) * std::clamp((5772 - c.star) / (5772 - k.redStar), 0., 1.);
     }
 
     double vaporAt(double t) const { return read(vapor, t); }
-    double grayAt(double t) const { return k.grayDry * std::sqrt(c.carbon * c.pressure) + (hasSea() ? read(wet, t) : 0); }
+    double grayAt(double t) const { const double x = std::clamp((t - 205) / 10, 0., 10.999); const int i = int(x); return carbon[i] + (x - i) * (carbon[i + 1] - carbon[i]) + (hasSea() ? read(wet, t) : 0); }
     double sentAt(double t) const { return sigma * t * t * t * t / (1 + .75 * grayAt(t)); }
     double cloudOver(double t) const { const double e = hasSea() ? vaporAt(t) : 0; return k.cloudShare * e / (e + k.cloudAt); }
     bool hasSea() const { return c.sea > 0 || !c.seas.empty(); }
@@ -263,7 +282,7 @@ public:
 
 private:
     static constexpr int tableSize = 4000;
-    Causes c; Constants k; int n, m; double frostAt, seaShare = 0; double vapor[tableSize], wet[tableSize];
+    Causes c; Constants k; int n, m; double frostAt, seaShare = 0, carbon[12]; double vapor[tableSize], wet[tableSize];
     double read(const double* table, double t) const { const double x = std::clamp((t - 20) * 2, 0., tableSize - 1.001); const int i = int(x); return table[i] + (x - i) * (table[i + 1] - table[i]); }
 
     // Mean light of a day at the top of the air, and the mean height of the star over the part of the day it is up
@@ -297,6 +316,7 @@ struct Body {
     double day = 24, period = 365.25;  // hours for one turn, days for a year. A moon has the year of its planet
     bool faces = false;            // one side always faces the star
     double star = 5772;            // K, how hot the star is. Counts only for a body that faces it
+    double dimmest = .356;         // the light below which no amount of carbon dioxide keeps water liquid. For the Sun, Kopparapu and others 2014
     double gravity = 9.81, pressure = 1.013; // m/s2, and bar at the ground
     double nitrogen = 1, carbonDioxide = 4e-4, methane = 0, airWeight = 28.97; // shares of the molecules, and g/mol
     double sea = 0;                // share of the ground under a sea
@@ -340,9 +360,9 @@ inline bool fallsOut(double light, double gravity, double pressure) { // W/m2, m
 // What the balance by angle leaves out, where that counts, or nullptr. Each line was found against a model of the whole
 // air, and none of them says anything about a body that turns under its star. README.md, "One side always faces the star".
 inline const char* missing(const Causes& c, const Result& r) {
-    constexpr double mostCarbon = 5500; // Pa, the root of carbon dioxide times pressure. The greenhouse here agrees with equation A18 of Williams and Kasting 1997 up to .003 bar in 1 bar of air, and is 20 to 60 K too warm beyond .01
+    constexpr double mostCarbon = 141500; // Pa, the root of carbon dioxide times pressure: 1 bar of it in 1 bar of other air, the most that was tried
     if (c.carbon > .5 * c.pressure && fallsOut(c.light, c.gravity, c.pressure)) return "its air of carbon dioxide would freeze on the side that never sees the star";
-    if (std::sqrt(c.carbon * c.pressure) > mostCarbon) return "more carbon dioxide than the greenhouse of the model holds for";
+    if (std::sqrt(c.carbon * c.pressure) > mostCarbon) return "one side always faces the star, and there is more carbon dioxide than the model was tried on";
     if (!(c.sea > 0)) return "one side always faces the star, and without a sea the model makes the other side too warm";
     if (c.pressure < 1000) return "one side always faces the star, and there is less air than the model was tried on";
     double coldest = 1e9; for (const Band& b : r.bands) for (size_t s = 0; s < b.land.size(); ++s) coldest = std::min({coldest, b.water[s], b.sea < 1 ? b.land[s] : 1e9});
@@ -351,7 +371,7 @@ inline const char* missing(const Causes& c, const Result& r) {
     return nullptr;
 }
 inline Climate workedOut(const Body& body) { // for any body. climateOf and climateFacing are the ways in
-    constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
+    constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 2e5, least = .1; // Pa of carbon dioxide between which it may move
     Climate out;
     if (body.pressure > 2) return nothing("denser air than the model was tried on");
     if (body.methane > .001 || body.falls != "water") return nothing("the greenhouse of methane is not in the model");
@@ -372,7 +392,8 @@ inline Climate workedOut(const Body& body) { // for any body. climateOf and clim
         const auto takes = [&](double pa, bool start) { return Model(causes(pa, start), {}, bands, steps).run(years).weathers / even * std::pow(pa / 41, .3) / body.volcanoes; };
         if (!warm && Model(causes(most, false), {}, bands, steps).run(years).white < .5) warm = true; // it thaws, and what follows is as if it had never been white
         double low = std::log(least), high = std::log(most);
-        if (!warm || takes(most, true) < 1) carbon = most, out.note = "not warm enough even under one bar of carbon dioxide";
+        if ((!warm || takes(most, true) < 1) && body.light < body.dimmest) carbon = std::max(given, 1e5), out.note = "with so little light no amount of carbon dioxide would thaw it. The numbers are for 1 bar";
+        else if (!warm || takes(most, true) < 1) return nothing("its volcanoes would give it more than 2 bar of carbon dioxide before it is warm enough for rock to take that up, which is denser air than the model was tried on");
         else if (takes(least, true) > 1) carbon = least, out.note = "rock takes up more carbon dioxide than the volcanoes give, so next to none is left";
         else {
             for (int i = 0; i < 9; ++i) { const double middle = (low + high) / 2; (takes(std::exp(middle), true) < 1 ? low : high) = middle; }

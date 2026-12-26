@@ -15,7 +15,7 @@ Value workedOut(Ask& a) {
     while (planet->parent->parent) planet = planet->parent;
     b.period = a.of(*planet, "period");
     b.light = a("light"), b.eccentricity = a.of(*planet, "eccentricity"), b.tilt = a("tilt"), b.day = a("day"), b.gravity = a("gravity");
-    b.faces = !a.value("sun-day").is(), b.star = a.root("temperature");
+    b.faces = !a.value("sun-day").is(), b.star = a.root("temperature"), b.dimmest = a.root("water-cold");
     const bool air = a.value("pressure").is();
     b.pressure = air ? a("pressure") : 0;
     if (air) b.nitrogen = a("nitrogen"), b.carbonDioxide = a("carbon-dioxide"), b.methane = a("methane"), b.airWeight = a("air-weight");

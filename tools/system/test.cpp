@@ -425,7 +425,7 @@ static void climates(const std::string& folder) {
     {   // One kept planet in three states. Without the climate the word goes by the light, with it all rows agree.
         std::ifstream kept(folder + "kept-190.jsonl");
         const std::string was{std::istreambuf_iterator<char>(kept), {}};
-        for (const auto& [said, word, low, high] : {std::tuple{"", "may be liquid", 255., 268.}, {"star.mass=0.6 sun", "frozen", 205., 230.}, {"p12.orbit=1.2", "may be liquid", 200., 225.}}) {
+        for (const auto& [said, word, low, high] : {std::tuple{"", "may be liquid", 255., 268.}, {"star.mass=0.6 sun", "frozen", 185., 205.}, {"p12.orbit=1.2", "may be liquid", 200., 225.}}) {
             Read r = fromLines(was);
             if (*said) state(r, said);
             Graph g(systems(), r.seed, r.statements, r.kept);

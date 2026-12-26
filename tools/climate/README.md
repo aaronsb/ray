@@ -65,17 +65,23 @@ Every value follows from the causes. The table `snow` is all that a renderer wou
 
 On a planet with land, sea and volcanoes the air is no fixed cause. Volcanoes give carbon dioxide, and rock takes it up again: faster where it is warm, and not at all under ice. So a cold planet gathers it until it is warm again, and a warm one loses it. That is the relation of Walker, Hays and Kasting, with the Earth of today as the state where both are even.
 
-It keeps planets away from the edge. Of 864 with other light, air, tilt, sea and day, 355 are white with the air as given, and 5 where it follows.
+It keeps planets away from the edge.
 
 | Distance, the Earth's is 1 | As given | Where it follows | Carbon dioxide then |
 | ---: | --- | --- | ---: |
-| .9 | 36 °C | 28 °C | .00002 bar |
+| .9 | 36 °C | 30 °C | .00001 bar |
 | 1 | 15 °C | 15 °C | .0004 bar |
-| 1.05 | -65 °C, white | 11 °C | .0011 bar |
-| 1.15 | -73 °C, white | 7 °C | .0043 bar |
-| 1.4 | -93 °C, white | 5 °C | .027 bar |
+| 1.05 | -65 °C, white | 5 °C | .0047 bar |
+| 1.15 | -73 °C, white | 5 °C | .08 bar, swings |
+| 1.4 | -93 °C, white | 2 °C | .98 bar, swings |
 
-A planet that started white thaws in the same way, so the start no longer matters. Far out or with little light some planets swing between green and white. The green state is given then, and `note` says so. This takes 20 to 60 ms for a planet. How much carbon dioxide is needed is a rough number, since the greenhouse here was tried only on the Earth and on Mars.
+A planet that started white thaws in the same way, so the start no longer matters. Far out or with little light some planets swing between green and white. The green state is given then, and `note` says so. This takes 20 to 60 ms for a planet. 
+
+At 1.4 Williams and Kasting 1997 have 2.12 bar and 291 K. The limits, set before the first run, were a factor of 2 and 15 K, and both are just missed. Where 2 bar are not enough the body gets a reason and no numbers, since denser air was never tried. Below the light at which no amount of carbon dioxide thaws a planet (`dimmest`, Kopparapu and others 2014) it is white, and `note` says that the numbers are for 1 bar.
+
+**The greenhouse of carbon dioxide** follows Williams and Kasting 1997, equation A18: the warmth that leaves a planet under 1 bar of nitrogen with 1e-5 to 10 bar of carbon dioxide. That of the Earth stays as it was tuned, and more or less of it goes by their equation. For other air the root of carbon dioxide times pressure counts, a free choice. Before, it grew with that root evenly. That was right near the Earth and up to nine times too deep at 1 bar.
+
+The last ice age was one of the numbers that the constants were fitted to, with less carbon dioxide as its only cause. With this greenhouse the fall from 28 to 19 Pa cools the Earth by 1.5 °C and no longer by 6. The constants were not fitted again.
 
 ## One side always faces the star
 
@@ -103,11 +109,19 @@ Where the model is known to fail for such a body, it gives a reason and no numbe
 | Reason | Where the line lies |
 | --- | --- |
 | Air of carbon dioxide freezes on the far side | Wordsworth 2015, equation 43: below .14 bar at the light of the Earth, and at any pressure below a fifth of it. Turbet and others see it still at 1 bar around Proxima, on dry ground. Used for air that is more than half carbon dioxide. Between 1 and 10 Earth masses it goes by gravity, a free choice |
-| Too much carbon dioxide for the greenhouse | above 5500 Pa for the root of carbon dioxide times pressure, .003 bar in 1 bar of air. Up to there the greenhouse agrees within 14 K with equation A18 of Williams and Kasting 1997. Beyond .01 bar it is 20 to 60 K too warm. Proxima b under 1 bar with a hundredth of it gets 295 K, and 256 K in the map |
+| More carbon dioxide than was tried | above 1 bar in 1 bar of air |
 | Less air than was tried | below .01 bar |
 | No sea | under 1 bar of nitrogen the far side gets 227 K. The map of Turbet and others has 145 to 175 K |
 
-In 2,000 systems 4,963 bodies have air. 122 of them had a climate, and with these 256 have one. Of the 632 that always face their star and get light for liquid water, 134 have one now: 126 with open water under the star and 8 frozen. For 35 of the 134 the shares of ice and open water are known too. The others wait for a better greenhouse, for dry ground and for denser air.
+With carbon dioxide, on the same terms, the check gives:
+
+| | 1 bar of it, here | there | a hundredth in 1 bar, here | there |
+| --- | ---: | ---: | ---: | ---: |
+| Mean | 306 K | 302 K | 271.5 K, **missed by .5 K** | 256 K |
+| Warmest point | 338 K | 327 K | 303 K | 303 K |
+| Mean of the far half | 292 K | 294 K | 259 K | 235 K |
+
+In 2,000 systems 4,963 bodies have air, and 296 of them have a climate: 187 that always face their star and 109 that turn.
 
 ## What holds
 
@@ -118,7 +132,7 @@ The limits were set before the first run. `ctest` checks them.
 | Earth, mean at the height of the sea | 14.2 °C | 13 to 17 |
 | Earth, ice that stays | both poles | both poles |
 | Earth, snow stays above, at 0, 45 and 80 degrees | 5.2, 2.5 and 0 km | 4.5 to 5.5, 2.3 to 3.3, under .5 |
-| Mars, mean | 209 K | 205 to 215 |
+| Mars, mean | 213 K | 205 to 215 |
 | Mars, frost of carbon dioxide in winter | from 50° south and 54° north | 45 to 55° |
 | The Earth turns white at, and thaws again at | .95 and 1.20 of its light | thaws only at more |
 | Time for a planet with its table of heights, one thread | 7 to 10 ms | under 20 ms |
@@ -133,8 +147,7 @@ The limits were set before the first run. `ctest` checks them.
 - **Methane, as on Titan,** is outside of its range as well: 66 K instead of 94.
 - **Near an edge,** where carbon dioxide does not follow. If snow sent back a tenth more light, the Earth would be white. Other constants matter less, and Mars moves by less than 2 K for a tenth of any of them.
 - **The share of cloud** was fitted by its brightness. The Earth gets .42, and about two thirds are seen from space.
-- **Much carbon dioxide** makes it too warm, see the table above. Bodies that turn still get numbers there: 52 of the 122 in 2,000 systems lie beyond that line.
-- **A side that always faces the star** works only with a sea, from .01 to 2 bar and with little carbon dioxide.
+- **A side that always faces the star** works only with a sea, from .01 to 2 bar and up to 1 bar of carbon dioxide.
 - **Days and nights** are not told apart on bodies that turn. Without air days are far hotter than nights, and `note` says that the numbers are their mean.
 - **Winds, currents, rain shadows and flowing ice** are missing, so ice follows latitude and height, and not east or west.
 - **Six of 604 bodies** in the test swing or creep on after 400 years and say `settled = false`.
@@ -151,6 +164,6 @@ The code and the constants are our own, but for what is named here.
 - How much warmth the air carries, by pressure, heat capacity, weight and rotation, and the sea of 50 m and the sea ice that follow the year: [Williams and Kasting 1997](https://wwwuser.oats.inaf.it/exobio/climates/WilliamsKasting97.pdf), equation 9 and appendix D.
 - Carbon dioxide that follows the warmth: [Walker, Hays and Kasting 1981](https://sseh.uchicago.edu/doc/Walker_et_al-1981-Journal_of_Geophysical_Research-_Solid_Earth_%281978-2012%29.pdf), equation 1. Only bare land above freezing takes part, as in Williams and Kasting.
 - One side that always faces the star: the balance by angle and how much the air carries from [Checlair, Menou and Abbot 2017](https://arxiv.org/abs/1705.08904), equations 1 and 8 and figure 8D. Proxima b and ice under a red star from [Turbet and others 2016](https://arxiv.org/abs/1608.06827), figures 2, 3 and 6, with the two numbers as quoted by [Ramirez 2023](https://arxiv.org/abs/2310.15992). Air that freezes from [Wordsworth 2015](https://arxiv.org/abs/1412.5575), equation 43 and table 2.
-- How far the greenhouse holds: Williams and Kasting 1997, equation A18.
+- The greenhouse of carbon dioxide: Williams and Kasting 1997, equation A18.
 - The last ice age, 6.1 °C colder: [Tierney and others 2020](https://link.springer.com/article/10.1038/s41586-020-2617-x), read as an abstract. The 19 Pa of carbon dioxide for it, against 28 before industry, are common values without a source of our own.
 - The search for the constants: differential evolution, after Storn and Price 1997.
