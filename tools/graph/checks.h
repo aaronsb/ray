@@ -133,6 +133,7 @@ inline void oneCause(const Module& module, uint64_t seed, const std::string& fit
     Entry* changed = after.find(id);
     if (!fits.empty() && changed->parent && std::count(module.placing.begin(), module.placing.end(), propertyOf(cause))) // it goes first now, and every neighbor may ask it
         for (const auto& e : after.children(*changed->parent)) for (Graph* g : {&before, &after}) add(below(*g, e->id + "." + fits));
+    if (std::count(module.placing.begin(), module.placing.end(), propertyOf(cause))) add(below(before, id + "." + module.there)); // and it is there, whatever kept it away
     int moved = 0;
     for (const auto& name : differences(old, now)) {
         bool allowed = may.count(name);
