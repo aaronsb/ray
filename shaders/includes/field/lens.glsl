@@ -157,6 +157,9 @@ bool antialiasing() { return (pc.fieldFlags & 1024u) != 0u; }
 // Gaussians are compared with, while pass 7 needs the first one for colors.
 const uint aaBudget = 32768u;
 uint historyAt(uint id) { return pc.width*pc.height + id; }
+// Pass 37 reads the sea flag alongside the camera depth. Dispersive glass
+// borrows the first plane for color and keeps the depth in the second.
+uint seaPixel(uint id) { return fringing() ? historyAt(id) : id; }
 uint aaSlot(uint rank) { return 2u*pc.width*pc.height + rank; }
 
 vec3 frontRGB(uint id) {

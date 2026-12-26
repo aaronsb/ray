@@ -2990,6 +2990,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    const bool drawSea = m_seaPass && m_levelPass && showing() == Show::Picture;
+    if (drawSea) pc.fieldFlags |= 1u << 28; // mark sea triangles for pass 37
     const bool lakePicture = m_lakeLooks && m_levelPass && m_lakePicture && (preview || m_render.aperture == 0);
     if (lakePicture) pc.fieldFlags |= 16777216u;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
@@ -3174,7 +3176,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdDispatch(cmdBuf, across, ((pc.height + 3) / 4 + 15) / 16 + (2304 + 256 * across - 1) / (256 * across), 1);
     }
     mark(cmdBuf, "camera");
-    if (m_seaPass && m_levelPass && showing() == Show::Picture) {
+    if (drawSea) {
         VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_seaPass);

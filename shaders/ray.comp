@@ -1256,6 +1256,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     vec3 ray0 = ray.direction;
     firstDepth = 0.;
 #ifndef ROOM_FIELD
+    seaDepth = 0.;
     discSeen = vec3(0.);
 #endif
     glass = false;
@@ -2634,6 +2635,8 @@ void main() {
                 uint id = lensIndex(pixel+ivec2(x,y));
                 lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
 #ifndef ROOM_FIELD
+                if ((pc.fieldFlags & (1u << 28)) != 0u)
+                    lens[seaPixel(id)].surface = uint(seaDepth > 0. && seaDepth == firstDepth);
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
                 if ((pc.fieldFlags & 4194304u) != 0u) {
                     lens[id].work = packLight(exposed(discSeen));
