@@ -918,7 +918,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance and snow, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow and bare, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
@@ -941,6 +941,10 @@ int main(int argc, char** argv) {
             CHECK(!described("(planet (seed 1))", &why).snow);
             CHECK(!described("(planet (seed 1)\n(snow \"" + folder + "/none.snow\"))", &why).snow && why.rfind("Line 3: there is no table of snow", 0) == 0);
             CHECK(!described("(planet (seed 1) (snow \"" + folder + "/short.snow\"))", &why).snow && why.find("short.snow: a table of snow needs 2 shares") != std::string::npos);
+            const auto bare = described("(planet (seed 1) (bare .12 .11 0.1))", &why).bare;
+            CHECK(bare && (*bare)[0] == .12f && (*bare)[2] == .1f && !described("(planet (seed 1))", &why).bare);
+            for (const char* wrong : {"(bare)", "(bare .1)", "(bare .1 .1 2)", "(bare a b c)"})
+                CHECK(!described(std::string("(planet (seed 1) ") + wrong + ")", &why).bare && why.find("takes red, green and blue from 0 to 1") != std::string::npos);
             CHECK(!described("(planet (seed 1) (snow 7))", &why).snow && why.rfind("Line 2: snow of a planet takes the name of a file", 0) == 0);
         }
         // Numbers as people write them, and a message that finds what is no number.
