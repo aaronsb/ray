@@ -79,6 +79,9 @@ int main() {
     Body little = proxima; little.pressure = .01; const Climate thin = climateFacing(little);
     line("under .01 bar, warmest point, K", thin.fromNoon[0], 326 - 25, 326 + 25), line("its far half, K", farHalf(thin), 216 - 25, 216 + 25), line("no share of open water, 1 is yes", std::isnan(thin.thawed) && std::isnan(thin.white) && !thin.noEye.empty(), 1, 1);
     std::printf("  known to miss: its mean is %.1f K where 225 to 255 were allowed\n", thin.warmth);
+    // TRAPPIST-1e with a sea: the mean of four models of the whole air, as Ramirez 2023 quotes them
+    Body other = proxima; other.star = 2550, other.light = 900 / 1361., other.period = 6.1, other.day = 24 * 6.1, other.gravity = 9.12;
+    std::printf("  known to miss: TRAPPIST-1e has a mean of %.1f K where 226 to 256 were allowed\n", climateFacing(other).warmth);
     line("by latitude it says nothing, 1 is yes", std::isnan(climateOf(proxima).latitudes[9]) && std::isnan(eye.latitudes[9]), 1, 1);
     double colder = 0; for (int i = 1; i < Climate::places; ++i) colder = std::max({colder, eye.fromNoon[i] - eye.fromNoon[i - 1], thin.fromNoon[i] - thin.fromNoon[i - 1]});
     line("nowhere warmer farther from the star, K", colder, 0, .01);
@@ -94,6 +97,7 @@ int main() {
     std::printf("  settled %d, white %.2f, thawed %.2f, albedo %.2f; from noon", eye.settled, eye.white, eye.thawed, eye.albedo); for (double t : eye.fromNoon) std::printf(" %.0f", t); std::printf("\n");
 
     std::printf("Outside of the range\n");
+    for (bool faces : {false, true}) { Body x; x.faces = faces, x.light = 30, x.nitrogen = x.carbonDioxide = x.airWeight = 0; const Climate c = climateFacing(x); line("a pressure without any gas gives a reason, 1 is yes", std::isnan(c.warmth) && c.outside.find("does not keep") != std::string::npos, 1, 1); }
     Body venus; venus.light = 1.911, venus.pressure = 92, venus.nitrogen = .035, venus.carbonDioxide = .965, venus.airWeight = 43.45; Body titan; titan.light = .0109, titan.pressure = 1.467, titan.nitrogen = .95, titan.methane = .05, titan.carbonDioxide = 0, titan.sea = .02, titan.falls = "methane";
     line("Venus and Titan give no number, 1 is yes", std::isnan(climateOf(venus).warmth) && std::isnan(climateOf(titan).warmth), 1, 1);
     double ms = 1e9; for (int i = 0; i < 5; ++i) { const auto from = std::chrono::steady_clock::now(); Model p(earth()); const Result y = p.run(); double sum = 0; for (const Band& x : y.bands) sum += p.heights(x, 200, 50)[20].covered; if (sum >= 0) ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count()); }
