@@ -426,11 +426,11 @@ def toward_sun(view):
     return along, rest
 
 
-def test_shafts(directory):
-    # The shadows of clouds in the haze run toward the sun. With one look at
-    # the clouds every few kilometers they were puffs that moved with the eye.
-    scene = directory / "shafts.scene"
-    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve())
+def shaft_view(directory, matte):
+    scene = directory / ("shafts-matte.scene" if matte else "shafts.scene")
+    # Hold the sea at the deep water color of planet.cpp to isolate the haze.
+    surface = "(planet (ice 0.018 0.050 0.095))\n" if matte else ""
+    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve() + surface)
     with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
         viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
         time.sleep(3)
@@ -445,11 +445,27 @@ def test_shafts(directory):
             if maps != seen or not missing or missing[-1] != "0":
                 seen, quiet = maps, time.monotonic()
         assert seen, "Ray says nothing about its maps"
-        view = viewer.image(directory / "shafts.png")
-    along, rest = toward_sun(view)
+        return viewer.image(scene.with_suffix(".png"))
+
+
+def test_shafts(directory):
+    # The shadows of clouds in the haze run toward the sun. With one look at
+    # the clouds every few kilometers they were puffs that moved with the eye.
+    matte = shaft_view(directory, True)
+    along, rest = toward_sun(matte)
     print("shafts below the sun: %.2f along lines through it, %.2f left over" % (along, rest))
     assert along > .8, "the haze shows no shadows of clouds"
     assert along > 1.3 * rest, "the shadows in the haze do not run toward the sun"
+    # Sun glints between cloud shadows add a pattern of their own. The shafts
+    # must still show, and the sea should gain light while the sky stays put.
+    sea = shaft_view(directory, False)
+    assert toward_sun(sea)[0] > .8, "the shafts disappear over open water"
+    width, height = sea.size
+    gain = ImageChops.subtract(sea.convert("L"), matte.convert("L"))
+    water = ImageStat.Stat(gain.crop((0, 2 * height // 3, width, height))).mean[0]
+    sky = (0, 0, width, height // 4)
+    assert water > 2, "the sea shows no reflection"
+    assert difference(sea.crop(sky), matte.crop(sky)) < 1, "the sea changes the sky"
 
 
 def test_cover_at_edge(directory):
