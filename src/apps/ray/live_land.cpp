@@ -714,6 +714,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->walk();
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
+            if (!r.m_ground) continue;
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
                 if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;

@@ -90,7 +90,7 @@ void RayRenderer::initResources() {
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         takeDistant(sceneData);
-        m_air = sceneData.planet ? sceneData.air : 1;
+        m_air = sceneData.planet ? sceneData.air : 1, m_ground = sceneData.ground;
         m_render = sceneData.render;
         m_camera.filmScale = 24.f / m_render.focalLength;
         if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
@@ -1636,6 +1636,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 bodies;
         uint32_t show;
         float airThick, airSkyShare, airGround[3];
+        VkBool32 groundless;
     };
     const auto& nodes = m_csgScene.nodes();
     DisplaySettings settings{
@@ -1656,7 +1657,8 @@ void RayRenderer::createComputePipeline() {
         m_scene && m_scene->animated.count("shape"),
         false,
         uint32_t(showing()),
-        float(m_air), 1, {1, 1, 1}
+        float(m_air), 1, {1, 1, 1},
+        !m_ground
     };
     if (m_air < 1) {
         // Another air changes neither what the scene says of the sun nor the
@@ -1687,6 +1689,7 @@ void RayRenderer::createComputePipeline() {
         {16, offsetof(DisplaySettings, airGround), sizeof(float)},
         {17, offsetof(DisplaySettings, airGround) + 4, sizeof(float)},
         {18, offsetof(DisplaySettings, airGround) + 8, sizeof(float)},
+        {19, offsetof(DisplaySettings, groundless), sizeof(VkBool32)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const auto whole = [this](VkPipeline p) {
@@ -4155,7 +4158,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
     if (m_renderer) {
         float delta = event->angleDelta().y() / 120.0f;
         if (walking()) return m_renderer->changePace(delta);
-        m_renderer->camera().zoom(delta);
+        m_renderer->camera().zoom(delta, m_renderer->nearestZoom());
         m_renderer->markCameraMotion();
     }
 }

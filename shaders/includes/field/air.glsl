@@ -16,6 +16,8 @@ layout(constant_id = 15) const float airSkyShare = 1.;
 layout(constant_id = 16) const float airGroundR = 1.;
 layout(constant_id = 17) const float airGroundG = 1.;
 layout(constant_id = 18) const float airGroundB = 1.;
+// A scene of nothing but what lies beyond the planet, which then is not there.
+layout(constant_id = 19) const bool groundless = false;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
@@ -343,7 +345,7 @@ float leastLight(vec3 dir, float height) {
     getSunLight(sun,color);
     if (distance(dir,sun) < pc.sunAngularRadius) return 20.;
     float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height), inside = level*level-over;
-    if (level >= 0. || inside <= 0.) return distantLit(dir);
+    if (groundless || level >= 0. || inside <= 0.) return distantLit(dir);
     // Dark land in the sun, as in airSeen(). Snow and clouds are brighter.
     return .08*max(0.,airMu(pc.camPos+over/(sqrt(inside)-level)*dir,sun))*dot(color,vec3(.25,.65,.10));
 }
@@ -515,7 +517,7 @@ float discDepth = 0.;
 // piece of ground, in the mean color of forest and fields.
 vec3 airSeen(vec3 dir) {
     float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir), inside = fall*fall-h*(2.*airRadius+h);
-    if (fall <= 0. || h <= 0. || inside <= 0.) {
+    if (groundless || fall <= 0. || h <= 0. || inside <= 0.) {
         vec3 disc = airDisk(dir);
         discSeen = disc;
         discDepth = 0.;

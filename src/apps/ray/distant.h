@@ -54,6 +54,7 @@ struct Eye {
     Vec at, forward;
     double pixel;  // the angle of a pixel in the middle of the picture
     double corner; // and from there to a corner
+    bool planet = true; // whether there is one to hide things
 };
 
 // Whether a ray of the camera could meet something there. The planet is a smooth
@@ -63,7 +64,7 @@ inline bool inView(const Eye& eye, const Away& to, double angle) {
     angle += 4 * eye.pixel;
     if (between(to.toward, eye.forward) > eye.corner + angle) return false;
     const double out = std::sqrt(dot(eye.at, eye.at));
-    if (out <= parametric::Planet::radius) return true;
+    if (!eye.planet || out <= parametric::Planet::radius) return true;
     const Vec down{-eye.at[0] / out, -eye.at[1] / out, -eye.at[2] / out};
     return between(to.toward, down) + angle > std::asin(parametric::Planet::radius / out);
 }
@@ -105,6 +106,23 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
     const double chord = 2 * std::sin(std::min(pi, angle + 4 * eye.pixel) / 2);
     b.reach = float(chord * chord);
     return b;
+}
+
+// How far it is from the surface of the nearest ball, below 0 inside of one.
+inline double toNearest(const std::vector<parametric::Distant>& bodies, const Vec& eye) {
+    double nearest = 1e300;
+    for (const auto& b : bodies) nearest = std::min(nearest, away(b.at, eye).far - b.radius);
+    return nearest;
+}
+// The eye, or the place above the surface if it is inside of a ball.
+inline Vec outside(const std::vector<parametric::Distant>& bodies, Vec eye) {
+    for (const auto& b : bodies) {
+        const Away to = away(b.at, eye);
+        const double least = 1.001 * b.radius;
+        if (to.far < least && to.far > 0)
+            for (size_t k = 0; k < 3; ++k) eye[k] = b.at[k] - least * to.toward[k];
+    }
+    return eye;
 }
 
 // ---- Lights in cells

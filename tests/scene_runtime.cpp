@@ -918,7 +918,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow, bare and ice, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},

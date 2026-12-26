@@ -401,6 +401,8 @@ The planet, its clouds and its air lie in front of these balls, also where one i
 
 The first three numbers are a direction along the axes of the planet. Lux is the light that arrives before any air, and of the color only the ratio counts. Exponents such as `2.5e-6` work in this file. A light fills few pixels and keeps its brightness at any size of the picture. Such lights are faint. They show at night, when the [exposure](planet.md#automatic-exposure) opens.
 
+With `(planet (seed 1) (ground off))` the planet itself is not there, and neither are its air and its clouds. The scene then holds nothing but the balls and lights beyond it, for example a giant with its moons. All places still count from the middle of that planet. The camera circles its `target` when you drag the mouse, at any distance, and the wheel goes nearer and further. So a `target` in the middle of a ball lets you look at it from all sides. A flight with **F7** gets slower on the way to a ball and ends above it.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
