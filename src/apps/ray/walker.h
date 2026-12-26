@@ -58,6 +58,7 @@ class Walker {
     bool floating() const;
     float pace = 1; // multiplies the walking speed
     float haste = 1; // and this the speed of flight
+    float ease = 0; // seconds until a new way or speed holds, 0 for at once
     float bounce = 0; // how much speed a fall leaves over
 
   private:

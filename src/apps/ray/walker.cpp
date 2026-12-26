@@ -83,6 +83,8 @@ struct Walker::Impl {
     bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
     bool floats = false, flies = false;
+    btVector3 going{0, 0, 0}; // the way it goes now, as a share of full speed
+    float ran = 0;            // and how much of that is a run
 
     explicit Impl(float eyeHeight) : scale(eyeMeters / eyeHeight) {
         world.setForceUpdateAllAabbs(false); // scenery only moves through moveInstance and setShapes
@@ -419,6 +421,7 @@ void Walker::start(const Vec3& eye) {
     w.spare = w.rise = 0, w.drift.setZero();
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
+    w.going.setZero(), w.ran = 0;
 }
 
 bool Walker::startAbove(const Vec3& eye, float ground) {
@@ -449,13 +452,17 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         btVector3 move = in.forward * level + in.right * side;
         if (w.floats) move = in.forward * ahead + in.right * side + in.up * over;
         if (move.length2() > 1) move.normalize();
-        w.advance(move * (tick * pace * (w.floats ? haste : 1) * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
+        // Whoever has a weight neither starts nor stops at once.
+        const float share = ease > 0 ? 1 - std::exp(-tick / ease) : 1;
+        w.going += (move - w.going) * share, w.ran += (float(in.run) - w.ran) * share;
+        if ((move - w.going).length2() < 1e-6f) w.going = move;
+        w.advance(w.going * (tick * pace * (w.floats ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran)), in.jump || w.leap);
         w.leap = false;
         // Ease the eyes over steps, which lift the body at once.
         w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
         if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
     }
-    return in.forward || in.right || in.jump || w.leap || w.drift.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
+    return in.forward || in.right || in.jump || w.leap || w.drift.length2() > 0 || w.going.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
            (w.at - before).length2() > 1e-8f || w.shownY != shown;
 }
 

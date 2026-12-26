@@ -256,6 +256,39 @@ int main() {
         const auto ahead = (camera.aim() - camera.position()).normalized(), side = QVector3D::crossProduct(ahead, camera.over()).normalized();
         check((ahead - camera.forward()).length() < 1e-4f && (side - camera.right()).length() < 1e-4f, "the shaders see the same axes");
     }
+    // Rolled by hand: it stays so while the camera moves and turns, until it is
+    // level again or righted. The roll itself keeps place and direction.
+    for (const double height : {50., 3e5, 1e7}) {
+        const auto f = LandFrame::above(Planet::start);
+        const auto view = levelled(f.axis[1], .4, .2);
+        RayCamera camera;
+        camera.stand(f, sum(f.at, height, f.axis[1]), view.forward, view.right);
+        const auto side = [&] {
+            const auto r = camera.right();
+            return sum(sum(sum({}, r.x(), f.axis[0]), r.y(), f.axis[1]), r.z(), f.axis[2]);
+        };
+        const auto leans = [&] { return std::asin(std::clamp(dot(side(), unit(camera.world())), -1., 1.)); };
+        const auto ahead = camera.forward();
+        const Vec at = camera.world();
+        camera.roll(.5f);
+        check(camera.world() == at && (camera.forward() - ahead).length() < 1e-6f, "a roll keeps the place and the direction");
+        check(std::abs(leans() - .5 * std::cos(.2)) < .02, "to the left the right side goes up");
+        const double before = leans();
+        for (int i = 0; i < 100; ++i) camera.move(camera.forward() * .1f, .1);
+        const bool space = height > RayCamera::freeAbove;
+        check(std::abs(leans() - before) < 1e-3, "nothing levels it on the way");
+        check(camera.rolled() == !space, "in space there is nothing to remember");
+        camera.righten();
+        for (int i = 0; i < 400; ++i) camera.move(camera.forward() * .1f, .1);
+        check(space ? std::abs(leans() - before) < 1e-3 : height < RayCamera::levelBelow ? std::abs(leans()) < 1e-3 : std::abs(leans()) < before, "righted, the horizon levels itself");
+        const double level = leans();
+        camera.tilt(.2f);
+        check(!camera.rolled() && std::abs(leans() - level) > .1, "a lean of the head is no roll");
+        camera.tilt(-.2f);
+        check(std::abs(leans() - level) < 1e-6, "and it goes back to where it was");
+        camera.roll(.3f), camera.roll(-.3f);
+        check(!camera.rolled(), "rolled back it is level again");
+    }
 #endif
     if (failures) return printf("%d failed\n", failures), 1;
     printf("Ray camera: all checks passed\n");
