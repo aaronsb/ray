@@ -22,42 +22,51 @@ int main(int argc, char** argv) {
     const double pi = std::acos(-1.);
 
     // An ellipse has the same sum of distances to both of its foci everywhere, and the parent is one of them.
-    Path path{2, .4, .3, 1.1, .7, 0};
+    const Vec toward = unit({.6, .2, -.5}), over = unit(cross(toward, {.1, 1, .2}));
+    Path path{.4, toward, over};
     const auto close = path.at(0), far = path.at(pi);
-    check(near(std::sqrt(dot(close, close)), 2 * .6) && near(std::sqrt(dot(far, far)), 2 * 1.4), "the nearest and the farthest point");
+    check(near(length(close), .6) && near(length(far), 1.4) && near(dot(close, toward), .6), "the nearest and the farthest point");
     const auto other = close + far; // the second focus, since both are on one line with the first
-    double high = 0, ahead = 0;
     for (int k = 0; k < 360; ++k) {
-        const auto p = path.at(k * pi / 180), q = p - other, next = path.at((k + 1) * pi / 180);
-        check(near(std::sqrt(dot(p, p)) + std::sqrt(dot(q, q)), 4), "the parent is not in the focus");
-        high = std::max(high, std::asin(p[1] / std::sqrt(dot(p, p)))), ahead += p[2] * next[0] - p[0] * next[2];
+        const auto p = path.at(k * pi / 180);
+        check(near(length(p) + length(p - other), 2), "the parent is not in the focus");
     }
-    check(near(high, .3, 1e-4), "the lean of the orbit");
-    check(ahead > 0, "seen from above, bodies go around against the clock");
-    Path rises{1, 0, .3, 1.1, 0, 0};
-    check(near(rises.at(0)[0], std::cos(1.1)) && near(rises.at(0)[1], 0) && near(rises.at(0)[2], -std::sin(1.1)) && rises.at(.1)[1] > 0, "the line where it rises");
-    const auto upright = axisOf(path, 0), leans = axisOf(path, .5);
-    check(near(dot(upright, path.at(1)), 0) && near(dot(upright, path.at(2.5)), 0) && upright[1] > 0 && near(dot(upright, leans), std::cos(.5)) && near(dot(leans, leans), 1), "the axis stands upright on the orbit, and leans by the tilt");
-    Path a, b;
-    invent(a, "p4"), invent(b, "p4");
-    check(a.node == b.node && a.place == b.place, "a name gives the same place each time");
-    invent(b, "p5");
-    check(a.node != b.node && a.nearest != b.nearest, "two names give two places");
+    check(dot(path.at(.1), over) > 0, "a body goes backward");
+    const auto leans = unit(Vec{.3, .8, -.2});
+
+    // What the data say is what is drawn, and what they do not say is not made up.
+    QFile file(QString::fromLocal8Bit(argc > 1 ? argv[1] : ""));
+    if (!file.open(QIODevice::ReadOnly)) return printf("no system at %s\n", argc > 1 ? argv[1] : "the first argument"), 2;
+    QJsonArray bodies;
+    QHash<QString, QJsonObject> all;
+    for (const auto& line : file.readAll().split('\n'))
+        if (const auto o = QJsonDocument::fromJson(line).object(); o.contains("id")) bodies << o, all[o["id"].toString()] = o;
+    int stand = 0;
+    for (const auto& o : all) {
+        if (o["kind"] != "planet" && o["kind"] != "moon") continue;
+        const auto p = pathOf(o);
+        double off = 9; // from the nearest point of the drawn orbit
+        for (int k = 0; k < 3600; ++k) off = std::min(off, length(p.at(k * pi / 1800) - p.body));
+        check(p.known && off < 2e-3, o["id"].toString() + " does not stand on its orbit"), ++stand;
+    }
+    check(stand > 12, "the file has no places");
+    auto bare = all["p12"];
+    bare.remove("place");
+    check(!pathOf(bare).known && near(length(pathOf(bare).body - pathOf(bare).at(0)), 0), "a body without a place has one");
+    bare["to-nearest"] = QJsonObject{{"value", QJsonArray{1, 2}}};
+    check(near(length(pathOf(bare).at(0)), 1 - pathOf(bare).eccentricity), "half a place makes a bent orbit");
 
     // These places are known to people by now, and Ray's sky shows the same ones. They were taken down
-    // once and are not worked out here, so that another way to draw them does not go unnoticed.
-    struct Fixed { const char* id; double eccentricity, lean, tilt; Vec body, axis; };
+    // once, so that another way to make them up does not go unnoticed. For an orbit of size 2.
+    struct Fixed { const char* id; Vec body, axis; };
     const Fixed taken[] = {
-        {"p12", 0.046, 0.0382, 1.3767, {-1.891335502788, -0.072459085929, 0.249567183099}, {0.377298089058, 0.215286754168, -0.900720692264}},
-        {"p4.m1", 0.00542, 0.0256, 0, {1.762292592123, 0.051011896979, -0.935916974625}, {-0.021893110329, 0.999672337895, 0.013263052705}},
-        {"earth", 0.0167, 0, 0.409, {1.503773417982, -0.000000000000, 1.367143144125}, {-0.122747544497, 0.917518973518, -0.378274997264}},
-        {"p1", 0.6, 0.8, 2.5, {1.660185312211, 1.660600350469, -1.849076489858}, {0.105866175494, -0.977354601001, -0.183222096887}},
+        {"p12", {-1.891335502788, -0.072459085929, 0.249567183099}, {0.377298089058, 0.215286754168, -0.900720692264}},
+        {"p4.m1", {1.762292592123, 0.051011896979, -0.935916974625}, {-0.021893110329, 0.999672337895, 0.013263052705}},
     };
     for (const auto& f : taken) {
-        Path p{2, f.eccentricity, f.lean};
-        invent(p, f.id);
-        const auto from = p.body() - f.body, off = axisOf(p, f.tilt) - f.axis;
-        check(std::sqrt(dot(from, from)) < 1e-9 && std::sqrt(dot(off, off)) < 1e-9, QString("%1 stands elsewhere than before, or its axis does").arg(f.id));
+        const auto p = pathOf(all[f.id]);
+        const double from = length(p.body * 2 - f.body), off = length(p.axis - f.axis);
+        check(from < 2e-4 && off < 2e-4, QString("%1 stands elsewhere than before, by %2, or its axis leans, by %3").arg(f.id).arg(from).arg(off));
     }
 
     View view;
@@ -108,11 +117,6 @@ int main(int argc, char** argv) {
     check(near(beside[0] / beside[2], -1 / eyes) && near(wide.from({}).toward()[2], 1), "perspective does not turn the bands");
 
     // The pane.
-    QFile file(QString::fromLocal8Bit(argc > 1 ? argv[1] : ""));
-    if (!file.open(QIODevice::ReadOnly)) return printf("no system at %s\n", argc > 1 ? argv[1] : "the first argument"), 2;
-    QJsonArray bodies;
-    for (const auto& line : file.readAll().split('\n'))
-        if (const auto o = QJsonDocument::fromJson(line).object(); o.contains("id")) bodies << o;
     const Look dark{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"}, bright{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"};
     Look look = dark;
     Link link;
@@ -292,7 +296,7 @@ int main(int argc, char** argv) {
     // The ring at 1 au is the orbit of 1 au, in both scales and between them.
     auto one = bodies[1].toObject(), two = one, star = bodies[0].toObject();
     const auto put = [](QJsonObject& b, const char* name, double v) { b[name] = QJsonObject{{"value", v}, {"unit", "au"}, {"origin", "stated"}}; };
-    for (auto* b : {&one, &two}) put(*b, "eccentricity", 0), put(*b, "inclination", 0);
+    for (auto* b : {&one, &two}) put(*b, "eccentricity", 0), put(*b, "inclination", 0), b->remove("place");
     one["id"] = "one", two["id"] = "two", put(one, "orbit", 1), put(two, "orbit", 7);
     look = dark, say("at", "star"), say("bodies", QJsonArray{star, one, two}), say("passing", {}), click(place("word", "top")), click(place("word", "ortho")), wait(400);
     const auto away = place("body", "one") - place("body", "star");

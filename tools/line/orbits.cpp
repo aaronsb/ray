@@ -26,6 +26,25 @@ std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces) {
     return all;
 }
 
+Path pathOf(const QJsonObject& body) {
+    Path path;
+    path.eccentricity = std::clamp(body["eccentricity"].toObject()["value"].toDouble(), 0., .99);
+    const double size = body["orbit"].toObject()["value"].toDouble();
+    const auto list = [&](const char* name, Vec& to, double by) {
+        const auto v = body[name].toObject()["value"].toArray();
+        const Vec read{v[0].toDouble(), v[1].toDouble(), v[2].toDouble()};
+        const bool good = v.size() == 3 && length(read) > 0 && by > 0;
+        if (good) to = read * by;
+        return good;
+    };
+    const bool lies = list("to-nearest", path.nearest, 1) && list("ahead", path.ahead, 1);
+    if (!lies) path.nearest = {1, 0, 0}, path.ahead = {0, 0, -1};
+    path.known = list("place", path.body, size > 0 ? 1 / size : 0) && lies;
+    if (!path.known) path.body = path.at(0);
+    list("axis", path.axis, 1);
+    return path;
+}
+
 // With perspective the eye looks at a body beside the middle from another side.
 View View::from(const Vec& p) const {
     if (depth <= 0) return *this;
@@ -168,13 +187,12 @@ void OrbitsPane::read() {
             if (from > 0 && to > from) rings[o["parent"].toString()].push_back({from / 6371, to / 6371, kindOf(o)});
             continue;
         }
-        Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, value(o, "tilt", 0) * pi / 180, false};
+        Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, false};
         if (b.kind == "none" && o["class"].toObject()["value"].isNull()) continue; // or it has no room
         b.radius = value(o, "radius", 1), b.air = o["air"].toObject()["value"] == "can stay";
-        b.path.eccentricity = std::clamp(value(o, "eccentricity", 0), 0., .99), b.path.lean = value(o, "inclination", 0) * pi / 180;
         b.truly = b.au = value(o, "orbit", 0);
         if (!b.parent.isEmpty() && b.truly <= 0) continue;
-        invent(b.path, b.id.toStdString());
+        b.path = pathOf(o);
         if (!b.parent.isEmpty()) around[b.parent].push_back(bodies.size());
         index[b.id] = bodies.size(), bodies.push_back(b);
     }
@@ -207,7 +225,7 @@ Vec OrbitsPane::placeOf(const QString& id, double mix) const {
     for (int k = 0; k < 8 && index.contains(of); ++k) {
         const auto& b = bodies[index[of]];
         if (b.parent.isEmpty()) break;
-        p = p + b.path.body() * sizeOf(b, mix), of = b.parent;
+        p = p + b.path.body * sizeOf(b, mix), of = b.parent;
     }
     return p;
 }
@@ -374,7 +392,7 @@ void OrbitsPane::act(const QString& word) {
 std::vector<OrbitsPane::Sign> OrbitsPane::signsOf(const QString& id) const {
     if (!index.contains(id)) return {};
     const auto& b = bodies[index[id]];
-    if (!b.parent.isEmpty()) return {{b.parent, card::distance(b.au * (1 - b.path.eccentricity * std::cos(b.path.place))), index.contains(b.parent) ? bodies[index[b.parent]].kind : "none", b.path.body() * -1, false}};
+    if (!b.parent.isEmpty()) return {{b.parent, card::distance(b.au * length(b.path.body)), index.contains(b.parent) ? bodies[index[b.parent]].kind : "none", b.path.body * -1, false}};
     std::vector<Sign> all;
     for (const auto& v : link.now["signs"].toArray()) {
         const auto o = v.toObject();
@@ -412,7 +430,7 @@ QJsonArray OrbitsPane::drawSigns(QPainter& g, const std::vector<Sign>& signs, st
         if (!room.contains(*middle) || !cut(inside, room.adjusted(6 * big, 6 * big, -6 * big, -6 * big)) || inside.length() < .5 * QLineF(*middle, *spot).length()) continue;
         spot = inside.p2();
         // The arrow, long or short as it lies to the viewer, but always as if at the middle: perspective would stretch it.
-        const auto way = places::unit(s.way);
+        const auto way = unit(s.way);
         const QPointF along(dot(way, view.right()) * 26 * big, -dot(way, view.up()) * 26 * big), off = *spot - *middle;
         const double far = std::hypot(off.x(), off.y()), shown = std::hypot(along.x(), along.y());
         const QPointF outward = far > 1 ? off / far : QPointF(0, -1), one = shown > 0 ? along / shown : QPointF(), aside(-one.y(), one.x());
@@ -595,7 +613,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         spots.push_back({s.body->id, {}, {}, s.at, s.size, {}});
         if (!QRectF(rect()).intersects(QRectF(s.at.x() - 5 * s.size, s.at.y() - 5 * s.size, 10 * s.size, 10 * s.size))) continue;
         // A ring lies above the equator: half of it behind the body, and half before it.
-        const auto axis = axisOf(s.body->path, s.body->tilt);
+        const auto axis = s.body->path.axis;
         const auto ring = [&](int side) {
             for (const auto& one : rings.value(s.body->id)) {
                 g.save(), g.translate(QPointF(std::round(s.at.x()), std::round(s.at.y())));
@@ -619,7 +637,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         double gap = s.size + (s.body->kind == "star" ? 10 : 6);
         for (const auto& one : rings.value(s.body->id)) // the name stands beside the ring, as far as that reaches to the side
             if (one.to < 4 * s.body->radius)
-                for (const auto& p : orbits::around(axisOf(s.body->path, s.body->tilt), s.size * one.to / s.body->radius, 0)) gap = std::max(gap, dot(p, view.right()) + 5);
+                for (const auto& p : orbits::around(s.body->path.axis, s.size * one.to / s.body->radius, 0)) gap = std::max(gap, dot(p, view.right()) + 5);
         // To the right of it, or to another side if somebody is there. In a crowd it is left out, and the pointer says it.
         QRectF box(s.at.x() + gap, s.at.y() - letter.height() / 2., letter.horizontalAdvance(name), letter.height());
         const auto full = [&] {
@@ -674,7 +692,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     }
     const auto signs = signsOf(stand);
     const bool stars = std::any_of(signs.begin(), signs.end(), [](const Sign& s) { return s.made; });
-    const QString made = QString("Made up: ") + (stars ? "the stars around, " : "") + "where bodies stand, which way orbits and axes lean.";
+    const bool known = std::all_of(bodies.begin(), bodies.end(), [](const Body& b) { return b.parent.isEmpty() || b.path.known; });
+    const QString lie = "where bodies stand, which way orbits and axes lean.", made = !known ? "Not known: " + lie : QString("Made up: ") + (stars ? "the stars around, " : "") + lie;
     g.setPen(thin), g.drawText(QPointF(24, height() - 16), made);
     const auto measure = now.mix > .99 ? "cell " + card::rounded(real) + (planet ? " km" : " au") : QString();
     const double from_ = width() - 20 - 90. * big - letter.horizontalAdvance(measure);

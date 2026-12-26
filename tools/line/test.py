@@ -94,6 +94,10 @@ def by_text():
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
+    # The generator says where the bodies stand, and nobody here makes it up.
+    placed = changed(script("at star\n"), "bodies")[-1]
+    assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"
+
     # Invented stars around an invented one, the same ones whatever somebody states. Nobody makes up those around the sun.
     around = changed(script("seed 5\nstate star.mass 1.2\n"), "signs")
     assert len(around) == 2 and around[0] != around[1], "the stars around change with something else than the system, or not with it"
@@ -686,13 +690,13 @@ def sizes(folder):
     """Letters and figures get larger while the window is open, and the next window has them so too."""
     with Whole(folder) as whole:
         one = Navigator(folder)
-        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().splitlines() if "size" in (t := json.loads(line))]
+        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().split("\n")[:-1] if "size" in (t := json.loads(line))]
         try:
             before = one.follows("star")["width"]
             whole.type("set size 1.5")
             until(lambda: told(one)[-1:] == [1.5] and one.shows()[-1]["width"] >= 1.5 * 960 > before * .9, f"the figure does not get larger: {before}, {one.shows()[-1:]}", 20)
             whole.type("set size 1.3")
-            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().splitlines()), "a size between the quarters is not refused")
+            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().split("\n")[:-1]), "a size between the quarters is not refused")
             assert told(one)[-1] == 1.5
             two = Navigator(folder)
             try:

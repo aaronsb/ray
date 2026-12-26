@@ -1,5 +1,4 @@
 #pragma once
-#include "../system/places.h"
 #include "panes.h"
 #include <QElapsedTimer>
 #include <QHash>
@@ -8,10 +7,31 @@
 #include <cmath>
 #include <optional>
 
-// Orbits in space (tools/system/places.h), and an eye that looks at them. Axes as in
-// Ray: x to the right, y up, z toward the viewer. The plane of reference is y = 0.
+// Orbits in space, and an eye that looks at them. Axes as in Ray: x to the right, y up,
+// z toward the viewer. The plane of reference is y = 0.
 namespace orbits {
-using namespace places;
+constexpr double pi = 3.14159265358979323846;
+using Vec = std::array<double, 3>;
+inline Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+inline Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+inline Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+inline Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+inline double length(const Vec& a) { return std::sqrt(dot(a, a)); }
+inline Vec unit(const Vec& a) { return a * (1 / length(a)); }
+
+// An ellipse with what it goes around in one focus, at the origin, and half of its long axis as
+// the unit of length. Where it lies, where the body is and how that leans, the bodies say: the
+// generator prints it (tools/system/README.md, "Where the bodies stand"). Here nothing is made up.
+struct Path {
+    double eccentricity = 0;
+    Vec nearest{1, 0, 0}, ahead{0, 0, -1}; // the ways to its nearest point and onward from there, of length 1
+    Vec body{1, 0, 0};                     // where the body stands
+    Vec axis{0, 1, 0};                     // around which it turns itself, toward its north
+    bool known = true;                     // without it nobody knows where the body stands
+    Vec at(double turn) const { return nearest * (std::cos(turn) - eccentricity) + ahead * (std::sqrt(1 - eccentricity * eccentricity) * std::sin(turn)); }
+};
+Path pathOf(const QJsonObject& body); // as the data have it
 std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces = 48); // a circle of latitude, or a ring, from the middle of the body
 
 struct View {
@@ -51,7 +71,6 @@ class OrbitsPane : public QWidget {
         double au = 0;
         QJsonObject data;
         orbits::Path path;
-        double tilt = 0;
         bool air = false;
     };
     enum Step { Alone, Main, All }; // how much of a body shows: itself with its rings, the main group of what circles it, or all of that
