@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLineF>
+#include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -231,14 +232,21 @@ double OrbitsPane::lengthOf(const QString& parent, double au, double mix) const 
 
 // The main group: the orbits up to the one that holds 80 % of them, and further
 // while the next is less than 3 times as far. One body very far out does not count.
+namespace {
+size_t lastOf(const std::vector<std::pair<double, double>>& sizes) {
+    size_t last = size_t(std::ceil(.8 * double(sizes.size()))) - 1;
+    while (last + 1 < sizes.size() && sizes[last + 1].first < 3 * sizes[last].first) ++last;
+    return last;
+}
+constexpr double beyond = 1.3; // the room around the orbits, for the signs
+} // namespace
 double OrbitsPane::reachOf(const QString& id, double mix, bool all) const {
     std::vector<std::pair<double, double>> sizes; // of the orbit, and its farthest point
     for (const auto& b : bodies)
         if (b.parent == id) sizes.push_back({sizeOf(b, mix), sizeOf(b, mix) * (1 + b.path.eccentricity)});
     if (sizes.empty()) return 0;
     std::sort(sizes.begin(), sizes.end());
-    size_t last = all ? sizes.size() - 1 : size_t(std::ceil(.8 * double(sizes.size()))) - 1;
-    while (last + 1 < sizes.size() && sizes[last + 1].first < 3 * sizes[last].first) ++last;
+    const size_t last = all ? sizes.size() - 1 : lastOf(sizes);
     double reach = 0;
     for (size_t k = 0; k <= last; ++k) reach = std::max(reach, sizes[k].second);
     return reach;
@@ -249,6 +257,18 @@ double OrbitsPane::ownSize(const Body& b, double mix) const {
     const double au = b.radius * 6371 / card::kilometers;
     if (steps.contains(b.id)) return lengthOf(b.id, au, mix);
     return b.au > 0 ? sizeOf(b, mix) * au / b.au : au / most;
+}
+
+// A fifth beyond the main group, but nearer to it than to a body that is very far out.
+double OrbitsPane::postsAt(const QString& id, double mix) const {
+    std::vector<std::pair<double, double>> sizes;
+    for (const auto& b : bodies)
+        if (b.parent == id) sizes.push_back({sizeOf(b, mix), 0});
+    if (sizes.empty()) return 0;
+    std::sort(sizes.begin(), sizes.end());
+    const auto last = lastOf(sizes);
+    const double at = 1.2 * reachOf(id, mix, false);
+    return last + 1 < sizes.size() ? std::min(at, std::sqrt(sizes[last].first * sizes[last + 1].first)) : at;
 }
 
 double OrbitsPane::scaleFor(double reach, double pitch, bool ball) const {
@@ -263,13 +283,13 @@ double OrbitsPane::fit(const State& s, const QString& id, Step step) const {
         for (const auto& one : rings.value(id)) wide = std::max(wide, one.to < 4 * b.radius ? 1.1 * one.to / b.radius : 0);
         return std::max(scaleFor(wide * ownSize(b, s.mix), s.view.pitch, true), extents(s));
     }
-    double reach = 1.2 * reachOf(id, s.mix, step == All); // a fifth beyond, for what points out of the system
+    double reach = beyond * reachOf(id, s.mix, step == All);
     if (reach <= 0 && index.contains(id)) reach = .55 * sizeOf(bodies[index[id]], s.mix); // nothing circles it, so its neighborhood
     return std::max(scaleFor(reach, s.view.pitch), extents(s));
 }
 double OrbitsPane::extents(const State& s) const {
     for (const auto& b : bodies)
-        if (b.parent.isEmpty()) return scaleFor(1.2 * reachOf(b.id, s.mix, true), s.view.pitch);
+        if (b.parent.isEmpty()) return scaleFor(beyond * reachOf(b.id, s.mix, true), s.view.pitch);
     return 100;
 }
 
@@ -350,6 +370,99 @@ void OrbitsPane::act(const QString& word) {
     glide(there, 300);
 }
 
+// From the moons of a planet toward the star, and from a star toward others.
+std::vector<OrbitsPane::Sign> OrbitsPane::signsOf(const QString& id) const {
+    if (!index.contains(id)) return {};
+    const auto& b = bodies[index[id]];
+    if (!b.parent.isEmpty()) return {{b.parent, card::distance(b.au * (1 - b.path.eccentricity * std::cos(b.path.place))), index.contains(b.parent) ? bodies[index[b.parent]].kind : "none", b.path.body() * -1, false}};
+    std::vector<Sign> all;
+    for (const auto& v : link.now["signs"].toArray()) {
+        const auto o = v.toObject();
+        const auto to = o["toward"].toArray();
+        const double years = o["distance"].toDouble() * 3.26156, ten = years >= 100 ? std::pow(10, std::floor(std::log10(years)) - 1) : .1; // light years, to two digits
+        all.push_back({o["name"].toString(), QLocale(QLocale::English, QLocale::UnitedStates).toString(std::round(years / ten) * ten, 'f', years >= 100 ? 0 : 1) + " light years", o["kind"].toString(), {to[0].toDouble(), to[1].toDouble(), to[2].toDouble()}, true});
+    }
+    return all;
+}
+
+// They stand around the orbits, like the marks of a compass, and point where they lead, up or down
+// too. One that would cover something, as from the side, moves away from it. Without room it is left out.
+QJsonArray OrbitsPane::drawSigns(QPainter& g, const std::vector<Sign>& signs, std::vector<QRectF>& taken) const {
+    const bool light = look.mode == "light";
+    const QFontMetrics letter(g.font());
+    const auto& view = now.view;
+    const double big = letters::unit(look.small, look.scale), step = letter.height() / 2.;
+    const double out = std::exp((1 - now.mix) * std::log(std::max(1e-12, postsAt(stand, 0))) + now.mix * std::log(std::max(1e-12, postsAt(stand, 1)))); // the main group may be another one in the other scale
+    const auto here = placeOf(stand, now.mix);
+    const auto middle = view.project(here);
+    const QRectF room(8, strip() + 4, width() - 16, height() - strip() - foot() - 12);
+    QJsonArray posts;
+    if (!middle) return posts;
+    std::vector<QPointF> lines; // the orbits, which a sign rather leaves whole
+    for (const auto& b : bodies)
+        for (int k = 0; b.parent == stand && k < 240; ++k)
+            if (const auto p = view.project(here + b.path.at(k * pi / 120) * sizeOf(b, now.mix)); p && room.contains(*p)) lines.push_back(*p);
+    for (const auto& s : signs) {
+        const double flat = std::hypot(s.way[0], s.way[2]);
+        const Vec foot = here + (flat > 1e-9 ? Vec{s.way[0] / flat, 0, s.way[2] / flat} : Vec{1, 0, 0}) * out;
+        auto spot = view.project(foot);
+        if (!spot) continue;
+        // A little outside of the picture, as after a turn, it waits at the edge. From close up there are none.
+        QLineF inside(*middle, *spot);
+        if (!room.contains(*middle) || !cut(inside, room.adjusted(6 * big, 6 * big, -6 * big, -6 * big)) || inside.length() < .5 * QLineF(*middle, *spot).length()) continue;
+        spot = inside.p2();
+        // The arrow, long or short as it lies to the viewer, but always as if at the middle: perspective would stretch it.
+        const auto way = places::unit(s.way);
+        const QPointF along(dot(way, view.right()) * 26 * big, -dot(way, view.up()) * 26 * big), off = *spot - *middle;
+        const double far = std::hypot(off.x(), off.y()), shown = std::hypot(along.x(), along.y());
+        const QPointF outward = far > 1 ? off / far : QPointF(0, -1), one = shown > 0 ? along / shown : QPointF(), aside(-one.y(), one.x());
+        const bool straight = shown < 7 * big; // toward the viewer or away
+        const double wide = std::max(letter.horizontalAdvance(s.name), letter.horizontalAdvance(s.far)), high = 2 * letter.height();
+        const auto clear = [&](const QRectF& box) { return room.contains(box) && std::none_of(taken.begin(), taken.end(), [&](const QRectF& t) { return t.intersects(box); }); };
+        const auto whole = [&](const QRectF& box) { return std::none_of(lines.begin(), lines.end(), [&](QPointF p) { return box.contains(p); }); };
+        const auto place = [&](QPointF foot_, bool strict) {
+            const QRectF arrow = (straight ? QRectF(foot_ - QPointF(5, 5) * big, foot_ + QPointF(5, 5) * big) : QRectF(foot_, foot_ + along).normalized().adjusted(-4 * big, -4 * big, 4 * big, 4 * big));
+            if (!clear(arrow) || (strict && !whole(arrow))) return false;
+            // The board stands beside the arrow: on the side that leads away from the orbits, or on another one.
+            const QRectF right(arrow.right() + 4 * big, arrow.center().y() - high / 2, wide, high), left(arrow.left() - 4 * big - wide, right.top(), wide, high);
+            const QRectF below(arrow.center().x() - wide / 2, arrow.bottom() + 2 * big, wide, high), above(below.left(), arrow.top() - 2 * big - high, wide, high);
+            const bool toRight = outward.x() >= 0, down = outward.y() >= 0, beside = std::abs(outward.x()) > .3;
+            const QRectF first = beside ? (toRight ? right : left) : down ? below : above, second = beside ? (down ? below : above) : toRight ? right : left;
+            for (const auto& box : {first, second, beside ? (down ? above : below) : (toRight ? left : right), beside ? (toRight ? left : right) : (down ? above : below)}) {
+                if (!clear(box.adjusted(-4, 0, 4, 0)) || (strict && !whole(box))) continue;
+                g.setPen(s.kind == "galaxy" ? QColor(look.ink) : colorOf(s.kind, light)), g.setBrush(Qt::NoBrush);
+                if (straight) { // as physics draws it: the point of the arrow, or its feathers
+                    g.drawEllipse(foot_, 4 * big, 4 * big);
+                    const double c = 4 * big * std::sqrt(.5);
+                    if (dot(way, view.toward()) > 0) g.drawEllipse(foot_, .5 * big, .5 * big);
+                    else g.drawLine(foot_ - QPointF(c, c), foot_ + QPointF(c, c)), g.drawLine(foot_ - QPointF(c, -c), foot_ + QPointF(c, -c));
+                } else {
+                    const auto tip = foot_ + along;
+                    g.drawEllipse(foot_, 1.5 * big, 1.5 * big), g.drawLine(foot_, tip), g.drawLine(tip, tip - one * 6 * big + aside * 3.5 * big), g.drawLine(tip, tip - one * 6 * big - aside * 3.5 * big);
+                }
+                g.fillRect(box.adjusted(-2, 0, 2, 0), QColor(look.page)), g.setPen(QColor(look.thin));
+                for (const bool under_ : {false, true}) { // against the arrow
+                    const auto& text = under_ ? s.far : s.name;
+                    const double w = letter.horizontalAdvance(text), x = box == left ? box.right() - w : box == right ? box.left() : box.center().x() - w / 2;
+                    g.drawText(QPointF(std::round(x), std::round(box.top()) + letter.ascent() + under_ * letter.height()), text);
+                }
+                taken.push_back(arrow), taken.push_back(box.adjusted(-4, 0, 4, 0));
+                const auto four = [](const QRectF& r) { return QJsonArray{r.x(), r.y(), r.width(), r.height()}; };
+                posts << QJsonObject{{"name", s.name}, {"far", s.far}, {"foot", QJsonArray{spot->x(), spot->y()}}, {"way", QJsonArray{along.x(), along.y()}}, {"arrow", four(arrow)}, {"board", four(box)}};
+                return true;
+            }
+            return false;
+        };
+        // Where it belongs, and else as near to that as there is room.
+        bool stands = false;
+        for (const bool strict : {true, false})
+            for (int k = 0; k < (strict ? 16 : 40) && !stands; ++k)
+                for (const auto& by : {outward, QPointF(0, -1), QPointF(0, 1), QPointF(-1, 0), QPointF(1, 0)})
+                    if ((stands = place(*spot + by * (k * step), strict))) break;
+    }
+    return posts;
+}
+
 void OrbitsPane::paintEvent(QPaintEvent*) {
     QPainter g(this);
     const bool light = look.mode == "light";
@@ -358,6 +471,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     g.setRenderHint(QPainter::Antialiasing, light); // the dark figure is made of whole pixels
     g.setFont(letters::font(look.small, look.scale));
     const QFontMetrics letter(g.font());
+    const double big = letters::unit(look.small, look.scale);
     spots.clear();
     auto& view = now.view;
     view.width = width(), view.height = height(), view.above = strip(), view.below = foot(), view.target = placeOf(stand, now.mix) + now.away;
@@ -490,6 +604,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     }
     // Names, those nearer to the eye first. One without room is left out.
     std::vector<QRectF> taken;
+    QJsonArray names; // where they are, for the test
     std::stable_sort(all.begin(), all.end(), [&](const Shown& a, const Shown& b) { return (a.body->id == at) + (a.body->id == under) != (b.body->id == at) + (b.body->id == under) ? (a.body->id == at) + (a.body->id == under) > (b.body->id == at) + (b.body->id == under) : a.depth > b.depth; });
     for (const auto& s : all) {
         const auto name = s.body->parent.isEmpty() || !s.body->id.startsWith(s.body->parent + ".") ? s.body->id : s.body->id.mid(s.body->parent.size() + 1);
@@ -509,6 +624,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         if (full()) box.moveCenter(s.at + QPointF(0, gap + letter.height() / 2.));
         if (full()) continue;
         taken.push_back(box);
+        if (link.tell) names << QJsonArray{box.x(), box.y(), box.width(), box.height()};
         g.setPen(s.body->id == at || s.body->id == under ? ink : pale(s.body->id) ? faint : thin);
         g.drawText(QPointF(std::round(box.left()), std::round(box.top()) + letter.ascent()), name);
     }
@@ -517,26 +633,11 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         const QRectF box(l.at.x() - letter.horizontalAdvance(l.text) / 2., l.at.y() - letter.height() / 2., letter.horizontalAdvance(l.text), letter.height());
         if (std::any_of(taken.begin(), taken.end(), [&](const QRectF& t) { return t.intersects(box); })) continue;
         taken.push_back(box), g.fillRect(box.adjusted(-2, 0, 2, 0), page);
+        if (link.tell) names << QJsonArray{box.x(), box.y(), box.width(), box.height()};
         g.setPen(mixed(thin, page, .8)), g.drawText(QPointF(std::round(box.left()), std::round(box.top()) + letter.ascent()), l.text);
     }
-    // From the moons of a planet, the way to its star, outside of the last orbit.
-    if (center && !scope.parent.isEmpty()) {
-        const auto here = placeOf(stand, now.mix), way = placeOf(scope.parent, now.mix) - here;
-        const double reach_ = reachOf(stand, now.mix, true), length = std::sqrt(dot(way, way));
-        const auto a = view.project(here + way * (1.06 * reach_ / length)), b = view.project(here + way * (1.17 * reach_ / length));
-        if (a && b && length > 0) {
-            const QPointF along = *b - *a, unit_ = along / std::max(1., std::hypot(along.x(), along.y())), aside(-unit_.y(), unit_.x());
-            g.setPen(colorOf(index.contains(scope.parent) ? bodies[index[scope.parent]].kind : "none", light));
-            g.drawLine(*a, *b), g.drawLine(*b, *b - unit_ * 7 + aside * 4), g.drawLine(*b, *b - unit_ * 7 - aside * 4);
-            const auto text = scope.parent + " " + card::distance(scope.au * (1 - scope.path.eccentricity * std::cos(scope.path.place)));
-            const double wide = letter.horizontalAdvance(text);
-            g.setPen(thin), g.drawText(QPointF(std::round(b->x() + (unit_.x() < -.3 ? -wide - 8 : unit_.x() > .3 ? 8 : -wide / 2)), std::round(b->y() + (std::abs(unit_.x()) > .3 ? 4 : unit_.y() < 0 ? -8 : 16))), text);
-        }
-    }
-
     // Words to click, on a strip of their own, so that no orbit runs through them.
     // The ones that hold are underlined, as in the figure.
-    const double big = letters::unit(look.small, look.scale);
     g.fillRect(QRect(0, 0, width(), strip()), page);
     const auto write = [&](double x, double y, const QString& text, const QString& id, const QString& word, bool on) {
         const QRectF box(x, y - letter.ascent(), letter.horizontalAdvance(text), letter.height());
@@ -564,11 +665,14 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         right -= letter.horizontalAdvance(word);
         write(right, 7 + std::round(17 * big), word, {}, word, on), right -= (QString(word) == "even scale" ? 32 : 16) * big;
     }
-    const QString made = "Made up: where each body stands, and which way its orbit and its axis lean.";
+    const auto signs = signsOf(stand);
+    const bool stars = std::any_of(signs.begin(), signs.end(), [](const Sign& s) { return s.made; });
+    const QString made = QString("Made up: ") + (stars ? "the stars around, " : "") + "where bodies stand, which way orbits and axes lean.";
     g.setPen(thin), g.drawText(QPointF(24, height() - 16), made);
     const auto measure = now.mix > .99 ? "cell " + card::rounded(real) + (planet ? " km" : " au") : QString();
     const double from_ = width() - 20 - 90. * big - letter.horizontalAdvance(measure);
-    g.drawText(QPointF(from_, height() - 16 - (from_ < 44 + letter.horizontalAdvance(made) ? std::round(17 * big) : 0)), measure);
+    const QPointF cell_(from_, height() - 16 - (from_ < 44 + letter.horizontalAdvance(made) ? std::round(17 * big) : 0));
+    g.drawText(cell_, measure);
     // The axes, as they lie in the picture.
     const QPointF corner(std::round(width() - 12 - 40 * big), std::round(height() - 6 - 40 * big));
     const std::pair<const char*, Vec> axes[] = {{"x", {1, 0, 0}}, {"y", {0, 1, 0}}, {"z", {0, 0, 1}}};
@@ -578,6 +682,16 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         g.setPen(away ? faint : ink), g.drawLine(corner, corner + tip);
         if (std::hypot(tip.x(), tip.y()) > 8) g.drawText(corner + tip * 1.4 + QPointF(-3, 4), name);
     }
+    // The signs come last and keep clear of all that is there. A ring counts as far as it reaches.
+    for (const auto& s : all) {
+        double r = s.size;
+        for (const auto& one : rings.value(s.body->id))
+            if (one.to < 4 * s.body->radius) r = std::max(r, s.size * one.to / s.body->radius);
+        taken.push_back(QRectF(s.at.x() - r, s.at.y() - r, 2 * r, 2 * r));
+    }
+    taken.push_back(QRectF(corner.x() - 40 * big, corner.y() - 40 * big, 80 * big, 80 * big));
+    taken.push_back(QRectF(cell_.x(), cell_.y() - letter.height(), letter.horizontalAdvance(measure), letter.height()));
+    const auto posts = center ? drawSigns(g, signs, taken) : QJsonArray();
     // The reticle closes around the body below the pointer, and its card stands beside it.
     for (const auto& s : all) {
         const bool stays = s.body->id == held;
@@ -599,7 +713,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     if (!link.tell) return;
     QJsonArray places;
     for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"size", s.size}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
-    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
+    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"posts", posts}, {"names", names}, {"places", places}}).toJson(QJsonDocument::Compact);
     if (std::exchange(told, QString::fromUtf8(text)) != QString::fromUtf8(text)) link.tell(told);
 }
 

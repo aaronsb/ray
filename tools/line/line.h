@@ -10,6 +10,7 @@
 #include <QMap>
 #include <QStringList>
 #include <functional>
+#include <optional>
 #include <vector>
 
 // The command line over a generated system. It holds all there is to know: the
@@ -24,6 +25,8 @@ class Line {
     std::function<void()> quit;                         // ends all
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
+    // What lies beyond the system of an invented star, by its seed: names, directions, distances.
+    std::function<QJsonArray(quint64 seed)> beyond;
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
     std::function<Mappings()> readMappings;             // the files as they are now
     void keepMappings(const QString& folder) { edits.folder = folder, news << edits.load(); } // where the user's own ones stand
@@ -106,6 +109,8 @@ class Line {
     std::vector<Body> bodies;
     QJsonArray about;                      // lines of the data that speak of the whole system
     QMap<QString, QMap<QString, QJsonObject>> first; // by seed: the bodies before anybody stated anything
+    QJsonArray signs;                      // toward what lies beyond it, or nothing
+    std::optional<quint64> signsOf;        // the seed that they belong to
     QJsonObject worlds;                    // where Ray can go: the places by body
     QString plates;
     QString told;  // the body that Ray shows, as everybody has heard
