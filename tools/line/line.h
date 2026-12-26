@@ -157,6 +157,8 @@ class Line {
     QStringList offered(const QString& what, const QString& at = {}) const;
     QStringList listsHere() const;        // those first that have something here
     QString list(const QString& of, QString& said);
+    std::vector<std::pair<QString, QString>> kinds() const; // find.cpp: names for conditions
+    QString findBodies(QStringList asked, QString& said);
     QString around(const QString& id, QString& said);
     QString allValues(const QString& id, QString& said);
     QString tree(const QString& id, bool all, QString& said);

@@ -79,6 +79,7 @@ Module make() {
                s("planets") + " planets from " + s("candidates") + " candidates, frost line at " + s("frost-line") + " au, solids for " + s("solids") + " Earths";
     };
     m.rank = "escape", m.ranked = "the deepest gravity well", m.ordered = "from the star outward";
+    m.nothing = {"no", "none", "lost"}, m.tells = {"class", "mass", "light"};
     addClimate(m, Planet | Moon);
     m.example = "p3.mass=2", m.examples = "p3.mass=2, \"p1.mass=1 jupiter\", p2.room=none";
     return m;

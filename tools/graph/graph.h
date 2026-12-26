@@ -97,6 +97,8 @@ struct Module {
     std::string rank;                  // the table goes by this property, the largest first
     std::string ranked, ordered;       // both orders in words
     std::string example, examples;     // of a stated value, and more of them
+    std::vector<std::string> nothing = {"no", "none"}; // words for a value that mean that there is none of it
+    std::vector<std::string> tells = {}; // what a search says of an entry beside what was asked
 
     const Kind& kind(Kinds bit) const;
     const Rule* rule(Kinds kind, const std::string& name) const; // or null
@@ -230,6 +232,14 @@ std::string keeping(const Module& module, const std::string& date); // the first
 // if this kind has no such property.
 std::string three(double x);
 std::string cell(Graph& graph, Entry& entry, const char* property, double times = 1);
+
+// find.cpp: which entries hold all conditions, over many seeds.
+struct Condition { std::string name, sign, value; double number = 0; bool isNumber = false, root = false, late = false; }; // root: asked of the root, as star.class. late: it needs a row that takes long
+struct Query { std::string name, text; std::vector<Condition> conditions; };
+Query queryOf(const Module& module, const std::string& text); // "sea<.2 air", or with a name before it, "lakes: sea<.2 air"
+// The seeds from 1 on, or the graph that was read. One line for each entry, up to `most` of
+// them for a query, and behind them one with the counts of all.
+std::string search(const Module& module, std::vector<Query> queries, const Read& in, uint64_t seeds, const std::set<std::string>& parts, size_t most);
 
 // program.cpp: the command line of a module.
 int run(const Module& module, int count, char** given);
