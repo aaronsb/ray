@@ -45,24 +45,31 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 `--find` looks through the seeds from 1 on, or through one system on standard input, and prints a line for each body that meets all conditions, with its seed. Behind them comes a line with the counts. A condition is a name with a word or a number, in the usual unit, or a name alone for some of it. `star.class=G` asks about the star. A word such as `ice` finds `ice and rock` too, unless a body that meets the rest is just that word. Each system works out only what is asked for, and conditions that need the climate come last, so 1,000 systems took .4 and .9 seconds for the first two lines here, on four cores.
 
-[kinds.txt](kinds.txt) gives names to twelve such queries, from `lava` to `hot-giant`. The generator knows none of them. This is what it makes in 10,000 systems, and what holds a kind back:
+[kinds.txt](kinds.txt) gives names to twelve such queries, from `lava` to `hot-giant`. The generator knows none of them. [How often each comes out](kinds.md), and what holds the rare ones back, stands on a page of its own.
 
-| Kind | Bodies | Held back by |
-| --- | ---: | --- |
-| ice | 42,261 | |
-| ice-giant | 5,619 | |
-| desert | 4,574 | nearly all are hot or frozen. Where water may be liquid there are 9, for the row `ice` always leaves a rocky planet some water |
-| hull | 2,034 | |
-| continents | 1,682 | |
-| frozen | 988 | |
-| ocean | 811 | none is deep and warm: planets with much ice stay beyond the frost line, since none moves inward |
-| lava | 532 | |
-| lakes | 366 | only of water. How much methane there is, as on Titan, the row `sea` does not say |
-| giant | 363 | the odds in the row `mass`, after what is seen |
-| iron | 36 | the row `iron` spreads by .06 around .325, and no blow takes rock away as from Mercury |
-| hot-giant | 9 | the same odds as for giants, a tenth inside the frost line |
+## The color of bare ground
 
-Worlds rich in carbon never come out: no row says how much carbon a star has.
+`ground-color` holds three shares, of red, green and blue light that ground without plants and snow sends back. How bright it is follows from `albedo`, of which no more than .35 counts, since the rest is cloud.
+
+| Ground | Hue | From |
+| --- | --- | --- |
+| Rock without air | that of soil from the Moon | sample 62231, .108 at 415 nm and .178 at 753 nm ([Pieters 1999](https://sites.brown.edu/relab/files/2022/02/Pieters_NV99_8025.pdf)), evenly between them |
+| Rock with iron under air | rust, that of Mars | its geometric albedo in three bands ([Mallama and others 2017](https://arxiv.org/abs/1609.05048), table 7). It sends back more of the infrared, so visible light gets .68 of `albedo` |
+| Ice | gray | |
+| Under more than 10 bar, where the light boils a sea away | dark gray, .1, a free choice | the ground of Venus is dark and has no color ([Pieters and others 1986](https://ui.adsabs.harvard.edu/abs/1986Sci...234.1379P/abstract)) |
+
+The hues of the Moon and of Mars went into the rule, so those two prove nothing. Mercury and the deserts of the Earth do. The last columns say how far the rule is off, and what the test allows.
+
+| | Rule | Measured | Hue | Brightness |
+| --- | --- | --- | --- | --- |
+| Moon | .127 .111 .092 | .155 .136 .113 | taken from it | 18 % darker, 25 allowed |
+| Mars | .252 .170 .088 | .250 .170 .088 | taken from it | taken from it |
+| Mercury | .101 .089 .074 | .158 .142 .105 (Mallama) | 12 %, 13 allowed | 35 % darker, 40 allowed |
+| Earth, mean of four deserts | .308 .208 .108 | .24 .17 .10 | 14 %, 15 allowed | 23 % brighter, 30 allowed |
+
+The Moon and Mercury come out dark because their measured numbers are for light that falls straight on and comes straight back. The deserts are the Sahara, the Gobi, the Atacama and those of Australia, read by eye from figure 17 of [Roccetti and others 2024](https://arxiv.org/abs/2407.18030). They differ by a factor of three among themselves.
+
+The row `iron` holds the core as well, so it says only whether there is any iron to rust, below .01 there is not. How warm the ground is does not count, since most bodies with dense air have no `warmth`. Titan comes out gray, for nothing here knows its haze.
 
 ## Real stars and planets
 

@@ -168,6 +168,20 @@ static void ownSystem(const std::string& file) {
     }
     for (const auto& [id, air] : std::map<std::string, std::string>{{"mercury", "lost"}, {"venus", "can stay"}, {"earth", "can stay"}, {"mars", "can stay"}, {"moon", "lost"}, {"io", "lost"}, {"titan", "can stay"}, {"jupiter", "hydrogen"}})
         check(s.get(*s.find(id), "air").text == air, "the air of " + id + " is " + s.get(*s.find(id), "air").text);
+    // The color of bare ground, against what is measured at 640, 550 and 440 nm. The hues of the Moon and
+    // of Mars were taken for the rule, so Mercury and the deserts of the Earth are what tests it.
+    struct Ground { const char* id; double red, green, blue, hue, bright; }; // within: of red and blue over green, and of the mean
+    for (const Ground& g : {Ground{"moon", .155, .136, .113, .02, .25}, {"mercury", .158, .142, .105, .13, .4}, {"mars", .250, .170, .088, .02, .05}, {"earth", .244, .165, .100, .15, .3}}) {
+        const auto c = s.get(*s.find(g.id), "ground-color").list;
+        if (c.size() != 3) { check(false, std::string(g.id) + " has no color of its ground"); continue; }
+        const double red = c[0] / c[1] / (g.red / g.green) - 1, blue = c[2] / c[1] / (g.blue / g.green) - 1, bright = (c[0] + c[1] + c[2]) / (g.red + g.green + g.blue) - 1;
+        std::printf("our own system: ground of %s %.3f %.3f %.3f, red %+.0f %%, blue %+.0f %%, brightness %+.0f %%\n", g.id, c[0], c[1], c[2], 100 * red, 100 * blue, 100 * bright);
+        check(std::max(std::abs(red), std::abs(blue)) <= g.hue && std::abs(bright) <= g.bright, std::string("the ground of ") + g.id + " has another color");
+    }
+    const auto venus = s.get(*s.find("venus"), "ground-color").list, ganymede = s.get(*s.find("ganymede"), "ground-color").list;
+    check(venus.size() == 3 && venus[0] == venus[2] && venus[0] < .15, "the ground of Venus is not dark and gray");
+    check(ganymede.size() == 3 && ganymede[0] == ganymede[2] && ganymede[0] > .3, "the ice of Ganymede has a hue");
+    check(!s.get(*s.find("jupiter"), "ground-color").is(), "Jupiter has a ground");
     // The four rings are stated. Worked out instead, their outer edges come close.
     Read without = read;
     without.statements.erase(std::remove_if(without.statements.begin(), without.statements.end(), [](const Statement& s) { return s.kind == Ring; }), without.statements.end());
