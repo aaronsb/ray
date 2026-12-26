@@ -47,7 +47,7 @@ Column plain(const char* name, const char* unit, double times = 1, bool left = f
 Module make() {
     Module m;
     m.program = "system";
-    m.version = 4;
+    m.version = 5;
     m.root = "star";
     m.kinds = {{Star, "star", {{Planet, "candidates", "p"}, {Belt, "belt-places", "b"}}}, {Planet, "planet", {{Moon, "candidates", "m"}, {Ring, "ring-places", "r"}}}, {Moon, "moon"}, {Ring, "ring"}, {Belt, "belt"}};
     m.rules = rules();
