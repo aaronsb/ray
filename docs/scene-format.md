@@ -351,6 +351,8 @@ The first line has the number of latitudes, the number of heights, and the meter
 
 With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it. The scene still has to bring the models of all plants.
 
+`(air 0)` in the same place takes the air away, and with it all clouds and the weather. The sky is black by day, the sun is white at any height, and only the sun, the ground around and the faint light of the night reach a place. A number between 0 and 1 makes the air so many times thinner than that of the Earth, 1 without the word, and keeps the clouds. The sun of the scene keeps its color and intensity as they would arrive at the ground of the Earth where it stands 30 degrees high, so one sun serves for all bodies of a system.
+
 `(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
 
 ```lisp

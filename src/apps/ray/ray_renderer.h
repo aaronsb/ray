@@ -482,6 +482,8 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
+    double m_air = 1; // the density of the air of a planet against that of the Earth
+    float startSun() const; // the sine of the height of the sun that its color counts for
     struct DistantSky; // distant.cpp: balls and lights beyond the planet
     std::shared_ptr<DistantSky> m_distant;
     void takeDistant(parametric::SceneData& scene);

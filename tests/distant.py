@@ -323,6 +323,24 @@ def test_out_of_the_dark(folder):
         assert abs(a - b) < .1 * a + .5 and burnt < white + .01, "what the sun lights stays burnt out after a look at the stars"
 
 
+def test_no_air(folder):
+    # Without air the sky is black by day, the ground stands in white light, and a
+    # low sun is neither red nor makes the rest blue.
+    view = View((0, 500, 900), way(0, 12))
+    found = {}
+    for name, sun, planet in (("air", (218, 31), ""), ("none", (218, 31), "(planet (air 0) (bare 0.3 0.3 0.3))\n"), ("low", (-60, 6), "(planet (air 0) (bare 0.3 0.3 0.3))\n")):
+        with Viewer(scene(folder, name, view, sun, planet)) as viewer:
+            viewer.send("exposure", "fixed", -1)
+            shot = viewer.image(folder / f"{name}.png")
+        sky, land = shot.crop((0, 0, shot.width, shot.height // 6)), shot.crop((0, shot.height * 3 // 4, shot.width, shot.height))
+        light = [sum(linear(p[k]) for p in shot.getdata()) for k in range(3)]
+        found[name] = mean(sky), mean(land), light[2] / light[0]
+    print("no air:", {name: "sky %.1f land %.1f blue against red %.2f" % v for name, v in found.items()})
+    assert found["air"][0] > 50 and found["none"][0] < .5 and found["low"][0] < .5, "the sky without air is not black"
+    assert found["none"][1] > 40, "the sun does not light the ground"
+    assert abs(found["none"][2] - found["low"][2]) < .15 * found["none"][2] and .8 < found["none"][2] < 1.3, "the light depends on how high the sun stands at the start"
+
+
 def mean(shot):
     return sum(ImageStat.Stat(shot).mean) / 3
 
@@ -350,5 +368,5 @@ def test_nothing_named(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_ball, test_behind_planet, test_behind_hills, test_lights, test_sun, test_night, test_out_of_the_dark, test_nothing_named):
+        for test in (test_ball, test_behind_planet, test_behind_hills, test_lights, test_sun, test_night, test_out_of_the_dark, test_no_air, test_nothing_named):
             test(Path(temp))

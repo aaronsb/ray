@@ -1,4 +1,5 @@
 #include "ray_renderer.h"
+#include "air_tables.h"
 #include "shader_files.h"
 #include "world_tree.h"
 #include "live_land.h"
@@ -89,6 +90,7 @@ void RayRenderer::initResources() {
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         takeDistant(sceneData);
+        m_air = sceneData.planet ? sceneData.air : 1;
         m_render = sceneData.render;
         m_camera.filmScale = 24.f / m_render.focalLength;
         if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
@@ -1633,9 +1635,10 @@ void RayRenderer::createComputePipeline() {
         VkBool32 shapesMove;
         VkBool32 bodies;
         uint32_t show;
+        float airThick, airSkyShare, airGround[3];
     };
     const auto& nodes = m_csgScene.nodes();
-    const DisplaySettings settings{
+    DisplaySettings settings{
         m_render.causticCellSize,
         std::any_of(nodes.begin(), nodes.end(), [](const auto& node) {
             return node.type != uint32_t(parametric::CSGNodeType::Primitive);
@@ -1652,8 +1655,18 @@ void RayRenderer::createComputePipeline() {
         bool(m_land),
         m_scene && m_scene->animated.count("shape"),
         false,
-        uint32_t(showing())
+        uint32_t(showing()),
+        float(m_air), 1, {1, 1, 1}
     };
+    if (m_air < 1) {
+        // Another air changes neither what the scene says of the sun nor the
+        // light of a day on the Earth, which both are counted against.
+        const AirTables earth(m_lights.haze()), own(m_lights.haze(), m_air);
+        const double sine = startSun();
+        const auto ground = earth.sunlight(sine, 0);
+        for (int k = 0; k < 3; ++k) settings.airGround[k] = float(std::max(1e-3, ground[size_t(k)]));
+        settings.airSkyShare = float(own.sky(sine) / earth.sky(sine));
+    }
     const std::vector<VkSpecializationMapEntry> entries = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
@@ -1669,6 +1682,11 @@ void RayRenderer::createComputePipeline() {
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
         {13, offsetof(DisplaySettings, bodies), sizeof(VkBool32)},
+        {14, offsetof(DisplaySettings, airThick), sizeof(float)},
+        {15, offsetof(DisplaySettings, airSkyShare), sizeof(float)},
+        {16, offsetof(DisplaySettings, airGround), sizeof(float)},
+        {17, offsetof(DisplaySettings, airGround) + 4, sizeof(float)},
+        {18, offsetof(DisplaySettings, airGround) + 8, sizeof(float)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const auto whole = [this](VkPipeline p) {

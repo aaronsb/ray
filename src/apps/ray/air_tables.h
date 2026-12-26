@@ -13,10 +13,11 @@ struct AirTables {
     using Vec = std::array<double, 3>;
     static constexpr int wide = 256, high = 64, bounce = 32; // as in air.glsl
     static constexpr double radius = 6371000, top = 100000;
+    double thick; // the density against the air of the Earth
     double haze; // lost to haze per meter at the ground
     std::vector<std::array<float, 4>> cells;
 
-    explicit AirTables(double haze) : haze(haze), cells(wide * high + bounce * bounce) {
+    explicit AirTables(double haze, double thick = 1) : thick(thick), haze(haze), cells(wide * high + bounce * bounce) {
         const double H = std::sqrt(top * (2 * radius + top));
         for (int j = 0; j < high; ++j)
             for (int i = 0; i < wide; ++i) {
@@ -76,17 +77,24 @@ struct AirTables {
             }
     }
 
+    // What the sky gives at the ground, in green, as airDay() in air.glsl.
+    double sky(double sine) const {
+        const double x = (.5 + .5 * sine) * (bounce - 1);
+        const int i = std::min(int(x), bounce - 2);
+        const auto* row = &cells[size_t(wide) * high];
+        return (1 - x + i) * row[i][1] + (x - i) * row[i + 1][1];
+    }
     // Height after t meters along a ray that starts at h and climbs by mu.
     static double rise(double h, double mu, double t) {
         const double more = h * (2 * radius + h) + 2 * (radius + h) * mu * t + t * t;
         return more / (std::sqrt(radius * radius + more) + radius);
     }
     Vec scattering(double h) const {
-        const double thin = std::exp(-std::max(0., h) / 8000), low = .9 * haze * std::exp(-std::max(0., h) / 1200);
+        const double thin = thick * std::exp(-std::max(0., h) / 8000), low = thick * .9 * haze * std::exp(-std::max(0., h) / 1200);
         return {5.802e-6 * thin + low, 13.558e-6 * thin + low, 33.1e-6 * thin + low};
     }
     Vec extinction(double h) const {
-        const double ozone = std::max(0., 1 - std::abs(h - 25000) / 15000), kept = .1 * haze * std::exp(-std::max(0., h) / 1200);
+        const double ozone = thick * std::max(0., 1 - std::abs(h - 25000) / 15000), kept = thick * .1 * haze * std::exp(-std::max(0., h) / 1200);
         auto out = scattering(h);
         return {out[0] + kept + 1.9e-6 * ozone + 1e-15, out[1] + kept + 1.6e-6 * ozone + 1e-15, out[2] + kept + .17e-6 * ozone + 1e-15};
     }

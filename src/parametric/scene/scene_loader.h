@@ -122,6 +122,7 @@ struct SceneData {
     double windBlown = 0;        // seconds before the scene starts
     std::string weather;         // by name, for a planet. Empty is the sky of before
     double cloudCover = .6;      // of the whole planet
+    double air = 1;              // of a planet, its density against that of the Earth. Without any there are no clouds
     std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
     std::map<std::string, Suspension> suspensions; // from (substance name ...)
     std::vector<Distant> distant;                  // balls far beyond the planet
@@ -823,7 +824,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b) and (ice r g b)");
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b) and (air density)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "sea") {
@@ -874,12 +875,13 @@ public:
                     if (!p[k + 1].isNumber() || !(p[k + 1].asNumber() >= 0 && p[k + 1].asNumber() <= 1)) refuse(p, what);
                     color[k] = float(p[k + 1].asNumber());
                 }
-            } else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
+            } else if (key == "air") data_.air = number(p, "air, its density against that of the Earth,", 0, 1, false);
+            else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
             else if (key == "weather" || key == "substance") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare and ice, not " + key);
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice and air, not " + key);
         }
         if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.
