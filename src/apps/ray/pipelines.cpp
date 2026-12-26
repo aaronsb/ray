@@ -92,8 +92,6 @@ VkPipeline Pipelines::made(VkResult result, VkPipeline pipeline, const VkPipelin
 std::function<VkPipeline()> Pipelines::maker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size, QString name) {
     const auto* bytes = static_cast<const char*>(constants);
     return [this, module, layout, entries = std::move(entries), values = std::vector<char>(bytes, bytes + size), name = std::move(name)]() -> VkPipeline {
-        // For the tests: a driver that takes its time.
-        if (const int delay = qEnvironmentVariableIntValue("RAY_SHADER_DELAY")) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
         const VkSpecializationInfo special{uint32_t(entries.size()), entries.data(), values.size(), values.data()};
         VkPipelineCreationFeedbackEXT feedback{};
         VkPipelineCreationFeedbackCreateInfoEXT ask{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO_EXT, nullptr, &feedback, 0, nullptr};
@@ -112,18 +110,25 @@ std::function<VkPipeline()> Pipelines::maker(VkShaderModule module, VkPipelineLa
 }
 
 std::function<VkPipeline()> Pipelines::maker(VkShaderModule module, VkPipelineLayout layout, const pipelines::Pipeline& what) {
+    // For the tests: a driver that takes its time. The small ones, which the
+    // window waits for, stay quick.
+    const auto slowly = [](std::function<VkPipeline()> make) -> std::function<VkPipeline()> {
+        const int delay = qEnvironmentVariableIntValue("RAY_SHADER_DELAY");
+        if (!delay) return make;
+        return [delay, make = std::move(make)] { return std::this_thread::sleep_for(std::chrono::milliseconds(delay)), make(); };
+    };
     std::vector<VkSpecializationMapEntry> entries;
     const auto name = QString::fromStdString(what.name());
-    if (what.shader == pipelines::Shader::Room) return maker(module, layout, entries, nullptr, 0, name);
+    if (what.shader == pipelines::Shader::Room) return slowly(maker(module, layout, entries, nullptr, 0, name));
     if (what.shader == pipelines::Shader::Photons) {
         const struct { float cell; uint32_t mode; } settings{what.constants.cell, what.mode};
         entries.push_back({0, 0, sizeof(float)});
         // Specialize away the reverse walk in the much wider forward pass.
         if (what.mode) entries.push_back({1, sizeof(float), sizeof(uint32_t)});
-        return maker(module, layout, entries, &settings, sizeof(settings), name);
+        return slowly(maker(module, layout, entries, &settings, sizeof(settings), name));
     }
     for (uint32_t i = 0; i < std::size(pipelines::Constants::numbers); ++i) entries.push_back({pipelines::Constants::numbers[i], 4 * i, 4});
-    return maker(module, layout, entries, &what.constants, sizeof(what.constants), name);
+    return slowly(maker(module, layout, entries, &what.constants, sizeof(what.constants), name));
 }
 
 VkDescriptorSetLayout Pipelines::sceneBindings(bool room, uint32_t pictures) const {
