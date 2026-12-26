@@ -1,0 +1,14 @@
+{"title":"One planet of each kind, made up","sources":"Stated by hand so that each kind stands in one system. No real system."}
+{"id":"star","seed":2512,"mass":"1 sun","candidates":0}
+{"id":"lava","mass":1.2,"orbit":0.02,"ice":0,"iron":0.33,"candidates":0}
+{"id":"hot-giant","mass":250,"orbit":0.05,"candidates":0}
+{"id":"iron","mass":0.3,"orbit":0.25,"ice":0,"iron":0.75,"candidates":0}
+{"id":"hull","mass":8,"orbit":0.5,"candidates":0}
+{"id":"desert","mass":0.8,"orbit":1.0,"ice":0,"iron":0.3,"day":30,"tilt":15,"pressure":0.6,"carbon-dioxide":0.01,"methane":0,"candidates":0}
+{"id":"lakes","mass":0.9,"orbit":1.02,"ice":0.00001,"iron":0.3,"day":20,"tilt":20,"pressure":1,"carbon-dioxide":0.0004,"methane":0,"candidates":0}
+{"id":"continents","mass":1,"orbit":1.05,"ice":0.00023,"iron":0.32,"day":24,"tilt":23,"pressure":1,"carbon-dioxide":0.0004,"methane":0,"candidates":0}
+{"id":"ocean","mass":1.5,"orbit":1.15,"ice":0.01,"iron":0.3,"day":28,"tilt":10,"pressure":1.5,"carbon-dioxide":0.001,"methane":0,"candidates":0}
+{"id":"frozen","mass":0.8,"orbit":1.9,"ice":0.00023,"iron":0.3,"day":26,"tilt":25,"pressure":0.5,"carbon-dioxide":0.0001,"methane":0,"volcanoes":0,"candidates":0}
+{"id":"ice","mass":0.004,"orbit":6,"ice":0.45,"iron":0.1,"day":40,"candidates":0}
+{"id":"giant","mass":95,"orbit":9.5,"tilt":27,"candidates":6}
+{"id":"ice-giant","mass":16,"orbit":20,"ice":0.6,"tilt":30,"candidates":4}
