@@ -1,6 +1,7 @@
 // The finer map of clouds around the eye: how it is drawn, and that a place keeps
 // its light when the map moves on with the eye.
 #include "../src/apps/ray/cloud_map.h"
+#include "../src/apps/ray/splat_levels.h"
 #include <cstdio>
 #include <random>
 
@@ -62,6 +63,22 @@ float lightAt(const Map& map, double u, double v, float place, float height) {
 int main() {
     int bad = 0;
     const auto check = [&](bool ok, const char* what) { if (!ok) printf("FAILED: %s\n", what), ++bad; };
+    // A broad puff above the upper right edge. Leaning one way carries its
+    // center past the old tile bound, though its soft edge is still visible.
+    {
+        SplatLevels built;
+        built.levels.push_back({0, 1, 1});
+        auto& puff = built.splats.emplace_back();
+        puff.shape[0] = puff.shape[3] = puff.shape[5] = 80 * 80;
+        LevelAsset asset;
+        asset.radius = 100;
+        asset.boundCloud(built, {});
+        for (double roll : {-.24, 0., .24}) {
+            const double above = (490 * std::cos(roll) + 360 * std::sin(roll) - 400) / std::hypot(1., .4);
+            check(above < asset.cloudRadius, "rolling past the center keeps the visible part of a cloud");
+        }
+        check(asset.radius == 100, "soft edges do not change the level of detail");
+    }
     std::mt19937 random(5);
     std::uniform_real_distribution<double> any;
     const Light light(QVector3D(.5f, .6f, -.3f).normalized());

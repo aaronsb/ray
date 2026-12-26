@@ -1231,6 +1231,15 @@ uint lakeIs = 0u;
 float lakeFar = 0., lakeDeep = 1., lakeFull = 1.; // how full the mirror is, less at the edge
 vec3 lakeGlint = vec3(0.);
 float lakeAhead = 0.; // how far a mirrored ray went, 0 for the sky
+
+// Light is lost on its way down and up again. What the liquid scatters
+// itself takes its place, whether the bottom is a mesh, a shape or a floor.
+vec3 underWater(vec3 albedo, vec3 point, float distanceInWater) {
+    Lake lake = lakes[lakeMet];
+    float deep = max(0.,lake.glow.w-airHeight(point));
+    if (lakeApart) lakeDeep = deep;
+    return mix(lake.glow.rgb,albedo,exp(-lake.loss.rgb*(distanceInWater+1.15*deep)));
+}
 #endif
 // How much a ray widens in a meter, for one pixel of the picture. A preview
 // paints several pixels with one ray.
@@ -1419,7 +1428,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
 #ifdef LAKES
             float lakeT = T_MAX;
-            if (!below && thisPass != 13u && hitLake(ray.origin,ray.direction,hitMesh || hitCSGFlag ? t : bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX,lakeT)) {
+            if (!below && thisPass != 13u && hitLake(ray.origin,ray.direction,hitMesh || hitFloorFlag || hitCSGFlag ? t : reach,lakeT)) {
                 recordSegment(ray.origin,ray.direction,lakeT);
                 vec3 p = ray.origin+lakeT*ray.direction;
                 if (bounce == 0) { firstDepth = lakeT; frontReceiver = 1u; }
@@ -1432,7 +1441,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     reflectionWeight = side.share;
                     // Without splats or with a wide lens there is no picture to
                     // mirror, and each pixel follows its mean facet.
-                    lakeApart = thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && cam.projector.w == 0.;
+                    lakeApart = thisPass == 0u && (pc.fieldFlags & 16777216u) != 0u;
                     if (lakeApart) {
                         lakeSeen = side;
                         lakeIs = lakeMet;
@@ -1490,6 +1499,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         recordSegment(ray.origin,ray.direction,t);
         vec3 hitPoint = ray.origin + t * ray.direction;
         width += t*cone;
+#ifdef LAKES
+        if (mirrored && mirrorFar == 0.) mirrorFar = t;
+#endif
 
         receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
 #ifndef ROOM_FIELD
@@ -1519,6 +1531,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
+#ifdef LAKES
+            if (below) floorColor = underWater(floorColor,hitPoint,t);
+#endif
             ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.);
             terminated = true;
             continue;
@@ -1592,6 +1607,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.direction = metalDirection(ray.direction,normal,mat.roughness);
                 cone += mat.roughness*mat.roughness;
             } else {
+#ifdef LAKES
+                if (below) matColor = underWater(matColor,hitPoint,t);
+#endif
                 ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.);
                 terminated = true;
                 continue;
@@ -1637,15 +1655,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         }
 
 #ifdef LAKES
-        if (below) {
-            // Light is lost on its way down and up again. What the liquid
-            // scatters itself takes its place.
-            Lake lake = lakes[lakeMet];
-            float deep = max(0.,lake.glow.w-airHeight(hitPoint));
-            baseColor = mix(lake.glow.rgb,baseColor,exp(-lake.loss.rgb*(t+1.15*deep)));
-            if (lakeApart) lakeDeep = deep;
-        } else if (bounce == 0) baseColor *= lakeWet(hitPoint,hitInstance);
-        if (mirrored && mirrorFar == 0.) mirrorFar = t;
+        if (below) baseColor = underWater(baseColor,hitPoint,t);
+        else if (bounce == 0) baseColor *= lakeWet(hitPoint,hitInstance);
 #endif
 
         // ----- DIFFUSE -----
@@ -1961,18 +1972,17 @@ float bodyMark() { return bodyShown != 0u ? float(bodyShown)/255. : bodyMoves ? 
 void leaveLake(ivec2 pixel, vec3 color) {
     uvec2 size = uvec2(pc.width,pc.height), at = uvec2(pixel);
     float open = manyInstances && canopyPlace.w > 0. && standColor[0].w > 0. ? standColor[0].w : 1.;
-    if ((lakesSeen & (1u<<lakeIs)) == 0u) {
-        // Whoever comes first writes the same.
+    // Only the first pixel writes the header shared by all lakes.
+    if (atomicOr(lakesSeen,1u<<lakeIs) == 0u) {
         vec3 sun = vec3(0.,1.,0.), any = vec3(0.);
         bool shines = getSunLight(sun,any);
         lakeExposure = open;
         lakePressed = lights[0].intensity > 0. ? 1u : 0u;
         lakeSun = vec4(sun,shines ? pc.sunAngularRadius : 0.);
-        atomicOr(lakesSeen,1u<<lakeIs);
     }
     lakeWords[at.y*size.x+at.x] = floatBitsToUint(lakeFar);
     uint column = lakeColumns*at.x/size.x, near = floatBitsToUint(1./lakeFar);
-    if (near > lakeShore[column]) atomicMax(lakeShore[column],near);
+    atomicMax(lakeShore[column],near);
     uint to = lakeRecordAt(at,size);
     vec3 c = min(open*color,vec3(65000.));
     lakeWords[to] = packHalf2x16(c.rg);
@@ -2199,7 +2209,7 @@ void sampleLight(uint i) {
         if (i/64u >= runCount) return;
         Run r = run[i/64u];
         merged = r.count >> 8;
-        if (i%64u >= (r.count & 255u) || !placeLevel(r.first+i%64u,r.instance,r.margin,placed)) return;
+        if (i%64u >= (r.count & 255u) || !placeLevel(r.first+i%64u,r.instance,r.margin,false,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
         // The same light in every frame, also when the tree or its tile comes

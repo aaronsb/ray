@@ -207,7 +207,9 @@ static std::pair<VkDeviceSize, VkDeviceSize> lakePictureBytes(QSize size) {
 }
 
 void RayRenderer::createLakePicture() {
-    createBuffer(lakePictureBytes(m_window->swapChainImageSize()).first, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    const auto bytes = lakePictureBytes(m_window->swapChainImageSize()).first;
+    if (bytes > m_window->physicalDeviceProperties()->limits.maxStorageBufferRange) return; // trace reflections inline
+    createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_lakePicture, m_lakePictureMemory);
 }
 
@@ -231,7 +233,7 @@ void RayRenderer::clearLakePicture(VkCommandBuffer cmd) {
 
 // Between drawing the splats and laying them over the picture.
 void RayRenderer::mirrorLakes(VkCommandBuffer cmd, const RayPushConstants& pc, VkImageView splats, VkImageView depths, bool splatted) {
-    if (!m_lakePicture) return;
+    if ((pc.fieldFlags & 16777216u) == 0u) return;
     if (!m_mirror || m_mirror->splats != splats || m_mirror->depths != depths) {
         if (m_mirror) m_devFuncs->vkDeviceWaitIdle(m_window->device());
         m_mirror = std::make_shared<MirrorPass>(*this, splats, depths);

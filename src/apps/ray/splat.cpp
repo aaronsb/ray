@@ -725,7 +725,7 @@ struct RayRenderer::LevelPass {
         const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id) {
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
-            if (inView(d, a.radius))
+            if (inView(d, a.soft ? a.cloudRadius : a.radius))
                 visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id});
         };
         if (r.m_land) {
@@ -774,7 +774,7 @@ struct RayRenderer::LevelPass {
                     const float scale = n->plants[i].scale, radius = a.radius * scale;
                     const auto d = n->middles[i] + drift - eye;
                     const uint32_t id = r.m_land->skyBase(*n) + uint32_t(i);
-                    if (inView(d, radius)) visible.push_back({id, &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius), id});
+                    if (inView(d, a.cloudRadius * scale)) visible.push_back({id, &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius), id});
                 }
             }
         }
@@ -1930,6 +1930,7 @@ bool RayRenderer::showLevels(bool on) {
         asset.center = (lo + hi) / 2;
         asset.radius = (hi - lo).length() / 2 + 100;
         asset.soft = m_worldTree->far[i][0].kind == 0;
+        if (asset.soft) asset.boundCloud(built, asset.center);
         for (auto &l : built.levels) {
             l.first += uint32_t(all.size());
             asset.levels.push_back(l);

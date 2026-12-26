@@ -1235,6 +1235,28 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     bool onlyLights = true, anything = false;
     if (materials) {
         frame.materials.overrideDispersion(m_dispersionOverride);
+        // A liquid can change its scattering without changing the glass
+        // material that shapes use. Water reads its own table each frame.
+        if (m_land && !frame.liquids.empty()) {
+            bool waves = false;
+            auto sample = [&](LiveLand::Lake& lake) {
+                const auto found = frame.liquids.find(lake.name);
+                if (found == frame.liquids.end()) return;
+                const auto& a = lake.liquid;
+                const auto& b = found->second;
+                const auto ior = frame.materials.materials().at(frame.materials.find(lake.name)).ior;
+                const bool motion = a.density != b.density || a.tension != b.tension;
+                if (!motion && a.absorb == b.absorb && a.scatter == b.scatter && a.ahead == b.ahead && a.deep == b.deep && lake.ior == ior) return;
+                waves |= motion;
+                lake.liquid = b;
+                lake.ior = ior;
+                anything = true;
+                onlyLights = false;
+            };
+            if (m_land->sea) sample(*m_land->sea);
+            for (auto& lake : m_land->lakes) sample(lake);
+            if (waves) m_land->makeWaves();
+        }
         const uint32_t emissive = uint32_t(parametric::MaterialType::Emissive);
         for (size_t i = 0; i < frame.materials.count(); ++i) {
             const auto &before = m_materials.materials()[i], &after = frame.materials.materials()[i];
@@ -1794,6 +1816,7 @@ void RayRenderer::createComputePipeline() {
         DisplaySettings looking = settings;
         looking.onlyPass = 0;
         looking.lakeLooks = true;
+        looking.bodies = true; // off-screen reflections can meet moving meshes
         looking.bare = onlyLakes;
         makePipeline(waterModule, m_pipelineLayout, entries, &looking, sizeof(looking), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline that looks from lakes");
@@ -2967,6 +2990,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    const bool lakePicture = m_lakeLooks && m_levelPass && m_lakePicture && (preview || m_render.aperture == 0);
+    if (lakePicture) pc.fieldFlags |= 16777216u;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
     if (distantShown()) pc.fieldFlags |= 8388608u;
@@ -3066,7 +3091,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     uint32_t groupCountX = (pc.width + spanX - 1) / spanX;
     uint32_t groupCountY = (pc.height + spanY - 1) / spanY;
     // A sliced dense-mesh update cannot gather neighbors from another pose.
-    const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
+    // Water needs the ray depth. Lens projection would reuse that word for
+    // packed color, so trace the pupil directly in these views.
+    const bool water = m_lakeLooks || (m_seaPass && m_levelPass);
+    const bool projectLens = !water && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
     // Like defocus, the aa gather needs a complete neighborhood from one pose.
     const bool fringe = showing() == Show::Picture && !m_field.room && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
         !m_field.coverage && !m_field.bounce && hasDispersiveGlass() && (!m_levelPass || m_aaStorage); // see pass 34
@@ -3137,7 +3165,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
-    if (m_lakeLooks && m_levelPass) {
+    if (lakePicture) {
         VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_lakeLooks);

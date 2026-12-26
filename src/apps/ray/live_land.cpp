@@ -50,26 +50,21 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         frame = next = start = sky = nextSky = Frame::above(home);
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
-        double widest = 0;
         for (const auto& it : planet->bodies()) {
+            if (!r.m_ground) break;
             if (!it.radius) {
                 const auto own = liquids.find(it.liquid);
                 sea = Lake{{}, float(it.level), 0, own == liquids.end() ? parametric::Liquid{} : own->second,
-                           own == liquids.end() ? 1.333f : r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior};
+                           own == liquids.end() ? 1.333f : r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid};
                 continue;
             }
             const double from = Planet::radius + it.level;
             const auto& liquid = liquids.at(it.liquid);
             lakes.push_back({{it.middle[0] * from, it.middle[1] * from, it.middle[2] * from}, float(it.level), float(it.radius * Planet::Body::reach), liquid,
-                             r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior});
+                             r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid});
             widest = std::max(widest, 2 * it.radius);
         }
-        // A scene without wind has some at sea all the same, 6 m/s as on an
-        // ordinary day there. Chosen by eye.
-        const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
-        if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, 9.81, sea->liquid, mostWaves);
-        // Hills around a lake keep about half of the wind away.
-        if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
+        makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
         if (r.m_air > 0) { // or there is nothing for a cloud to float in
             weather.emplace(seed, look, *planet, home);
@@ -166,6 +161,16 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
 }
 
+void RayRenderer::LiveLand::makeWaves() {
+    // A scene without wind has some at sea all the same, 6 m/s as on an
+    // ordinary day there. Chosen by eye.
+    const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
+    if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, 9.81, sea->liquid, mostWaves);
+    // Hills around a lake keep about half of the wind away.
+    if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
+    wavesFrom = {};
+}
+
 RayRenderer::LiveLand::~LiveLand() {
     waitForMaps();
 }
@@ -183,7 +188,8 @@ void RayRenderer::LiveLand::releaseBuffers() {
     store->clear();
     for (auto& s : shown) s.clear();
     rebuilt.clear();
-    now = 0, cloudReach = 0;
+    now = mappedAt = nearAt = 0, cloudReach = 0;
+    dropMaps = dropNear = false;
     auto* vk = r.m_devFuncs;
     const auto dev = r.m_window->device();
     if (vertexMap) vk->vkUnmapMemory(dev, r.m_meshVertexBufferMemory);
@@ -298,6 +304,7 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
     n.asset.radius = (hi - lo).length() / 2 + float(n.tile.cell());
+    if (aloft(n.kind)) n.asset.boundCloud(n.splats, n.own);
 }
 
 void RayRenderer::LiveLand::make(Node& n) const {

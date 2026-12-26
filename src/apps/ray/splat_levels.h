@@ -254,4 +254,18 @@ struct LevelAsset {
     QVector3D center;
     float radius = 0;
     bool soft = false;
+    // Keep the size used for picking detail separate from the extent of the
+    // soft edges. A sheet may cover the view with every center outside it.
+    float cloudRadius = 0;
+    void boundCloud(const SplatLevels& built, const QVector3D& middle) {
+        cloudRadius = radius;
+        if (built.levels.empty()) return;
+        const auto& fine = built.levels.front();
+        for (uint32_t i = fine.first; i < fine.first + fine.count; ++i) {
+            const auto& s = built.splats[i];
+            const float spread = std::sqrt(s.shape[0] + s.shape[3] + s.shape[5]);
+            const QVector3D at(s.at[0], s.at[1], s.at[2]);
+            cloudRadius = std::max(cloudRadius, (at - middle).length() + 4.2f * spread);
+        }
+    }
 };

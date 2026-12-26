@@ -77,9 +77,11 @@ struct RayRenderer::LiveLand {
     // `reach` from its middle, or all around for 0. Its shore is where the
     // ground rises above the level. A sea is not among them, because it is
     // colored ground of the tiles, and a pass of its own adds what it mirrors.
-    struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; };
+    struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; std::string name; };
     std::vector<Lake> lakes;
     std::optional<Lake> sea;  // drawn by a pass of its own, see field/sea.glsl
+    double widest = 0;
+    void makeWaves();
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
     Vec wavesFrom{};         // their phases count from here, near the camera

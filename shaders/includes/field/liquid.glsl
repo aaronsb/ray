@@ -92,7 +92,7 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     // Each facet mirrors by its own angle to the view and counts by the area it
     // shows. Rays at a real patch of waves give the same within 2 %, with all
     // the waves that hide others and mirror a second time.
-    float slant = max(1.e-4,-dot(d,o.up)), level = slant/sqrt(max(1.e-6,1.-slant*slant)), mean = dot(slope,view), across = dot(slope,view.yx*vec2(-1.,1.)), all = 0.;
+    float slant = clamp(-dot(d,o.up),1.e-4,.9999), level = slant/sqrt(max(1.e-6,1.-slant*slant)), mean = dot(slope,view), across = dot(slope,view.yx*vec2(-1.,1.)), all = 0.;
     float first = max(-level,mean-3.*wide), last = max(first+1.e-4,mean+3.*wide);
     o.share = 0.;
     for (int k=0; k<8; ++k) {
@@ -122,16 +122,15 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
 
 // The air between a place and what it sees, roughly as for the camera.
 vec3 airBetween(vec3 color, vec3 from, vec3 dir, float far) {
-    float a = airHeight(from), rise = airHeight(from+far*dir)-a;
-    vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(a+rise),0.)/size);
-    vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    vec3 stays = exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y));
+    vec3 end = from+far*dir;
+    vec3 way = airWay(airHeight(from),airHeight(end),airRadius*dir.y+dot(end,dir),far,airRadius);
+    vec3 stays = exp(-airThick*(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z));
     return color*stays+airSky(normalize(vec3(dir.x,max(dir.y,.02),dir.z)))*(1.-stays);
 }
 
 // The pixel in which the camera sees a direction, far outside if it is behind.
 vec2 lakeFilm(vec3 dir) {
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz)), up = cross(right,forward);
     float z = dot(dir,forward);
     if (z < 1.e-3) return vec2(-1.e6);
     return .5*vec2(pc.width,pc.height)+vec2(dot(dir,right),-dot(dir,up))/z*float(pc.height)/cam.prevCamPos.w;

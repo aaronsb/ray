@@ -147,12 +147,13 @@ layout(std430, binding=31) buffer SunSeen {
     SunRequest sunRequest[];
 };
 
+bool isCloud(uint material);
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
 struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
-bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
+bool placeLevel(uint index, uint instance, float margin, bool group, out PlacedLevel s) {
     LevelSplat a = levelSplat[index];
     float breath;
     MeshInstance inst = meshInstances[instance];
@@ -173,13 +174,25 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
+    bool cloud = isCloud(s.material);
+    // A group is only a proxy. Its center can be behind the camera while
+    // some children are in view. Test the sides of the frustum in meters.
+    if (group && cloud) {
+        vec2 edge = .5*vec2(pc.width,pc.height)/focal;
+        float radius = 4.2*depth;
+        vec2 offset = abs(vec2(dot(d,right),dot(d,down)));
+        return z > -radius && all(lessThanEqual(offset,edge*z+radius*sqrt(1.+edge*edge)));
+    }
     if (z < .1) return false;
     vec2 slope = vec2(dot(d,right),dot(d,down))/z, screen = vec2(pc.width,pc.height), at = .5*screen+slope*focal;
     float reach = 2.*depth*focal/z+4.;
-    if (any(lessThan(at,vec2(-reach))) || any(greaterThan(at,screen+reach))) return false;
+    bool outside = any(lessThan(at,vec2(-reach))) || any(greaterThan(at,screen+reach));
+    if (outside && !cloud) return false;
     // Visible if any of nine blocks across its footprint is open that far.
     // A few single pixels could all lie on leaves with gaps between them.
-    if (hasBlocks()) {
+    // Nine depth samples cannot rule out a broad patch of cloud between
+    // them, particularly when the center is past the edge during a roll.
+    if (hasBlocks() && !(cloud && (outside || reach > 32.))) {
         bool open = false;
         ivec2 last = ivec2(blockGrid())-1;
         for (int k=0; k<9 && !open; ++k) {
@@ -196,6 +209,12 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     Flat f;
     if (!flatten(s.cov,d,right,down,forward,focal,screen,f)) return false;
     float xx = dot(f.dx,s.cov*f.dx)+.3, yy = dot(f.dy,s.cov*f.dy)+.3, xy = dot(f.dx,s.cov*f.dy);
+    // Use the ellipse that splat_vertex.vert draws, including the shift
+    // to the nearest edge for a large Gaussian centered outside the view.
+    if (cloud && outside) {
+        vec2 extent = 4.2*sqrt(max(vec2(.3),vec2(xx,yy)));
+        if (any(greaterThan(abs(f.at*focal),.5*screen+extent))) return false;
+    }
     // Its area counts where its ellipse is taken: seen along that ray.
     float slant = length(f.ray), facing = mix(abs(dot(s.n,f.ray))/slant,.5,s.spread), along = focal/f.scale;
     float shown = projectedArea(breath*a.area*scale2,facing,slant*along,along,focal);
@@ -215,7 +234,7 @@ void cullLevels(uint i) {
     Picked p = picked[lo];
     uint group = p.first + i-p.start;
     PlacedLevel unused;
-    if (!placeLevel(group,p.instance,p.margin,unused)) return;
+    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
     uint below = levelSplat[group].below, level = p.alone >> 1 << 8;
