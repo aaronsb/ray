@@ -35,6 +35,35 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A kept file** has `{"kept":"2026-12-25","generator":4}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1. [kept-1797.jsonl](kept-1797.jsonl) is another, with a broad ring around `p16` and an ocean on `p4`. [kept-278.jsonl](kept-278.jsonl) has two belts, one between its planets and its giant, and a small world with a moon where water may be liquid.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
+## Looking for a kind of body
+
+```sh
+./build-system/system --find "class=rock air sea<.2 warmth>270" --seeds 1000 --with climate
+./build-system/system --queries tools/system/kinds.txt --most 0 --with climate   # how many of each kind
+./build-system/system - --find "water=liquid" < tools/system/sun.jsonl
+```
+
+`--find` looks through the seeds from 1 on, or through one system on standard input, and prints a line for each body that meets all conditions, with its seed. Behind them comes a line with the counts. A condition is a name with a word or a number, in the usual unit, or a name alone for some of it. `star.class=G` asks about the star. A word such as `ice` finds `ice and rock` too, unless a body that meets the rest is just that word. Each system works out only what is asked for, and conditions that need the climate come last, so 1,000 systems took .4 and .9 seconds for the first two lines here, on four cores.
+
+[kinds.txt](kinds.txt) gives names to twelve such queries, from `lava` to `hot-giant`. The generator knows none of them. This is what it makes in 10,000 systems, and what holds a kind back:
+
+| Kind | Bodies | Held back by |
+| --- | ---: | --- |
+| ice | 42,261 | |
+| ice-giant | 5,619 | |
+| desert | 4,574 | nearly all are hot or frozen. Where water may be liquid there are 9, for the row `ice` always leaves a rocky planet some water |
+| hull | 2,034 | |
+| continents | 1,682 | |
+| frozen | 988 | |
+| ocean | 811 | none is deep and warm: planets with much ice stay beyond the frost line, since none moves inward |
+| lava | 532 | |
+| lakes | 366 | only of water. How much methane there is, as on Titan, the row `sea` does not say |
+| giant | 363 | the odds in the row `mass`, after what is seen |
+| iron | 36 | the row `iron` spreads by .06 around .325, and no blow takes rock away as from Mercury |
+| hot-giant | 9 | the same odds as for giants, a tenth inside the frost line |
+
+Worlds rich in carbon never come out: no row says how much carbon a star has.
+
 ## Real stars and planets
 
 What is known about a real system is stated, and the generator draws the rest. Such a file needs a `seed` of its own on the line of the star, for example made from its name. Without one it is seed 1, and all such stars get the same dice. Three things that observers bring along have rows of their own. A plain seed does not show them.

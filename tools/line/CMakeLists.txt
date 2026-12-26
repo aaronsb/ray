@@ -20,7 +20,7 @@ add_subdirectory(../regions outlines)
 
 # These three files are Ray's. README.md says what else ties this folder to it.
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
-add_executable(ray_line main.cpp line.cpp lists.cpp entries.cpp filter.cpp mapping.cpp edits.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
+add_executable(ray_line main.cpp line.cpp lists.cpp find.cpp entries.cpp filter.cpp mapping.cpp edits.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE looks Qt6::Gui Qt6::Network)
 add_executable(ray_navigator window.cpp active.cpp card.cpp globe.cpp ball.cpp panes.cpp past.cpp light.cpp loading.cpp orbits.cpp)

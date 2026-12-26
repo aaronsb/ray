@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -27,6 +28,12 @@ static std::string usageOf(const Module& m) {
   --why ID.NAME     where one value comes from
   --all             also candidates that found no room, and why
   --rules           the table of all properties
+  --find CONDITIONS which entries hold all of them, in the seeds from 1 on, or in what
+                    - reads: NAME=WORD, NAME<NUMBER, or NAME for some of it. With
+                    "NAME: " before them it has a name. Several --find are one search
+  --queries FILE    the same for each line of a file. What follows a # is left out
+  --seeds N         with both: how many seeds, 1000 if left out
+  --most N          with both: how many entries of each to print, 200 if left out
 )" + (parts.empty() ? "" : "  --with PART       also what takes longer:" + parts + "\n");
 }
 
@@ -35,6 +42,8 @@ int run(const Module& module, int count, char** given) try {
     std::vector<std::string> said, asked;
     std::string at;
     std::set<std::string> parts;
+    std::vector<Query> queries;
+    uint64_t seeds = 1000, most = 200;
     bool table = false, ordered = false, all = false, rules = false, keep = false;
     for (int k = 1; k < count; ++k) {
         const std::string a = given[k];
@@ -47,6 +56,18 @@ int run(const Module& module, int count, char** given) try {
             const std::string part = next();
             if (std::none_of(module.rules.begin(), module.rules.end(), [&](const Rule& r) { return !part.empty() && r.part == part; })) throw std::runtime_error("there is no part " + part);
             parts.insert(part);
+        }
+        else if (a == "--find") queries.push_back(queryOf(module, next()));
+        else if (a == "--queries") {
+            const std::string name = next();
+            std::ifstream file(name);
+            if (!file) throw std::runtime_error(name + " cannot be read");
+            for (std::string line; std::getline(file, line);) if (line.erase(std::min(line.find('#'), line.size())); line.find_first_not_of(" \t\r") != std::string::npos) queries.push_back(queryOf(module, line));
+        }
+        else if (a == "--seeds" || a == "--most") {
+            const std::string n = next();
+            if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos || (a == "--seeds" && !std::stoul(n))) throw std::runtime_error(a + " wants a whole number");
+            (a == "--seeds" ? seeds : most) = std::stoul(n);
         }
         else if (a == "--why") asked.push_back(next());
         else if (a == "--table") table = true;
@@ -67,6 +88,7 @@ int run(const Module& module, int count, char** given) try {
     }
     for (const auto& s : said) state(module, read, s);
     for (const auto& r : read.remarks) std::fprintf(stderr, "%s\n", r.c_str());
+    if (!queries.empty()) return std::fputs(search(module, queries, read, seeds, parts, most).c_str(), stdout), 0;
     if (keep && read.kept.empty()) {
         char date[16];
         const std::time_t now = std::time(nullptr);
