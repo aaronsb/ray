@@ -1,5 +1,6 @@
 // The belts in the orbits tab: where their dots lie, and what a click on one of them does.
 // belts_test SYSTEM.jsonl, printed with the places, with b1 beyond the planets and b2 between two
+#include "letters.h"
 #include "orbits.h"
 #include <QApplication>
 #include <QElapsedTimer>
@@ -117,6 +118,16 @@ int main(int argc, char** argv) {
     check(last > .6 && last < .9, "the view does not open on the planets, but shows p7 at " + QString::number(last));
     s.click({20, 900}, Qt::ShiftModifier), s.wait(1300);
     check(s.belt("b1")["dots"].toInt() == 600, "the last step out does not show the outer belt");
+
+    // The dots grow with the letters, and with the pane.
+    const auto pixels = [&] { return double(s.blue(most).size()) / (s.belt("b1")["dots"].toInt() + s.belt("b2")["dots"].toInt()); };
+    const double small = pixels();
+    letters::size = 2, s.pane.repaint();
+    const double large = pixels();
+    letters::size = 1, s.pane.resize(3000, 2000), s.wait(100);
+    const double wide = pixels();
+    s.pane.resize(1000, 1000), s.wait(100);
+    check(small > 2.5 && large > 1.8 * small && wide > 1.4 * small, QString("a dot has %1 pixels, %2 with larger letters and %3 in a larger pane").arg(small).arg(large).arg(wide));
 
     // Held back by a filter it gets pale, and without room it is not there.
     check(s.blue(most).size() > 600, "no dots to compare with");

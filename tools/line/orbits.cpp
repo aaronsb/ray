@@ -636,8 +636,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     for (auto& b : belts) {
         const auto middle = placeOf(b.parent, now.mix);
         const bool chosen = b.id == at || b.id == under || b.id == held;
-        const auto strong = pale(b.id) ? faint : chosen ? colorOf(b.kind, light) : mixed(colorOf(b.kind, light), page, .85), weak = mixed(strong, page, .6);
-        const double wide = std::max(1., std::round(big));
+        const auto strong = pale(b.id) ? faint : chosen ? colorOf(b.kind, light) : mixed(colorOf(b.kind, light), page, .9), weak = mixed(strong, page, .6);
+        const double wide = std::round(big * std::clamp(std::min(double(width()), 1.6 * height()) / 1000, 1.5, 2.5)); // with the letters and with the pane, or they vanish on a large screen
         double least = 1e9, most_ = 0;
         b.drawn.clear();
         for (const auto& d : b.dots) {
