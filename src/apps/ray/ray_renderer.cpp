@@ -2990,8 +2990,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    const bool drawSea = m_seaPass && m_levelPass && showing() == Show::Picture;
+    if (drawSea) pc.fieldFlags |= RayPushConstants::seaFlag;
     const bool lakePicture = m_lakeLooks && m_levelPass && m_lakePicture && (preview || m_render.aperture == 0);
-    if (lakePicture) pc.fieldFlags |= 16777216u;
+    if (lakePicture) pc.fieldFlags |= RayPushConstants::lakeFlag;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
     if (distantShown()) pc.fieldFlags |= 8388608u;
@@ -3000,7 +3002,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
-        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15)
+            pc.fieldFlags |= (steps + 1) << RayPushConstants::lateShift;
         // Places on the ground forget them altogether, see cellSun there. When
         // many tiles come one after the other they get some frames in between,
         // or none would ever have more than a ray or two.
@@ -3174,7 +3177,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdDispatch(cmdBuf, across, ((pc.height + 3) / 4 + 15) / 16 + (2304 + 256 * across - 1) / (256 * across), 1);
     }
     mark(cmdBuf, "camera");
-    if (m_seaPass && m_levelPass && showing() == Show::Picture) {
+    if (drawSea) {
         VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_seaPass);

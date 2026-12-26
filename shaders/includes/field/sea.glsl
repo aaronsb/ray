@@ -14,15 +14,14 @@ vec3 seaShown(ivec2 pixel) {
 
 void drawSea(ivec2 pixel) {
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height) || sea.loss.w <= 0.) return;
-    float z = uintBitsToFloat(lens[lensIndex(pixel)].rg), t;
-    if (z <= 0.) return;
+    // A flat triangle sags below the sphere between its vertices. Its size
+    // depends on the tile level, so a height test cuts holes in coarse seas.
+    if (lens[seaPixel(lensIndex(pixel))].surface == 0u) return;
     vec2 uv = (vec2(pixel)+.5)/vec2(pc.width,pc.height);
-    vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction, forward = normalize(pc.camTarget-pc.camPos);
-    float far = z/dot(dir,forward), level = sea.glow.w, across = far*cam.prevCamPos.w/float(pc.height);
-    // A flat piece of a tile sags below the surface that bends.
-    float over = airHeight(pc.camPos+far*dir)-level;
-    if (over > .03+4.e-7*far || over < -.1-4.e-7*far-64.*across*across/(8.*airRadius)) return;
-    if (!hitLevel(pc.camPos,dir,level,t)) return;
+    vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
+    float t;
+    if (!hitLevel(pc.camPos,dir,sea.glow.w,t)) return;
+    float across = t*cam.prevCamPos.w/float(pc.height);
     vec3 p = pc.camPos+t*dir, sun, color;
     Surface s;
     s.normal = normalize(p+vec3(0.,airRadius,0.));

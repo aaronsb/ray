@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -160,6 +161,26 @@ def test_high_clouds_from_space(directory):
     print("high clouds from space: %d of %d pixels of the planet are violet" % (violet, len(ball)))
     assert len(ball) > .1 * seen.width * seen.height, "the planet is not in the picture"
     assert violet < .0005 * len(ball), "the air colors the clouds"
+
+
+def test_sea_from_space(directory):
+    # Look into the sun's reflection over open water without clouds or air.
+    # Coarse tiles make the sag between vertices larger than the height
+    # tolerance that once broke the reflection into a grid of dots.
+    scene = '(include "%s")\n' % MEADOW.with_name("plants.inc").resolve()
+    scene += """(planet (seed 1) (landforms plates) (sea 0.95 water) (air 0))
+(sun (direction -0.26 0.657 -0.707) (color 1 1 1) (intensity 3.6) (ambient 0.34) (radius 0.27))
+(wind (speed 4) (azimuth 115))
+(render (focal-length 55))
+(camera (at -1200000 290000 405000) (target -1200000 -114000 0))
+"""
+    with patch.dict(os.environ, RAY_GROUND_FINE="0.5"):
+        image = capture(directory, scene, 48).convert("L")
+    w, h = image.size
+    low, high = image.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4)).getextrema()
+    print("centre of the sun's reflection on coarse sea tiles: %d to %d" % (low, high))
+    assert high > 160, "the sun is missing from the water"
+    assert high - low < 40, "the reflection breaks up between sea vertices"
 
 
 def test_ground_from_space(directory):
@@ -558,7 +579,7 @@ def test_same_light_at_every_start(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
-                     test_high_clouds_from_space, test_mesh_under_roof,
+                     test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
                      test_traced_depth, test_same_light_at_every_start, test_trees_come_late):

@@ -1222,6 +1222,8 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
 
 float cameraReach = 0.; // where the splats of the last frame close the view, 0 for never
 float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
+// RayPushConstants reserves fieldFlags bits 24 through 27 for late trees.
+const uint seaFlag = 1u << 28, lakeFlag = 1u << 29;
 #ifdef LAKES
 // A lake that the camera sees itself. What it mirrors is not in the color of
 // the path then, but comes later, from mirror.comp.
@@ -1256,6 +1258,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     vec3 ray0 = ray.direction;
     firstDepth = 0.;
 #ifndef ROOM_FIELD
+    seaDepth = 0.;
     discSeen = vec3(0.);
 #endif
     glass = false;
@@ -1441,7 +1444,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     reflectionWeight = side.share;
                     // Without splats or with a wide lens there is no picture to
                     // mirror, and each pixel follows its mean facet.
-                    lakeApart = thisPass == 0u && (pc.fieldFlags & 16777216u) != 0u;
+                    lakeApart = thisPass == 0u && (pc.fieldFlags & lakeFlag) != 0u;
                     if (lakeApart) {
                         lakeSeen = side;
                         lakeIs = lakeMet;
@@ -2634,6 +2637,8 @@ void main() {
                 uint id = lensIndex(pixel+ivec2(x,y));
                 lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
 #ifndef ROOM_FIELD
+                if ((pc.fieldFlags & seaFlag) != 0u)
+                    lens[seaPixel(id)].surface = uint(seaDepth > 0. && seaDepth == firstDepth);
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
                 if ((pc.fieldFlags & 4194304u) != 0u) {
                     lens[id].work = packLight(exposed(discSeen));

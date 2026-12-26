@@ -537,6 +537,9 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
     return tone;
 }
 
+// The camera ray can still meet a lamp in front of the water.
+float seaDepth = 0.;
+
 // The color of a piece of land. Corners carry the mean color around them and
 // the size of a cell. Noise shifts the weights in between, so that borders look
 // natural, and adds patches from the size of a tuft to that of a field, as far
@@ -564,7 +567,10 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     }
     color /= max(1.e-6,all);
     // A sea is even. live_land.cpp marks its corners.
-    if (max(corner[0].z,max(corner[1].z,corner[2].z)) < .5) return color;
+    if (max(corner[0].z,max(corner[1].z,corner[2].z)) < .5) {
+        if (first) seaDepth = away;
+        return color;
+    }
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
     // Rock has little color of its own, and snow is much brighter.

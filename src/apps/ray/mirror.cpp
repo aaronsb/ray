@@ -233,7 +233,7 @@ void RayRenderer::clearLakePicture(VkCommandBuffer cmd) {
 
 // Between drawing the splats and laying them over the picture.
 void RayRenderer::mirrorLakes(VkCommandBuffer cmd, const RayPushConstants& pc, VkImageView splats, VkImageView depths, bool splatted) {
-    if ((pc.fieldFlags & 16777216u) == 0u) return;
+    if ((pc.fieldFlags & RayPushConstants::lakeFlag) == 0u) return;
     if (!m_mirror || m_mirror->splats != splats || m_mirror->depths != depths) {
         if (m_mirror) m_devFuncs->vkDeviceWaitIdle(m_window->device());
         m_mirror = std::make_shared<MirrorPass>(*this, splats, depths);
