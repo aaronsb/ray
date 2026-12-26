@@ -68,6 +68,26 @@ int main() {
     line("nearer there is less of it, bar", far(.9, 1, true).carbonDioxide, 0, follows.carbonDioxide / 2);
     line("without volcanoes to fill it up, a tenth: colder, K", follows.warmth - far(1, .1, true).warmth, 1, 40);
 
+    // Proxima b as Turbet and others 2016 made it in a model of the whole air: a sea without land under 1 bar of
+    // nitrogen with 376 millionths of carbon dioxide, 956 W/m2 from a star of 3000 K. The limits were set before the first run.
+    std::printf("One side always faces the star. Nothing was tuned to it\n");
+    Body proxima; proxima.faces = true, proxima.star = 3000, proxima.light = 956 / 1361., proxima.period = 11.5, proxima.day = 24 * 11.5, proxima.gravity = 10.9, proxima.pressure = 1, proxima.carbonDioxide = 376e-6, proxima.nitrogen = 1 - 376e-6, proxima.airWeight = 28.02, proxima.sea = 1;
+    const Climate eye = climateFacing(proxima);
+    line("Proxima b, mean, K", eye.warmth, 252 - 15, 252 + 15), line("its warmest point, K", eye.fromNoon[0], 303 - 25, 303 + 25);
+    line("water is liquid in an eye, share of the ground", eye.thawed, .05, .5), line("by latitude it says nothing, 1 is yes", std::isnan(climateOf(proxima).latitudes[9]) && std::isnan(eye.latitudes[9]), 1, 1);
+    double colder = 0; for (int i = 1; i < Climate::places; ++i) colder = std::max(colder, eye.fromNoon[i] - eye.fromNoon[i - 1]);
+    line("nowhere warmer farther from the star, K", colder, 0, 0);
+    { Body x = proxima; x.warm = false; line("a white start is forgotten, K apart", std::abs(climateFacing(x).warmth - eye.warmth), 0, 5); }
+    { Body x = proxima; x.star = 5772; line("under white light ice makes it colder, K", eye.warmth - climateFacing(x).warmth, 1, 40); }
+    // Where it is known to fail there is a reason and no number. Turbet and others have .01 bar with a sea, dry ground, and 1 bar of carbon dioxide
+    const auto why = [&](const char* what, double pressure, double carbon, double sea, const char* word) {
+        Body x = proxima; x.pressure = pressure, x.carbonDioxide = carbon, x.nitrogen = 1 - carbon, x.airWeight = 28.01 * (1 - carbon) + 44.01 * carbon, x.sea = sea; const Climate c = climateFacing(x);
+        line(what, std::isnan(c.warmth) && std::isnan(c.thawed) && c.outside.find(word) != std::string::npos, 1, 1);
+    };
+    why("a sea under .01 bar: a reason, 1 is yes", .01, 376e-6, 1, "vapor"), why("dry ground", 1, 376e-6, 0, "without a sea"), why("1 bar of carbon dioxide", 1, 1, 1, "greenhouse"), why(".1 bar of carbon dioxide", .1, 1, 0, "would freeze");
+    line("carbon dioxide stays from this pressure on, bar", [] { double p = 1e3; while (fallsOut(1366, 9.8, p)) p *= 1.01; return p / 1e5; }(), .1, .2);
+    std::printf("  settled %d, white %.2f, thawed %.2f, albedo %.2f; from noon", eye.settled, eye.white, eye.thawed, eye.albedo); for (double t : eye.fromNoon) std::printf(" %.0f", t); std::printf("\n");
+
     std::printf("Outside of the range\n");
     Body venus; venus.light = 1.911, venus.pressure = 92, venus.nitrogen = .035, venus.carbonDioxide = .965, venus.airWeight = 43.45; Body titan; titan.light = .0109, titan.pressure = 1.467, titan.nitrogen = .95, titan.methane = .05, titan.carbonDioxide = 0, titan.sea = .02, titan.falls = "methane";
     line("Venus and Titan give no number, 1 is yes", std::isnan(climateOf(venus).warmth) && std::isnan(climateOf(titan).warmth), 1, 1);
