@@ -81,6 +81,21 @@ At 1.4 Williams and Kasting 1997 have 2.12 bar and 291 K. The limits, set before
 
 **The greenhouse of carbon dioxide** follows Williams and Kasting 1997, equation A18: the warmth that leaves a planet under 1 bar of nitrogen with 1e-5 to 10 bar of carbon dioxide. That of the Earth stays as it was tuned, and more or less of it goes by their equation. For other air the root of carbon dioxide times pressure counts, a free choice. Before, it grew with that root evenly. That was right near the Earth and up to nine times too deep at 1 bar.
 
+**Why 2 bar is the most.** Their equation is given for up to 10 bar, and they ran the rule for the warmth that air carries with up to about 5 bar in all. But two published cases say that the warmth is wrong there. The limits were set before the first run.
+
+| | Here | Published | Limit |
+| --- | ---: | ---: | --- |
+| Early Mars, dry, .5 bar of carbon dioxide | 223 K | 214 K | 15 K apart |
+| 1 bar | 233 K | 224 K | 15 K apart |
+| 2 bar | 242 K | 231 K | 15 K apart |
+| 3 bar | 246 K | 228 K | 15 K apart, **missed** |
+| 4.7 bar | 251 K | 219 K | 15 K apart, **missed** |
+| The Earth at .356 of its light, at its warmest | 333 K | 273 K | 15 K apart, **missed** |
+
+Early Mars is from a model of the whole air (Forget and others 2013, figure 1). The last row is the outer edge of the zone where water may be liquid (Kopparapu and others 2014): there more carbon dioxide stops helping, and here it goes on.
+
+Two newer sources were tried instead, and neither can replace it. The table of outgoing warmth in the program HEXTOR has an upper air that is never colder than 200 K, so an Earth stays frozen even at half of its light. The fit of Haqq-Misra and others 2016, with the coefficients in that program, lets 22,000 W/m² out of ground of 290 K under 1e-5 bar, where a black body sends out 401.
+
 The last ice age was one of the numbers that the constants were fitted to, with less carbon dioxide as its only cause. With this greenhouse the fall from 28 to 19 Pa cools the Earth by 1.5 °C and no longer by 6. The constants were not fitted again.
 
 ## One side always faces the star
@@ -167,5 +182,6 @@ The code and the constants are our own, but for what is named here.
 - Carbon dioxide that follows the warmth: [Walker, Hays and Kasting 1981](https://sseh.uchicago.edu/doc/Walker_et_al-1981-Journal_of_Geophysical_Research-_Solid_Earth_%281978-2012%29.pdf), equation 1. Only bare land above freezing takes part, as in Williams and Kasting.
 - One side that always faces the star: the balance by angle and how much the air carries from [Checlair, Menou and Abbot 2017](https://arxiv.org/abs/1705.08904), equations 1 and 8 and figure 8D. Proxima b and ice under a red star from [Turbet and others 2016](https://arxiv.org/abs/1608.06827), figures 2, 3 and 6, with the two numbers as quoted by [Ramirez 2023](https://arxiv.org/abs/2310.15992). Air that freezes from [Wordsworth 2015](https://arxiv.org/abs/1412.5575), equation 43 and table 2.
 - The greenhouse of carbon dioxide: Williams and Kasting 1997, equation A18.
+- Dense air: early Mars from [Forget and others 2013](https://arxiv.org/abs/1210.4216). The program HEXTOR, looked at and not used: [Blue Marble Space](https://github.com/BlueMarbleSpace/hextor), with [Haqq-Misra and others 2016](https://arxiv.org/abs/1605.07130).
 - The last ice age, 6.1 °C colder: [Tierney and others 2020](https://link.springer.com/article/10.1038/s41586-020-2617-x), read as an abstract. The 19 Pa of carbon dioxide for it, against 28 before industry, are common values without a source of our own.
 - The search for the constants: differential evolution, after Storn and Price 1997.

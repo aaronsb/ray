@@ -37,6 +37,12 @@ int main() {
     std::printf("Mars. Nothing was tuned to it\n");
     line("mean, K", q.mean, 205, 215), line("frost of carbon dioxide reaches, south, degrees", south, 45, 55), line("and north", north, 45, 55), line("left of it there in summer, kg/m2", left, 0, 0);
 
+    // Early Mars under dense carbon dioxide, dry ground, .75 of today's light: Forget and others 2013, figure 1, with clouds
+    std::printf("Early Mars. Nothing was tuned to it\n");
+    const auto early = [](double bar) { Causes c = mars(); c.light = .75 * 589, c.round = 0, c.tilt = 25, c.pressure = c.carbon = bar * 1e5, c.molar = .04401, c.heat = 790, c.start = 288; Constants k; k.landDark = .22; return Model(c, k, 18, 24).run().mean; };
+    line("under .5 bar, mean, K", early(.5), 214 - 15, 214 + 15), line("1 bar", early(1), 224 - 15, 224 + 15), line("2 bar", early(2), 231 - 15, 231 + 15);
+    std::printf("  known to miss: under 3 bar it is %.0f K where 213 to 243 were allowed, so 2 bar is the most that climateOf() takes\n", early(3));
+
     std::printf("Less light, and more again. The tuning asked for one thing here: not white at .97\n");
     double down = 0, back = 0;
     for (double s = 1; s > .5 && !down; s -= .01) { Causes c = earth(); c.light *= s; if (Model(c).run().white > .8) down = s; }
