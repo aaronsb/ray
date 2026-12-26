@@ -102,6 +102,8 @@ class Planet {
     Planet snowed(std::shared_ptr<const Snow> snow) const;
     // The same planet without any plant: rock of about this color, and snow. It moves no ground.
     Planet bared(std::optional<Small> color) const;
+    // The same planet with a frozen sea of this color, at the same level.
+    Planet iced(std::optional<Small> color) const;
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
 
@@ -141,7 +143,7 @@ class Planet {
     double level = none;
     std::shared_ptr<const Landforms> forms;
     std::shared_ptr<const Snow> snow;
-    std::optional<Small> bare;
+    std::optional<Small> bare, ice;
     Ground groundOf(const Tile& tile, bool trees, bool filled) const;
     std::shared_ptr<const Clearing> clearing;
     Clearing::Near clear(const Tile& tile) const;

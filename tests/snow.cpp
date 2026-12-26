@@ -106,6 +106,20 @@ int main(int count, char** argument) {
         plants += int(rock.forest(is).size()) + (tile.level < 3 ? int(rock.plants(rock.ground(tile, true)).size()) : 0);
     }
     check(!plants && white > 1000 && std::abs(mean / count_ - .11) < .012, "nothing grows, and its color is the one that it was given, not " + std::to_string(mean / count_));
+    // A frozen sea has one color, and all else stays.
+    PlanetSpec spec;
+    spec.landforms = "plates", spec.sea = .71;
+    const Planet open = planetOf(spec), shut = open.iced(std::array<float, 3>{.6f, .7f, .8f});
+    int frozen = 0, dry = 0;
+    for (int k = 0; k < 24; ++k) {
+        const auto tile = Planet::under(globe::direction((k % 8 * 20 - 70) * M_PI / 180, k * 2.4), k % 9);
+        const auto was = open.surface(tile), is = shut.surface(tile);
+        check(was.height == is.height && was.cover == is.cover, "ice moves nothing");
+        for (size_t c = 0; c < is.color.size(); ++c)
+            if (is.color[c] == was.color[c]) ++dry;
+            else ++frozen, check(is.color[c][1] == .7f, "the frozen sea has its color");
+    }
+    check(frozen > 10000 && dry > 1000, "there is ice, and there is land");
     if (failures) printf("%d failed\n", failures);
     return failures > 0;
 }

@@ -351,6 +351,8 @@ The first line has the number of latitudes, the number of heights, and the meter
 
 With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it. The scene still has to bring the models of all plants.
 
+`(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
+
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```

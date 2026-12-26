@@ -1121,7 +1121,7 @@ Planet planetOf(const PlanetSpec& spec) {
     std::shared_ptr<const Landforms> forms;
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
-    return Planet(spec.seed, spec.sea, std::move(forms)).snowed(spec.snow).bared(spec.bare);
+    return Planet(spec.seed, spec.sea, std::move(forms)).snowed(spec.snow).bared(spec.bare).iced(spec.ice);
 }
 
 Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
@@ -1139,6 +1139,12 @@ Planet Planet::snowed(std::shared_ptr<const Snow> table) const {
 Planet Planet::bared(std::optional<Small> color) const {
     Planet out = *this;
     out.bare = color;
+    return out;
+}
+
+Planet Planet::iced(std::optional<Small> color) const {
+    Planet out = *this;
+    out.ice = color;
     return out;
 }
 
@@ -1316,7 +1322,7 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
     if (filled) {
         for (size_t k = 0; k < covers.color.size(); ++k) {
             const size_t a = k / cells * wider + k % cells + wider + 1;
-            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = waterColor(depth);
+            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = ice ? *ice : waterColor(depth);
         }
         for (size_t k = 0; k < p.size(); ++k)
             if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
