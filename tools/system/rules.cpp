@@ -52,6 +52,23 @@ double hillRadius(double orbit, double eccentricity, double mass, double around)
 double periodOf(double orbit, double masses) { return 2 * pi * std::sqrt(std::pow(orbit * au, 3) / (G * masses * earthMass)) / day; }
 // Heat that arrives and glows away again, both as if spread over all of the ball.
 double balanceOf(double light, double albedo) { return 278.6 * std::pow(light * (1 - albedo), .25); }
+// What a giant sends back of the light, by how warm it is and by its star: Sudarsky, Burrows and Pinto 2000, tables 1a and
+// 1b. Clouds of water between 150 and 350 K are the whitest. Without clouds up to 900 K sodium and potassium take the light,
+// and more so up to 1500 K. Beyond, dust as of rock floats so high that it is bright again. For each star two of their
+// models are the ends of the odds: with a hundredth of the water frozen out and with all of it, then with the two
+// courses of warmth in the air, then a tenth around the one value, as exact as they say it is.
+double giantAlbedo(double light, double star, double u) {
+    struct Row { double star, water[2], clear[2], dark[2], dust; }; // their types of star are M4, K4, G7, G2, F7 and A8. The K are ours
+    static constexpr Row rows[] = {{3200, {.16, .56}, {.005, .01}, {.005, .08}, .51}, {4600, {.25, .70}, {.04, .05}, {.005, .11}, .53}, {5550, {.34, .79}, {.07, .10}, {.02, .15}, .55},
+                                   {5770, {.37, .81}, {.09, .12}, {.03, .16}, .55}, {6250, {.40, .84}, {.10, .14}, {.03, .18}, .56}, {7600, {.47, .88}, {.13, .17}, {.04, .21}, .57}};
+    // The warmth that decides is that of a body that sends back .3, a free choice: with its own it would have to know the answer.
+    const double warm = balanceOf(light, .3);
+    if (warm < 150) return .3 + .2 * u; // as before. Theirs are .16 to .63, and the .343 that they quote for Jupiter lies within both
+    int i = 0; while (i < 4 && rows[i + 1].star < star) ++i;
+    const double part = std::clamp((star - rows[i].star) / (rows[i + 1].star - rows[i].star), 0., 1.);
+    const auto odds = [&](const Row& r) { return warm < 350 ? r.water[0] + u * (r.water[1] - r.water[0]) : warm < 900 ? r.clear[0] + u * (r.clear[1] - r.clear[0]) : warm < 1500 ? r.dark[0] + u * (r.dark[1] - r.dark[0]) : r.dust * (.9 + .2 * u); };
+    return (1 - part) * odds(rows[i]) + part * odds(rows[i + 1]);
+}
 
 // Stars that live now, in Suns, from the lightest one to 8. As many are born as
 // Kroupa 2001 has it: with mass^-1.3 up to half a Sun and mass^-2.3 above. They
@@ -560,8 +577,9 @@ std::vector<Rule> rules() {
             return 1 / rest; }},
 
         // ---- Warmth and air, without weather
-        {"albedo", "", world, "odds: what it sends back of the light, .3 to .5 with a hull of hydrogen, .4 to .8 with ice outside, else .08 to .35. A climate would work it out", [](Ask& a) {
-            const double u = a.dice(); const double cold = smooth(.05, .2, a("ice")); return a("hydrogen") > 0 ? .3 + .2 * u : cold * (.4 + .4 * u) + (1 - cold) * (.08 + .27 * u); }},
+        {"albedo", "", world, "odds: what it sends back of the light, .3 to .5 with a hull of hydrogen, .4 to .8 with ice outside, else .08 to .35. A climate would work it out. A giant warmer than 150 K by its class: bright with clouds of water, nearly black from 350 to 1500 K (Sudarsky and others 2000)", [](Ask& a) {
+            const double u = a.dice(); if (a("hydrogen") > 0 && a("mass") >= giantMass) return giantAlbedo(a("light"), a.root("temperature"), u);
+            const double cold = smooth(.05, .2, a("ice")); return a("hydrogen") > 0 ? .3 + .2 * u : cold * (.4 + .4 * u) + (1 - cold) * (.08 + .27 * u); }},
         {"ground-color", "", world, "from ice, iron, air and albedo: the shares of red, green and blue light that bare ground sends back. Without air the hue of soil from the Moon (sample 62231 in Pieters 1999), under air the rust of Mars (Mallama and others 2017), gray for ice, and dark gray where it is as hot as on Venus (Pieters and others 1986)", groundColor},
         {"balance", "K", world, "warmth in balance with the light. Not that of the ground: air keeps more, 34 K on the Earth", [](Ask& a) { return balanceOf(a("light"), a("albedo")); }},
         {"air", "", world, "can it keep one: light under .43 (escape / 5.03)^4, the line through Mars (Zahnle and Catling 2017). Below 30 K even nitrogen lies on the ground", [](Ask& a) {

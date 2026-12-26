@@ -404,6 +404,28 @@ static void sparse(uint64_t seed) {
     check(asLines(again) == out, "a system with a gap changes when it goes out and in again");
 }
 
+// A value of the first planet of a star like the Sun or of another mass, for many seeds: the least and the most of it.
+static std::pair<double, double> spread(const char* name, const std::vector<std::string>& said, long seeds = 200) {
+    std::pair<double, double> out{1e9, -1e9};
+    for (long seed = 1; seed <= seeds; ++seed) {
+        Read r; r.seed = uint64_t(seed);
+        for (const auto& s : said) state(r, s);
+        Graph g(systems(), r.seed, r.statements);
+        if (Entry* e = g.find("p1"); e && g.get(*e, name).is()) out.first = std::min(out.first, g.get(*e, name).number), out.second = std::max(out.second, g.get(*e, name).number);
+    }
+    return out;
+}
+// Giants from cold to hot: bright, brighter with clouds of water, dark, nearly black, and bright again.
+static void giants() {
+    const auto at = [](const char* orbit) { return spread("albedo", {"star.mass=1 sun", "star.age=4.6", "star.candidates=1", "p1.mass=1 jupiter", std::string("p1.orbit=") + orbit}); };
+    const auto cold = at("6"), water = at("1.5"), clear = at("0.3"), dark = at("0.05"), hot = at("0.02");
+    std::printf("a giant sends back %.2f to %.2f when cold, %.2f to %.2f with clouds of water, %.2f to %.2f without, %.2f to %.2f by a star, %.2f to %.2f closest\n", cold.first, cold.second, water.first, water.second, clear.first, clear.second, dark.first, dark.second, hot.first, hot.second);
+    check(cold.first >= .3 && cold.second <= .5 && cold.second - cold.first > .15, "a cold giant is not as it was");
+    check(water.first > .3 && water.second > .7, "clouds of water do not make a giant bright");
+    check(clear.first > .05 && clear.second < .15 && dark.first > .01 && dark.second < .2, "a warm giant is not dark");
+    check(hot.first > .45 && hot.second < .65, "the hottest giants are not bright");
+}
+
 // What the climate makes of our own system, and of any other.
 static void climates(const std::string& folder) {
     std::ifstream in(folder + "sun.jsonl");
@@ -615,7 +637,7 @@ int main(int count, char** given) try {
         System second(again.seed, again.statements, again.kept);
         check(asLines(second) == asLines(s), "kept 278 changes when it goes out and in again");
     }
-    ownSystem(folder + "sun.jsonl"), climates(folder), stand(folder);
+    ownSystem(folder + "sun.jsonl"), climates(folder), stand(folder), giants();
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
