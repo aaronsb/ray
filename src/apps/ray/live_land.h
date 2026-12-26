@@ -1,4 +1,5 @@
 #pragma once
+#include "cloud_map.h"
 #include "ground_split.h"
 #include "land_frame.h"
 #include "place.h"
@@ -103,7 +104,7 @@ struct RayRenderer::LiveLand {
     bool go(const Place& to, std::string* remark);
     void sunFromStart();
     float height(float x, float z) const;
-    bool busy() const { return pending || !maps.empty(); }
+    bool busy() const { return pending || !maps.empty() || !nearWork.empty(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
     const TileStore& tiles() const { return *store; }
@@ -208,11 +209,36 @@ struct RayRenderer::LiveLand {
     bool nextClouds = false;   // the maps in work have new clouds
     Vec cloudsMapped{};
     float cloudReach = 0;
-    std::vector<std::vector<SplatLevels::Splat>> cloudSketches; // a few hundred for each model
+    // Each model in at most 200 Gaussians, and in at most 2,000 for the near map,
+    // whose cells show more.
+    std::vector<std::vector<SplatLevels::Splat>> cloudSketches[2];
     std::vector<QVector3D> cloudMiddles;
     struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; };
     std::vector<Cast> casting(const Frame& in) const;
+    // Those whose shade may fall on the near map, or on all of it if it is not given.
+    std::vector<Cast> casting(const Frame& in, bool close, const QVector3D* sun, const cloud_map::Grid* grid) const;
+    static constexpr int cloudSide = 2048, softSide = 256; // cloudCells and softCells of field/clouds.glsl
+    static constexpr float nearLeast = 6144;               // meters to each side, for cells of 12 m
+    // How the maps lie in the buffer that threads draw them into.
+    static constexpr VkDeviceSize cloudStart = WorldTree::shadeBytes + 16 + VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16 + WorldTree::hillBytes;
+    static constexpr VkDeviceSize cloudBytes = 16 + (VkDeviceSize(cloudSide) * cloudSide + softSide * softSide) * 16, nearSpare = cloudStart + cloudBytes;
+    static std::vector<cloud_map::Drop> dropsOf(const std::vector<Cast>& clouds, size_t first, size_t step, const cloud_map::Light& light, const cloud_map::Grid& grid, float reach);
     static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
+    // A finer map around the eye, for the shade on land and water. It comes with
+    // each new map of clouds, and between two of them it moves with the eye, by
+    // whole cells. So a place on both keeps its light.
+    static void fillNear(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to);
+    cloud_map::Grid nearGrid(const Frame& in, QVector3D around, QVector3D sun);
+    void refreshNear(VkCommandBuffer cmd);
+    Vec nearAnchor{};          // where its cells count from, a place among the clouds
+    Vec nearMapped{};          // where the eye was among them
+    float nearCell = 0, nearReach = 0; // none from high up
+    std::vector<std::future<void>> nearWork; // one at most
+    bool dropNear = false;     // that one is for another place
+    uint64_t nearAt = 0;       // the frame it was copied in
+    QElapsedTimer nearSince;   // when the last one was asked for
+    std::atomic<float> nearTook{0}; // milliseconds on its thread, with the finer level
+    bool nearClose = true;     // it has that level
     uint64_t mappedAt = 0;
     bool dropMaps = false;     // those in work are for another place
     bool again = false;        // new maps are due, whatever the camera does
@@ -227,6 +253,7 @@ struct RayRenderer::LiveLand {
     char* spareMap = nullptr;
     Frame next; // that the maps in work are for
     void refreshMaps(VkCommandBuffer cmd, bool first);
+    void copyMaps(VkCommandBuffer cmd, VkBuffer to, const std::vector<VkBufferCopy>& parts);
     void move(VkCommandBuffer cmd, const Frame& to);
     void turnSun(const Frame& from, const Frame& to);
     void moveSky(VkCommandBuffer cmd);

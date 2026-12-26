@@ -15,6 +15,11 @@ bool isHeap(uint material) { return (material & 16u) != 0u; }
 uint rowOf(uint material) { return min(material & 15u,7u); }
 const uint standMaterial = 0xffffff00u; // distant forest, plus its color
 const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
+// Then a finer map around the eye, which only land and water read: its corner and
+// the size of a cell, none from high up, and the cells.
+const int nearCells = 1024;
+const uint nearStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells);
+const vec2 nearFades = vec2(.55,.72); // of its reach, by the distance from the eye
 const float cloudTop = 2600.; // over the base
 const float highestCloud = 20400.; // as Weather::highest
 
@@ -146,9 +151,10 @@ vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
     return vec3(standColor[1].w,0.,standColor[2].w)+.42*size*exp(-size/160.)*vec3(cos(around)*cos(turned),.8*sin(turned),sin(around)*cos(turned));
 }
 
-// Share of the sun that one cell of the map lets through.
+// Share of the sun that one cell of a map lets through.
+bool nearMap = false; // of the finer one
 float cellLight(int i, int j, float place, float height) {
-    vec4 cell = canopy[canopyCells*canopyCells+j*cloudCells+i];
+    vec4 cell = canopy[nearMap ? nearStart+1u+uint(j*nearCells+i) : uint(canopyCells*canopyCells+j*cloudCells+i)];
     return exp(-.7*(heapCrossed(cell.x,cell.y,cell.z,place)+sheetCrossed(sheetIn(ivec2(i,j),cell.w),height,sheetSlope(cloudSun.y))));
 }
 
@@ -159,11 +165,29 @@ float cloudShade(vec3 p) {
     if (!cloudy()) return 1.;
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
-    vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
+    vec2 across = vec2(dot(p,u),dot(p,v));
+    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0.;
+    // The finer map moves with the eye by steps. Its share does not, but goes by
+    // the way from the eye to the place, so that no step shows.
+    vec4 near = canopy[nearStart];
+    float share = 0., fine = 1.;
+    if (near.z > 0.) {
+        vec2 off = p.xz-pc.camPos.xz+vec2(standColor[1].w,standColor[2].w), at = (across-near.xy)/near.z-.5;
+        vec2 away = abs(vec2(dot(off,u.xz),dot(off,v.xz)))/(.5*near.z*float(nearCells)), inside = min(at,float(nearCells-1)-at);
+        // On high mountains the map may end earlier.
+        share = (1.-smoothstep(nearFades.x,nearFades.y,max(away.x,away.y)))*clamp(min(inside.x,inside.y)/32.-.1,0.,1.);
+        if (share > 0.) {
+            nearMap = true;
+            fine = blendCells(at.x,at.y,place,height);
+            nearMap = false;
+        }
+        if (share >= 1.) return fine;
+    }
+    vec2 at = (across-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
     float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
-    if (any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return mix(cloudMean(1),1.,known);
-    return mix(cloudMean(1),blendCells(at.x,at.y,dot(p,sun),eyeSet.w > 0. ? airHeight(p) : 0.),known);
+    bool off = any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)));
+    return mix(mix(cloudMean(1),off ? 1. : blendCells(at.x,at.y,place,height),known),fine,share);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl

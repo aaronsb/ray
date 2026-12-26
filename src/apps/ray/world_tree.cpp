@@ -244,7 +244,8 @@ void RayRenderer::WorldTree::createCanopy() {
     // of clouds along lines from the eye, as in field/air.glsl.
     const AirTables air(r.m_lights.haze(), r.m_air);
     constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
-    const VkDeviceSize clouded = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16; // the map of clouds and its coarse level
+    nearStart = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16; // after the map of clouds and its coarse level
+    const VkDeviceSize clouded = nearStart + nearBytes;
     r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
@@ -253,6 +254,7 @@ void RayRenderer::WorldTree::createCanopy() {
     memcpy(static_cast<char*>(data) + clouded + blocks, air.cells.data(), air.cells.size() * 16);
     hillStart = clouded + blocks + air.cells.size() * 16 + map;
     memset(static_cast<char*>(data) + hillStart, 0, 16);
+    memset(static_cast<char*>(data) + nearStart, 0, 16);
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), canopyMemory);
 }
 

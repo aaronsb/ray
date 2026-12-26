@@ -44,6 +44,11 @@ struct RayRenderer::WorldTree {
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     static constexpr uint32_t shaftLines = 1024; // as in field/shafts.glsl
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
+    // A finer map of clouds around the eye, after the large one: its corner and
+    // the size of a cell, then the cells.
+    static constexpr int nearSide = 1024;
+    static constexpr VkDeviceSize nearBytes = 16 + VkDeviceSize(nearSide) * nearSide * 16;
+    VkDeviceSize nearStart = 0;
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.
