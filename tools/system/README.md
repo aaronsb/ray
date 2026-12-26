@@ -107,7 +107,8 @@ Each of them has the `note` that it is made up. The size, the shape and the lean
 - **`--with climate`** works out warmth, snow and cloud by [tools/climate](../climate/README.md): `warmth`, `latitudes`, `snow-line`, `white`, `cloud`, `freezes`, `settled` and what the air came to be. It takes 1 to 60 ms for a body. `--why p3.warmth` works without it.
 - **`water` follows the climate** with this option, where there is one: what thaws at some time of the year may be liquid. Without it the word goes by the light alone, as air and sea do in any case. `--why` says which of them decided.
 - **`albedo` and `balance` stay the guess** without a climate, since air and water are worked out from them first. The light that the climate sends back is `climate-albedo`.
-- **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 527 planets in 1,500 systems where water may be liquid, 337 always turn one side to their star and 159 have more than 2 bar.
+- **Where one side always faces the star** nothing goes by latitude, so `latitudes` and `snow-line` are empty and say why. `from-noon` has the warmth for each 10 degrees from the point under the star, and `thawed` the share of the ground above freezing. Under thin air neither `thawed` nor `white` is known.
+- **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 4,963 bodies with air in 2,000 systems 256 have one. Of the 632 that always face their star and get light for liquid water, 134 have one, 196 have more than 2 bar, 133 have no sea, 96 have too much carbon dioxide for the model, 56 would lose carbon dioxide to the far side, and 17 have less than .01 bar.
 
 ## Rings
 

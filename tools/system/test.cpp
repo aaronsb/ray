@@ -436,8 +436,8 @@ static void climates(const std::string& folder) {
             check(why(g, "p12", "water").find("by the climate") != std::string::npos, "nobody says that the climate decides about water");
         }
     }
-    long there = 0;
-    for (uint64_t seed : {1, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
+    long there = 0, facing = 0;
+    for (uint64_t seed : {1, 12, 66, 989, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
         Graph g(systems(), seed);
         g.parts = {"climate"};
         const std::string out = asLines(g);
@@ -449,13 +449,22 @@ static void climates(const std::string& folder) {
         for (Entry* e : g.entries()) if (e->kind & (Planet | Moon) && g.get(*e, "warmth").is()) {
             const auto number = [&](const char* name) { return g.get(*e, name).number; };
             ++there;
+            const bool faces = !g.get(*e, "sun-day").is(); facing += faces;
+            check(g.get(*e, "latitudes").is() != faces && g.get(*e, "snow-line").is() != faces && g.get(*e, "from-noon").is() == faces && (faces || !g.get(*e, "thawed").is()), e->id + " goes by latitude and by the angle from noon, or by neither, seed " + std::to_string(seed));
+            if (faces) {
+                const Value& eye = g.get(*e, "thawed");
+                check(eye.is() == g.get(*e, "white").is() && eye.is() == eye.none.empty(), e->id + " has half an eye or no reason, seed " + std::to_string(seed));
+                check((g.get(*e, "water").text == "may be liquid") == (g.get(*e, "from-noon").list[0] > 273.16) && (!eye.is() || (eye.number > 0) == (g.get(*e, "water").text == "may be liquid")), e->id + " has another word for water than its eye, seed " + std::to_string(seed));
+                check(g.get(*e, "from-noon").list.size() == 19 && !g.get(*e, "latitudes").none.empty() && !g.get(*e, "warmth").note.empty(), e->id + " does not say what is missing, seed " + std::to_string(seed));
+                continue;
+            }
             const auto& hot = g.get(*e, "latitudes").list;
             if (const std::string word = g.get(*e, "water").text; word == "frozen") check(*std::max_element(hot.begin(), hot.end()) < 273.16 || number("white") > .9 || number("climate-pressure") < .0062, e->id + " is frozen and warm, seed " + std::to_string(seed));
             else if (word == "may be liquid") check(number("white") <= .9, e->id + " is wet and white, seed " + std::to_string(seed));
             check(number("warmth") > 0 && number("warmth") < 1500 && number("white") >= 0 && number("white") <= 1 && number("cloud") >= 0 && number("cloud") <= 1 && number("sea") >= 0 && number("sea") <= 1, e->id + " has an odd climate, seed " + std::to_string(seed));
         }
     }
-    check(there > 5, "hardly any body has a climate");
+    check(there > 5, "hardly any body has a climate"), check(facing > 1, "no body that always faces its star has a climate");
 }
 
 // Where the bodies stand, as somebody reads it who knows nothing of places.h: by the lists alone.
