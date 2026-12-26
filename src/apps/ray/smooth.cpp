@@ -2,7 +2,7 @@
 #include "live_land.h"
 #include "ray_renderer.h"
 #include "show.h"
-#include <QCoreApplication>
+#include "shader_files.h"
 #include <QVulkanDeviceFunctions>
 
 struct RayRenderer::SmoothPass {
@@ -78,7 +78,7 @@ struct RayRenderer::SmoothPass {
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.pName = "main";
-        ci.stage.module = r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/smooth.spv");
+        ci.stage.module = r.createShaderModule(shaderFile("smooth.spv"));
         const uint32_t show = uint32_t(showing());
         const VkSpecializationMapEntry entry{20, 0, sizeof(show)};
         const VkSpecializationInfo spec{1, &entry, sizeof(show), &show};

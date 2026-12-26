@@ -143,40 +143,17 @@ target_link_libraries(raycore INTERFACE
 include(CheckIPOSupported)
 check_ipo_supported(RESULT IPO_SUPPORTED)
 
-# ============ DEMO HELPER FUNCTION ============
+# ============ RAY ============
 
-function(add_demo name dir)
-    qt_add_executable(${name} ${ARGN})
-
-    add_dependencies(${name} shaders)
-
-    target_include_directories(${name} PRIVATE ${dir})
-
-    target_link_libraries(${name} PRIVATE
-        raycore
-        Qt6::Widgets
-    )
-
-    # Copy shaders to build directory
-    add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${SHADER_BINARY_DIR} $<TARGET_FILE_DIR:${name}>/shaders
-    )
-
-    if(IPO_SUPPORTED)
-        set_property(TARGET ${name} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-        set_property(TARGET ${name} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
-    endif()
-endfunction()
-
-# ============ APPS ============
-
-add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
-    src/apps/ray/main.cpp
+# All of Ray but its program, for programs of its own and of others. They need
+# one header, include/rbc/rbc.h.
+add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/commands.cpp
     src/apps/ray/scene_session.cpp
     src/apps/ray/scene_editor.cpp
-    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp
+    src/apps/ray/scene_graph.cpp
+    src/apps/ray/workspace.cpp
+    src/apps/ray/panel_dock.cpp
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
@@ -197,7 +174,29 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/frame_stats.cpp
     src/apps/ray/stats_plate.cpp
     src/apps/ray/picture_stats.cpp
+    src/apps/ray/viewer.cpp
+    src/apps/ray/view.cpp
 )
+add_dependencies(rbc shaders)
+target_include_directories(rbc PUBLIC ${CMAKE_SOURCE_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
+target_compile_definitions(rbc PRIVATE RAY_SHADER_DIR="${SHADER_BINARY_DIR}")
+target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE raycore ray_physics ray_fall ray_solids ray_land)
+
+# The program reads its command line and uses more of the library than others can.
+qt_add_executable(ray src/apps/ray/main.cpp)
+target_include_directories(ray PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
+target_link_libraries(ray PRIVATE rbc raycore ray_physics ray_land)
+add_custom_command(TARGET ray POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_BINARY_DIR} $<TARGET_FILE_DIR:ray>/shaders)
+
+# The smallest program around the library.
+add_executable(rbc_window tools/rbc_window/main.cpp)
+target_compile_definitions(rbc_window PRIVATE RBC_FIRST_SCENE="${CMAKE_SOURCE_DIR}/scenes/planet/continents.scene")
+target_link_libraries(rbc_window PRIVATE rbc)
+
+if(IPO_SUPPORTED)
+    set_target_properties(rbc ray rbc_window PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
+endif()
 
 # ============ CLI TOOLS ============
 
@@ -258,9 +257,8 @@ target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
 add_library(ray_solids src/apps/ray/land_solids.cpp)
 target_link_libraries(ray_solids PUBLIC ray_land Qt6::Gui)
-target_link_libraries(ray PRIVATE ray_physics ray_fall ray_solids ray_land)
 list(JOIN BODY_PASSES "," PASSES)
-target_compile_definitions(ray PRIVATE RAY_BODY_PASSES=${PASSES})
+target_compile_definitions(rbc PRIVATE RAY_BODY_PASSES=${PASSES})
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 # The plants of scenes/planet take 90 MB, so a script grows them here.
@@ -344,6 +342,10 @@ if(BUILD_TESTING)
     if(Python3_FOUND)
         add_test(NAME play COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/play.py)
     endif()
+    add_executable(library_test tests/library.cpp)
+    target_link_libraries(library_test PRIVATE rbc)
+    add_test(NAME library COMMAND library_test)
+    set_tests_properties(library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)

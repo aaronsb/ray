@@ -138,7 +138,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     scene->overrides = overrides;
     if (drafts)
         addDrafts(*scene);
-    const auto base = file.isEmpty() ? QDir::currentPath() : QFileInfo(file).absolutePath();
+    const auto base = !file.isEmpty() ? QFileInfo(file).absolutePath() : untitledFolder.isEmpty() ? QDir::currentPath() : untitledFolder;
     std::string reason;
     if (!SceneLoader::loadString(source.toStdString(), *scene, (base + "/").toStdString(), &reason))
         return error(tr("Scene error — %1").arg(QString::fromStdString(reason)));
@@ -247,7 +247,7 @@ bool SceneSession::eventFilter(QObject* object, QEvent* event) {
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
     // Workspace actions own their shortcuts. A standalone viewer has no menu bar.
-    if (!direct)
+    if (!direct || guest)
         return false;
     const auto press = commands::pressed(QKeySequence(key->keyCombination()), {});
     const QString name = press ? press.command->name : "";
@@ -282,6 +282,7 @@ bool SceneSession::press(const QJsonArray& args) {
 }
 
 void SceneSession::say(const QString& text) {
+    if (told) return told(text);
     printf("%s\n", qPrintable(text));
     fflush(stdout);
     if (!direct) statusBar()->showMessage(text, 8000);
@@ -314,7 +315,9 @@ bool SceneSession::command(const QJsonArray& args) {
     if (op == "scene") {
         const QDir root(QStringLiteral(RAY_SCENE_DIR));
         if (args.size() == 1) {
-            printf("%s", qPrintable(sceneList(root, path, columns ? columns() : 100)));
+            const auto list = sceneList(root, path, columns ? columns() : 100);
+            if (told) return told(list), true;
+            printf("%s", qPrintable(list));
             fflush(stdout);
             if (!direct) statusBar()->showMessage(tr("The terminal lists the scenes"), 8000);
             return true;

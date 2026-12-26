@@ -1,7 +1,7 @@
 # How Ray renders a scene
 
-Ray has two applications. `ray` owns the Qt workspace, simulation and
-Vulkan viewer. `scenecheck` uses the same scene loader from the command
+Ray has two applications. `ray` is a small program on a library, `rbc`, that
+owns the Qt workspace, simulation and Vulkan viewer. `scenecheck` uses the same scene loader from the command
 line. Start with the [light field guide](light-field.md) for the visual
 effects or the [feature matrix](feature-matrix.md) for limitations.
 [How Ray draws a frame](how-it-works.md) explains the engine with diagrams
@@ -11,7 +11,9 @@ and times. This page is about the program around it and its buffers.
 
 | Stage | Code | Responsibility |
 | --- | --- | --- |
-| Startup | [main.cpp](../src/apps/ray/main.cpp) | Parse the command line, select a scene, create the Vulkan instance and configure device features |
+| Startup | [main.cpp](../src/apps/ray/main.cpp) | Parse the command line and select a scene |
+| Windows | [viewer.cpp](../src/apps/ray/viewer.cpp) | Create the Vulkan instance, configure device features, make a window for each scene and pass commands on to it |
+| Library | [rbc.h](../include/rbc/rbc.h), [view.cpp](../src/apps/ray/view.cpp) | Show a scene inside another program, see [Ray as a library](library.md) |
 | Editing | [workspace.cpp](../src/apps/ray/workspace.cpp), [scene_editor.cpp](../src/apps/ray/scene_editor.cpp), [scene_graph.cpp](../src/apps/ray/scene_graph.cpp) | Manage documents and navigation, expose includes and relationships |
 | Session | [scene_session.cpp](../src/apps/ray/scene_session.cpp) | Preview the root with open buffers, apply control values, route commands and replace the viewer on a successful load |
 | Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |

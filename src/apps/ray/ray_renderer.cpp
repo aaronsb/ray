@@ -1,4 +1,5 @@
 #include "ray_renderer.h"
+#include "shader_files.h"
 #include "world_tree.h"
 #include "live_land.h"
 #include "live_fall.h"
@@ -285,7 +286,7 @@ void RayRenderer::startBodyShaders(bool urgent) {
     if (b.modules.empty()) {
         for (auto& job : b.plan) {
             auto& module = b.modules[job->pass];
-            if (!module) module = createShaderModule(QCoreApplication::applicationDirPath() + QString("/shaders/bodies-%1.spv").arg(job->pass));
+            if (!module) module = createShaderModule(shaderFile(QString("bodies-%1.spv").arg(job->pass)));
             job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
         }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
@@ -1603,7 +1604,7 @@ void RayRenderer::createComputePipeline() {
         qFatal("Failed to create pipeline layout");
     }
 
-    QString shaderPath = QCoreApplication::applicationDirPath() + (m_field.room ? "/shaders/room.spv" : "/shaders/ray.spv");
+    QString shaderPath = shaderFile(m_field.room ? "room.spv" : "ray.spv");
     VkShaderModule shaderModule = createShaderModule(shaderPath);
 
     m_makingFrom.push_back(shaderModule);
@@ -2028,7 +2029,7 @@ void RayRenderer::createCausticsPipeline() {
     }
 
     // Create compute pipeline
-    QString shaderPath = QCoreApplication::applicationDirPath() + "/shaders/caustics.spv";
+    QString shaderPath = shaderFile("caustics.spv");
     VkShaderModule shaderModule = createShaderModule(shaderPath);
 
     m_makingFrom.push_back(shaderModule);
@@ -3154,16 +3155,15 @@ void RayRenderer::createPresentPipeline() {
 VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
                                          Draws draws, const VkSpecializationInfo* constants) {
     const bool splats = draws != Draws::Window && draws != Draws::OverWindow && draws != Draws::TracedDepth;
-    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
         stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stage.pName = "main";
     }
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = createShaderModule(dir + vertexName + ".spv");
+    stages[0].module = createShaderModule(shaderFile(vertexName + ".spv"));
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = createShaderModule(dir + colorName + ".spv");
+    stages[1].module = createShaderModule(shaderFile(colorName + ".spv"));
     stages[1].pSpecializationInfo = constants;
 
     VkPipelineVertexInputStateCreateInfo vertex{};

@@ -436,6 +436,7 @@ void SceneSession::updateTitle() {
 }
 
 bool SceneSession::error(const QString& message) {
+    refused = message;
     qWarning().noquote() << message;
     if (diagnostics) {
         diagnostics->setText(message);

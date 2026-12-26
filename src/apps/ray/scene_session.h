@@ -44,7 +44,10 @@ class SceneSession : public QMainWindow {
     // table, or what to know about one that worked.
     QString remark;
     QString path;
-    QString untitledSource;
+    QString untitledSource, untitledFolder; // the text of a scene without a file, and where names in it count from
+    bool guest = false; // in the window of another program, whose keys are not for us
+    std::function<void(const QString&)> told; // takes what would go to the terminal
+    const QString& whyNot() const { return refused; } // the last command or scene did not work
     bool open(QString file);
     bool preview(const Values& overrides = {});
     bool save(bool saveAs = false);
