@@ -1,4 +1,5 @@
 #include "looks.h"
+#include "air.h"
 #include "sky.h"
 #include "../climate/printed.h"
 #include "../climate/table.h"
@@ -57,6 +58,19 @@ places::Vec turned(const places::Vec& v, double east) { // around the axis of th
     return {c * v[0] + s * v[2], v[1], c * v[2] - s * v[0]};
 }
 
+// The light of the sky has one number in a scene and no color, and Ray counts it from the sun at the start of the scene. While
+// the sun is low there, that number gives a sky much too blue or a forest much too dark elsewhere. So the hour goes to the
+// nearest one at which the sun has set at the start or stands higher, and not much lower at the place. A Ray that takes the
+// light above the air would need none of this.
+double clearOf(const sky::Sky& made, double noon, const sky::Spot& at) {
+    const auto first = spotOf(start);
+    const auto height = [&](const sky::Spot& of, double n) { return sky::seen(sky::turned(made, n).sun, of).height; };
+    const double wished = height(at, noon);
+    for (int k = 0; k <= 360; ++k)
+        for (const double n : {noon - k * .25 * degree, noon + k * .25 * degree}) // later first, when the sun is higher
+            if (const double is = height(first, n); (is < .9 * degree || is > 15 * degree) && height(at, n) > wished - 3 * degree) return n;
+    return noon;
+}
 constexpr double orbitHeight = 5e6; // as in that scene
 const char* const planetName = "1-plates"; // of seed 1 with its usual sea, as Ray calls it
 
@@ -163,7 +177,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     constexpr double lowAbove = 31.1 * degree;
     const auto there = wish.at ? sky::Spot{wish.at->latitude * degree, wish.at->longitude * degree} : here;
     const bool high = wish.at && wish.at->orbit;
-    const auto day = sky::turned(*made, sky::morning(*made, there, high ? lowAbove : low));
+    const auto day = sky::turned(*made, clearOf(*made, sky::morning(*made, there, high ? lowAbove : low), there));
     const auto after = wish.sky && !wish.names ? sky::turned(*made, sky::night(*made, here)) : day;
     const auto& now = dark ? after : day;
     const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(day, here);
@@ -216,8 +230,11 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // does not take it from the sun, so it has to follow here. With the 0.34 of
     // the Earth a distant moon had bright clouds before a dark brown sky.
     const double size = std::min(radius / sunRadius / far, widest / today(8));
-    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
-        + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
+    // Its numbers are the light on the ground at the start. There the sun has another height at each hour, and the star stays the same.
+    const double stood = std::sin(today(2) * degree);
+    const auto lets = air::carried(stood, sun[1]);
+    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red * lets[0]) + " " + number(today(4) * seen.green * lets[1])
+        + " " + number(today(5) * seen.blue * lets[2]) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength * air::carriedSky(stood, sun[1])) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
     const auto sunHigh = [&](const sky::Spot& at) {
         const double is = sky::seen(now.sun, at).height / degree;
