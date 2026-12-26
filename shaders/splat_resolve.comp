@@ -127,11 +127,12 @@ void main() {
             for(int k=0;k<3;++k) sun[k]=discChannel(light[k],glow,sun[k],peak);
             rgb=pow(mix(light,sun,discOpen(seen.a)),vec3(1./2.2));
         }
-        imageStore(displayImage,pixel,vec4(rgb,1.));
+        // The alpha tells smooth.comp whether a body moves there.
+        imageStore(displayImage,pixel,vec4(rgb,show==showBlocks ? 1. : under.a));
         if(show==showDepth) {
             uint blocks=480u*270u;
             float open=levelDepth[uint(levelDepth.length())-blocks+uint(pixel.y/8)*((view.width+7u)/8u)+uint(pixel.x/8)];
-            imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),1.));
+            imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),under.a));
         }
         // How deep this pixel lets one see. What lies behind is not drawn in
         // the next frame, so it must not have helped to close the pixel, or it

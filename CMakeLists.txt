@@ -91,6 +91,19 @@ foreach(SHADER ${SHADERS})
     )
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
+# The passes that see bodies on a land, each in a file of its own. The first ones
+# take the driver longest. tests/body_passes.py finds out whether one is missing.
+set(BODY_PASSES 0 6 25 5 7 11)
+foreach(PASS ${BODY_PASSES})
+    set(SHADER_SPV ${SHADER_BINARY_DIR}/bodies-${PASS}.spv)
+    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV})
+    if(SPIRV_OPT)
+        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV}.raw
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    endif()
+    add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")
+    list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
+endforeach()
 
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
@@ -106,7 +119,7 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp src/parametric/land/standpoint.cpp src/parametric/land/navigator.cpp src/parametric/land/panel.cpp
     src/parametric/land/kinds.cpp
     src/parametric/land/high_clouds.cpp
     src/parametric/land/storms.cpp
@@ -163,7 +176,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/commands.cpp
     src/apps/ray/scene_session.cpp
     src/apps/ray/scene_editor.cpp
-    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
+    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
@@ -172,6 +185,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/live_fall.cpp
     src/apps/ray/residency.cpp
     src/apps/ray/tile_store.cpp
     src/apps/ray/walk.cpp
@@ -203,10 +217,50 @@ if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
 find_package(Bullet REQUIRED)
+
+# Jolt simulates the bodies on a land, with positions in doubles. Packages of it
+# usually have floats, so it is built here, from a file with a fixed checksum
+# that is fetched once. JOLT_SOURCE names a folder with the same version instead.
+set(JOLT_SOURCE "" CACHE PATH "Sources of Jolt Physics 5.7.0, or empty to fetch them")
+include(FetchContent)
+if(JOLT_SOURCE)
+    set(core ${JOLT_SOURCE}/Jolt/Core/Core.h)
+    set(found "nothing")
+    if(EXISTS ${core})
+        file(STRINGS ${core} numbers REGEX "define JPH_VERSION_(MAJOR|MINOR|PATCH) ")
+        string(REGEX REPLACE "[^0-9;]" "" found "${numbers}")
+        string(REPLACE ";" "." found "${found}")
+    endif()
+    if(NOT found STREQUAL "5.7.0")
+        message(FATAL_ERROR "JOLT_SOURCE has to hold Jolt Physics 5.7.0. In ${JOLT_SOURCE} there is ${found}.")
+    endif()
+    set(FETCHCONTENT_SOURCE_DIR_JOLT ${JOLT_SOURCE})
+endif()
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW) # times of files, from CMake 3.24 on
+endif()
+foreach(off GENERATE_DEBUG_SYMBOLS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION FLOATING_POINT_EXCEPTIONS_ENABLED ENABLE_ALL_WARNINGS
+        DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE ENABLE_OBJECT_STREAM ENABLE_INSTALL JPH_BUILD_SHARED_LIBS JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE)
+    set(${off} OFF CACHE INTERNAL "")
+endforeach()
+foreach(on DOUBLE_PRECISION CPP_RTTI_ENABLED CPP_EXCEPTIONS_ENABLED)
+    set(${on} ON CACHE INTERNAL "")
+endforeach()
+FetchContent_Declare(jolt URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz
+    URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc
+    DOWNLOAD_NO_PROGRESS ON SOURCE_SUBDIR Build)
+FetchContent_MakeAvailable(jolt)
+add_library(ray_fall src/apps/ray/fall.cpp src/apps/ray/jolt_contact.cpp)
+target_link_libraries(ray_fall PRIVATE Jolt)
+
 add_library(ray_physics src/apps/ray/physics.cpp src/apps/ray/walker.cpp)
 target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
-target_link_libraries(ray PRIVATE ray_physics ray_land)
+add_library(ray_solids src/apps/ray/land_solids.cpp)
+target_link_libraries(ray_solids PUBLIC ray_land Qt6::Gui)
+target_link_libraries(ray PRIVATE ray_physics ray_fall ray_solids ray_land)
+list(JOIN BODY_PASSES "," PASSES)
+target_compile_definitions(ray PRIVATE RAY_BODY_PASSES=${PASSES})
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 # The plants of scenes/planet take 90 MB, so a script grows them here.
@@ -277,11 +331,15 @@ if(BUILD_TESTING)
     find_program(SPIRV_DIS spirv-dis)
     if(SPIRV_DIS AND Python3_FOUND)
         add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+        if(SPIRV_OPT)
+            add_test(NAME body_passes COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/body_passes.py ${SPIRV_OPT} ${SHADER_BINARY_DIR}/ray.spv ${SHADER_SOURCE_DIR}/ray.comp ${BODY_PASSES})
+            set_tests_properties(body_passes PROPERTIES PROCESSORS 4)
+        endif()
     endif()
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
-    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics ray_land)
     add_test(NAME scene-runtime COMMAND scene_runtime_test)
     if(Python3_FOUND)
         add_test(NAME play COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/play.py)
@@ -289,6 +347,17 @@ if(BUILD_TESTING)
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)
+    add_executable(pendulum_test tests/pendulum.cpp)
+    target_link_libraries(pendulum_test PRIVATE ray_physics)
+    add_test(NAME pendulum COMMAND pendulum_test)
+    add_executable(fall_test tests/fall.cpp)
+    target_link_libraries(fall_test PRIVATE ray_fall)
+    add_test(NAME fall COMMAND fall_test)
+    add_executable(body_history_test tests/body_history.cpp)
+    add_test(NAME body_history COMMAND body_history_test)
+    add_executable(land_solids_test tests/land_solids.cpp)
+    target_link_libraries(land_solids_test PRIVATE ray_fall ray_solids ray_physics)
+    add_test(NAME land_solids COMMAND land_solids_test)
     add_executable(land_frame_test tests/land_frame.cpp)
     target_link_libraries(land_frame_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME land_frame COMMAND land_frame_test)
@@ -345,9 +414,13 @@ if(BUILD_TESTING)
     add_test(NAME shafts COMMAND shafts_test)
     add_executable(sun_disc_test tests/sun_disc.cpp)
     add_test(NAME sun_disc COMMAND sun_disc_test)
+    add_executable(ozone_test tests/ozone.cpp)
+    add_test(NAME ozone COMMAND ozone_test)
     add_executable(cloud_shade_test tests/cloud_shade.cpp)
     target_link_libraries(cloud_shade_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME cloud_shade COMMAND cloud_shade_test)
+    add_executable(exposure_test tests/exposure.cpp)
+    add_test(NAME exposure COMMAND exposure_test)
     add_executable(cloud_between_test tests/cloud_between.cpp)
     target_link_libraries(cloud_between_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME cloud_between COMMAND cloud_between_test)
@@ -361,8 +434,8 @@ if(BUILD_TESTING)
     target_compile_definitions(commands_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
     add_test(NAME commands COMMAND commands_test ${CMAKE_SOURCE_DIR}/docs/scene-controls.md)
     add_executable(command_controls_test tests/command_controls.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
-    target_link_libraries(command_controls_test PRIVATE raycore Qt6::Widgets ray_physics)
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(command_controls_test PRIVATE raycore Qt6::Widgets ray_physics ray_land)
     add_test(NAME command_controls COMMAND command_controls_test)
     set_tests_properties(command_controls PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -377,6 +450,17 @@ if(BUILD_TESTING)
     add_test(NAME land COMMAND land_test)
     add_executable(planet_test tests/planet.cpp)
     target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
+    foreach(NAME standpoint navigator)
+        add_executable(${NAME}_test tests/${NAME}.cpp)
+        target_link_libraries(${NAME}_test PRIVATE ray_land Threads::Threads)
+        target_compile_definitions(${NAME}_test PRIVATE RAY_LAND="${CMAKE_SOURCE_DIR}/src/parametric/land")
+        add_test(NAME ${NAME} COMMAND ${NAME}_test)
+    endforeach()
+    add_executable(panel_dock_test tests/panel_dock.cpp src/apps/ray/panel_dock.cpp)
+    target_include_directories(panel_dock_test PRIVATE src)
+    target_link_libraries(panel_dock_test PRIVATE raycore Qt6::Widgets ray_land)
+    add_test(NAME panel_dock COMMAND panel_dock_test)
+    set_tests_properties(panel_dock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(residency_test tests/residency.cpp src/apps/ray/residency.cpp)
     target_include_directories(residency_test PRIVATE src/apps/ray)
     target_link_libraries(residency_test PRIVATE ray_land Qt6::Gui Threads::Threads)
@@ -385,6 +469,11 @@ if(BUILD_TESTING)
     target_include_directories(tile_store_test PRIVATE src/apps/ray)
     target_link_libraries(tile_store_test PRIVATE ray_land Qt6::Gui Threads::Threads)
     add_test(NAME tile_store COMMAND tile_store_test)
+    add_executable(same_tiles_test tests/same_tiles.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
+    target_include_directories(same_tiles_test PRIVATE src/apps/ray)
+    target_link_libraries(same_tiles_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME same_tiles_plains COMMAND same_tiles_test plains)
+    add_test(NAME same_tiles_sea COMMAND same_tiles_test sea)
     add_executable(residency_time tests/residency_time.cpp src/apps/ray/residency.cpp)
     add_executable(tile_pages_test tests/tile_pages.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
     target_link_libraries(tile_pages_test PRIVATE Qt6::Gui Threads::Threads)

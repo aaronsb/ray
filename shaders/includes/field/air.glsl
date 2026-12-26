@@ -5,6 +5,7 @@
 // that leave the eye, see shafts.glsl. Then pass 30 follows the light along one
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 #include "shafts.glsl"
+#include "../ozone.glsl"
 const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airWide = 256, airHigh = 64, airBounce = 32;
@@ -54,7 +55,7 @@ float airHeight(vec3 p) {
     float more = dot(p,p)+2.*airRadius*p.y;
     return more/(sqrt(airRadius*airRadius+more)+airRadius);
 }
-vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),max(0.,1.-abs(h-25000.)/15000.)); }
+vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),ozoneAt(h)); }
 
 vec3 airRead(uint start, ivec2 size, vec2 at) {
     at = clamp(at,vec2(0.),vec2(size)-1.001);
@@ -319,12 +320,12 @@ vec3 airScale(out vec3 sun) {
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
+#include "exposure.glsl"
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
-    bool high = fromHigh(); // white clouds fill the view, so the exposure falls earlier
-    float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
+    float now = standColor[0].w > 0. ? standColor[0].w : 1.;
+    vec2 sum = vec2(0.), seen = vec2(0.); // of all places, and of those that are not dark
     const ivec2 grid = ivec2(32,18);
-    int seen = 0;
     for (int k=0; k<grid.x*grid.y; ++k) {
         vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
         // What displayRGB pressed together comes apart again, or a white picture
@@ -334,15 +335,12 @@ void adaptEye() {
         if (peak > .75 && lights[0].intensity > 0.) c *= freePeak(peak)/peak;
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
-        // The dark of space tells nothing about the light.
-        if (bright < .03 && high) continue;
-        sum += log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
-        ++seen;
+        vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
+        sum += counts*log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
+        seen += counts;
     }
-    float mean = seen > 0 ? exp(sum/float(seen)) : .1, want = 1.;
-    if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
-    else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
-    want *= eyeSet.x;
+    vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
+    float want = eyeSet.x*exposureWanted(airHeight(pc.camPos),mean.x,mean.y,lampLit() ? 4000. : 7.);
     standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 
@@ -462,8 +460,7 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
     vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
     vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    float ozone = .25*(airLayers(a).z+2.*airLayers(.5*(a+b)).z+airLayers(b).z);
-    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozone))+airLight(dir,far);
+    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozoneBetween(a,b)))+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().
