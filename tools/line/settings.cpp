@@ -34,6 +34,8 @@ const std::vector<Settings::Known>& Settings::known() {
         {"mode", "mode dark | light | desktop", "The colors of the window. desktop follows the settings there.", {"dark", "light", "desktop"}, false, one({"dark", "light", "desktop"}), "desktop"},
         {"size", "size 1 ... 3", "How large the letters and the figures of the window are, in steps of a quarter. Without it, as the screen needs it.", sizes, false, one(sizes), "as the screen needs it"},
         {"lines", "lines quiet | summary | all", "How much the command line prints.", {"quiet", "summary", "all"}, false, one({"quiet", "summary", "all"}), "summary"},
+        {"atlas", "atlas open | closed", "Whether the map of the whole surface shows beside a body that nothing circles.", {"open", "closed"}, false, one({"open", "closed"}), "open"},
+        {"atlas-with-others", "atlas-with-others open | closed", "The same for a body that others circle, where the map takes room from them.", {"open", "closed"}, false, one({"open", "closed"}), "closed"},
         {"exposure", "exposure eye | camera | fixed [STOPS]", "How bright Ray's picture is, and what sets it. Each stop doubles or halves the light.", {"eye", "camera", "fixed"}, false, exposure, "eye"},
         {"mapping", "mapping NAME", "Which light becomes which color, a file in the folder mappings.", {}, false, name, "eye"},
         {"panes", "panes NAME ...", "The panes that are open.", {}, true, [](const QStringList& w) { return w.isEmpty() ? QString("it takes the names of panes.") : QString(); }},

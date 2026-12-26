@@ -329,7 +329,7 @@ def completes(folder):
             assert answer["of"] == text, answer
             return answer["completed"], answer["offers"]
 
-        assert tab("set ") == ("set ", ["mode", "size", "lines", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
+        assert tab("set ") == ("set ", ["mode", "size", "lines", "atlas", "atlas-with-others", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
         assert tab("load ") == ("load ", ["1797", "190", "sun"]) and tab("load 17") == ("load 1797", [])
@@ -403,7 +403,7 @@ def lists(folder):
         for what, asks in {"places": "go p12 ", "systems": "load ", "settings": "set ", "mappings": "set mapping ", "scenes": "scene ", "commands": "help "}.items():
             assert names("list " + what) == tab(asks) != [], f"list {what} and Tab differ"
         # A setting says what holds, also if nobody has chosen it.
-        assert [row[1] for row in answer("list settings")["details"]["rows"]] == ["desktop (default)", "as the screen needs it (default)", "summary (default)", "eye (default)", "eye (default)"]
+        assert [row[1] for row in answer("list settings")["details"]["rows"]] == ["desktop (default)", "as the screen needs it (default)", "summary (default)", "open (default)", "closed (default)", "eye (default)", "eye (default)"]
         answer("set mode dark")
         assert answer("list settings")["details"]["rows"][0][1] == "dark" and answer("set mode none")["summary"] == "Mode: desktop"
         answer("set size 2")
@@ -722,6 +722,24 @@ def orbits(folder):
         until(lambda: "panes" not in (Path(REMEMBERED.name) / "navigator").read_text(), "the line does not forget the panes")
 
 
+def surfaces(folder):
+    """The window asks what is known of the surface of the body one looks at, and again when its climate changes."""
+    with Whole(folder) as whole:
+        one = Navigator(folder)
+        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "surface" in (t := json.loads(line))]
+        regions = lambda body, why: until(lambda: (last := told()[-1:]) and last[0]["surface"] == body and last[0], why, 20)["regions"]
+        try:
+            whole.type("at p12")
+            before = regions("p12", "nothing is known of p12")
+            assert before[0] == "sea" and len(before) > 2, before
+            whole.type("state star.mass .6 sun")
+            until(lambda: told()[-1]["regions"] == ["sea", "EF"], "a colder star does not change the regions", 20)
+            whole.type("at p1")
+            assert not regions("p1", "p1 says nothing") and "no air" in told()[-1]["says"][0], told()[-1]
+        finally:
+            one.close()
+
+
 def draws_what_is_missing(folder):
     """A program draws the bodies without a picture, the shown one first, and again after a change."""
     drawer = folder / "drawer.py"
@@ -910,7 +928,7 @@ def main():
     from_here_down()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, sky, killed):
+    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, surfaces, draws_what_is_missing, sky, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

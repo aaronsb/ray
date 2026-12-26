@@ -80,6 +80,9 @@ def arguments():
     parser.add_argument("--back", metavar="FILE", help="let these bodies step back: they stay in their places, but pale")
     parser.add_argument("--valued", action="store_true",
                         help="something beside the figure shows the values, so a body that stands alone does without them")
+    parser.add_argument("--turning", action="store_true",
+                        help="leave room for the body at the left, which a window draws as a ball that turns, and for its map. --map says where")
+    parser.add_argument("--atlas", choices=("open", "closed"), help="with --turning: whether its map shows. If left out, only when nothing circles it")
     parser.add_argument("--map", metavar="FILE", help="what lies where in the picture, as JSON")
     parser.add_argument("--by", choices=("well", "orbit"), help="all bodies in one row, by gravity well or by orbit, with all values")
     parser.add_argument("--on", choices=wells.AXES, default="escape", help="what several systems are compared by")
@@ -98,7 +101,8 @@ def draw(options, read):
     else:
         if not math.isfinite(options.start):
             raise ValueError("--from takes a number of columns")
-        scope = Scope(systems[0], options.at, options.plates, options.above, int((options.width or 1280) / options.size), options.start, ids(options.hide), ids(options.back), options.valued)
+        scope = Scope(systems[0], options.at, options.plates, options.above, int((options.width or 1280) / options.size), options.start, ids(options.hide), ids(options.back), options.valued, options.turning,
+                      None if options.atlas is None else options.atlas == "open")
         figure = scope.g
         if options.map:
             put(options.map, lambda part: part.write_text(json.dumps(painters.larger(scope.map(), options.size), indent=1) + "\n", encoding="utf-8"))
