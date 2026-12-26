@@ -236,6 +236,6 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     else if (water.startsWith("boils")) said << "Its water boils away. Ray still shows a sea.";
     else if (value(body, "sea").isDouble() && value(body, "sea").toDouble() <= 0) said << "It has no sea. Ray still shows one.";
     else if (value(body, "sea").isDouble()) said << "Its sea covers " + percent(value(body, "sea").toDouble()) + " of the ground. In Ray it is 71 %.";
-    if (wish.sky && (dark || wish.place == "orbit")) said << "The stars are made up.";
+    if (wish.sky && (dark || high || wish.place == "orbit")) said << "The stars are made up.";
     return {text, table, lights, "continents", said, {}, stand};
 }
