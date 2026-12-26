@@ -28,7 +28,7 @@ const std::vector<std::pair<QString, QString>>& Line::lists() {
 }
 
 QStringList Line::offered(const QString& what, const QString& at) const {
-    if (what == "places") return worlds[at].toVariant().toStringList();
+    if (what == "places") return worlds[at].toVariant().toStringList() + been.value(state.seed + " " + at);
     if (what == "systems") return kept().keys();
     if (what == "mappings") return mappings.names();
     if (what == "changes") return state.stated.keys();
@@ -172,8 +172,8 @@ QString Line::list(const QString& of, QString& said) {
         auto others = ids();
         others.removeIf([&](const QString& id) { return !worlds.contains(id); });
         if (names.isEmpty()) return done("Ray cannot show " + state.at + (others.isEmpty() ? "." : ". It can show " + others.join(", ") + "."), {});
-        for (const auto& n : names) row({n, n == "coast" ? "on a shore" : n == "orbit" ? "above it" : n == "night" ? "on a shore, with other bodies in the sky" : n == "home" ? "where the scene starts" : ""}, "go " + state.at + " " + n);
-        return done(number(int(names.size()), "place") + " on " + state.at, {"place", "where"});
+        for (const auto& n : names) row({n, n == "coast" ? "on a shore" : n == "orbit" ? "above it" : n == "night" ? "on a shore, with other bodies in the sky" : n == "home" ? "where the scene starts" : n.endsWith(" orbit") ? "high above it" : "where you were"}, "go " + state.at + " " + n);
+        return done(number(int(names.size()), "place") + " on " + state.at + ", or any by latitude and longitude, such as 31.5 N 14 W", {"place", "where"});
     }
     if (of == "systems") {
         const auto files = kept();

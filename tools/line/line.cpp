@@ -1,5 +1,6 @@
 #include "line.h"
 #include "known.h"
+#include "coordinates.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -70,7 +71,7 @@ Line::Line() {
         {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, liquid. It hides nothing, filter does that.",
          [](const QStringList& w) { return w.size() < 2 ? Ask{"grep for what?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) { return search(w.mid(1).join(' '), said); }},
-        {"go", "go BODY PLACE", "Send Ray to a place on a body.",
+        {"go", "go BODY PLACE", "Send Ray to a place on a body: one of those in list places, or any by latitude and longitude, such as go p12 31.5 N 14 W. With orbit behind it, high above that place.",
          [this](const QStringList& w) {
              if (w.size() < 2) return Ask{"go to which body?", "body", reachable()}; // Tab offers the places here too
              const auto there = offered("places", w[1]);
@@ -79,16 +80,36 @@ Line::Line() {
          [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
              if (!ray || !scene) return "Ray is not here.";
-             const auto to = pick(w.value(2), offered("places", w[1]));
+             auto to = pick(w.value(2), offered("places", w[1]));
+             const bool spot = Coordinates::begins(w.value(2));
+             if (spot) {
+                 QString why;
+                 const auto at = Coordinates::read(w.mid(2).join(' '), &why);
+                 if (!at) return why;
+                 to = at->text();
+             }
              const auto next = scene(data(), w[1], to);
              if (!next.refused.isEmpty()) return next.refused;
              if (to.isEmpty()) return "There is no place " + w.value(2) + " on " + w[1] + ". There are " + next.places.join(", ") + ".";
+             if (spot) {
+                 auto& last = been[state.seed + " " + w[1]];
+                 last.removeAll(to), last.prepend(to), last = last.mid(0, 8);
+             }
              shown = w[1], world = next, place = to;
              explain();
-             if (ray->shows(world.file)) return ray->go(place);
+             if (ray->shows(world.file)) return ray->go(goal());
              if (ray->running() && !(watched && watched())) news << "Ray loads " + shown + ".";
-             ray->show(world.file, place, false);
+             ray->show(world.file, goal(), false);
              return {};
+         },
+         // What a spot goes on with: the rest of one where somebody was, or above it.
+         [this](const QStringList& w, const QString&) {
+             QStringList all;
+             const auto so = w.mid(2).join(' ');
+             if (so.isEmpty()) return all;
+             for (const auto& s : offered("places", w[1])) if (s.startsWith(so + " ")) all << s.mid(so.size() + 1);
+             if (const auto s = Coordinates::read(so); s && !s->orbit && w.size() == 6) all << "orbit";
+             return all;
          }},
         {"snapshot", "snapshot [BODY] [> FILE]", "Put the figure of a body into the history, as things are now. It stays as it was. > FILE keeps the picture.", none,
          [this](const QStringList& w, QString&) -> QString {
@@ -225,9 +246,10 @@ Line::Line() {
              for (const auto& row : differences(old, {w[1], shown}, w[1] + "." + w[2])) said += "\n" + row;
              return {};
          }},
-        {"why", "why BODY.PROPERTY", "Where a value comes from.", value,
+        {"why", "why BODY.PROPERTY", "Where a value comes from. why BODY.map says what its map is based on.", value,
          [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
+             if (w[2] == "map" && mapped(w[1])) return surface(data(), w[1], said);
              const auto ran = make(state, {"--why", w[1] + "." + w[2]});
              said = QString::fromUtf8(ran.out).trimmed();
              return ran.code ? QString::fromUtf8(ran.error).trimmed() : QString();
@@ -249,7 +271,6 @@ Line::Line() {
              if (ran.code) return QString::fromUtf8(ran.error).trimmed();
              QFile file(w.mid(1).join(' '));
              if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(ran.out) != ran.out.size() || !file.flush()) return file.fileName() + ": " + file.errorString();
-             if (w[2] == "map" && mapped(w[1])) return surface(data(), w[1], said);
              said = "Kept in " + file.fileName();
              return {};
          }},
@@ -458,6 +479,8 @@ void Line::explain() {
     explained = world.said;
 }
 
+Ray::Goal Line::goal() const { return world.spot ? *world.spot : Ray::Goal{world.places.contains(place) ? place : world.places.value(0)}; }
+
 // The body that Ray shows or loads, since somebody may look at another one.
 void Line::showing() {
     const auto is = ray && ray->shows(world.file) ? shown : QString();
@@ -477,7 +500,7 @@ void Line::follow() {
     }
     if (world.file == was.file) return;
     const bool stay = world.ground == was.ground;
-    ray->show(world.file, world.places.contains(place) ? place : world.places.value(0), stay);
+    ray->show(world.file, goal(), stay);
     explain();
     // A window shows by itself that Ray loads.
     if (!watched || !watched()) news << "Ray loads it again.";
@@ -654,6 +677,15 @@ bool Line::mapped(const QString& id) const { return surface && body(id) && (body
 
 QString Line::whole(QStringList& all) const {
     const auto* word = all.size() > 1 ? find(all[0]) : nullptr;
+    // A spot is several words, and always the same ones.
+    if (word && word->takes == Takes::Place)
+        for (const int from : {1, 2}) {
+            if (!Coordinates::begins(all.value(from)) || body(all[from])) continue;
+            if (from == 1 && !worlds.contains(state.at)) return "go " + all.mid(1).join(' ') + " needs a body that Ray can show, and " + state.at + " is none.";
+            if (from == 1) all.insert(1, state.at);
+            if (const auto spot = Coordinates::read(all.mid(2).join(' '))) all = all.mid(0, 2) + split(spot->text());
+            break;
+        }
     const int k = word && all.size() > 2 && all[1] == "-a" ? 2 : 1; // tree -a BODY
     if (!word || word->takes == Takes::Nothing || body(all[k])) return {};
     const auto name = all[k];
@@ -866,6 +898,7 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
         if (done.size() == 1 && word->takes != Takes::Nothing) options = offers(word->takes, start);
         options = word->takes == Takes::Place ? options + missing : missing + options; // where one is, a place is nearer than another body
         if (word->more) options << word->more(done, start);
+        if (const auto dot = start.lastIndexOf('.'); word->name == "why" && done.size() == 1 && mapped(dot > 0 ? reach(start.left(dot)) : state.at)) options << start.left(dot + 1) + "map";
     }
     options.removeDuplicates();
     std::vector<std::string> like;
@@ -892,4 +925,3 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     }
     return {(head + common + (on ? " " : "")).toStdString(), {}};
 }
-        if (const auto dot = start.lastIndexOf('.'); word->name == "why" && done.size() == 1 && mapped(dot > 0 ? reach(start.left(dot)) : state.at)) options << start.left(dot + 1) + "map";

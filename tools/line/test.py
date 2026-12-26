@@ -37,6 +37,11 @@ for line in sys.stdin:
         elif isinstance(words[1], str) and not (os.path.exists("{folder}/new") and isinstance(words[2], (int, float))): print("Rejected scene command: STOPS must be a number from -10 to 10.", flush=True)
         elif len(words) > 2 and not isinstance(words[2], (bool, int, float)): print("Rejected scene command: ADAPTS must be on or off.", flush=True)
         elif isinstance(words[1], str): print("The exposure is " + words[1] + ", " + str(words[2]) + " stops.", flush=True)
+    if line.startswith('["goto","1-plates@'):  # west of longitude 0 all is sea, east of it 812.4 m high
+        at = [float(v) for v in json.loads(line)[1].split("@")[1].split(",")]
+        deep = (0 if at[1] < 0 else 812.4) - at[2]
+        if deep > .05 and not os.path.exists("{folder}/says-no-height"): print("This address is %.*f m below the %s, so the view is from there." % (deep < 1000, deep, "surface of the sea" if at[1] < 0 else "ground"), flush=True)
+    if line == '["is-this-the-ground"]\\n': print("Rejected scene command: There is no command is-this-the-ground.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line.startswith('["scene"') and os.path.exists("{folder}/refuses"): print("Rejected scene command: " + line.split('"')[3] + " did not open, and the scene stays as it was.", flush=True)
     if line.startswith('["scene"') and os.path.exists("{folder}/dies"): sys.exit(3)
@@ -730,6 +735,55 @@ def surfaces(folder):
             one.close()
 
 
+def anywhere(folder):
+    """go takes any latitude and longitude, and finds the ground there by what Ray says."""
+    refused = all_of(script("go p12 31.5 N\ngo p12 95 N 14 W\ngo 31.5 N 14 W\ngo p12 3 N 4 E high\ngo p12 3 N 4 S\ngo p12 31,5 14 7\ngo p4 3 N 4 E\n", code=1), "refused")
+    assert [r.split()[0] for r in refused] == ["A", "Latitude", "go", "Behind", "A", "A", "p4"], refused
+    with Whole(folder) as whole:
+        one = Visitor(folder / "s", "one")
+        until(lambda: one.heard(), "silence")
+        inside = lambda: [json.loads(line) for line in whole.read("ray.in").splitlines()]
+        gone = lambda: [a[1] for a in inside() if a[0] == "goto"]
+        lands = lambda count, where: until(lambda: len(gone()) == count and gone()[-1], f"Ray does not come to {where}: {gone()}")
+        said = lambda: "\n".join(a.get("said", "") for a in one.heard())
+        whole.type("go p12 31.5n, 14 E"), whole.type("stats")  # what somebody says meanwhile leaves the camera on its way
+        assert lands(3, "land").startswith("1-plates@31.5000000,14.0000000,814.40,"), gone()
+        # Once deep, once closer for another digit, and then on the ground.
+        assert [float(a.split(",")[2]) for a in gone()] == [-1000, 312, 814.4], gone()
+        assert ["viewpoint", "there"] in inside() and "(viewpoint there " in Path(whole.read("ray.args").splitlines()[-1]).read_text()
+        assert {"line": "go p12 31.5 N 14 E", "from": "terminal"} in one.heard() and "the sun stands 10 degrees high" in said(), said()
+        assert "below the ground" not in said() and "is-this" not in str([a for a in one.heard() if "ray" not in a]), "what the line asks for itself is heard"
+        whole.type("go p12 31.5 S 14 W")
+        assert float(lands(6, "the sea").split(",")[2]) == 30 and gone()[-1].startswith("1-plates@-31.5000000,-14.0000000,"), gone()
+        until(lambda: "There is sea. The camera is 30 m above the water." in said(), "nobody says that this is the sea")
+        whole.type("go p12 31.5 S 14 W orbit")
+        assert lands(7, "the orbit").endswith(",5000000.00,0.00,-90.00"), gone()
+        # A change of the light leaves somebody there. While the camera is on its way, it goes on to the same place.
+        whole.type("state star.mass 0.6 sun")
+        assert lands(8, "where it was") == "terra@1,2,3,4,5"
+        # A Ray that says nothing about heights gets a camera above all mountains.
+        (folder / "says-no-height").touch()
+        whole.type("go p12 10 N 20 E")
+        assert float(lands(10, "above it").split(",")[2]) == 9000 and until(lambda: "does not say how high" in said(), "no word about it")
+        # These places are among the others: in the list, and for Tab.
+        whole.type("at p12"), whole.type("list places")
+        rows = until(lambda: [e["details"]["rows"] for e in ended(one.heard()) if e["command"] == "list places"], "no list")[0]
+        assert [r[0] for r in rows][-4:] == ["10 N 20 E", "31.5 S 14 W orbit", "31.5 S 14 W", "31.5 N 14 E"], rows
+
+        def tab(text):
+            before = sum("completed" in a for a in one.heard())
+            one.send("\t" + text)
+            answer = until(lambda: [a for a in one.heard() if "completed" in a][before:], f"no answer to {text}")[0]
+            return answer["completed"], answer["offers"]
+
+        assert tab("go p12 10") == ("go p12 10 N 20 E", []) and tab("go 10") == ("go 10 N 20 E", []) and tab("go p12 31.5 N ") == ("go p12 31.5 N 14 E", [])
+        assert tab("go p12 10 N 20 E o") == ("go p12 10 N 20 E orbit", []) and tab("go p12 7 S 8 W ") == ("go p12 7 S 8 W orbit", [])
+        assert "31.5 N 14 E" in tab("go p12 ")[1] and tab("why map") == ("why map", []) and tab("why p12.ma") == ("why p12.ma", ["p12.mass", "p12.map"])
+        # The next system has another p12.
+        whole.type("seed 5"), whole.type("undo"), whole.type("why p12.map")
+        until(lambda: "poles get more light" in said() and "How dry a place is" in said(), "nothing says what the map is based on")
+
+
 def draws_what_is_missing(folder):
     """A program draws the bodies without a picture, the shown one first, and again after a change."""
     drawer = folder / "drawer.py"
@@ -935,7 +989,7 @@ def main():
     from_here_down()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, surfaces, draws_what_is_missing, sky, killed):
+    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, surfaces, anywhere, draws_what_is_missing, sky, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

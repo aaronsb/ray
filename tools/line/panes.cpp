@@ -219,12 +219,13 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
         page->open = id, page->update();
     };
     page->ball.send = [this](const QString& line) { this->link.send(line, "system"); };
+    page->ball.chosen = page->kept;
     page->goes = [this](const QString& line) { this->link.send(line, "system"); };
     page->draws = [this](QPainter& g, const QString& id, const QRectF& at) {
         for (const auto& b : this->link.now["bodies"].toArray()) {
             if (b.toObject()["id"] != id) continue;
             const auto room = page->ball.beside(id, QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8));
-            const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id), page->ball.rows(id));
+            const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id, page->ball.spot(id)), page->ball.rows(id));
             if (this->link.tell) {
                 QJsonArray ways;
                 for (const auto& w : drawn.ways) ways.append(QJsonObject{{"way", w.name}, {"line", w.line}, {"x", w.box.center().x()}, {"y", w.box.center().y()}});
