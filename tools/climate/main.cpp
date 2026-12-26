@@ -20,6 +20,7 @@ int main(int n, char** a) {
     if (!c.outside.empty()) { std::printf("outside of its range: %s\n", c.outside.c_str()); return 0; }
     if (b.faces) {
         std::printf("warmth %.1f K, %.0f %% white, water may be liquid on %.0f %%, carbon dioxide %.5f bar\nangle from the point under the star  warmth\n", c.warmth, 100 * c.white, 100 * c.thawed, c.carbonDioxide);
+        if (!c.noEye.empty()) std::printf("(no shares: %s)\n", c.noEye.c_str());
         for (int i = 0; i < Climate::places; ++i) std::printf("  %3d  %5.1f K\n", 10 * i, c.fromNoon[i]);
         std::printf("note: %s%s\n", c.note.c_str(), c.settled ? "" : ". The years did not repeat within 400");
         return 0;

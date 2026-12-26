@@ -37,7 +37,7 @@ template <typename Read> std::function<Value(Ask&)> from(Read read, Holds holds 
         if (!v.is()) return Value::nothing(v.none);
         if (!v.whole) return Value::nothing("settled was stated, so nothing was worked out");
         const auto& c = *static_cast<const climate::Climate*>(v.whole.get());
-        if (holds == (std::isnan(c.thawed) ? Facing : Turning)) return Value::nothing(why);
+        if (holds == (c.faces() ? Turning : Facing)) return Value::nothing(why);
         a.note(!v.note.empty(), v.note);
         return read(c);
     };
@@ -49,21 +49,23 @@ Value waterThen(Ask& a, const Value& byLight) {
     a.note(false, "");
     if (byLight.text == "boils away") { a.say("this light boils a sea away, so the climate is that of dry ground"); return byLight; }
     const auto& c = *static_cast<const climate::Climate*>(settled.whole.get());
-    const double air = a("climate-pressure"), warmth = a("warmth"), white = a("white"), boils = 1 / (1 / 373.15 - 8.314 * std::log(air / 1.01325) / 40700); // the heat that turns water into vapor, J/mol
+    const double air = a("climate-pressure"), warmth = a("warmth"), boils = 1 / (1 / 373.15 - 8.314 * std::log(air / 1.01325) / 40700); // the heat that turns water into vapor, J/mol
     if (air < climate::water.pressure / 1e5) return a.say("by the climate: under so little air ice turns into vapor and never into water"), "frozen";
-    if (warmth > boils) return a.say("by the climate: under this air water boils above " + std::to_string(int(boils)) + " K"), "boils away";
-    if (const double share = c.thawed; !std::isnan(share)) { // one side always faces the star
-        if (share <= 0) return a.say("by the climate: even under the star the mean lies below freezing"), "frozen";
-        char text[120]; std::snprintf(text, sizeof text, "by the climate: in an eye under the star, on %.2g of the ground", share);
+    if (warmth > boils && !c.faces()) return a.say("by the climate: under this air water boils above " + std::to_string(int(boils)) + " K"), "boils away";
+    if (c.faces()) {
+        if (c.fromNoon[0] <= climate::water.triple) return a.say("by the climate: even under the star the mean lies below freezing"), "frozen";
+        if (std::isnan(c.thawed)) return a.say("by the climate: in an eye under the star. How large it is, is not known"), "may be liquid";
+        char text[120]; std::snprintf(text, sizeof text, "by the climate: in an eye under the star, on %.2g of the ground", c.thawed);
         return a.say(text), "may be liquid";
     }
     if (c.warmest <= 273.15) return a.say("by the climate: it freezes the whole year, at every latitude"), "frozen";
-    char text[120];
+    char text[120]; const double white = a("white");
     if (white > .9) return std::snprintf(text, sizeof text, "by the climate: %.2g of it is white in the mean of the year", white), a.say(text), "frozen";
     if (*std::max_element(c.latitudes.begin(), c.latitudes.end()) > 273.15) return a.say("by the climate: at some latitudes the mean of the year lies above freezing"), "may be liquid";
     std::snprintf(text, sizeof text, "by the climate: the mean of the year lies below freezing, but summers thaw it. %.2g of it is white in the mean", white);
     return a.say(text), "may be liquid";
 }
+Value known(const climate::Climate& c, double share) { return c.noEye.empty() ? Value(share) : Value::nothing(c.noEye); }
 template <size_t n> std::vector<double> list(const std::array<double, n>& a) { return {a.begin(), a.end()}; }
 
 } // namespace
@@ -77,9 +79,9 @@ void addClimate(Module& to, Kinds kinds) {
     add("warmth", "K", "of the ground at the height of the sea, the mean of ball and year", from([](const Climate& c) { return c.warmth; }));
     add("latitudes", "K", "the same for 19 latitudes, each 10 degrees from the south pole to the north", from([](const Climate& c) { return list(c.latitudes); }, Turning));
     add("from-noon", "K", "the same where one side always faces the star, for 19 angles, each 10 degrees from the point under the star to the one opposite", from([](const Climate& c) { return list(c.fromNoon); }, Facing, "it turns under its star. The row latitudes has the warmth"));
-    add("thawed", "", "where one side always faces the star: share of the ground where the mean lies above freezing, an eye under the star", from([](const Climate& c) { return c.thawed; }, Facing, "it turns under its star. The row latitudes has the warmth"));
+    add("thawed", "", "where one side always faces the star: share of the ground where the mean lies above freezing, an eye under the star", from([](const Climate& c) { return known(c, c.thawed); }, Facing, "it turns under its star. The row latitudes has the warmth"));
     add("snow-line", "m", "above it snow outlasts the year, for the same latitudes. null if that is over 12 km", from([](const Climate& c) { return list(c.snowLine); }, Turning));
-    add("white", "", "share under snow or ice, the mean of the year", from([](const Climate& c) { return c.white; }));
+    add("white", "", "share under snow or ice, the mean of the year", from([](const Climate& c) { return known(c, c.white); }));
     add("cloud", "", "share under cloud", from([](const Climate& c) { return c.cloud; }, Turning, underStar));
     add("freezes", "", "what lies frozen somewhere in the year", from([](const Climate& c) { return Value(c.freezes); }, Turning, "one side always faces the star, and for such a body this is not worked out yet"));
     add("climate-albedo", "", "the light sent back, with this ice and cloud. The row albedo is what is guessed without a climate", from([](const Climate& c) { return c.albedo; }, Turning, underStar));
