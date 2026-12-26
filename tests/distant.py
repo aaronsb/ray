@@ -108,7 +108,7 @@ def test_ball(folder):
     toward, far, radius = turned(way(23, 62)), 3e7, 2e6
     # A star of its own lights it from the side, so one part of it is dark. The
     # sun of the scene stands elsewhere.
-    sun, star = (-60, 10), (100, 30)
+    sun, star = (-60, 30), (100, 30)
     middle = add(view.world, toward, far)
     ball = body("ball", middle, radius, '(picture "globe.png") (light (toward {} {} {}) (strength 2))'.format(*turned(way(*star))))
     with Viewer(scene(folder, "ball", view, sun, ball)) as viewer:
@@ -184,6 +184,36 @@ def test_behind_planet(folder):
     assert behind > 300 and above > 300, "the test sees too little of the ball"
 
 
+def test_behind_hills(folder):
+    # A large ball low in the south, partly behind the mountains. By day the colors
+    # tell land from sky, and by night nothing but the ball gives light.
+    view = View((0, 500, 900), way(0, 10))
+    ball = body("ball", add(view.world, turned(way(0, 4)), 1e8), 1.6e7)
+    few = "(planet (weather fair) (cover 0.2))\n"  # clouds, or they hide the sky above the mountains
+    shots = {}
+    for name, sun, more in (("day", (218, 31), few), ("night", (180, -20), few + ball)):
+        with Viewer(scene(folder, name, view, sun, more)) as viewer:
+            viewer.send("exposure", "fixed", 0)
+            shots[name] = viewer.image(folder / f"{name}.png")
+    size = shots["day"].size
+    land = sky = through = missing = 0
+    for y in range(0, size[1], 2):
+        for x in range(0, size[0], 2):
+            if dot(view.ray(size, x + .5, y + .5), way(0, 4)) < math.cos(math.radians(8.5)):
+                continue
+            around = [shots["day"].getpixel((min(size[0] - 1, max(0, x + i)), min(size[1] - 1, max(0, y + j)))) for i in (-3, 0, 3) for j in (-3, 0, 3)]
+            shines = max(shots["night"].getpixel((x, y))) > 60
+            if all(b < g + 15 and max(r, g, b) < 150 for r, g, b in around):  # trees and bare rock
+                land += 1
+                through += shines
+            elif all(b > g + 35 for r, g, b in around):
+                sky += 1
+                missing += not shines
+    print(f"behind hills: the ball shows in {through} of {land} places with land, and is missing in {missing} of {sky} with sky")
+    assert land > 300 and sky > 300, "the test sees too little of land or sky"
+    assert through < .002 * land and missing < .02 * sky, "hills do not hide the ball"
+
+
 def test_lights(folder):
     # Six lights as bright as their file says, wherever they fall between the pixels.
     view = View((0, 6e6, 0), way(20, 60))
@@ -232,8 +262,9 @@ def spots(view, shot, whole):
 
 
 def test_sun(folder):
-    # The sun by its direction along the axes of the planet is the one by its angles at the start.
-    view, sun = View((0, 500, 900), way(0, 10)), (-90, 8)
+    # The sun by its direction along the axes of the planet is the one by its angles at the
+    # start. Its light then counts for a height of 30 degrees, so here it stands there.
+    view, sun = View((0, 500, 900), way(0, 10)), (-90, 30)
     shots = []
     for name, more in (("angles", ""), ("again", ""), ("toward", "(sun (toward {:.9f} {:.9f} {:.9f}))\n".format(*turned(way(*sun))))):
         # The last sun counts, so the angles before it must be wrong in the third scene.
@@ -319,5 +350,5 @@ def test_nothing_named(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_ball, test_behind_planet, test_lights, test_sun, test_night, test_out_of_the_dark, test_nothing_named):
+        for test in (test_ball, test_behind_planet, test_behind_hills, test_lights, test_sun, test_night, test_out_of_the_dark, test_nothing_named):
             test(Path(temp))

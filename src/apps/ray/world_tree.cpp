@@ -179,7 +179,9 @@ void RayRenderer::WorldTree::createCanopy() {
         r.m_lights.sun.getDirection(x, head.color[4][3], z);
         // Above 0 means a planet. One that starts at night counts its sun as
         // it is by day, since at dusk the same number would mean less light.
-        if (head.color[4][3] < .02f) head.color[4][3] = .5f;
+        // The same where the scene gives the sun along the axes of the planet.
+        // It may start at sunrise then, and the light must not depend on that.
+        if (head.color[4][3] < .02f || r.m_lights.sun.ofPlanet) head.color[4][3] = .5f;
     }
     std::vector<std::array<float, 4>> cells;
     const auto place = fillCanopy(standing(), {}, cells);

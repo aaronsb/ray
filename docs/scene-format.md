@@ -395,7 +395,8 @@ The first three numbers are a direction along the axes of the planet. Lux is the
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
   can replace the angles. On a planet `(toward x y z)` can replace them too: the way to the sun along the axes
-  of the planet, as for a [distant body](#beyond-the-planet), wherever the scene starts.
+  of the planet, as for a [distant body](#beyond-the-planet), wherever the scene starts. `color` and `intensity` then
+  say how its light arrives at the ground where it stands 30 degrees high.
   `(haze 0.000025)` is the part of the light that haze takes away per meter
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
