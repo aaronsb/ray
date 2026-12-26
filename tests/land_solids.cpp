@@ -315,7 +315,11 @@ int main() {
         int caught = 0, lower = 0;
         for (int k = 0; k < 12; ++k) {
             const auto way = [](int i) {
-                const double y = 1 - (2 * i + 1.) / 200, r = std::sqrt(1 - y * y), a = i * M_PI * (3 - std::sqrt(5.));
+                // Wrap both strides around the 200 points on the sphere.
+                // Beyond the last point y falls below -1 and r becomes NaN.
+                constexpr int points = 200;
+                i %= points;
+                const double y = 1 - (2 * i + 1.) / points, r = std::sqrt(1 - y * y), a = i * M_PI * (3 - std::sqrt(5.));
                 return Vec{r * std::cos(a), y, r * std::sin(a)};
             };
             Walker walker(1.6f);
