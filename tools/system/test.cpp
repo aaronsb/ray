@@ -389,6 +389,56 @@ static void climates(const std::string& folder) {
     check(there > 5, "hardly any body has a climate");
 }
 
+// One made-up planet of each kind. A kind is what the values say, in limits, and each hangs
+// on a value that the file states: without that one the dice make another kind of it.
+static void kinds(const std::string& folder) {
+    std::ifstream in(folder + "kinds.jsonl");
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    const Read all = fromLines(text);
+    struct Of {
+        Graph& g; Entry& e;
+        double operator()(const char* name) const { return g.get(e, name).number; }
+        std::string word(const char* name) const { return g.get(e, name).text; }
+        bool dry() const { return word("ground") == "yes" && word("air") == "lost"; }
+        bool wet() const { return word("water") == "may be liquid" && (*this)("white") < .2; }
+    };
+    struct Kind { const char *id, *hangs; std::function<bool(const Of&)> is; };
+    const std::vector<Kind> list{
+        {"lava", "orbit", [](const Of& b) { return b.dry() && b("balance") > 1200; }}, // rock melts
+        {"hot-giant", "orbit", [](const Of& b) { return b.word("class") == "giant" && b("balance") > 800; }},
+        {"iron", "iron", [](const Of& b) { return b.dry() && b("iron") > .6 && b("balance") < 1000; }},
+        {"hull", "mass", [](const Of& b) { return b.word("class") == "hulled" && b("light") > 1 && b("ice") < .1; }},
+        {"desert", "ice", [](const Of& b) { return b.wet() && b("sea") == 0 && b("pressure") > .1; }},
+        {"lakes", "ice", [](const Of& b) { return b.wet() && b("sea") > .01 && b("sea") < .1; }},
+        {"continents", "mass", [](const Of& b) { return b.wet() && b("sea") > .5 && b("sea") < .85; }},
+        {"ocean", "ice", [](const Of& b) { return b.wet() && b("sea") > .95; }},
+        {"frozen", "orbit", [](const Of& b) { return b.word("water") == "frozen" && b("sea") > .3 && b("white") > .9; }},
+        {"ice", "mass", [](const Of& b) { return b.dry() && b.word("class") == "ice and rock" && b("balance") < 150; }},
+        {"giant", "orbit", [](const Of& b) { return b.word("class") == "giant" && b("balance") < 150 && b("moons") > 0; }},
+        {"ice-giant", "ice", [](const Of& b) { return b.word("class") == "hulled" && b("ice") > .4 && b("balance") < 100; }},
+    };
+    Graph whole(systems(), all.seed, all.statements);
+    whole.parts = {"climate"};
+    for (const auto& c : whole.conflicts()) check(false, "kinds.jsonl: " + c);
+    check(size_t(whole.get(whole.root(), "planets").number) == list.size(), "kinds.jsonl has other planets than the test");
+    for (const auto& kind : list) {
+        Entry* e = whole.find(kind.id);
+        if (!e || !whole.there(*e)) { check(false, std::string("kinds.jsonl has no ") + kind.id); continue; }
+        check(kind.is(Of{whole, *e}), std::string(kind.id) + " has lost the values of its kind");
+        Read less = all;
+        for (auto& s : less.statements) if (s.id == kind.id) check(s.values.erase(kind.hangs) == 1, std::string("kinds.jsonl does not state ") + kind.id + "." + kind.hangs);
+        Graph other(systems(), less.seed, less.statements);
+        other.parts = whole.parts;
+        check(!kind.is(Of{other, *other.find(kind.id)}), std::string(kind.id) + " is of its kind without its " + kind.hangs + " too, so this test sees nothing");
+    }
+    // An air that is stated where none can stay has a pressure, but nothing says of what. This crashed the climate.
+    Read bare = all;
+    state(bare, "desert.orbit=0.17");
+    Graph g(systems(), bare.seed, bare.statements);
+    const Value& warm = g.get(*g.find("desert"), "warmth");
+    check(!warm.is() && warm.none.find("does not keep") != std::string::npos, "a pressure without an air gets a climate");
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -424,7 +474,7 @@ int main(int count, char** given) try {
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
     keptFile(folder + "kept-190.jsonl");
-    ownSystem(folder + "sun.jsonl"), climates(folder);
+    ownSystem(folder + "sun.jsonl"), climates(folder), kinds(folder);
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
