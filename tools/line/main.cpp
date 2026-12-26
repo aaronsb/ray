@@ -10,6 +10,7 @@
 #include "settings.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileSystemWatcher>
 #include <QJsonDocument>
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <csignal>
 #include <memory>
+#include <optional>
 #include <unistd.h>
 
 namespace {
@@ -64,7 +66,6 @@ int main(int argc, char** argv) {
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
                         {"letters", "How large the letters in the navigator's history and line are.", "small,large", "1,2"},
                         {"window", "The program of the navigator's window.", "file", beside + "ray_navigator"},
-                        {"sky", "This Ray can draw other bodies in the sky of the one it shows."},
                         {"ray", "The program of Ray.", "file", QStringLiteral(LINE_ROOT "/build/ray")}});
     options.process(app);
 
@@ -159,22 +160,51 @@ int main(int argc, char** argv) {
         return to.path();
     };
     // tools/looks says what a body looks like, in the words of a scene file.
+    std::optional<bool> sky;
+    const auto drawsSky = [&] { return sky ? *sky : *(sky = Ray::drawsSky(options.value("ray"))); };
+    // The bodies in its sky get their faces from tools/plate. A map has its name from what is in it, so
+    // the scene is another one only if the map is.
+    QHash<QByteArray, QString> maps;
+    const auto unrolled = [&](const QJsonArray& bodies, const QString& of, int wide) {
+        QByteArray data; // of the body, of what it circles, of its rings and of the star
+        QString around;
+        for (const auto& b : bodies) if (b.toObject()["id"] == of) around = b.toObject()["parent"].toString();
+        for (const auto& v : bodies) {
+            const auto b = v.toObject();
+            if (b["id"] == of || b["kind"] == "star" || (b["kind"] == "ring" && (b["parent"] == of || b["parent"] == around)) || b["id"] == around) data += json(b);
+        }
+        const auto key = data + of.toUtf8() + QByteArray::number(wide);
+        if (const auto known = maps.constFind(key); known != maps.constEnd()) return *known;
+        QProcess run;
+        run.start(options.value("plate"), {"--map", of, QString::number(wide)});
+        run.write(data), run.closeWriteChannel();
+        QString file;
+        if (run.waitForFinished(10000) && run.exitStatus() == QProcess::NormalExit && !run.exitCode()) {
+            const auto png = run.readAllStandardOutput();
+            file = own.filePath("map-" + QCryptographicHash::hash(png, QCryptographicHash::Sha1).toHex().left(12) + ".png");
+            if (QFile to(file); !to.exists() && !(to.open(QIODevice::WriteOnly) && to.write(png) == png.size() && to.flush())) file.clear();
+        } else run.kill(), run.waitForFinished(); // an older plate knows no maps, and the body has one color
+        return *maps.insert(key, file);
+    };
     line.places = [&](const QJsonArray& bodies, const QString& of) {
-        const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = options.isSet("sky")});
+        const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = drawsSky()});
         return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
     };
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
-        const auto made = looks::scene(bodies, of, Ray::scenes(), {.sky = options.isSet("sky"), .place = place});
+        looks::Wish wish{.sky = drawsSky(), .place = place};
+        if (options.isSet("plate")) wish.map = [&](const QString& id, int wide) { return unrolled(bodies, id, wide); };
+        const auto made = looks::scene(bodies, of, Ray::scenes(), wish);
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
-        auto& file = written[made.text + made.snow];
+        auto& file = written[made.text + made.snow + made.lights];
         if (file.isEmpty()) {
             const QDir to(own.filePath(QString("scene-%1").arg(++scenes)));
-            QFile next(to.filePath(of + ".scene")), snow(to.filePath(looks::snowFile));
+            QFile next(to.filePath(of + ".scene")), snow(to.filePath(looks::snowFile)), lights(to.filePath(looks::lightsFile));
             const auto write = [](QFile& f, const QString& text) { return f.open(QIODevice::WriteOnly) && f.write(text.toUtf8()) >= 0 && f.flush(); };
             if (!to.mkpath(".") || !write(next, made.text)) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
             if (!made.snow.isEmpty() && !write(snow, made.snow)) return {{}, {}, {}, {}, snow.fileName() + ": " + snow.errorString()};
+            if (!made.lights.isEmpty() && !write(lights, made.lights)) return {{}, {}, {}, {}, lights.fileName() + ": " + lights.errorString()};
             file = next.fileName();
         }
         return {file, made.ground, Ray::places(made.text), made.said, {}};

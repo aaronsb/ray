@@ -1,5 +1,6 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
+#include "../neighborhood/neighborhood.h"
 #include "../system/places.h"
 #include <QDir>
 #include <QFile>
@@ -159,6 +160,40 @@ int main(int, char** argv) {
                 mirrored = std::max(mirrored, std::abs(places::dot(places::cross(a, b), star) - places::dot(places::cross(way(i), way((i + 1) % all.size())), toStar)));
             }
         }
+        // The stars around, the light of each body, and the side that it turns to what it circles.
+        const auto vector = [](const QRegularExpressionMatch& m, int from) { return places::Vec{m.captured(from).toDouble(), m.captured(from + 1).toDouble(), m.captured(from + 2).toDouble()}; };
+        double lit = 0, faced = 0, starred = 0;
+        const auto stars = neighborhood::of(190).stars;
+        const auto lights = night.lights.split('\n');
+        check(lights.size() > 5000 && night.text.contains("(far-lights \"sky.lights\")") && looks::scene(kept, id, scenes).lights.isEmpty(), "the night has its stars");
+        const QRegularExpression whole(R"re(\(distant "(\S+)" \(at (\S+) (\S+) (\S+)\) \(r \S+\) \(axis (\S+) (\S+) (\S+)\)(?: \(turn (\S+)\))?.*\n.*\(light \(toward (\S+) (\S+) (\S+)\) \(strength ([^\s)]+)\))re");
+        int turned = 0;
+        for (auto m = whole.globalMatch(night.text); m.hasNext();) {
+            const auto one = m.next();
+            const auto there = standsAt(one.captured(1)), way = places::operator-(there, here), at = vector(one, 2);
+            lit = std::max({lit, std::abs(angle(vector(one, 9), at) - angle(places::operator*(there, -1), way)), std::abs(one.captured(12).toDouble() * places::dot(there, there) / places::dot(here, here) - 1)});
+            for (int k = 0; k < 40; ++k) {
+                const auto v = lights[k + 1].split(' ', Qt::SkipEmptyParts);
+                starred = std::max(starred, std::abs(angle({v[0].toDouble(), v[1].toDouble(), v[2].toDouble()}, at) - angle(stars[size_t(k)].toward, way)));
+            }
+            QString around;
+            for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) around = b.toObject()["parent"].toString();
+            if (one.captured(8).isEmpty() || around == id) continue;
+            // Longitude 0 as docs/scene-format.md of Ray has it: y goes to the axis by the shortest way, z comes along, and then `turn` to the east.
+            const auto a = vector(one, 5), side = places::unit(places::cross({0, 1, 0}, a));
+            const double by = std::acos(a[1]), c = std::cos(by), s = std::sin(by), t = one.captured(8).toDouble() * places::pi / 180;
+            using places::operator+, places::operator*;
+            const auto spin = [&](const places::Vec& v, const places::Vec& n, double c, double s) { return v * c + places::cross(n, v) * s + n * (places::dot(n, v) * (1 - c)); };
+            const auto zero = spin(spin({0, 0, 1}, side, c, s), a, std::cos(t), std::sin(t));
+            // It looks along the equator, so it misses a parent that stands north or south of that.
+            const auto to = places::operator-(standsAt(around), there);
+            const auto axis = [&] { places::Path p; for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) p.lean = b.toObject()["inclination"].toObject()["value"].toDouble() * places::pi / 180; places::invent(p, one.captured(1).toStdString()); return places::axisOf(p, 0); }();
+            const auto flat = places::operator-(to, axis * places::dot(to, axis));
+            faced = std::max(faced, std::abs(angle(zero, at) - angle(flat, way))), ++turned;
+        }
+        check(lit < 1e-3, "each body has the light of the star from its own place");
+        check(starred < 1e-3, "the stars stand where the neighborhood has them");
+        check(turned > 3 && faced < .01, "a moon turns its face to its planet");
         check(worst < 1e-3, "the bodies and the star stand as far apart as in the orbits");
         check(mirrored < 1e-4, "and the sky is not mirrored");
         check(wrong < 1e-3, "and look as large as they are");

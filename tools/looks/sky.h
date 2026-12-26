@@ -27,12 +27,20 @@ struct Other {
     Vec axis;                    // its own, of length 1
     double radius = 0;           // in meters
     std::array<double, 3> color; // the share of light that it sends back
-    double light = 1;            // of the star, against the light on the body one stands on
+    Vec sun;                     // the way from it to its star, of length 1
+    double light = 1;            // which it gets from there, against the light on the body one stands on
+    Vec front;                   // the side that it always turns to what it circles, or nothing if it turns freely
     double magnitude = 99;       // as an astronomer would say it. The sun has -26.7
+};
+struct Ring {
+    QString id, about;
+    double inner = 0, outer = 0; // in meters, grown like all lengths
 };
 struct Sky {
     Vec sun;                     // toward the star, of length 1
     std::vector<Other> others;
+    std::vector<Ring> rings;     // of the others
+    std::array<Vec, 3> axes;     // x, y and z of the system (places.h), along those of the body
     bool fixed = false;          // it always turns the same side to what it circles
     QString about;               // and that is this
 };
