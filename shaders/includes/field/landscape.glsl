@@ -4,7 +4,7 @@ layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
     vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
-    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, 1 when the map of clouds holds all there are, and for sheets above the cumulus 1, plus the row of their substance, plus 16 times that of the cumulus
+    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt and -1 where the middle counts most, 1 when the map of clouds holds all there are, and for sheets above the cumulus 1, plus the row of their substance, plus 16 times that of the cumulus
     vec4 suspension[24]; // three for each of 8 substances, see clouds.glsl
     uvec4 bodyRange; // of bodies that fall: the first of their instances, how many, and in how many groups
     vec4 bodyBall[8]; // around each group: middle and radius
@@ -108,7 +108,8 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
 bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }
 
 // Blue from above, the ground's warm reflection from below, and the green
-// light that leaves pass on to each other. ambient scales all of it.
+// light that leaves pass on to each other, which there are none of without air.
+// ambient scales all of it.
 vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
@@ -117,7 +118,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         // follows the table of light that the air scatters.
         float mu = airMu(p,sunward);
         over = normalize(p+vec3(0.,airRadius,0.));
-        day = airDay(mu)/airDay(standColor[4].w);
+        day = airDayShare(mu);
         sun *= airGain(p,sunward);
         night = vec3(3.e-6,3.6e-6,5.e-6); // moon and stars
         sunward -= (dot(sunward,over)-mu)*over;
@@ -129,7 +130,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     float toward = dot(n,normalize(sunward+(.3-high)*over));
     sky *= 1.+.5*toward*vec3(1.,.9,.7);
     vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
-    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*airThick*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
 // What comes from one direction where nothing stands in the way.
@@ -139,7 +140,7 @@ vec3 openSky(vec3 p, vec3 d) {
     if (standColor[4].w > 0.) {
         float mu = airMu(p,sunward);
         over = normalize(p+vec3(0.,airRadius,0.));
-        day = airDay(mu)/airDay(standColor[4].w);
+        day = airDayShare(mu);
         night = vec3(3.e-6,3.6e-6,5.e-6);
         sunward -= (dot(sunward,over)-mu)*over;
     }

@@ -1332,7 +1332,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     // Splats cover this pixel. What shows between them is dim.
                     firstDepth = cameraReach;
                     vec3 between = vec3(.15*pc.skyAmbient)*vec3(.2,.3,.1);
-                    if (standColor[4].w > 0.) { vec3 sunward, any; getSunLight(sunward,any); between *= airDay(airMu(ray.origin,sunward))/airDay(standColor[4].w); }
+                    if (standColor[4].w > 0.) { vec3 sunward, any; getSunLight(sunward,any); between *= airDayShare(airMu(ray.origin,sunward)); }
                     if (lampTotal > 0u) between = lampsInView(between,ray.origin,ray.direction,firstDepth);
                     return throughAir(between,ray.direction,firstDepth);
                 }
@@ -1867,6 +1867,7 @@ layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 #include "level_draw.glsl"
 #include "splat_lean.glsl"
 layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
+#include "field/distant.glsl"
 
 void storeLevel(uint slot, PlacedLevel s, vec3 rgb, float cloud) {
     liveCenter[slot] = vec4(s.p,s.alpha);
@@ -2086,6 +2087,8 @@ void main() {
         if (block.x < blocksAcross() && block.y*blockSide() < int(pc.height)) blockMeets[block.y*blocksAcross()+block.x] = uint(nearsShapes(block));
         return;
     }
+    // Only the shader made for this pass has its code, so no other gets larger.
+    if (onlyPass == 36u) { distantSky(); return; }
 #endif
     if (thisPass == 1u || thisPass == 2u || thisPass == 13u || thisPass == 21u || thisPass == 23u) seenMeshes = meshMask = heldMeshes;
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }

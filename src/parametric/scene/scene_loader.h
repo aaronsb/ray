@@ -3,6 +3,7 @@
 // Scene loader: S-expression -> CSGScene + MaterialLibrary + Patches
 // Uses the same public API you'd use programmatically
 
+#include "distant.h"
 #include "suspension.h"
 #include "sexp.h"
 #include "scene_controls.h"
@@ -16,6 +17,7 @@
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
 #include "../land/landforms.h"
+#include "../land/planet.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -120,8 +122,12 @@ struct SceneData {
     double windBlown = 0;        // seconds before the scene starts
     std::string weather;         // by name, for a planet. Empty is the sky of before
     double cloudCover = .6;      // of the whole planet
+    bool ground = true;          // or the planet is not there, and the scene holds nothing but what lies beyond it
+    double air = 1;              // of a planet, its density against that of the Earth. Without any there are no clouds
     std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
     std::map<std::string, Suspension> suspensions; // from (substance name ...)
+    std::vector<Distant> distant;                  // balls far beyond the planet
+    std::optional<FarLights> farLights;            // points of light behind everything
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -342,6 +348,9 @@ public:
                 loader.requireMaterial(data.floor.materialName);
             if (!data.land && !data.clearing.empty()) throw std::runtime_error("clear needs a land or a planet");
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
+            if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
+            if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
+            if (!data.planet && data.farLights) throw std::runtime_error("far-lights needs a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
@@ -604,7 +613,7 @@ public:
             int i = preset ? 2 : 1;
             if (expr[i].head() != "at" || expr[i+1].head() != "target")
                 throw std::runtime_error("Expected (at x y z) (target x y z)");
-            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e8), PhysicsScene::vector3(expr[i+1], 1e8)};
+            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e13), PhysicsScene::vector3(expr[i+1], 1e13)};
             if (std::hypot(camera.eye[0] - camera.target[0], camera.eye[2] - camera.target[2]) < 1e-6)
                 throw std::runtime_error("Camera needs a nonvertical viewing direction");
             if (!preset) {
@@ -741,6 +750,10 @@ public:
             processPlanet(expr);
         } else if (cmd == "clear") {
             processClear(expr);
+        } else if (cmd == "distant") {
+            processDistant(expr);
+        } else if (cmd == "far-lights") {
+            processFarLights(expr);
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;
@@ -812,7 +825,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share) and (substance name)");
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (air density) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "sea") {
@@ -845,13 +858,36 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
-            } else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
+            } else if (key == "snow") {
+                if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "snow of a planet takes the name of a file");
+                const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p[1].asSymbol()).string();
+                std::ifstream file(path);
+                if (!file) refuse(p, "there is no table of snow " + path);
+                try {
+                    spec.snow = std::make_shared<const Snow>(file);
+                } catch (const std::exception& e) {
+                    refuse(p, path + ": " + e.what());
+                }
+            } else if (key == "bare" || key == "ice") {
+                const std::string what = (key == "bare" ? "bare, the color of ground without plants," : "ice, the color of a frozen sea,") + std::string(" takes red, green and blue from 0 to 1");
+                if (p.size() != 4) refuse(p, what);
+                auto& color = (key == "bare" ? spec.bare : spec.ice).emplace();
+                for (size_t k = 0; k < 3; ++k) {
+                    if (!p[k + 1].isNumber() || !(p[k + 1].asNumber() >= 0 && p[k + 1].asNumber() <= 1)) refuse(p, what);
+                    color[k] = float(p[k + 1].asNumber());
+                }
+            } else if (key == "ground") {
+                if (p.size() != 2 || !p[1].isSymbol() || (p[1].asSymbol() != "on" && p[1].asSymbol() != "off")) refuse(p, "ground of a planet is on or off");
+                data_.ground = p[1].asSymbol() == "on";
+            } else if (key == "air") data_.air = number(p, "air, its density against that of the Earth,", 0, 1, false);
+            else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
             else if (key == "weather" || key == "substance") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover and substance, not " + key);
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not " + key);
         }
+        if (!data_.ground) data_.air = 0; // there is nothing to hold it
         if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.
         if (!planetKeys_.count("sea"))
@@ -880,6 +916,108 @@ public:
         if (!box || box->x0 >= box->x1 || box->z0 >= box->z1) throw std::runtime_error(form);
         const double m = margin.value_or(0);
         data_.clearing.push_back({box->x0 - m, box->z0 - m, box->x1 + m, box->z1 + m});
+    }
+
+    // (toward x y z), as a direction of length 1.
+    std::array<double, 3> wayOf(const SExp& p) const {
+        if (p.size() != 4 || !p[1].isNumber() || !p[2].isNumber() || !p[3].isNumber()) refuse(p, p.head() + " takes a direction of three numbers");
+        std::array<double, 3> v{p[1].asNumber(), p[2].asNumber(), p[3].asNumber()};
+        const double n = std::hypot(v[0], v[1], v[2]);
+        if (!(n > 0 && std::isfinite(n))) refuse(p, p.head() + " needs a direction, not 0 0 0");
+        for (double& x : v) x /= n;
+        return v;
+    }
+
+    // A file named in a scene, which has to be there.
+    std::string fileBeside(const SExp& p, const std::string& what) const {
+        const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p.asSymbol()).string();
+        if (!std::filesystem::is_regular_file(path)) refuse(p, "there is no " + what + " " + path);
+        return path;
+    }
+
+    // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
+    //   (rings (inner m) (outer m) (picture "b.png")))
+    void processDistant(const SExp& expr) {
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (light (toward x y z) (strength n)) and (rings (inner meters) (outer meters) (picture file))";
+        if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
+        Distant d;
+        d.name = expr[1].asSymbol();
+        for (const auto& other : data_.distant) if (other.name == d.name) refuse(expr, "there are two distant " + d.name);
+        if (data_.distant.size() == 1024) refuse(expr, "a scene has at most 1024 distant bodies");
+        // Reads what the form p says, once each.
+        const auto read = [&](const SExp& p, std::set<std::string>& seen, const std::string& of) {
+            if (!p.isList() || !p.size() || !p[0].isSymbol()) refuse(p.line ? p : expr, form);
+            if (!seen.insert(p.head()).second) refuse(p, of + " has two of " + p.head());
+            return p.head();
+        };
+        const auto numbers = [&](const SExp& p, size_t count, double low, double high) {
+            if (p.size() != count + 1) refuse(p, p.head() + " takes " + std::to_string(count) + (count == 1 ? " number" : " numbers"));
+            std::array<double, 3> v{};
+            for (size_t k = 0; k < count; ++k) {
+                if (!p[k + 1].isNumber()) refuse(p, p.head() + " takes numbers");
+                v[k] = p[k + 1].asNumber();
+                if (!(v[k] >= low && v[k] <= high)) refuse(p, "a number of " + p.head() + " is out of its range");
+            }
+            return v;
+        };
+        const auto picture = [&](const SExp& p) {
+            if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "picture takes the name of a file");
+            return fileBeside(p[1], "picture");
+        };
+        std::set<std::string> seen, ofRings;
+        for (size_t i = 2; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto key = read(p, seen, "distant " + d.name);
+            if (key == "at") d.at = numbers(p, 3, -1e16, 1e16);
+            else if (key == "r") d.radius = numbers(p, 1, 1, 1e13)[0];
+            else if (key == "axis") d.axis = wayOf(p);
+            else if (key == "turn") d.turn = numbers(p, 1, -1e6, 1e6)[0] * M_PI / 180;
+            else if (key == "color") {
+                const auto c = numbers(p, 3, 0, 1);
+                d.color = {float(c[0]), float(c[1]), float(c[2])};
+            } else if (key == "picture") d.picture = picture(p);
+            else if (key == "light") {
+                auto& light = d.light.emplace();
+                std::set<std::string> ofLight;
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto own = read(p[j], ofLight, "light");
+                    if (own == "toward") light.toward = wayOf(p[j]);
+                    else if (own == "strength") light.strength = numbers(p[j], 1, 0, 1e9)[0];
+                    else refuse(p[j], "the light of a distant body takes toward and strength, not " + own);
+                }
+                if (ofLight.size() != 2) refuse(p, "the light of a distant body needs toward and strength");
+            }
+            else if (key == "rings") {
+                auto& rings = d.rings.emplace();
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto own = read(p[j], ofRings, "rings");
+                    if (own == "inner") rings.inner = numbers(p[j], 1, 1, 1e14)[0];
+                    else if (own == "outer") rings.outer = numbers(p[j], 1, 1, 1e14)[0];
+                    else if (own == "picture") rings.picture = picture(p[j]);
+                    else refuse(p[j], "rings take inner, outer and picture, not " + own);
+                }
+                if (ofRings.size() != 3) refuse(p, "rings need inner, outer and picture");
+            } else refuse(p, form + ", not " + key);
+        }
+        if (!seen.count("at") || !seen.count("r")) refuse(expr, "distant " + d.name + " needs a place and a radius, such as (at 384400000 0 0) (r 1737400)");
+        if (d.rings && !(d.rings->inner >= d.radius && d.rings->outer > d.rings->inner)) refuse(expr, "rings begin outside of the ball, and their outer edge is further out than the inner one");
+        if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + Planet::radius) refuse(expr, "distant " + d.name + " would touch the planet. Its place counts in meters from the center of the planet");
+        data_.distant.push_back(std::move(d));
+    }
+
+    // (far-lights "file")
+    void processFarLights(const SExp& expr) {
+        if (data_.farLights) refuse(expr, "a scene has one far-lights");
+        if (expr.size() != 2 || !expr[1].isSymbol()) refuse(expr, "far-lights takes the name of a file and nothing else");
+        FarLights far;
+        const auto path = fileBeside(expr[1], "file of far lights");
+        std::ifstream file(path);
+        try {
+            far.lights = FarLights::read(file);
+        } catch (const std::exception& e) {
+            refuse(expr, path + ", " + e.what());
+        }
+        data_.farLights = std::move(far);
     }
 
     static bool symbolOn(const SExp& v) {
@@ -936,7 +1074,14 @@ public:
 
             const std::string& key = prop.head();
 
-            if (key == "azimuth" && prop.size() >= 2) {
+            if (key == "azimuth" || key == "elevation" || key == "direction") sun.ofPlanet = false;
+            if (key == "toward") {
+                // From the planet to the sun, along the axes of the planet
+                for (size_t k = 1; k < expr.size(); ++k)
+                    if (const auto& other = expr[k]; other.isList() && other.size() && (other.head() == "azimuth" || other.head() == "elevation" || other.head() == "direction")) refuse(prop, "sun takes toward or " + other.head() + ", not both");
+                const auto way = wayOf(prop);
+                std::copy(way.begin(), way.end(), sun.toward), sun.ofPlanet = true;
+            } else if (key == "azimuth" && prop.size() >= 2) {
                 sun.azimuth = static_cast<float>(prop[1].asNumber());
             } else if (key == "elevation" && prop.size() >= 2) {
                 sun.elevation = static_cast<float>(prop[1].asNumber());

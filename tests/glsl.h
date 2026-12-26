@@ -15,6 +15,7 @@ inline vec3 operator-(vec3 a, vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}
 inline vec3 operator-(vec3 a) { return {-a.x, -a.y, -a.z}; }
 inline vec3 operator*(vec3 a, double s) { return {a.x*s, a.y*s, a.z*s}; }
 inline vec3 operator*(double s, vec3 a) { return a*s; }
+inline vec3 operator*(vec3 a, vec3 b) { return {a.x*b.x, a.y*b.y, a.z*b.z}; }
 inline vec3 operator/(vec3 a, double s) { return {a.x/s, a.y/s, a.z/s}; }
 inline float dot(vec3 a, vec3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
 inline vec3 cross(vec3 a, vec3 b) { return {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x}; }
@@ -28,7 +29,11 @@ inline float sqrt(double x) { return float(std::sqrt(x)); }
 inline float exp(double x) { return float(std::exp(x)); }
 inline float pow(double x, double y) { return float(std::pow(x, y)); }
 inline float floor(double x) { return float(std::floor(x)); }
+inline float log(double x) { return float(std::log(x)); }
+inline float acos(double x) { return float(std::acos(x)); }
+inline float smoothstep(double a, double b, double x) { const float t = clamp((x - a)/(b - a), 0, 1); return t*t*(3 - 2*t); }
 inline float atan(double y, double x) { return float(std::atan2(y, x)); }
 #define OUT(T) T&
+#define INOUT(T) T&
 #include "../shaders/includes/footprint.glsl"
 } // namespace glsl

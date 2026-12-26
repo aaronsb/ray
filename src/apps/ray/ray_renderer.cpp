@@ -1,4 +1,6 @@
 #include "ray_renderer.h"
+#include "air_tables.h"
+#include "shader_files.h"
 #include "world_tree.h"
 #include "live_land.h"
 #include "live_fall.h"
@@ -87,6 +89,8 @@ void RayRenderer::initResources() {
         if (!qEnvironmentVariableIsSet("RAY_SKY_START")) m_windTime = sceneData.windBlown;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
+        takeDistant(sceneData);
+        m_air = sceneData.planet ? sceneData.air : 1, m_ground = sceneData.ground;
         m_render = sceneData.render;
         m_camera.filmScale = 24.f / m_render.focalLength;
         if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
@@ -151,6 +155,7 @@ void RayRenderer::initResources() {
                 }
                 const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
                 m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, models, covers);
+                m_land->sunFromStart();
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -285,7 +290,7 @@ void RayRenderer::startBodyShaders(bool urgent) {
     if (b.modules.empty()) {
         for (auto& job : b.plan) {
             auto& module = b.modules[job->pass];
-            if (!module) module = createShaderModule(QCoreApplication::applicationDirPath() + QString("/shaders/bodies-%1.spv").arg(job->pass));
+            if (!module) module = createShaderModule(shaderFile(QString("bodies-%1.spv").arg(job->pass)));
             job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
         }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
@@ -469,6 +474,7 @@ void RayRenderer::releaseResources() {
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
+    releaseDistant();
     if (m_blockBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_blockBuffer, nullptr); m_blockBuffer = VK_NULL_HANDLE; }
     if (m_blockMemory) { m_devFuncs->vkFreeMemory(dev, m_blockMemory, nullptr); m_blockMemory = VK_NULL_HANDLE; }
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -889,7 +895,7 @@ void RayRenderer::startNextFrame() {
         if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
         title += levelStatus();
-        if (m_worldTree && (m_exposure || !m_eyeAdapts)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(m_eyeAdapts ? "" : " fixed");
+        if (m_worldTree && (m_exposure || meter() != 0)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(!m_eyeAdapts ? " fixed" : m_centered ? " camera" : "");
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -1458,7 +1464,7 @@ void RayRenderer::createDescriptorSet() {
     poolSizes[4] = {VK_DESCRIPTOR_TYPE_SAMPLER, 1};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 33};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1555,6 +1561,10 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 34;
         extraWrite.pBufferInfo = &blocks;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        const VkDescriptorBufferInfo distant{m_distant ? distantBuffer() : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 35;
+        extraWrite.pBufferInfo = &distant;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1564,9 +1574,9 @@ void RayRenderer::createDescriptorSet() {
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::vector<VkDescriptorSetLayoutBinding> bindings(35);
+    std::vector<VkDescriptorSetLayoutBinding> bindings(36);
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1603,7 +1613,7 @@ void RayRenderer::createComputePipeline() {
         qFatal("Failed to create pipeline layout");
     }
 
-    QString shaderPath = QCoreApplication::applicationDirPath() + (m_field.room ? "/shaders/room.spv" : "/shaders/ray.spv");
+    QString shaderPath = shaderFile(m_field.room ? "room.spv" : "ray.spv");
     VkShaderModule shaderModule = createShaderModule(shaderPath);
 
     m_makingFrom.push_back(shaderModule);
@@ -1625,9 +1635,11 @@ void RayRenderer::createComputePipeline() {
         VkBool32 shapesMove;
         VkBool32 bodies;
         uint32_t show;
+        float airThick, airSkyShare, airGround[3];
+        VkBool32 groundless;
     };
     const auto& nodes = m_csgScene.nodes();
-    const DisplaySettings settings{
+    DisplaySettings settings{
         m_render.causticCellSize,
         std::any_of(nodes.begin(), nodes.end(), [](const auto& node) {
             return node.type != uint32_t(parametric::CSGNodeType::Primitive);
@@ -1644,8 +1656,19 @@ void RayRenderer::createComputePipeline() {
         bool(m_land),
         m_scene && m_scene->animated.count("shape"),
         false,
-        uint32_t(showing())
+        uint32_t(showing()),
+        float(m_air), 1, {1, 1, 1},
+        !m_ground
     };
+    if (m_air < 1) {
+        // Another air changes neither what the scene says of the sun nor the
+        // light of a day on the Earth, which both are counted against.
+        const AirTables earth(m_lights.haze()), own(m_lights.haze(), m_air);
+        const double sine = startSun();
+        const auto ground = earth.sunlight(sine, 0);
+        for (int k = 0; k < 3; ++k) settings.airGround[k] = float(std::max(1e-3, ground[size_t(k)]));
+        settings.airSkyShare = float(own.sky(sine) / earth.sky(sine));
+    }
     const std::vector<VkSpecializationMapEntry> entries = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
@@ -1661,6 +1684,12 @@ void RayRenderer::createComputePipeline() {
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
         {13, offsetof(DisplaySettings, bodies), sizeof(VkBool32)},
+        {14, offsetof(DisplaySettings, airThick), sizeof(float)},
+        {15, offsetof(DisplaySettings, airSkyShare), sizeof(float)},
+        {16, offsetof(DisplaySettings, airGround), sizeof(float)},
+        {17, offsetof(DisplaySettings, airGround) + 4, sizeof(float)},
+        {18, offsetof(DisplaySettings, airGround) + 8, sizeof(float)},
+        {19, offsetof(DisplaySettings, groundless), sizeof(VkBool32)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const auto whole = [this](VkPipeline p) {
@@ -1669,6 +1698,11 @@ void RayRenderer::createComputePipeline() {
     };
     if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
     else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
+    if (m_distant) {
+        DisplaySettings own = settings;
+        own.onlyPass = 36;
+        makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) { if (p) m_passPipelines[36] = p; });
+    }
     // Bodies only matter to some passes, which light and show the picture. Those get
     // a second version, each of its own, which is quicker to make than all in one.
     static constexpr uint32_t bodyPasses[] = {RAY_BODY_PASSES}; // from CMakeLists.txt
@@ -2028,7 +2062,7 @@ void RayRenderer::createCausticsPipeline() {
     }
 
     // Create compute pipeline
-    QString shaderPath = QCoreApplication::applicationDirPath() + "/shaders/caustics.spv";
+    QString shaderPath = shaderFile("caustics.spv");
     VkShaderModule shaderModule = createShaderModule(shaderPath);
 
     m_makingFrom.push_back(shaderModule);
@@ -2878,6 +2912,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) pc.fieldFlags |= 524288u;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
+    if (distantShown()) pc.fieldFlags |= 8388608u;
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
@@ -2990,7 +3025,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
+            const float eye[4] = {std::exp2(m_exposure), meter(), m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }
@@ -3089,6 +3124,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     mark(cmdBuf, "edges");
+    recordDistant(cmdBuf, pc);
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);
@@ -3154,16 +3190,15 @@ void RayRenderer::createPresentPipeline() {
 VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
                                          Draws draws, const VkSpecializationInfo* constants) {
     const bool splats = draws != Draws::Window && draws != Draws::OverWindow && draws != Draws::TracedDepth;
-    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
         stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stage.pName = "main";
     }
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = createShaderModule(dir + vertexName + ".spv");
+    stages[0].module = createShaderModule(shaderFile(vertexName + ".spv"));
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = createShaderModule(dir + colorName + ".spv");
+    stages[1].module = createShaderModule(shaderFile(colorName + ".spv"));
     stages[1].pSpecializationInfo = constants;
 
     VkPipelineVertexInputStateCreateInfo vertex{};
@@ -4016,7 +4051,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
-    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts);
+    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts, m_centered);
     return m_renderer;
 }
 
@@ -4123,7 +4158,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
     if (m_renderer) {
         float delta = event->angleDelta().y() / 120.0f;
         if (walking()) return m_renderer->changePace(delta);
-        m_renderer->camera().zoom(delta);
+        m_renderer->camera().zoom(delta, m_renderer->nearestZoom());
         m_renderer->markCameraMotion();
     }
 }
@@ -4143,13 +4178,18 @@ bool RayRenderer::viewpoint(const std::string& name) {
     return true;
 }
 
-bool RayRenderer::setExposure(float stops, bool adapts) {
+QString RayRenderer::exposureWords() const {
+    if (!m_worldTree || m_lights.haze() <= 0) return {};
+    return QString("The exposure is %1, %2 stops.").arg(!m_eyeAdapts ? "fixed" : m_centered ? "camera" : "eye").arg(m_exposure);
+}
+
+bool RayRenderer::setExposure(float stops, bool adapts, bool centered) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
     // Automatic exposure reads its own picture, and a white one tells it little.
-    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 16.f), m_eyeAdapts = adapts, m_centered = centered, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();
-    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
+    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts, m_centered);
     return true;
 }
 

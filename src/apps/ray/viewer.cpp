@@ -1,0 +1,246 @@
+#include "viewer.h"
+#include <QDateTime>
+#include <QFileInfo>
+#include <QLayout>
+#include <QVulkanFunctions>
+#include <QWidget>
+
+Viewer::Viewer(Settings given) : settings(std::move(given)) {
+    instance.setApiVersion(QVersionNumber(1, 2)); // Match shader target
+    if (instance.supportedExtensions().contains("VK_EXT_swapchain_colorspace"))
+        instance.setExtensions({"VK_EXT_swapchain_colorspace"});
+    if (settings.validation) {
+        instance.setLayers({"VK_LAYER_KHRONOS_validation"});
+        printf("Vulkan validation layers enabled\n");
+    }
+}
+
+void Viewer::replace(QLayout& room, QWidget& view) {
+    while (const std::unique_ptr<QLayoutItem> before{room.takeAt(0)})
+        if (before->widget()) before->widget()->hide();
+    room.addWidget(&view);
+    room.activate(); // so that it is as large as it stays from the start
+    view.show();
+}
+
+void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
+    session.createWindow = [this, &session, embed = std::move(embed)](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
+        if (!instance.isValid() && !instance.create()) {
+            qWarning("Failed to create Vulkan instance: %d", instance.errorCode());
+            return {};
+        }
+        auto owner = std::make_unique<RayWindow>();
+        RayWindow& window = *owner;
+        window.setVulkanInstance(&instance);
+        shown = &window;
+        if (settings.countFrames) window.countFrames();
+        window.setPreferredColorFormats({VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM});
+        // Keep device resources across unexpose. Without this, a frame that stalls
+        // past the compositor's frame-callback timeout unexposes the window, Qt
+        // destroys the device, and initResources() then returns early behind its
+        // already-initialized guard, leaving every handle null for the rebuild.
+        window.setFlags(QVulkanWindow::PersistentResources);
+
+        // Enable ray tracing extensions for hardware-accelerated BVH traversal
+        window.setDeviceExtensions({
+            "VK_KHR_acceleration_structure", "VK_KHR_ray_query",
+            "VK_KHR_deferred_host_operations", // Required by acceleration_structure
+            "VK_KHR_buffer_device_address"     // Required by acceleration_structure
+        });
+
+        window.setEnabledFeaturesModifier([this, &window](VkPhysicalDeviceFeatures2& features) {
+            address.bufferDeviceAddress = VK_TRUE;
+            acceleration.accelerationStructure = VK_TRUE;
+            queries.rayQuery = VK_TRUE;
+            address.pNext = features.pNext;
+            acceleration.pNext = &address;
+            queries.pNext = &acceleration;
+            pictures.runtimeDescriptorArray = VK_TRUE;
+            pictures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            pictures.pNext = &queries;
+            features.pNext = &pictures;
+            VkPhysicalDeviceFeatures offered{};
+            instance.functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &offered);
+            features.features.textureCompressionBC |= offered.textureCompressionBC;
+            features.features.samplerAnisotropy |= offered.samplerAnisotropy;
+            features.features.shaderSampledImageArrayDynamicIndexing |= offered.shaderSampledImageArrayDynamicIndexing;
+        });
+
+        // Set scene file if specified
+        const float spread = settings.dispersion.value_or(scene->physics.dispersion);
+        window.setScene(session.path, std::move(scene));
+
+        window.setRefinementBudget(settings.budgetMs);
+        window.setExposure(session.exposure(), session.adapts(), session.centered());
+        window.showStats(session.statsShown());
+        window.setDispersion(spread);
+        window.setSpinOnStart(settings.spin);
+        window.setOrbitOnStart(settings.orbit);
+        window.setCausticGrid(settings.causticGrid);
+        window.setTitle("Ray's Bouncy Castle");
+        window.resize(800, 600);
+
+        // Handle screenshot on start
+        if (const auto& shot = settings.capture; !shot.file.isEmpty()) {
+            window.setProperty("splatExport", shot.bake);
+            window.setProperty("splatViews", shot.views);
+            printf("Screenshot mode: %s after %u frames%s\n", qPrintable(shot.file), shot.frames,
+                   shot.exitAfter ? " (will exit)" : " (staying open)");
+
+            window.setScreenshotOnStart(shot.file, shot.frames, shot.exitAfter);
+
+            // The compositor may take longer than a timer tick to expose the window.
+            QObject::connect(&window, &RayWindow::firstFrame, &window,
+                             &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
+        }
+
+        session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
+        session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
+        session.address = [&window] {
+            auto* r = window.renderer();
+            const auto place = r && !r->exporting() ? r->place() : std::nullopt;
+            return place ? QString::fromStdString(place->text()) : QString();
+        };
+        session.spot = [&window] { return window.renderer() ? window.renderer()->spot() : std::nullopt; };
+        window.command = [&session](const QJsonArray& args) { return session.press(args); };
+        session.dispatch = [&window, &session](const QJsonArray& args) {
+            auto* renderer = window.renderer();
+            if (!renderer)
+                return false;
+            if (args[0] == "cancel-export") {
+                renderer->cancelExport();
+                renderer->expectChange();
+                return true;
+            }
+            if (renderer->exporting()) return false;
+            if (args[0] != "save-image" && args[0] != "screenshot") renderer->expectChange();
+            if (args[0] == "walk")
+                return window.setWalking(args[1].toBool());
+            if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run
+                Walker::Input in;
+                in.forward = args[1].toDouble(), in.right = args[2].toDouble(), in.up = args[3].toDouble(), in.run = args[4].toBool();
+                renderer->setWalkInput(in);
+                return renderer->walking();
+            }
+            if (args[0] == "fly") return renderer->toggleFlight();
+            if (args[0] == "drop" || args[0] == "toss") {
+                std::string remark;
+                const auto what = args[1].toString().toStdString();
+                const bool falls = args[0] == "drop" ? renderer->drop(what, &remark) : renderer->toss(what, &remark);
+                session.remark = QString::fromStdString(remark);
+                return falls;
+            }
+            if (args[0] == "bodies") {
+                session.remark = QString::fromStdString(renderer->bodies());
+                return !session.remark.isEmpty();
+            }
+            if (args[0] == "throw") return renderer->throwWalker();
+            if (args[0] == "viewpoint")
+                return renderer->viewpoint(args[1].toString().toStdString());
+            if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
+                return renderer->setSplatOverlay(args[0] == "splat-geometry", args[1].toBool());
+            if (args[0] == "shadow-cache") return renderer->cacheShadows(args[1].toBool());
+            if (args[0] == "light-memory") return renderer->rememberLight(args[1].toBool());
+            if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
+            if (QStringList{"field-coverage", "indirect-light", "clear-field", "room-caustics", "room-polish", "room-shift"}.contains(args[0].toString()))
+                return renderer->fieldCommand(args[0].toString(), args[1].toBool());
+            if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
+            if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
+            if (args[0] == "goto") {
+                std::string remark;
+                const auto to = Place::read(args[1].toString().toStdString(), &remark);
+                const bool going = to && renderer->goTo(*to, &remark);
+                session.remark = QString::fromStdString(remark);
+                return going;
+            }
+            if (args[0] == "stats") return renderer->showStats(args[1].toBool(!renderer->statsShown()));
+            if (args[0] == "exposure") {
+                const bool named = args[1].isString();
+                const auto how = args[1].toString();
+                if (args.size() > 1 && !(named ? renderer->setExposure(args[2].toDouble(renderer->exposure()), how != "fixed", how == "camera")
+                                               : renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()), renderer->centered()))) return false;
+                if (named || args.size() == 1) session.remark = renderer->exposureWords();
+                return args.size() > 1 || !session.remark.isEmpty();
+            }
+            if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
+            if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
+            if (args[0] == "export-ply")
+                return renderer->queueSplatExport(args[1].toString(), args.at(2).toInt(1), args.at(3).toInt(1));
+            if (args[0] == "save-image") {
+                const auto file = args[1].toString();
+                if (!renderer->saveScreenshot(file)) return false;
+                // For tests: what the window shows, which a file does not have to.
+                if (const auto shown = qEnvironmentVariable("RAY_GRAB_WINDOW"); !shown.isEmpty()) window.grab().save(shown);
+                emit window.exportFinished(file, true);
+                return true;
+            }
+            if (args[0] == "orbit") {
+                if (args[1].toDouble()) window.setWalking(false);
+                renderer->setOrbitSpeed(args[1].toDouble());
+                return true;
+            }
+            if (args[0] == "turn") { // degrees to the left, on the spot
+                renderer->turn(float(args[1].toDouble()));
+                return true;
+            }
+            if (args[0] == "distance") {
+                renderer->camera().setDistance(args[1].toDouble());
+                renderer->markCameraMotion();
+                return true;
+            }
+            if (args[0] == "antialias") {
+                renderer->setAntialias(args[1].toBool());
+                return true;
+            }
+            if (args[0] == "lens") {
+                renderer->setLens(args[1].toDouble(), args[2].toDouble(), args[3].toDouble());
+                return true;
+            }
+            if (args[0] == "seek-tracks") return renderer->seekTracks(args[1].toDouble());
+            if (args[0] == "pause-tracks" || args[0] == "restart-tracks")
+                return renderer->controlTracks(args[0] == "restart-tracks");
+            if (args[0] == "screenshot") {
+                const auto file = QDateTime::currentDateTime().toString("'raytrace_'yyyyMMdd_hhmmss_zzz'.png'");
+                if (!renderer->saveScreenshot(file)) return false;
+                qInfo() << "Saved screenshot" << QFileInfo(file).absoluteFilePath();
+                return true;
+            }
+            if (renderer->hasPhysics() && args[0] != "target")
+                return renderer->physicsCommand(args);
+            if (args[0] == "move")
+                return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
+                                          args[4].toDouble());
+            if (args[0] == "target") {
+                renderer->camera().setTarget(QVector3D(args[1].toDouble(), args[2].toDouble(), args[3].toDouble()));
+                renderer->markCameraMotion();
+                return true;
+            }
+            return false;
+        };
+        QObject::connect(&window, &RayWindow::exportProgress, &session, &SceneSession::exportProgress);
+        QObject::connect(&window, &RayWindow::exportFinished, &session, &SceneSession::exportFinished);
+        QObject::connect(&window, &RayWindow::splatOverlayChanged, &session, &SceneSession::updateSplatOverlay);
+        QObject::connect(&window, &RayWindow::lightMemoryChanged, &session, &SceneSession::updateLightMemory);
+        QObject::connect(&window, &RayWindow::shadowCacheChanged, &session, &SceneSession::updateShadowCache);
+        QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
+        QObject::connect(&window, &RayWindow::exposureChanged, &session, &SceneSession::updateExposure);
+        QObject::connect(&window, &RayWindow::statsChanged, &session, &SceneSession::updateStats);
+        QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
+        QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
+        QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
+        QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
+        QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
+        QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        // The frame that arrives is still being recorded.
+        QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
+        if (!embed) return owner; // the session shows it
+        QObject::connect(&window, &QWindow::windowTitleChanged, &session, &SceneSession::reportFrame);
+        QObject::connect(&window, &RayWindow::closeRequested, &session, &QWidget::close);
+        auto* container = QWidget::createWindowContainer(owner.release());
+        container->setFocusPolicy(Qt::StrongFocus);
+        container->installEventFilter(&window);
+        QObject::connect(&window, &RayWindow::walkChanged, container, [container](bool on) { if (on) container->setFocus(); });
+        embed(*container);
+        return SceneSession::Window(container);
+    };
+}

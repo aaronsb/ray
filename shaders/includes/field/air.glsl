@@ -7,6 +7,17 @@
 #include "shafts.glsl"
 #include "../ozone.glsl"
 const float airRadius = 6371000., airTop = 100000.;
+// How dense the air is against that of the Earth, 0 for none. The tables know it
+// already. Then what the sky gives by day against the Earth, and what the air of
+// the Earth lets through at the start, since the scene gives the color of the sun
+// as it is below that air. All are 1 on a planet like the Earth.
+layout(constant_id = 14) const float airThick = 1.;
+layout(constant_id = 15) const float airSkyShare = 1.;
+layout(constant_id = 16) const float airGroundR = 1.;
+layout(constant_id = 17) const float airGroundG = 1.;
+layout(constant_id = 18) const float airGroundB = 1.;
+// A scene of nothing but what lies beyond the planet, which then is not there.
+layout(constant_id = 19) const bool groundless = false;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
@@ -55,7 +66,7 @@ float airHeight(vec3 p) {
     float more = dot(p,p)+2.*airRadius*p.y;
     return more/(sqrt(airRadius*airRadius+more)+airRadius);
 }
-vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),ozoneAt(h)); }
+vec3 airLayers(float h) { return airThick*vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),ozoneAt(h)); }
 
 vec3 airRead(uint start, ivec2 size, vec2 at) {
     at = clamp(at,vec2(0.),vec2(size)-1.001);
@@ -77,9 +88,11 @@ float airMu(vec3 p, vec3 sun) { return (airRadius*sun.y+dot(p,sun))/(airRadius+m
 // The scene gives the light of the sun as it reaches the ground. On a planet
 // that is where the scene started, or it would never get dark. High places
 // get more of it, and get it whiter.
-vec3 airGround(vec3 sun) { return max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
+vec3 airGround(vec3 sun) { return airThick != 1. ? vec3(airGroundR,airGroundG,airGroundB) : max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
 // Light of the sky at the ground, also after sunset. A little stays at night.
 vec3 airDay(float mu) { return airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,0.)*float(airBounce-1))+1.e-8; }
+// The same against the day at the start.
+vec3 airDayShare(float mu) { return airSkyShare*airDay(mu)/airDay(standColor[4].w); }
 vec3 airGain(vec3 p, vec3 sun) { return airSun(airHeight(p),airMu(p,sun))/airGround(sun); }
 
 // Distances of the steps for the map of the sky: dense near the camera. From
@@ -320,10 +333,36 @@ vec3 airScale(out vec3 sun) {
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
+float distantLit(vec3 dir); // distant.glsl
 #include "exposure.glsl"
+// The least light that a white pixel stands for. White tells nothing about how
+// bright a place is, and with an exposure for the night all that the sun lights
+// is white. So whoever turns from the stars to a planet in the sun would be
+// blinded for good. This knows the sun, the planet from far above and the balls
+// beyond it.
+float leastLight(vec3 dir, float height) {
+    vec3 sun, color;
+    getSunLight(sun,color);
+    if (distance(dir,sun) < pc.sunAngularRadius) return 20.;
+    float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height), inside = level*level-over;
+    if (groundless || level >= 0. || inside <= 0.) return distantLit(dir);
+    // Dark land in the sun, as in airSeen(). Snow and clouds are brighter.
+    return .08*max(0.,airMu(pc.camPos+over/(sqrt(inside)-level)*dir,sun))*dot(color,vec3(.25,.65,.10));
+}
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     float now = standColor[0].w > 0. ? standColor[0].w : 1.;
+    float height = max(airHeight(pc.camPos),0.), night = 0.;
+    float thin = height; // where the air of the Earth is as thin
+    if (airThick < 1.) thin = min(height-8000.*log(max(airThick,1.e-30)),1.e6+height);
+    if (airThick == 0.) thin = 1.e6+height;
+    if (standColor[4].w > 0.) { // on a planet
+        vec3 sun, any;
+        getSunLight(sun,any);
+        night = nightAt(degrees(acos(clamp(airMu(pc.camPos,sun),-1.,1.))-1.5707963-atan(sqrt(height*(2.*airRadius+height)),airRadius)),thin);
+    }
+    // Lamps make it worth seeing in the dark, whatever the sun does.
+    float most = lampLit() ? exposureNight : exposureMost(night), least = lampLit() ? 1.e-7 : exposureLeast(night);
     vec2 sum = vec2(0.), seen = vec2(0.); // of all places, and of those that are not dark
     const ivec2 grid = ivec2(32,18);
     for (int k=0; k<grid.x*grid.y; ++k) {
@@ -335,12 +374,19 @@ void adaptEye() {
         if (peak > .75 && lights[0].intensity > 0.) c *= freePeak(peak)/peak;
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
+        if (peak > .98 && night > 0. && (!lampLit() || thin > exposureHigh)) bright = max(bright,leastLight(getCameraRay(vec2(at.x,1.-at.y)).direction,height));
         vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
-        sum += counts*log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
+        // As a camera that gives a circle in the middle, 12 mm of the film's 24,
+        // three quarters of the weight.
+        if (eyeSet.y < 0.) {
+            float wide = float(pc.width)/float(pc.height), circle = 3.14159265/16.;
+            counts *= length((at-.5)*vec2(wide,1.)) < .25 ? .75/circle : .25/(wide-circle);
+        }
+        sum += counts*log(max(least,bright));
         seen += counts;
     }
     vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
-    float want = eyeSet.x*exposureWanted(airHeight(pc.camPos),mean.x,mean.y,lampLit() ? 4000. : 7.);
+    float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,seen.y/seen.x,most,night);
     standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 
@@ -408,6 +454,7 @@ vec3 airDisk(vec3 dir) {
 
 // Light that the air sends to the camera from up to a distance.
 vec3 airLight(vec3 dir, float far) {
+    if (airThick == 0.) return vec3(0.);
     float high = airHeight(pc.camPos);
     if (fromHigh()) {
         // From high up all air lies far off in a thin layer, which the blocks
@@ -460,7 +507,7 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
     vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
     vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozoneBetween(a,b)))+airLight(dir,far);
+    return color*exp(-far*airThick*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozoneBetween(a,b)))+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().
@@ -470,7 +517,7 @@ float discDepth = 0.;
 // piece of ground, in the mean color of forest and fields.
 vec3 airSeen(vec3 dir) {
     float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir), inside = fall*fall-h*(2.*airRadius+h);
-    if (fall <= 0. || h <= 0. || inside <= 0.) {
+    if (groundless || fall <= 0. || h <= 0. || inside <= 0.) {
         vec3 disc = airDisk(dir);
         discSeen = disc;
         discDepth = 0.;

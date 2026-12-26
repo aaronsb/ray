@@ -214,7 +214,12 @@ class RayCamera {
         if (m_body) return move(delta, 0);
         m_target += delta;
     }
-    void zoom(float delta) { setDistance(std::clamp(m_distance * std::exp(-delta * .1f), 1.0f, 50.0f)); }
+    // No nearer than that. On a planet one may also circle something as far away
+    // as another planet.
+    void zoom(float delta, float nearest = 1) { setDistance(std::clamp(m_distance * std::exp(-delta * .1f), nearest, m_body ? 1e15f : std::max(nearest, 50.f))); }
+    // Goes there and looks on in the same direction.
+    void place(const Vec& at) { m_body->at = at; }
+    Vec worldTarget() const { return ahead(m_distance); }
 
     // Drag in the ground plane or constrain movement to world Y.
     void pan(float dx, float dy, bool vertical = false) {
