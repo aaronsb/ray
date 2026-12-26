@@ -188,7 +188,10 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     std::optional<Stand> stand;
     if (wish.at) {
         // From high above straight down, with north above as on a map.
-        const auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(now, there);
+        auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(now, there);
+        // Without a planet in the sky byDay looks a little beside the sun, over the sea of the one coast. Here nobody knows what lies there.
+        const bool parent = std::any_of(now.others.begin(), now.others.end(), [&](const auto& o) { return o.id == now.about && sky::seen(o.at, there).height >= 0; });
+        if (!high && !parent) to.to.azimuth = sky::seen(now.sun, there).azimuth;
         stand = Stand{planetName, wish.at->latitude, wish.at->longitude, to.to.azimuth / degree, to.to.height / degree, high ? std::optional(orbitHeight) : std::nullopt};
         // Above all mountains, and never quite straight down, which a scene does not allow.
         using places::operator*;
@@ -217,10 +220,10 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
     const auto sunHigh = [&](const sky::Spot& at) {
-        const double is = std::round(sky::seen(now.sun, at).height / degree);
-        return is < 0 ? "the sun is " + plain(-is, 0) + " degrees below the horizon, the highest that it gets there" : "the sun stands " + plain(is, 0) + " degrees high";
+        const double is = sky::seen(now.sun, at).height / degree;
+        return is < 0 ? QString("The sun does not rise there on this day, so ") + (is < -6 ? "it is dark." : "there is only twilight.") : "The hour is our choice: the sun stands " + plain(is, 0) + " degrees high.";
     };
-    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", wish.at ? "The hour is our choice: " + sunHigh(there) + "."
+    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", wish.at ? sunHigh(there)
         : "The place is our choice: " + (dark ? "a coast at night, at the hour with most to see in the sky."
         : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the coast."

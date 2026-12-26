@@ -174,7 +174,13 @@ int main(int, char** argv) {
             const double height = std::asin(places::dot(s, up)) * 180 / places::pi, most = 90 - std::abs(north - std::asin(s[1]) * 180 / places::pi);
             check(std::abs(height - std::min(10.4, most)) < .01, "the sun is as low there as at the coast");
             check(places::dot(s, places::Vec{std::cos(e), 0, -std::sin(e)}) > -1e-6, "and in the east");
-            check(ground.said.join(" ").contains("The hour is our choice"), "the hour is said");
+            const auto said = ground.said.join(" ");
+            check(said.contains(height > 0 ? "The hour is our choice" : "The sun does not rise there"), "the hour is said, or that the sun stays down");
+            // The sun stands in the picture: upright above its middle, but for a moon that looks at its planet.
+            const auto look = place(ground.text, "there");
+            const auto ahead = from(places::unit(places::operator-(look[1], look[0]))), east_ = places::Vec{std::cos(e), 0, -std::sin(e)};
+            const auto azimuth = [&](const places::Vec& v) { return std::atan2(places::dot(v, east_), places::dot(v, places::cross(up, east_))); };
+            if (!id.contains('.')) check(std::abs(std::remainder(azimuth(ahead) - azimuth(s), 2 * places::pi)) < 1e-3, "one looks toward the sun");
         }
         check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
         const auto here = standsAt(id);
