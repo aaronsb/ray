@@ -74,7 +74,7 @@ VkShaderModule Pipelines::module(const QString& name) const {
     return module;
 }
 
-VkPipeline Pipelines::made(VkResult result, VkPipeline pipeline, const VkPipelineCreationFeedbackEXT& feedback, const QString& name) {
+VkPipeline Pipelines::made(VkResult result, VkPipeline pipeline, const VkPipelineCreationFeedbackEXT& feedback, qint64 took, const QString& name) {
     if (result != VK_SUCCESS) {
         fprintf(stderr, "The driver cannot make the pipeline %s: %d\n", qPrintable(name), int(result));
         return VK_NULL_HANDLE;
@@ -82,7 +82,7 @@ VkPipeline Pipelines::made(VkResult result, VkPipeline pipeline, const VkPipelin
     const bool found = feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT_EXT && feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT_EXT;
     ++(found ? m_found : m_built);
     static const bool log = qEnvironmentVariableIsSet("RAY_LOG_SHADERS");
-    if (log) printf("Pipeline %s: %s, %.3f s\n", qPrintable(name), found ? "from the cache" : "built", double(feedback.duration) * 1e-9), fflush(stdout);
+    if (log) printf("Pipeline %s: %s, %.3f s\n", qPrintable(name), found ? "from the cache" : "built", double(took) * 1e-9), fflush(stdout);
     std::lock_guard hold(m_lock);
     if (!m_content.names.contains(name)) m_content.names.insert(name), m_new = true;
     m_new |= !found && m_tells;
@@ -104,8 +104,10 @@ std::function<VkPipeline()> Pipelines::maker(VkShaderModule module, VkPipelineLa
         if (!entries.empty()) info.stage.pSpecializationInfo = &special;
         info.layout = layout;
         VkPipeline pipeline = VK_NULL_HANDLE;
+        QElapsedTimer timer; // the driver may tell less than it took
+        timer.start();
         const auto result = vk->vkCreateComputePipelines(device, m_cache, 1, &info, nullptr, &pipeline);
-        return made(result, pipeline, feedback, name);
+        return made(result, pipeline, feedback, timer.nsecsElapsed(), name);
     };
 }
 
@@ -331,12 +333,15 @@ VkPipeline Pipelines::graphics(VkRenderPass pass, VkPipelineLayout layout, const
     VkPipelineCreationFeedbackCreateInfoEXT ask{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO_EXT, nullptr, &feedback, 0, nullptr};
     if (m_tells) info.pNext = &ask;
     VkPipeline pipeline = VK_NULL_HANDLE;
+    QElapsedTimer timer;
+    timer.start();
     const auto result = vk->vkCreateGraphicsPipelines(device, m_cache, 1, &info, nullptr, &pipeline);
+    const auto took = timer.nsecsElapsed();
     for (auto& stage : stages) vk->vkDestroyShaderModule(device, stage.module, nullptr);
     if (result != VK_SUCCESS) qFatal("Failed to create graphics pipeline");
     auto name = vertexName + ' ' + colorName + ' ' + QString::number(int(draws));
     if (constants) name += ' ' + QString::fromLatin1(QByteArray(static_cast<const char*>(constants->pData), qsizetype(constants->dataSize)).toHex());
-    return made(result, pipeline, feedback, name);
+    return made(result, pipeline, feedback, took, name);
 }
 
 bool Pipelines::has(const QString& name) const {

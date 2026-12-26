@@ -64,7 +64,7 @@ class Pipelines {
     static PipelineFile::Key keyOf(const VkPhysicalDeviceProperties& card);
 
   private:
-    VkPipeline made(VkResult result, VkPipeline pipeline, const VkPipelineCreationFeedbackEXT& feedback, const QString& name);
+    VkPipeline made(VkResult result, VkPipeline pipeline, const VkPipelineCreationFeedbackEXT& feedback, qint64 took, const QString& name); // took so many nanoseconds
     QVulkanDeviceFunctions* const vk;
     const VkDevice device;
     const PipelineFile::Key m_key;
