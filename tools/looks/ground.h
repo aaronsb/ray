@@ -54,10 +54,11 @@ inline std::optional<std::array<double, 3>> groundColor(const QJsonObject& body)
 
 // The words for the clouds of a planet, or nothing where nobody knows, and then a sea has those of the Earth.
 // Ray draws no less than .05 and no more than .95, and only of a weather that has a name.
+// All but the fair one put their clouds above the start of the scene.
 inline QString cloudsOf(const QJsonObject& body) {
     const QJsonValue cloud = body["cloud"].toObject()["value"];
     if (!cloud.isDouble() && groundOf(body) == Ground::Sea) return {};
     const double share = cloud.toDouble();
-    return share < .05 ? " (weather wisps) (cover .05)" : " (weather fair) (cover " + QString::number(std::min(share, .95), 'f', 2) + ")";
+    return " (weather fair) (cover " + QString::number(std::clamp(share, .05, .95), 'f', 2) + ")";
 }
 } // namespace looks

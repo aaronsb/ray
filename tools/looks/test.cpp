@@ -86,7 +86,7 @@ int main(int, char** argv) {
     // What the water is decides on the ground.
     const looks::Wish can{.sky = true, .bare = true};
     const auto shut = looks::scene(system(3900, 66, .993, .132, "rock", "frozen"), "p1", scenes, can);
-    check(shut.ground == earth.ground && shut.text.contains("(sea 0.11 water) (snow \"body.snow\") (weather wisps) (cover .05) (bare 0.3330 0.2970 0.2700) (ice ") && !shut.said.join(" ").contains("stays open"), "a frozen sea has the same coasts, and nothing grows there");
+    check(shut.ground == earth.ground && shut.text.contains("(sea 0.11 water) (snow \"body.snow\") (weather fair) (cover 0.05) (bare 0.3330 0.2970 0.2700) (ice ") && !shut.said.join(" ").contains("stays open"), "a frozen sea has the same coasts, and nothing grows there");
     check(!looks::scene(system(5772, 109.1, 1, 1), "p1", scenes, can).text.contains("(bare "), "where water is liquid, plants grow");
     for (const auto& [cls, water, white] : {std::tuple{"rock", "boils away", false}, {"rock", "", false}, {"ice and rock", "", true}}) {
         auto dry = system(5772, 109.1, 1, 1, cls, water);
@@ -110,14 +110,14 @@ int main(int, char** argv) {
     };
     const QJsonArray rust{.12, .08, .04};
     const auto desert = with({{"sea", 0}, {"ground-color", rust}, {"balance", 270}, {"cloud", 0}});
-    check(desert.text.contains(" (weather wisps) (cover .05) (bare 0.1200 0.0800 0.0400)") && !desert.said.join(" ").contains("painted"), "bare ground has the color of the graph");
+    check(desert.text.contains(" (weather fair) (cover 0.05) (bare 0.1200 0.0800 0.0400)") && !desert.said.join(" ").contains("painted"), "bare ground has the color of the graph");
     check(desert.said.join(" ").contains("hardly any clouds"), "clouds that are not there are said");
     const auto lava = with({{"sea", 0}, {"ground-color", rust}, {"balance", 1776}});
     const auto m = QRegularExpression(R"(\(bare (\S+) (\S+) (\S+)\))").match(lava.text);
     check(m.captured(1).toDouble() == 1 && m.captured(2).toDouble() < .6 && m.captured(3).toDouble() < .1 && lava.said.join(" ").contains("painted orange"), "ground that would glow is orange, and the line says that it is paint");
     check(with({{"sea", 0}, {"ground-color", rust}, {"balance", 1776}, {"warmth", 400}}).text.contains("(bare 0.1200 "), "the warmth of a climate counts before that of the light");
     check(with({{"sea", .7}, {"cloud", .437}, {"ground-color", rust}}, "may be liquid").text.contains("(sea 0.7 water) (snow \"") && with({{"sea", .7}, {"cloud", .437}}, "may be liquid").text.contains("\") (weather fair) (cover 0.44))"), "a sea has the clouds of its climate");
-    check(with({{"sea", .7}, {"cloud", 1.}}, "may be liquid").text.contains("(weather fair) (cover 0.95)") && with({{"sea", .7}, {"cloud", 1e-7}}, "frozen").text.contains("(weather wisps) (cover .05) (bare "), "clouds stay within what Ray takes");
+    check(with({{"sea", .7}, {"cloud", 1.}}, "may be liquid").text.contains("(weather fair) (cover 0.95)") && with({{"sea", .7}, {"cloud", 1e-7}}, "frozen").text.contains("(weather fair) (cover 0.05) (bare "), "clouds stay within what Ray takes");
     check(!with({{"sea", .7}}, "may be liquid").text.contains("(cover "), "where nobody knows the clouds, a sea has those of Ray");
     for (const auto& [share, said] : {std::pair{1., " 100 %"}, {.066, " 6.6 %"}, {.71, " 71 %"}, {.0964, " 10 %"}, {.0012, " 0.12 %"}}) check(with({{"sea", share}}, "may be liquid").said.join(" ").contains("Its sea covers" + QString(said) + " of"), "a share is said in plain digits");
 
