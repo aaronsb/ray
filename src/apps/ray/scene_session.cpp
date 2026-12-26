@@ -177,6 +177,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     }
     values = std::move(nextValues);
     renderedSource = source;
+    shownSource = untitledSource, shownFolder = untitledFolder;
     showInspector(info);
     if (auto* fresh = direct ? qobject_cast<QWindow*>(next.get()) : nullptr) appear(*fresh);
     window = std::move(next);

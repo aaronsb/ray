@@ -439,6 +439,9 @@ int main(int count, char** argument) {
         put("bad.lights", "1 0 0 1 1 1 1\n1 0 0 1 1 1\n");
         put("word.lights", "1 0 0 1 1 1 1 much\n");
         put("none.lights", "0 0 0 1 1 1 1\n");
+        put("blinding.lights", "1 0 0 1e300 1 1 1\n");
+        put("black.lights", "1 0 0 1 0 0 1e-50\n");
+        put("glaring.lights", "1 0 0 1 1e40 1 1\n");
         put("covers.mtl", "newmtl plain\nKd 1 1 1\n");
         put("covers.obj", "mtllib covers.mtl\nusemtl plain\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
         put("a.png", ""), put("b.png", "");
@@ -518,6 +521,9 @@ int main(int count, char** argument) {
         check(refused(planet + "(far-lights \"word.lights\")", base, "seven numbers"), "a word after the numbers", 0);
         check(refused(planet + "(far-lights \"some.lights\" (gain 300))", base, "nothing else"), "lights are as bright as the file says", 0);
         check(refused(planet + "(far-lights \"none.lights\")", base, "needs a direction"), "no direction", 0);
+        check(refused(planet + "(far-lights \"blinding.lights\")", base, "line 1: a far light has at most"), "more lux than a float holds", 0);
+        check(refused(planet + "(far-lights \"black.lights\")", base, "line 1: a color needs a part"), "a color that a float takes for black", 0);
+        check(refused(planet + "(far-lights \"glaring.lights\")", base, "line 1: a color goes up to"), "a color that no float holds", 0);
         std::filesystem::remove_all(folder);
     }
     if (failures) printf("%d checks failed\n", failures);

@@ -111,11 +111,14 @@ class RayCamera {
     }
     // A camera of the scene file stands in the frame of the start. It looks
     // where the file says, with a level horizon. A view straight up or down has
-    // none, and there the y of the scene is up.
-    void onPlanet(const LandFrame& start, const LandFrame& now) {
+    // none, and there the y of the scene is up. `eye` is its place as the file
+    // has it: worked out from a target as far away as a moon, it would be off by meters.
+    void onPlanet(const LandFrame& start, const LandFrame& now, const Vec* eye = nullptr) {
         if (!m_body) {
             const auto side = right(), look = forward();
-            const Vec at = start.toWorld(position());
+            Vec at = start.toWorld(position());
+            if (eye)
+                for (int k = 0; k < 3; ++k) at[k] = start.at[k] + (*eye)[0] * start.axis[0][k] + (*eye)[1] * start.axis[1][k] + (*eye)[2] * start.axis[2][k];
             stand(start, at, outward(start, look), outward(start, side));
             level(1, 1);
         }

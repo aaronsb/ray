@@ -438,6 +438,10 @@ void SceneSession::updateTitle() {
 bool SceneSession::error(const QString& message) {
     refused = message;
     qWarning().noquote() << message;
+    if (guest) {
+        untitledSource = shownSource, untitledFolder = shownFolder;
+        if (told) told(message); // it may come long after the call, once shaders were ready
+    }
     if (diagnostics) {
         diagnostics->setText(message);
         diagnostics->show();

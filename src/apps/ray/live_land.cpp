@@ -543,8 +543,8 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 }
 
 // The scene file knows only the frame of the start.
-void RayRenderer::LiveLand::cameraFromStart() {
-    if (planet) r.m_camera.onPlanet(start, frame);
+void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
+    if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
 void RayRenderer::LiveLand::sunFromStart() {
     if (!planet) return;

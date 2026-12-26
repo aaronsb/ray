@@ -390,7 +390,7 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
 
-The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them.
+The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
 
 `far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:
 

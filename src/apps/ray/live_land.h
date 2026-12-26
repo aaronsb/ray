@@ -80,7 +80,7 @@ struct RayRenderer::LiveLand {
     // small and up is up.
     void update(VkCommandBuffer cmd, QVector3D eye);
     // The camera or the sun of the renderer was just set from the scene file.
-    void cameraFromStart();
+    void cameraFromStart(const Frame::Vec* eye = nullptr); // eye: its place in the scene file
     // Where the camera is on a planet, and a jump to another place with the next
     // frame. False when the scene has to stay where it is. The remark says why, or
     // what to know about the place.

@@ -1150,7 +1150,7 @@ void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     const auto& target = camera.target;
     const double x = camera.eye[0] - target[0], y = camera.eye[1] - target[1], z = camera.eye[2] - target[2];
     m_camera.circle(QVector3D(target[0], target[1], target[2]), std::hypot(x, y, z), std::atan2(x, z), std::atan2(y, std::hypot(x, z)));
-    if (m_land) m_land->cameraFromStart();
+    if (m_land) m_land->cameraFromStart(&camera.eye);
 }
 
 void RayRenderer::uploadLights(VkCommandBuffer cmd) {

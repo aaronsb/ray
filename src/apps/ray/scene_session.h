@@ -46,6 +46,7 @@ class SceneSession : public QMainWindow {
     QString remark;
     QString path;
     QString untitledSource, untitledFolder; // the text of a scene without a file, and where names in it count from
+    QString shownSource, shownFolder;       // the same of the scene that shows, which stays if the next one fails
     bool guest = false; // in the window of another program, whose keys are not for us
     std::function<void(const QString&)> told; // takes what would go to the terminal
     const QString& whyNot() const { return refused; } // the last command or scene did not work

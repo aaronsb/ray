@@ -78,7 +78,12 @@ struct FarLights {
             if (v[3] < 0 || v[4] < 0 || v[5] < 0 || v[6] < 0) refuse("lux and colors cannot be below 0");
             if (!(v[4] + v[5] + v[6] > 0)) refuse("a light needs a color, not 0 0 0");
             if (out.size() == most) refuse("a scene has at most 65536 far lights");
-            out.push_back({{v[0] / far, v[1] / far, v[2] / far}, float(v[3]), {float(v[4]), float(v[5]), float(v[6])}});
+            const Light light{{v[0] / far, v[1] / far, v[2] / far}, float(v[3]), {float(v[4]), float(v[5]), float(v[6])}};
+            // Only the ratio of the color counts, so ordinary numbers do for everybody.
+            for (double x : {v[4], v[5], v[6]}) if (x > 1e6) refuse("a color goes up to 1000000");
+            if (light.lux > 1e6f) refuse("a far light has at most 1000000 lux");
+            if (v[4] + v[5] + v[6] < 1e-6) refuse("a color needs a part of at least 0.000001");
+            out.push_back(light);
         }
         return out;
     }

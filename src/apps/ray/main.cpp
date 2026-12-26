@@ -203,7 +203,9 @@ int main(int argc, char* argv[]) {
         console->run = [&](const QString& line) { return session.run(line); };
         session.columns = stats::Terminal::width;
         console->waiting = [&] { return session.waiting(); };
-        session.resumed = [&] { console->work(); };
+        // This comes from inside of a frame, and a waiting line may open another
+        // scene, which ends the window that draws it. So the line runs a moment later.
+        session.resumed = [&] { QTimer::singleShot(0, &session, [&] { console->work(); }); };
         console->here = [&] {
             auto here = session.here ? session.here() : commands::Here{};
             here.editor = !direct;

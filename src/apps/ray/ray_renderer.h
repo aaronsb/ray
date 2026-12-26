@@ -310,7 +310,7 @@ private:
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     bool fell(bool done, std::string* remark) const;
     bool lampShows(const std::string& what, std::string* remark) const;
-    void measureWalk(const parametric::Vec3& before, double seconds);
+    void measureWalk(const QVector3D& moved, double seconds);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data

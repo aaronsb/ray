@@ -195,12 +195,19 @@ int main() {
             for (int k = 0; k < 3; ++k) target[k] = std::round((eye[k] + ahead * way[k]) * 1000) / 1000, d[k] = eye[k] - target[k];
             RayCamera camera;
             camera.circle(QVector3D(float(target[0]), float(target[1]), float(target[2])), float(std::hypot(d[0], d[1], d[2])), float(std::atan2(d[0], d[2])), float(std::atan2(d[1], std::hypot(d[0], d[2]))));
-            camera.onPlanet(start, start);
+            camera.onPlanet(start, start, &eye);
             return camera;
         };
         const auto apart = [&](const Vec& eye, const Vec& look, const char* what) {
             const auto near = from(eye, look, 6.4), far = from(eye, look, 4e6);
             const double turned = between(near.worldForward(), far.worldForward()) / degree, rolled = between(near.worldUp(), far.worldUp()) / degree;
+            // The place comes from the file, however far away the target is.
+            for (const double ahead : {6.4, 4e6, 3.8e8, 6e11}) {
+                Vec there = start.at;
+                for (int k = 0; k < 3; ++k) there = sum(there, eye[size_t(k)], start.axis[k]);
+                const Vec off = sum(from(eye, look, ahead).world(), -1, there);
+                check(dot(off, off) < 1e-6, "the distance of the target does not move the camera");
+            }
             printf("%s: a target far ahead turns the view by %.3f degrees and the top of the picture by %.3f\n", what, turned, rolled);
             check(turned < .1 && rolled < .1, "the distance of the target does not turn the view");
             return near;
