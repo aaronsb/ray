@@ -354,6 +354,7 @@ inline Climate workedOut(const Body& body) { // for any body. climateOf and clim
     constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
     Climate out;
     if (body.pressure > 2) return nothing("denser air than the model was tried on");
+    if (body.pressure > 0 && !(body.airWeight > 0)) return nothing("a pressure is stated for an air that the body does not keep, so nothing says what it is made of");
     if (body.methane > .001 || body.falls != "water") return nothing("the greenhouse of methane is not in the model");
     double sea = body.sea; if (sea > 0 && body.pressure * 1e5 < water.pressure) sea = 0, out.note = "no sea lies under so little air";
     const double given = body.carbonDioxide * body.pressure * 1e5, rest = body.pressure * 1e5 - given; // Pa

@@ -58,7 +58,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 | Ice | gray | |
 | Under more than 10 bar, where the light boils a sea away | dark gray, .1, a free choice | the ground of Venus is dark and has no color ([Pieters and others 1986](https://ui.adsabs.harvard.edu/abs/1986Sci...234.1379P/abstract)) |
 
-The hues of the Moon and of Mars went into the rule, so those two prove nothing. Mercury and the deserts of the Earth do. The last columns say how far the rule is off, and what the test allows.
+The rule was fitted to the Moon and to Mars: the hue of both, and the brightness of Mars. So those two prove nothing. It was tested only on Mercury and on four deserts of the Earth. The last columns say how far the rule is off, and what the test allows.
 
 | | Rule | Measured | Hue | Brightness |
 | --- | --- | --- | --- | --- |
