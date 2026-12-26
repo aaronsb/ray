@@ -409,10 +409,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
         // The frame that arrives is still being recorded.
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
-        if (direct) {
-            window.show();
-            return owner;
-        }
+        if (direct) return owner; // the session shows it
         QObject::connect(&window, &QWindow::windowTitleChanged, &session, &SceneSession::reportFrame);
         QObject::connect(&window, &RayWindow::closeRequested, &session, &QWidget::close);
         auto* container = QWidget::createWindowContainer(owner.release());
