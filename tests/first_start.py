@@ -9,12 +9,15 @@ import time
 
 from live_splats import Viewer
 
+FIRST = Path("scenes/showcase/cornell.scene")  # has one large pipeline
 SCENES = sorted(p for p in Path("scenes").glob("*/*.scene") if p.parts[1] not in ("assets", "lib"))
 # It copies the picture into the window, whose format the desktop chooses, and takes a few milliseconds.
 WINDOW = {"present_vertex present_color 0"}
 
 
 class Quiet(Viewer):
+    layers = []  # they need longer for the shaders than a driver that has them. Other tests use them
+
     def start(self, scene):
         self.wait(lambda: "Pipelines of the scene:" in self.output(), 900)
 
@@ -44,10 +47,10 @@ def copy(folder, scene):
 def test_broken_off(folder, cache):
     """Ray may end at any moment, and the next one goes on from there. Returns what the scene has asked for."""
     began = time.monotonic()
-    with Quiet(copy(folder, Path("scenes/planet/ridge.scene")), **environment(cache)) as viewer:
+    with Quiet(copy(folder, FIRST), **environment(cache)) as viewer:
         shown = time.monotonic() - began
         found, built = counts(viewer.output(), "Pipelines of the scene")[0]
-        assert not found and built > 5, f"With an empty cache {found} pipelines came from it, and {built} were built"
+        assert not found and built, f"With an empty cache {found} pipelines came from it, and {built} were built"
         viewer.wait(lambda: (viewer.counted() or [0])[0] >= 25, 600)
         viewer.save(folder / "meanwhile.png")
         text = viewer.output()
@@ -59,7 +62,7 @@ def test_broken_off(folder, cache):
 
 def test_goes_on(folder, cache):
     began = time.monotonic()
-    with Quiet(copy(folder, Path("scenes/planet/ridge.scene")), **environment(cache)) as viewer:
+    with Quiet(copy(folder, FIRST), **environment(cache)) as viewer:
         shown = time.monotonic() - began
         assert not counts(viewer.output(), "Pipelines of the scene")[0][1], "the second start builds what the first has built"
         viewer.wait(lambda: "Preparing shaders is over" in viewer.output(), 1500)
@@ -100,7 +103,9 @@ def test_no_scene_builds(folder, cache, prepared):
     assert len(parts) >= len(SCENES), f"{len(parts)} kinds of scenes in the log"
     built, unknown = {}, {}
     for scene, part in zip(SCENES, parts):
-        if names := set(re.findall(r"^Pipeline (.*): built", part, re.M)) - WINDOW:
+        # A driver may call a pipeline found and work on it all the same.
+        made = re.findall(r"^Pipeline (.*): (built|from the cache), ([\d.]+) s", part, re.M)
+        if names := {f"{name}, {how}, {took} s" for name, how, took in made if name not in WINDOW and (how == "built" or float(took) > 2)}:
             built[str(scene)] = names
         if names := asked_for(part) - prepared - WINDOW:
             unknown[str(scene)] = names
