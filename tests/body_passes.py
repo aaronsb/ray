@@ -19,7 +19,7 @@ WITHOUT = {
     17: "light on live splats, which take the place of levels only by a command. No shadows of bodies fall on them",
 }
 # As on a land, with everything else that a scene can have.
-CONSTANTS = {1: 1, 2: 1, 4: 1, 5: 1, 7: 0, 8: 0, 9: 0, 11: 1, 12: 1, 20: 0}
+CONSTANTS = {1: 1, 2: 1, 4: 1, 5: 1, 7: 0, 8: 0, 9: 0, 10: 1, 11: 1, 12: 1, 20: 0}
 PASS, BODIES = 6, 13
 # First each function goes into its callers, once for all passes. Else the constant would
 # count in a pass when a function asks for it that others share.
