@@ -56,6 +56,7 @@ class OrbitsPane : public QWidget {
     };
     enum Step { Alone, Main, All }; // how much of a body shows: itself with its rings, the main group of what circles it, or all of that
     struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
+    struct Sign { QString name, far, kind; orbits::Vec way; bool made; }; // made: up, as the stars around are
     struct Spot { QString id, word, line; QPointF middle; double size = 0; QRectF box; }; // line: what a click sends
     Link& link;
     const Look& look;
@@ -88,6 +89,9 @@ class OrbitsPane : public QWidget {
     double lengthOf(const QString& parent, double au, double mix) const; // a distance from a body, as orbits of that size are drawn
     double ownSize(const Body& b, double mix) const; // the radius of the body itself, as orbits close to it are drawn
     double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
+    double postsAt(const QString& id, double mix) const;                 // how far from a body the signs stand: just outside of the main group
+    std::vector<Sign> signsOf(const QString& id) const;
+    QJsonArray drawSigns(QPainter& g, const std::vector<Sign>& signs, std::vector<QRectF>& taken) const; // and what it drew. taken: where something is
     double extents(const State& s) const;                                // the scale that shows the whole system
     double scaleFor(double reach, double pitch, bool ball = false) const;
     int strip() const { return 14 + int(std::lround(48 * letters::unit(look.small, look.scale))); } // for the words at the top

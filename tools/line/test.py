@@ -94,6 +94,15 @@ def by_text():
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
+    # Invented stars around an invented one, the same ones whatever somebody states. Nobody makes up those around the sun.
+    around = changed(script("seed 5\nstate star.mass 1.2\n"), "signs")
+    assert len(around) == 2 and around[0] != around[1], "the stars around change with something else than the system, or not with it"
+    for signs in around:
+        assert [s["kind"] for s in signs].count("galaxy") == 1 and 4 <= len(signs) <= 7 and len({s["name"] for s in signs}) == len(signs), signs
+        assert all(s["origin"] == "made up" and s["distance"] > 0 and abs(sum(x * x for x in s["toward"]) - 1) < 1e-6 for s in signs)
+    sun = subprocess.run([BUILD / "ray_line", ROOT / "tools/system/sun.jsonl", "--json"], input="at star\n", capture_output=True, text=True, timeout=60)
+    assert not any(changed([json.loads(line) for line in sun.stdout.splitlines()], "signs")), "the sun has invented neighbors"
+
     # A word that lacks something asks, takes the first letters, and ends with an empty line.
     lines = script("state\np12\nmas\n3\n")
     assert next(a["options"] for a in lines if a.get("asks") == "property")[:3] == ["class", "mass", "radius"]

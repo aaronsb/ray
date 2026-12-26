@@ -1,5 +1,6 @@
 // The orbits, first as geometry, and then with clicks as somebody would make
 // them, without a display. A folder as second argument gets pictures.
+#include "letters.h"
 #include "orbits.h"
 #include <QApplication>
 #include <QDir>
@@ -297,6 +298,83 @@ int main(int argc, char** argv) {
     const auto away = place("body", "one") - place("body", "star");
     check(near(std::hypot(away.x(), away.y()), told["rings"].toObject()["1"].toDouble() * told["scale"].toDouble(), .01), "the ring at 1 au lies elsewhere than an orbit of 1 au");
     keep("rings");
+    // The signs point where they should, stand past the main group and not at the one far out, and cover nothing.
+    const std::pair<const char*, Vec> ways[] = {{"center", {.568, .286, .772}}, {"one", {-.322, .262, -.910}}, {"two", {.912, .399, -.099}}, {"three", {.9, .3, .1}}, {"four", {.05, .99, .02}}, {"five", {-.4, -.7, .6}}, {"six", {.7, -.1, .3}}};
+    QJsonArray signs;
+    for (const auto& [name, way] : ways) signs << QJsonObject{{"name", name}, {"kind", signs.isEmpty() ? "galaxy" : "star"}, {"toward", QJsonArray{way[0], way[1], way[2]}}, {"distance", signs.isEmpty() ? 8275. : 3.6}, {"unit", "pc"}, {"origin", "made up"}};
+    say("bodies", bodies), say("signs", signs), say("at", "star"), click(place("word", "slanted")), wait(400);
+    int least = 9, looks = 0;
+    double fewest = 0;
+    QString fewestAt;
+    const auto rect = [](const QJsonValue& v) { const auto a = v.toArray(); return QRectF(a[0].toDouble(), a[1].toDouble(), a[2].toDouble(), a[3].toDouble()); };
+    const auto clear = [&](const QString& when, double size) {
+        const auto posts = told["posts"].toArray();
+        std::vector<QRectF> boxes;
+        for (const auto& v : posts) {
+            const auto p = v.toObject();
+            const auto stood = p["foot"].toArray();
+            const auto off = rect(p["arrow"]).center() - QPointF(stood[0].toDouble(), stood[1].toDouble());
+            check(std::hypot(off.x(), off.y()) < 105 * size, when + ": a sign stands far from its place");
+            for (const auto* part : {"arrow", "board"}) {
+                const auto box = rect(p[part]);
+                check(QRectF(0, 0, pane.width(), pane.height()).contains(box), when + ": a sign runs out of the picture");
+                for (const auto& other : boxes) check(!other.intersects(box), when + ": two signs cover each other");
+                for (const auto& n : told["names"].toArray()) check(!rect(n).intersects(box), when + ": a sign covers a name");
+                for (const auto& s : told["places"].toArray()) {
+                    const auto o = s.toObject();
+                    if (o.contains("body")) check(!box.contains(o["x"].toDouble(), o["y"].toDouble()) && !box.intersects(QRectF(o["x"].toDouble() - .7 * o["size"].toDouble(), o["y"].toDouble() - .7 * o["size"].toDouble(), 1.4 * o["size"].toDouble(), 1.4 * o["size"].toDouble())), when + ": a sign covers " + o["body"].toString());
+                }
+                boxes.push_back(box);
+            }
+            View eye;
+            eye.yaw = told["yaw"].toDouble(), eye.pitch = told["pitch"].toDouble();
+            for (const auto& [name, way] : ways)
+                if (p["name"] == name) {
+                    const double x = p["way"].toArray()[0].toDouble(), y = p["way"].toArray()[1].toDouble(), wide_ = dot(way, eye.right()), high_ = -dot(way, eye.up());
+                    check(near(x * high_, y * wide_, .1) && x * wide_ + y * high_ >= 0, when + ": the sign to " + name + " points elsewhere");
+                }
+        }
+        check(when.contains("turned") || (!posts.isEmpty() && posts[0].toObject()["name"] == "center"), when + ": no sign to the center of the galaxy");
+        if (int(posts.size()) < least) fewestAt = when;
+        least = std::min(least, int(posts.size())), fewest += posts.size(), ++looks;
+    };
+    for (const double size : {1., 1.5, 2.}) {
+        letters::size = size;
+        for (const auto* scale : {"even scale", "true scale"}) {
+            click(place("word", scale)), wait(400);
+            click(place("word", QString(scale) == "true scale" ? "ortho" : "perspective"));
+            for (const auto& side : sides) click(place("word", side.name)), wait(400), clear(QString("size %1, %2, %3").arg(size).arg(scale, side.name), size), keep(QString("signs %1 %2 %3").arg(size).arg(scale, side.name));
+            for (int k = 0; k < 12; ++k) { drag({74, k % 2 ? 23. : -23.}), clear(QString("size %1, %2, turned %3 times").arg(size).arg(scale).arg(k + 1), size); keep(QString("signs %1 %2 turned %3").arg(size).arg(scale).arg(k + 1)); }
+        }
+        if (argc > 2) printf("size %.1f: at least %d of 7 signs (%s), %.1f on average\n", size, least, qPrintable(fewestAt), fewest / looks);
+        check(least >= (size < 2 ? 5 : 4), QString("%1: only %2 of 7 signs find room").arg(fewestAt).arg(least));
+        least = 9, fewest = looks = 0;
+    }
+    // In a small window with large letters it is crowded, and they still do not stand among the orbits.
+    letters::size = 2, pane.resize(1000, 500);
+    for (const auto* scale : {"even scale", "true scale"}) {
+        click(place("word", scale)), click(place("word", "slanted")), wait(400), keep(QString("signs small %1").arg(scale));
+        const auto star = place("body", "star");
+        for (const auto& v : told["posts"].toArray()) {
+            const auto p = v.toObject();
+            const auto foot = p["foot"].toArray(), way = p["way"].toArray();
+            const auto arrow = rect(p["arrow"]).center();
+            const auto far = [&](double x, double y) { return std::hypot(x - star.x(), (y - star.y()) / std::sin(told["pitch"].toDouble())); };
+            const double half = std::hypot(way[0].toDouble(), way[1].toDouble()) > 14 ? .5 : 0;
+            check(far(arrow.x() - half * way[0].toDouble(), arrow.y() - half * way[1].toDouble()) > .85 * far(foot[0].toDouble(), foot[1].toDouble()), QString("small window, %1: the sign to %2 stands among the orbits").arg(scale, p["name"].toString()));
+        }
+    }
+    letters::size = 1, pane.resize(1240, 620);
+    click(place("word", "top")), wait(400);
+    const auto first = told["posts"].toArray()[0].toObject()["foot"].toArray();
+    const auto away_ = [&](QPointF p) { return std::hypot(p.x() - place("body", "star").x(), p.y() - place("body", "star").y()); };
+    const double stands = away_({first[0].toDouble(), first[1].toDouble()});
+    check(stands > 1.05 * away_(place("body", "p4")) && stands < .6 * away_(place("body", "p8")), QString("the signs stand %1 pixels from the star, p4 %2 and p8 %3").arg(stands).arg(away_(place("body", "p4"))).arg(away_(place("body", "p8"))));
+    say("at", "p4"), wait(800);
+    check(told["posts"].toArray().size() == 1 && told["posts"][0]["name"] == "star" && told["posts"][0]["far"].toString().endsWith(" au"), "from the moons of p4 no sign leads to the star");
+    say("signs", QJsonArray()), say("at", "star"), wait(800);
+    check(told["posts"].toArray().isEmpty(), "a star without neighbors has signs");
+    letters::size = 1, click(place("word", "slanted")), click(place("word", "even scale")), wait(400);
     // Larger letters: nothing overlaps, and all words are still there.
     look.small = 2, say("bodies", bodies), say("at", "p4"), wait(800), keep("large");
     for (const auto& side : sides) check(place("word", side.name).x() > 0, "a word has no room");

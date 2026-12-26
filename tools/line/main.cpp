@@ -2,6 +2,7 @@
 // the terminal, from a script and from a local socket, and tells everybody on
 // that socket what changed, one JSON object on a line. Windows are programs of
 // their own: they can end, or be ended, without this one.
+#include "../neighborhood/neighborhood.h"
 #include "figure.h"
 #include "line.h"
 #include "looks.h"
@@ -93,6 +94,21 @@ int main(int argc, char** argv) {
     };
     writing.callOnTimeout(write);
     line.keep = [&] { writing.start(); };
+    // The nearest stars, the brightest ones, and the center of the galaxy.
+    line.beyond = [](quint64 seed) {
+        const auto sky = neighborhood::of(seed);
+        std::vector<const neighborhood::Star*> all, chosen;
+        for (const auto& s : sky.stars) all.push_back(&s); // the brightest first
+        chosen.assign(all.begin(), all.begin() + std::min<size_t>(3, all.size()));
+        std::stable_sort(all.begin(), all.end(), [](const auto* a, const auto* b) { return a->distance < b->distance; });
+        for (size_t k = 0; k < 3 && k < all.size(); ++k)
+            if (std::find(chosen.begin(), chosen.end(), all[k]) == chosen.end()) chosen.push_back(all[k]);
+        QJsonArray signs;
+        const auto sign = [&](const QString& name, const QString& kind, const neighborhood::Vec& to, double distance) { signs << QJsonObject{{"name", name}, {"kind", kind}, {"toward", QJsonArray{to[0], to[1], to[2]}}, {"distance", distance}, {"unit", "pc"}, {"origin", "made up"}}; };
+        sign("center of the galaxy", "galaxy", sky.center, sky.centerDistance);
+        for (const auto* s : chosen) sign(QString::fromStdString(s->kind + (s->giant ? " giant " : " star ") + s->id), "star", s->toward, s->distance);
+        return signs;
+    };
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
         run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate"}));
