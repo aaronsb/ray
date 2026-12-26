@@ -16,3 +16,13 @@ float lowestInLight(float height, float toward) {
 float cloudsBetween(float height, float toward, float highest) {
     return clamp((highest-lowestInLight(height,toward))/2000.,0.,1.);
 }
+
+// A local map projects along the sunlight. Near sunset that projection
+// can put a distant bank of clouds in the same cell as one overhead.
+// Fade to the distant light over the ground as well as at the map edges.
+// The inner half keeps full detail. Leave room for the map to follow
+// the eye in steps of 15 percent of its reach.
+float localCloudShare(float away, float reach) {
+    float t = clamp((away - .5f*reach)/(.35f*reach),0.f,1.f);
+    return 1.f-t*t*(3.f-2.f*t);
+}

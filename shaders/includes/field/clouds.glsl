@@ -59,11 +59,18 @@ float cloudsBetween(vec3 p) {
 // The first two cells use it for something else.
 uint sheetIn(ivec2 q, float number) { return eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(number); }
 
+// A complete sky needs no estimate beyond the map. For an open sky
+// measure distance before the wind offset, in the frame of the eye.
+float cloudLocal(vec3 p) {
+    return eyeSet.z > 0. ? 1. : localCloudShare(distance(p.xz,pc.camPos.xz),.5*float(cloudCells)*cloudPlace.z);
+}
+
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
 struct CloudAt { float above, density, spread, known, whole, veil, lid; }; // whole: the depth of all of it along the light, veil: how dense the sheets are, lid: the part of above that is sheets
 CloudAt cloudToward(vec3 p, vec3 sun) {
+    float local = cloudLocal(p);
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     sun = cloudSun.xyz; // of the map, since the sun may have moved on a little
     vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
@@ -73,7 +80,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., slope = sheetSlope(sun.y), all = 0.;
     CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
-    a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    a.known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return a;
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
@@ -163,6 +170,7 @@ float cellLight(int i, int j, float place, float height) {
 // bit, so its shadow would end along the cells and show their corners.
 float cloudShade(vec3 p) {
     if (!cloudy()) return 1.;
+    float local = cloudLocal(p);
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
     vec2 across = vec2(dot(p,u),dot(p,v));
@@ -184,7 +192,7 @@ float cloudShade(vec3 p) {
         if (share >= 1.) return fine;
     }
     vec2 at = (across-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
-    float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    float known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
     bool off = any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)));
     return mix(mix(cloudMean(1),off ? 1. : blendCells(at.x,at.y,place,height),known),fine,share);
