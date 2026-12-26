@@ -79,9 +79,12 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
 
     const auto seen = sun(kelvin, light);
     const double strength = std::clamp(seen.strength, dimmest, brightest);
+    // `ambient` is the light that the sky throws on clouds, ground and leaves. Ray
+    // does not take it from the sun, so it has to follow here. With the 0.34 of
+    // the Earth a distant moon had bright clouds before a dark brown sky.
     const double size = std::min(radius / sunRadius / far, widest / today(8));
     text.replace(m.captured(0), "(sun (azimuth " + m.captured(1) + ") (elevation " + m.captured(2) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
-        + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + m.captured(7) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
+        + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
     QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The hour and the place are our choice: a coast with a low sun."};
     if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
