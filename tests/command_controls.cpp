@@ -91,7 +91,12 @@ int main(int argc, char** argv) {
     CHECK(session.run("exposure 1").contains("only in a landscape"));
     remark = "Too far."; // the viewer knows better
     CHECK(session.run("goto 1@1,2,3") == "Too far.");
+    // A key in the window says so, too. What the table knows is no news there.
+    session.statusBar()->clearMessage();
+    CHECK(!session.press({"goto", "1@1,2,3"}) && session.statusBar()->currentMessage() == remark);
     remark.clear();
+    session.statusBar()->clearMessage();
+    CHECK(!session.press({"goto", "1@1,2,3"}) && session.statusBar()->currentMessage().isEmpty());
     CHECK(session.run("goto 1@1,2,3") == "goto works only on a planet.");
     willing = true;
     remark = "Below the ground."; // which is no reason to refuse

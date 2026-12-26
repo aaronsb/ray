@@ -285,7 +285,7 @@ int main(int argc, char* argv[]) {
             return place ? QString::fromStdString(place->text()) : QString();
         };
         session.spot = [&window] { return window.renderer() ? window.renderer()->spot() : std::nullopt; };
-        window.command = [&session](const QJsonArray& args) { return session.command(args); };
+        window.command = [&session](const QJsonArray& args) { return session.press(args); };
         session.dispatch = [&window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
@@ -306,6 +306,18 @@ int main(int argc, char* argv[]) {
                 return renderer->walking();
             }
             if (args[0] == "fly") return renderer->toggleFlight();
+            if (args[0] == "drop" || args[0] == "toss") {
+                std::string remark;
+                const auto what = args[1].toString().toStdString();
+                const bool falls = args[0] == "drop" ? renderer->drop(what, &remark) : renderer->toss(what, &remark);
+                session.remark = QString::fromStdString(remark);
+                return falls;
+            }
+            if (args[0] == "bodies") {
+                session.remark = QString::fromStdString(renderer->bodies());
+                return !session.remark.isEmpty();
+            }
+            if (args[0] == "throw") return renderer->throwWalker();
             if (args[0] == "viewpoint")
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")

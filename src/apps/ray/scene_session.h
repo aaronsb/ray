@@ -49,6 +49,9 @@ class SceneSession : public QMainWindow {
     bool save(bool saveAs = false);
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
+    // The same from a key in the window. If it does nothing for a reason that
+    // only this scene has, the terminal and the status bar tell it.
+    bool press(const QJsonArray& args);
     // A command as typed, such as "exposure -1". Returns why it did nothing.
     QString run(const QString& line);
     void ready();

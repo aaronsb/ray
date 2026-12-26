@@ -6,6 +6,10 @@ layout(std430, binding=30) buffer Canopy {
     vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
     vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, 1 when the map of clouds holds all there are, and for sheets above the cumulus 1, plus the row of their substance, plus 16 times that of the cumulus
     vec4 suspension[24]; // three for each of 8 substances, see clouds.glsl
+    uvec4 bodyRange; // of bodies that fall: the first of their instances, how many, and in how many groups
+    vec4 bodyBall[8]; // around each group: middle and radius
+    uint bodyEnd[8];  // of each group in bodyOrder
+    uint bodyOrder[128]; // which bodies, counted from the first
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -41,6 +45,68 @@ float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }
 // A good guess at the share of the sun, whose light comes in at a slant.
 float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,sun.y)); }
 
+// Falling bodies change the light around them in every frame, so no cached
+// result includes them. Each pixel near them computes here how much of its
+// light they block.
+//
+// The share of the sky that they leave open, with a sphere in place of each.
+float bodySky(vec3 p, vec3 n) {
+    float open = 1.;
+    if (!bodies || (seenMeshes & bodyMeshes) == 0u) return open; // light that is stored
+    for (uint k=0u, i=0u; k<bodyRange.z; i=bodyEnd[k++]) {
+        if (distance(p,bodyBall[k].xyz) > bodyBall[k].w+3.) continue;
+        for (; i<bodyEnd[k]; ++i) {
+            MeshInstance inst = meshInstances[bodyRange.x+bodyOrder[i]];
+            vec3 d = vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)-p;
+            float r = meshBounds[inst.meshId].high.y, far = dot(d,d);
+            if (far >= 100.*r*r) continue;
+            float taken = max(0.,dot(n,d))/sqrt(far)*min(1.,r*r/far);
+            open *= 1.-taken;
+            if (taken > .02 && (inst.flags & 64u) != 0u) bodyMoves = true;
+        }
+    }
+    return open;
+}
+// Whether light from a source along dir, up to far, may meet a ball around at.
+// The source looks as wide as the tangent off.
+bool mayMeet(vec3 at, float radius, vec3 p, vec3 dir, float far, float off) {
+    vec3 d = at-p;
+    float along = dot(d,dir);
+    return along > -radius && along < far+radius && length(d-along*dir) < radius+off*max(0.,along);
+}
+// The share of such light that they let through.
+float bodyShare(vec3 p, vec3 dir, float far, float off) {
+    if (!bodies || (seenMeshes & bodyMeshes) == 0u) return 1.;
+    bool meets = false, moves = false;
+    for (uint k=0u, i=0u; k<bodyRange.z && !moves; i=bodyEnd[k++]) {
+        if (!mayMeet(bodyBall[k].xyz,bodyBall[k].w,p,dir,far,off)) continue;
+        for (; i<bodyEnd[k] && !moves; ++i) {
+            MeshInstance inst = meshInstances[bodyRange.x+bodyOrder[i]];
+            if (!mayMeet(vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w),length(meshBounds[inst.meshId].high),p,dir,far,off)) continue;
+            meets = true;
+            moves = (inst.flags & 64u) != 0u;
+        }
+    }
+    if (!meets) return 1.;
+    // The place decides and not the rays, which would change from frame to
+    // frame at the soft edge of a shadow.
+    if (moves) bodyMoves = true;
+    const int n = 4;
+    uint all = meshMask, own = pcgHash(gl_GlobalInvocationID.x ^ pcgHash(gl_GlobalInvocationID.y ^ pcgHash(pc.fieldFrame)));
+    float turn = 6.2831853*float(own & 65535u)/65536., shift = float(own >> 16)/65536., lit = 0., t;
+    vec3 u = normalize(cross(dir,abs(dir.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.))), v = cross(dir,u), normal;
+    uint mesh;
+    p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
+    meshMask = bodyMeshes;
+    for (int i=0; i<n; ++i) {
+        float angle = turn+2.3999632*float(i), wide = off*sqrt((float(i)+shift)/float(n));
+        if (!hitMeshes(Ray(p,normalize(dir+wide*(cos(angle)*u+sin(angle)*v))),EPSILON,far,t,normal,mesh)) ++lit;
+    }
+    meshMask = all;
+    return lit/float(n);
+}
+bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }
+
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
 vec3 landscapeLight(vec3 p, vec3 n) {
@@ -57,7 +123,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         sunward -= (dot(sunward,over)-mu)*over;
     }
     // A little outside its own twig, a leaf sees what lies in front of it.
-    float open = skyShare(p+2.*n), up = .5+.5*dot(n,over), high = dot(sunward,over);
+    float open = skyShare(p+2.*n)*bodySky(p,n), up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
     float toward = dot(n,normalize(sunward+(.3-high)*over));
@@ -224,15 +290,14 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     }
     float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
     guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));
-    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    return bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius))*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
-
 
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an
 // edge stays where it is while the camera moves. Until it has enough of its
 // own, it is blended with a cell two or four times as wide, which fills sooner.
-float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
+float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it is the
     // fallback until there are enough of them. It holds no roofs, so shapes
     // only use their rays.
@@ -316,6 +381,20 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
 
+// With the shadows of bodies that fall. Light on one of them is new in every
+// frame, since it turns.
+float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
+    if (!bodies || bodyRange.z == 0u) return heldSun(p,n,sun,surface);
+    if (ofBody(surface)) return sunShareNow(p,sun);
+    float share = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
+    if (share == 0.) return 0.;
+    uint all = meshMask;
+    meshMask = heldMeshes;
+    share *= heldSun(p,n,sun,surface);
+    meshMask = all;
+    return share;
+}
+
 // Pass 31 sends the rays, pass 32 sizes it.
 //
 // It also goes through a part of the table in every frame, all of it in 128,
@@ -335,6 +414,7 @@ void sendSun(uint i) {
     SunRequest a = sunRequest[i];
     vec3 sun, color, p = vec3(a.at[0],a.at[1],a.at[2]);
     getSunLight(sun,color);
+    meshMask = heldMeshes;
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
     bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
     uint word = sunSeen[a.slot];
