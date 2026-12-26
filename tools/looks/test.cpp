@@ -218,11 +218,13 @@ int main(int, char** argv) {
             check(places::dot(s, places::Vec{std::cos(e), 0, -std::sin(e)}) > -1e-6, "and in the east");
             const auto said = ground.said.join(" ");
             check(said.contains(height > 0 ? "The hour is our choice" : "The sun does not rise there"), "the hour is said, or that the sun stays down");
-            // The sun stands in the picture: upright above its middle, but for a moon that looks at its planet.
-            const auto look = place(ground.text, "there");
+            // The sun stands in the picture: upright above its middle, but for a moon with its planet in the sky.
+            const auto bare = looks::scene(kept, id, scenes, {.at = looks::Wish::At{north, east}}); // for a Ray without other bodies, which has no planet to look at
+            const auto look = place(id.contains('.') ? bare.text : ground.text, "there");
+            check(!bare.text.contains("(distant ") && bare.stand->pitch == 4, "a Ray that draws no planet does not look up at one");
             const auto ahead = from(places::unit(places::operator-(look[1], look[0]))), east_ = places::Vec{std::cos(e), 0, -std::sin(e)};
             const auto azimuth = [&](const places::Vec& v) { return std::atan2(places::dot(v, east_), places::dot(v, places::cross(up, east_))); };
-            if (!id.contains('.')) check(std::abs(std::remainder(azimuth(ahead) - azimuth(s), 2 * places::pi)) < 1e-3, "one looks toward the sun");
+            check(std::abs(std::remainder(azimuth(ahead) - azimuth(s), 2 * places::pi)) < 1e-3, "one looks toward the sun");
         }
         // The star stays the same above the air, wherever the sun stands at the start: below the horizon, low, or high.
         if (id == "p12" || id == "p4.m1") {

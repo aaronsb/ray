@@ -180,7 +180,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto day = sky::turned(*made, clearOf(*made, sky::morning(*made, there, high ? lowAbove : low), there));
     const auto after = wish.sky && !wish.names ? sky::turned(*made, sky::night(*made, here)) : day;
     const auto& now = dark ? after : day;
-    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(day, here);
+    auto drawn = day; // nobody looks at a planet that Ray does not draw
+    if (!wish.sky) drawn.others.clear();
+    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(drawn, here);
     text.replace(coast, viewpoint("coast", shore, sky::toward(view.to, here), view.half, "k"));
     // The orbit is above another coast each time, so that the sun stands as high
     // there as it did in that scene, or as high as it gets.
@@ -202,9 +204,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     std::optional<Stand> stand;
     if (wish.at) {
         // From high above straight down, with north above as on a map.
-        auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(now, there);
+        auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(drawn, there);
         // Without a planet in the sky byDay looks a little beside the sun, over the sea of the one coast. Here nobody knows what lies there.
-        const bool parent = std::any_of(now.others.begin(), now.others.end(), [&](const auto& o) { return o.id == now.about && sky::seen(o.at, there).height >= 0; });
+        const bool parent = std::any_of(drawn.others.begin(), drawn.others.end(), [&](const auto& o) { return o.id == now.about && sky::seen(o.at, there).height >= 0; });
         if (!high && !parent) to.to.azimuth = sky::seen(now.sun, there).azimuth;
         stand = Stand{planetName, wish.at->latitude, wish.at->longitude, to.to.azimuth / degree, to.to.height / degree, high ? std::optional(orbitHeight) : std::nullopt};
         // Above all mountains, and never quite straight down, which a scene does not allow.
