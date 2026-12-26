@@ -42,9 +42,9 @@ struct View {
     QVector4D plane;
 };
 static_assert(sizeof(View) == 128);
-constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr auto format = Pipelines::splatFormat;
 constexpr uint32_t histogramBytes = (4 + 65536) * 4;
-constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+constexpr auto stages = Pipelines::splatStages;
 
 // packPrimaryNormal in primary.glsl
 void check(VkResult result) {
@@ -299,69 +299,10 @@ struct RayRenderer::SplatPass {
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, order.handle, order.memory);
-        VkDescriptorSetLayoutBinding b[15]{};
-        for (uint32_t i = 0; i < 15; i++) {
-            auto type = i == 8                          ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
-                        : (i >= 3 && i <= 5) || i == 14 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
-                                                        : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            b[i] = {i, type, 1, (i <= 2 || i == 7) ? stages
-                                : i == 13 ? VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
-                                          : VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
-                    nullptr};
-        }
-        VkDescriptorSetLayoutCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        desc.bindingCount = 15;
-        desc.pBindings = b;
-        check(vk->vkCreateDescriptorSetLayout(device, &desc, nullptr, &bindings));
-        VkPushConstantRange range{stages, 0, sizeof(View)};
-        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        pl.setLayoutCount = pl.pushConstantRangeCount = 1;
-        pl.pSetLayouts = &bindings;
-        pl.pPushConstantRanges = &range;
-        check(vk->vkCreatePipelineLayout(device, &pl, nullptr, &layout));
-
-        VkAttachmentDescription targets[3]{};
-        VkAttachmentReference refs[3]{};
-        for (uint32_t i = 0; i < 3; i++) {
-            auto &t = targets[i];
-            t.format = format;
-            t.samples = VK_SAMPLE_COUNT_1_BIT;
-            t.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            t.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            t.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            t.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            t.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            t.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-            refs[i] = {i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        }
-        targets[2].format = VK_FORMAT_D32_SFLOAT;
-        targets[2].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        targets[2].finalLayout = refs[2].layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        VkSubpassDescription sub{};
-        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 2;
-        sub.pColorAttachments = refs;
-        if (hasDepth) sub.pDepthStencilAttachment = &refs[2];
-        VkSubpassDependency deps[] = {{VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                       VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0},
-                                      {0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 0}};
-        if (hasDepth) { // each frame clears it after the last one has used it
-            constexpr VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-            deps[0].srcStageMask |= tests, deps[0].dstStageMask |= tests;
-            deps[0].srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            deps[0].dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        }
-        VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rp.attachmentCount = hasDepth ? 3 : 2;
-        rp.pAttachments = targets;
-        rp.subpassCount = 1;
-        rp.pSubpasses = &sub;
-        rp.dependencyCount = 2;
-        rp.pDependencies = deps;
-        check(vk->vkCreateRenderPass(device, &rp, nullptr, &pass));
+        static_assert(sizeof(View) == Pipelines::splatPush);
+        bindings = r.m_pipelines->splatBindings();
+        layout = r.m_pipelines->layout(bindings, stages, sizeof(View));
+        pass = r.m_pipelines->splatPass(hasDepth);
         const VkBool32 towardZero = r.blendsTowardZero(layout); // see splat_share.glsl
         const VkSpecializationMapEntry roundingEntry{1, 0, sizeof towardZero};
         const VkSpecializationInfo rounding{1, &roundingEntry, sizeof towardZero, &towardZero};
@@ -375,24 +316,16 @@ struct RayRenderer::SplatPass {
             ci.queryCount = uint32_t(r.m_window->concurrentFrameCount());
             check(vk->vkCreateQueryPool(device, &ci, nullptr, &dropped));
         }
-        auto compute = [&](QString name, VkPipeline &pipeline) {
-            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-            ci.layout = layout;
-            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            ci.stage.pName = "main";
-            ci.stage.module =
-                r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
-            const struct { float cell; uint32_t show; } settings{r.m_render.causticCellSize, uint32_t(showing())};
-            const VkSpecializationMapEntry entries[]{{0, 0, sizeof(float)}, {20, sizeof(float), sizeof(uint32_t)}};
-            const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};
-            if (name == "splat_resolve")
-                ci.stage.pSpecializationInfo = &spec;
-            check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
-            vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
+        const auto compute = [&](const QString &shader, const std::vector<VkSpecializationMapEntry> &entries, const void *constants, size_t size, const QString &name) {
+            const auto module = r.m_pipelines->module(shader);
+            const auto made = r.m_pipelines->maker(module, layout, entries, constants, size, name)();
+            vk->vkDestroyShaderModule(device, module, nullptr);
+            if (!made) qFatal("Cannot make the pipeline of %s", qPrintable(shader));
+            return made;
         };
-        compute("splat_sort", sort);
-        compute("splat_resolve", resolve);
+        sort = compute("splat_sort", {}, nullptr, 0, "splat_sort");
+        const ResolveConstants constants{r.m_causticsActive ? r.m_render.causticCellSize : pipelines::Constants().cell, uint32_t(showing())};
+        resolve = compute("splat_resolve", constants.entries(), &constants, sizeof(constants), constants.name());
     }
 
     void resize() {

@@ -4,6 +4,7 @@
 #include "focus.h"
 #include "frame_log.h"
 #include "physics.h"
+#include "pipelines.h"
 #include "place.h"
 #include "pointer_hold.h"
 #include "spot.h"
@@ -140,6 +141,10 @@ public:
     RayCamera& camera() { return m_camera; }
     // The driver still compiles, so letting go of this renderer would wait for it.
     bool preparing() const;
+    // The pipelines of all kinds of scenes, see shader_preparer.h.
+    bool pipelinesComplete() const { return m_pipelines && m_pipelines->complete(); }
+    QByteArray pipelineKey() const { return m_pipelines ? m_pipelines->keySum().toHex() : QByteArray(); }
+    void showPreparing(const QString& text) { m_preparing = text.isEmpty() ? QString() : " · " + text, showTitle(m_title); } // also when nothing is drawn
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
     void setAntialias(bool on) {
@@ -333,10 +338,8 @@ private:
     struct BodyShaders {
         enum State { Making, Ready, Failed };
         struct Job {
-            std::vector<VkSpecializationMapEntry> entries;
-            std::vector<char> constants;
-            uint32_t pass = 0;
-            bool shape = false, taken = false;
+            pipelines::Pipeline what;
+            bool taken = false;
             std::function<VkPipeline()> make;
             VkPipeline made = VK_NULL_HANDLE; // by a thread, before `done`
             float seconds = 0;
@@ -346,7 +349,7 @@ private:
         std::vector<std::thread> workers;
         std::atomic<size_t> next{0};
         std::atomic<bool> stop{false};
-        std::map<uint32_t, VkShaderModule> modules; // by pass
+        VkShaderModule module = VK_NULL_HANDLE;
         State state = Making;
         size_t taken = 0;
         std::map<uint32_t, VkPipeline> pass;
@@ -358,9 +361,14 @@ private:
     bool bodiesShow() const;
     void lookAgain();
     QElapsedTimer m_makingSince;
-    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
-    std::function<VkPipeline()> pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
+    void makePipeline(std::function<VkPipeline()> make, std::function<void(VkPipeline)> keep);
+    std::unique_ptr<Pipelines> m_pipelines; // with their cache, as long as the device
+    std::future<void> m_savingPipelines;
+    void savePipelines();
+    QString m_title, m_preparing;
+    void showTitle(const QString& title) { m_title = title, m_window->setTitle(title + m_preparing); }
+    pipelines::Kind pipelineKind() const;
+    bool guidesPhotons() const; // toward what a lamp of the physics scene lights
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
     QTimer m_noticeAgain;
@@ -396,11 +404,7 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    // Splats behind what was traced, in a pass with a depth buffer, are dropped.
-    // Wrong draws only these, into nothing, to count what must not be among them.
-    // Planted draws the others the same way, to show that the count finds something.
-    // OverWindow puts colors that are multiplied by their alpha on top.
-    enum class Draws { Window, OverWindow, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
+    using Draws = Pipelines::Draws;
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
     bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
@@ -734,7 +738,6 @@ private:
     qint64 m_lastFrameTime = 0;
 
     // Helpers
-    VkShaderModule createShaderModule(const QString& path);
     void createStorageImage();
     void createSceneBuffers();
     void createMeshBuffers();

@@ -36,12 +36,7 @@ struct RayRenderer::SmoothPass {
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         check(vk->vkCreateSampler(device, &si, nullptr, &sampler));
         const VkDescriptorType types[] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        VkDescriptorSetLayoutBinding binds[3]{};
-        for (uint32_t i = 0; i < 3; ++i) binds[i] = {i, types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        li.bindingCount = 3;
-        li.pBindings = binds;
-        check(vk->vkCreateDescriptorSetLayout(device, &li, nullptr, &bindings));
+        bindings = r.m_pipelines->smoothBindings();
         const VkDescriptorPoolSize counts[] = {{types[0], 4}, {types[1], 2}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.maxSets = 2;
@@ -66,25 +61,12 @@ struct RayRenderer::SmoothPass {
                 vk->vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
             }
         }
-        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 28};
-        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        pl.setLayoutCount = 1;
-        pl.pSetLayouts = &bindings;
-        pl.pushConstantRangeCount = 1;
-        pl.pPushConstantRanges = &range;
-        check(vk->vkCreatePipelineLayout(device, &pl, nullptr, &layout));
-        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.layout = layout;
-        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        ci.stage.pName = "main";
-        ci.stage.module = r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/smooth.spv");
+        layout = r.m_pipelines->layout(bindings, VK_SHADER_STAGE_COMPUTE_BIT, Pipelines::smoothPush);
+        const auto module = r.m_pipelines->module("smooth");
         const uint32_t show = uint32_t(showing());
-        const VkSpecializationMapEntry entry{20, 0, sizeof(show)};
-        const VkSpecializationInfo spec{1, &entry, sizeof(show), &show};
-        ci.stage.pSpecializationInfo = &spec;
-        check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
-        vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
+        pipeline = r.m_pipelines->maker(module, layout, {{20, 0, sizeof(show)}}, &show, sizeof(show), QString("smooth %1").arg(show))();
+        vk->vkDestroyShaderModule(device, module, nullptr);
+        if (!pipeline) qFatal("Cannot make the pipeline that smooths edges");
     }
     ~SmoothPass() {
         vk->vkDestroyPipeline(device, pipeline, nullptr);

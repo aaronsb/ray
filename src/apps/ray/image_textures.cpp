@@ -251,6 +251,7 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
 void RayRenderer::bindPictures() {
     std::vector<VkDescriptorImageInfo> views;
     for (const auto& p : m_pictures) views.push_back({VK_NULL_HANDLE, p.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    views.resize(pipelines::pictureSteps(views.size()), views.front()); // the layout has few sizes
     const VkDescriptorImageInfo sampler{m_pictureSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     VkWriteDescriptorSet writes[2]{};
     for (auto& w : writes) {

@@ -18,7 +18,7 @@ Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-c
 ## Quick start
 
 Build from the repository root. You need a C++17 compiler, CMake 3.20 or newer,
-Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
+Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` from the Vulkan SDK, and Bullet.
 CMake fetches Jolt Physics 5.7.0 once, checks its checksum and builds it. Set `JOLT_SOURCE` to a folder with its sources to build without a network.
 The renderer needs a graphical session and a Vulkan device with ray queries,
 acceleration structures, deferred host operations and buffer device addresses.
@@ -30,7 +30,7 @@ cmake --build build --parallel
 ./build/ray --scene scenes/physics/pendant.scene --inspect
 ```
 
-The first time a scene of a new kind is shown, the driver may compile shaders for a minute or two. The window says so.
+At the first start the driver compiles the shaders of the scene, which may take a minute. The window says so. Ray then compiles those of all other scenes beside the picture, once for each version and driver, and the title counts them.
 
 [![Ray’s editor with the pendant scene open, Explorer on the left and Developer controls on the right](docs/media/workspace-pendant.png)](docs/media/workspace-pendant.png)
 
@@ -147,6 +147,7 @@ python3 tests/images.py
 python3 tests/splats.py
 python3 tests/wide_splats.py
 python3 tests/textures.py
+python3 tests/first_start.py
 ```
 
 The first two commands work without a visible window. Install `spirv-val`

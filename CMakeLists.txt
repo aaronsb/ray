@@ -25,29 +25,6 @@ if(NOT GLSLC)
     message(FATAL_ERROR "glslc not found. Install Vulkan SDK or mesa-vulkan-tools")
 endif()
 
-# The steps of glslc -O never use a number twice, and the main shader needs more
-# of them than SPIR-V has, which crashes glslc. These are the same steps with
-# new numbers in between. On the way they may go beyond the limit of SPIR-V,
-# since the last new numbers bring the shader far below it.
-find_program(SPIRV_OPT spirv-opt HINTS $ENV{VULKAN_SDK}/bin)
-if(NOT SPIRV_OPT)
-    message(WARNING "spirv-opt not found. It comes with the Vulkan SDK or spirv-tools. glslc alone may crash on ray.comp")
-endif()
-set(OPTIMIZE
-    --wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
-    --eliminate-dead-functions --eliminate-dead-code-aggressive --compact-ids --private-to-local
-    --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive
-    --scalar-replacement=0 --convert-local-access-chains --eliminate-local-single-block
-    --eliminate-local-single-store --eliminate-dead-code-aggressive --compact-ids --ssa-rewrite
-    --eliminate-dead-code-aggressive --ccp --eliminate-dead-code-aggressive --loop-unroll
-    --eliminate-dead-branches --redundancy-elimination --combine-access-chains --simplify-instructions
-    --compact-ids --scalar-replacement=0 --convert-local-access-chains --eliminate-local-single-block
-    --eliminate-local-single-store --eliminate-dead-code-aggressive --ssa-rewrite
-    --eliminate-dead-code-aggressive --vector-dce --eliminate-dead-inserts --eliminate-dead-branches
-    --simplify-instructions --if-conversion --copy-propagate-arrays --reduce-load-size
-    --eliminate-dead-code-aggressive --merge-blocks --redundancy-elimination --eliminate-dead-branches
-    --merge-blocks --simplify-instructions --compact-ids --strip-debug)
-
 set(SHADER_SOURCE_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_BINARY_DIR ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_BINARY_DIR})
@@ -79,9 +56,11 @@ foreach(SHADER ${SHADERS})
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
-    if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
-        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    # The main shader goes to the driver as it was written. glslc -O puts every
+    # function into every place that calls it, seven times the code. The driver
+    # needs longer for that and makes a slower program of it.
+    if(SHADER STREQUAL "ray.comp")
+        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
     endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
@@ -91,19 +70,10 @@ foreach(SHADER ${SHADERS})
     )
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
-# The passes that see bodies on a land, each in a file of its own. The first ones
-# take the driver longest. tests/body_passes.py finds out whether one is missing.
+# The passes that see bodies on a land. Each gets a pipeline of its own for that.
+# The first ones take the driver longest. tests/body_passes.py finds out whether
+# one is missing.
 set(BODY_PASSES 0 6 25 5 7 11)
-foreach(PASS ${BODY_PASSES})
-    set(SHADER_SPV ${SHADER_BINARY_DIR}/bodies-${PASS}.spv)
-    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV})
-    if(SPIRV_OPT)
-        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
-    endif()
-    add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")
-    list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
-endforeach()
 
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
@@ -178,6 +148,9 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/scene_editor.cpp
     src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp
     src/apps/ray/ray_renderer.cpp
+    src/apps/ray/pipelines.cpp
+    src/apps/ray/pipeline_file.cpp
+    src/apps/ray/pipeline_list.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
     src/apps/ray/blend_rounding.cpp
@@ -331,11 +304,20 @@ if(BUILD_TESTING)
     find_program(SPIRV_DIS spirv-dis)
     if(SPIRV_DIS AND Python3_FOUND)
         add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+        find_program(SPIRV_OPT spirv-opt)
         if(SPIRV_OPT)
             add_test(NAME body_passes COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/body_passes.py ${SPIRV_OPT} ${SHADER_BINARY_DIR}/ray.spv ${SHADER_SOURCE_DIR}/ray.comp ${BODY_PASSES})
             set_tests_properties(body_passes PROPERTIES PROCESSORS 4)
         endif()
     endif()
+
+    add_executable(pipeline_list_test tests/pipeline_list.cpp src/apps/ray/pipeline_list.cpp)
+    target_link_libraries(pipeline_list_test PRIVATE raycore ray_physics Qt6::Gui)
+    target_compile_definitions(pipeline_list_test PRIVATE RAY_BODY_PASSES=${PASSES})
+    add_test(NAME pipeline_list COMMAND pipeline_list_test ${scenes})
+    add_executable(pipeline_file_test tests/pipeline_file.cpp src/apps/ray/pipeline_file.cpp)
+    target_link_libraries(pipeline_file_test PRIVATE Qt6::Core)
+    add_test(NAME pipeline_file COMMAND pipeline_file_test)
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp src/apps/ray/commands.cpp)

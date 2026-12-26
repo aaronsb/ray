@@ -9,7 +9,8 @@ KNOWN = {"VUID-vkQueueSubmit-pSignalSemaphores-00067"}
 def environment(**extra):
     # Without this, Qt may send validation errors to the system journal,
     # where a test cannot see them.
-    return {**os.environ, "QT_FORCE_STDERR_LOGGING": "1", **extra}
+    # Without RAY_PREPARE_SHADERS=0, Ray builds the shaders of all other scenes beside the test.
+    return {**os.environ, "QT_FORCE_STDERR_LOGGING": "1", "RAY_PREPARE_SHADERS": "0", **extra}
 
 
 def reports(text):

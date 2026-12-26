@@ -81,10 +81,30 @@ and at 4.9 GB when the driver knew the shaders.
 | Planet, the same card | 121 s | 117 s | 14 to 18 s |
 | [Box in the meadow](../scenes/planet/cornell-meadow.scene), the same card | 129 s | 96 s | 13 s |
 
-These are single runs beside other work. Ray keeps no store
-of its own. The driver's store has a limit, and shaders that fall out of it
-are compiled again. Mesa takes `MESA_SHADER_CACHE_MAX_SIZE`, NVIDIA
-`__GL_SHADER_DISK_CACHE_SIZE` in bytes.
+These are single runs beside other work.
+
+Ray keeps what a driver has made in a file of its own,
+`$XDG_CACHE_HOME/ray/pipelines-*.bin`, one for each card, driver and set of
+shaders. A [checksum and a key](../src/apps/ray/pipeline_file.h) in front of the
+data decide whether the driver gets to see it, since a driver may crash on data
+that is damaged. The file is always replaced as a whole. Two Rays at once join
+what they have.
+
+[pipeline_list.cpp](../src/apps/ray/pipeline_list.cpp) names the pipelines of
+every kind of scene that comes with Ray. The viewer asks it what the scene
+needs, and builds that first. Then it starts a second Ray,
+`ray --prepare-shaders`, which builds the rest without a window, on half of the
+threads and at the lowest priority. The title counts them. That process can be
+ended at any moment, and the next start goes on from what is in the file.
+`RAY_PREPARE_SHADERS=0` leaves it out, as the tests do, and `RAY_LOG_SHADERS=1`
+tells of each pipeline whether it was built or found.
+
+So nothing may go into a shader or its layout but what stands in that list: a
+number that comes from a scene, such as how many meshes it has, would make
+pipelines for that scene alone. A new pass with a pipeline of its own is one
+line there. [pipeline_list](../tests/pipeline_list.cpp) reads all scenes and
+says which kind is missing, and [first_start.py](../tests/first_start.py) opens
+them all on a graphics card and fails when one has to build anything.
 
 The [Gaussian rendering pipeline](splats/pipeline.md) accepts one optional
 3DGS PLY. The [splat pass](../src/apps/ray/splat.cpp) projects the capture
@@ -180,7 +200,7 @@ A window that has just opened stops waiting after 0.6 seconds and shows the tile
 | Camera, scene counts and field flags | [ray_renderer.h](../src/apps/ray/ray_renderer.h) and the camera upload | [scene_buffers.glsl](../shaders/includes/scene_buffers.glsl) |
 | Materials | [material.h](../src/parametric/materials/material.h) | [surface_material.glsl](../shaders/includes/surface_material.glsl) |
 | Queue, estimates and anchors | [light_field.h](../src/apps/ray/light_field.h) | [cache.glsl](../shaders/includes/field/cache.glsl) |
-| Receiver hash and cell size | `causticSpecialization` in the renderer | [spatial_hash.glsl](../shaders/includes/spatial_hash.glsl) shared by deposition and lookup |
+| Receiver hash and cell size | `Kind::cell` in [pipeline_list.h](../src/apps/ray/pipeline_list.h) | [spatial_hash.glsl](../shaders/includes/spatial_hash.glsl) shared by deposition and lookup |
 
 Both display layouts have an image at binding 0 and storage buffers at 1–15.
 Binding 5 holds the previous camera pose, optical settings, mesh pose
@@ -278,7 +298,8 @@ photon sheets, display resources and staging allocations add to the total.
 - For a cache layout change, update the CPU byte counts, shader buffers,
   clear ranges and binary readers in [the GPU test](../tests/light_field.py).
   Include a moving scene so stale reuse is observable.
-- For a new shader, add it to `SHADERS` in [CMakeLists.txt](../CMakeLists.txt).
+- For a new shader, add it to `SHADERS` in [CMakeLists.txt](../CMakeLists.txt),
+  and its pipelines to `prepareShaders()` in [pipelines.cpp](../src/apps/ray/pipelines.cpp).
   Output files use the source basename. Keep basenames distinct.
 
 ## Build and verification

@@ -13,7 +13,8 @@ struct BodyGroups {
     static constexpr uint32_t most = 8, bodies = 128;
     static constexpr float wide = 8; // meters across, as long as there are groups left
 
-    uint32_t first = 0, count = 0, groups = 0, none = 0; // the first of their instances
+    uint32_t first = 0, count = 0, groups = 0; // the first of their instances
+    uint32_t own = 0; // how many meshes the scene brings itself, which is no matter of bodies
     float ball[most][4]{};                               // around each group: middle and radius
     uint32_t end[most]{};                                // of each group in order
     uint32_t order[bodies]{};                            // which bodies, counted from the first
