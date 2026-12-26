@@ -252,6 +252,7 @@ struct RayRenderer::LiveLand {
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;
     Frame next; // that the maps in work are for
+    void waitForMaps();
     void refreshMaps(VkCommandBuffer cmd, bool first);
     void copyMaps(VkCommandBuffer cmd, VkBuffer to, const std::vector<VkBufferCopy>& parts);
     void move(VkCommandBuffer cmd, const Frame& to);

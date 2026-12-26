@@ -167,13 +167,18 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
 }
 
 RayRenderer::LiveLand::~LiveLand() {
-    for (auto& m : maps) m.wait(); // they read tiles
+    waitForMaps();
+}
+
+// Both maps can still be reading tiles when the store is resized or released.
+void RayRenderer::LiveLand::waitForMaps() {
+    for (auto& m : maps) m.wait();
+    for (auto& m : nearWork) m.wait();
 }
 
 void RayRenderer::LiveLand::releaseBuffers() {
     idle.reset();
-    for (auto& m : maps) m.wait();
-    for (auto& m : nearWork) m.wait();
+    waitForMaps();
     maps.clear(), nearWork.clear();
     store->clear();
     for (auto& s : shown) s.clear();
@@ -985,7 +990,7 @@ void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {
 void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_t count) {
     splatMap = to, firstPage = first;
     if (!to) return;
-    for (auto& m : maps) m.wait(); // they read tiles, and resize can drop all
+    waitForMaps();
     // Nearly all of it fits, unless the scene brings a great many Gaussians of its own.
     if (store->resize(TileStore::Pages, std::min(tilePages, count / PageLayout::size)))
         for (auto& s : shown) s.clear();
