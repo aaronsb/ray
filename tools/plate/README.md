@@ -10,6 +10,8 @@ cmake -S tools/plate -B build-plate && cmake --build build-plate
 
 `--fill FOLDER BODY...` draws many at once, in the order given. Each file gets its name `FOLDER/BODY.png` when it is whole, and the program prints the name of the body then, so a window can fill in its pictures one by one.
 
+`--map BODY WIDTH` unrolls a body, for a program that lights it by itself: longitude to the right from 180 degrees west to 180 east, latitude up, half as high as wide. Each value is the share of light that a place sends back, and its mean over the ball is the `albedo` of the data. A body that always turns the same side to its star has the star over longitude 0. Craters are painted, with dark floors and bright edges, since a map has no slopes to light. Of a ring it gives a strip from the inner edge to the outer one, and its alpha is what the ring holds back straight from above.
+
 Without a name it draws the last body it reads. The background is transparent. The ball fills 92 % of the width at its equator, whatever its true size. The tilt leans to the right, and the light comes from the upper left.
 
 `ctest --test-dir build-plate` checks that the same data gives the same picture, and that kinds of bodies differ as they should.

@@ -23,7 +23,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | --- | --- |
 | `at BODY`, `up` | look at a body, or at what it circles |
 | `state BODY.PROPERTY VALUE` | state one value, and what depends on it follows |
-| `why BODY.PROPERTY` | where a value comes from |
+| `why BODY.PROPERTY` | where a value comes from. `why p12.map` says what the map of its surface is based on |
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
 | `picture [BODY]` | a body large, as it looks from space. `--plate` names the program that draws it, and it comes into the history when it is ready |
 | `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, and `load sun` for our own system |
@@ -35,7 +35,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `list [WHAT]` | what is here: what circles the body, or `places`, `systems`, `settings`, `mappings`, `changes`, `scenes`, `history`, `commands`. With a body, what circles that one |
 | `tree [-a] [BODY]` | all that is below a body, indented by what circles what |
 | `grep TEXT` | the bodies with a text in their name, kind or class, or in what they have |
-| `go BODY PLACE` | send Ray to a place on a body with ground |
+| `go BODY PLACE` | send Ray to a place on a body with ground, also by latitude and longitude: `go p12 31.5 N 14 W`, and with `orbit` behind it 5,000 km above that place |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `mapping NAME CHANGE` | change which light becomes which color, or `copy`, `save`, `rename` and `remove` one |
 | `navigator` | open a window. There can be several |
@@ -115,9 +115,13 @@ An edit of one that comes along makes a copy, such as `vegetation-2`, and that o
 
 ## What Ray shows
 
-[tools/looks](../looks) turns a body with ground into a scene file for Ray, whose own planet stands in for it, and says in words what Ray cannot show. With `--sky`, for a Ray that can draw other bodies in the sky, they are in that file too, and there is one more place, `night`. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs. `--shown p12` names the body whose values are told after a change before anybody went to one.
+[tools/looks](../looks) turns a body with ground into a scene file for Ray, whose own planet stands in for it, and says in words what Ray cannot show. A Ray whose `--forms` name `distant` with a `light` of its own and `far-lights` can draw a sky. It gets the other bodies of the system and [made-up stars](../neighborhood), and there is one more place then, `night`. `--plate` unrolls the bodies that look larger than a point. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs. `--shown p12` names the body whose values are told after a change before anybody went to one.
 
 After each change of the system the scene is made again. If it is another one and Ray shows p12, Ray loads it, which takes about ten seconds. If only the light and the air changed, the line asks Ray for the address of its camera first (`copy-address`) and sends the camera back there (`goto`), so somebody stays where they stand, but has to press F7 again to walk. If the ground changed too, the camera goes to the last named place. Several changes while Ray loads are one.
+
+**Any place on a body** can be written as `31.5 N 14 W` or as `31.5 -14`. `list places` and Tab have the last eight of a body. Its hour follows from the same rule as that of the coast: the morning when the sun stands 10.4 degrees high there, and for the orbit 31.1 degrees, or as near to that as it gets on that day. On the ground one looks toward the sun, or on a moon toward its planet if that is up. Where the sun does not rise on that day the picture is dark, and the line says so. From the orbit one looks straight down with north above, as on the map.
+
+Only Ray knows the height of the ground, and it says how far an address of `goto` lies below it. So the line sends the camera 1,000 m below the zero level first, then to 500 m below the ground, where the answer has one more digit, and then to 2 m above the ground. If Ray says that there is sea, the camera stops 30 m above the water, and the line says so. A Ray that says nothing leaves it at 9,000 m. After a change of the light somebody stays where they stand, as anywhere.
 
 Another system (`seed`, `load`) leaves Ray as it is, until `go` names a body of it.
 
@@ -125,11 +129,11 @@ Another system (`seed`, `load`) leaves Ray as it is, until `go` names a body of 
 
 **A body at the left of the figure is a ball that turns.** Pull it and it goes with the hand. In place of the cross hatching it shows the regions of its climate, its coasts, the edge of the snow that lasts, and lines of latitude and longitude. Giants show their bands. Beside it lies its whole surface in the [Equal Earth projection](https://en.wikipedia.org/wiki/Equal_Earth_projection), which keeps areas true, so the share of a region can be seen. A line on that map marks what the ball shows, a place below the pointer shows on both, and a click or a pull on the map turns the ball there. Rings are surfaces of their own.
 
-The map is a drawer with a handle. It is open for a body that nothing circles, and closed for one with others around it, until somebody decides otherwise: `set atlas closed` and `set atlas-with-others open` do the same as the handle. Below it stand the regions with their share of the surface, from cold to warm: blue for cold, orange for warm and gray between, the same for all bodies. So the sea has no color of its own. Two short sentences say what all this is based on. The program [regions](../regions/README.md) works it out from the climate of the body. The heights are still those of Ray's own planet for every body with ground, and how dry a place is, is not known. A body without air has no regions, and none are made up.
+The map is a drawer with a handle. It is open for a body that nothing circles, and closed for one with others around it, until somebody decides otherwise: `set atlas closed` and `set atlas-with-others open` do the same as the handle. Below it stand the regions with their share of the surface, from cold to warm: blue for cold, orange for warm and gray between, the same for all bodies. So the sea has no color of its own. A few short sentences say what all this is based on, and `why p12.map` says it at more length. The program [regions](../regions/README.md) works it out from the climate of the body. The heights are still those of Ray's own planet for every body with ground, and how dry a place is, is not known. A body without air has no regions, and none are made up.
 
 [globe.h](globe.h) holds the ball and the map and knows no window, and [ball.h](ball.h) puts them into the figure.
 
-**A click on a body in the figure keeps a card about it**, the same as in the orbits, with the places to go to. The path in the first line and the sign for the way up lead there at once, and while the line asks for a body, a click is the answer. Esc or a click beside the card closes it.
+**A click on a body in the figure keeps a card about it**, the same as in the orbits, with the places to go to. A click on the ball or on the map also names the place there, and `surface` and `orbit` then lead to it. The path in the first line and the sign for the way up lead there at once, and while the line asks for a body, a click is the answer. Esc or a click beside the card closes it.
 
 A figure that does not fit can be pulled along with the mouse, or moved with the wheel turned sideways or with Shift.
 

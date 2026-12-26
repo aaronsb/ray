@@ -25,7 +25,7 @@ target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="$
 target_link_libraries(ray_line PRIVATE looks Qt6::Gui Qt6::Network)
 add_executable(ray_navigator window.cpp active.cpp card.cpp globe.cpp ball.cpp panes.cpp past.cpp light.cpp loading.cpp orbits.cpp)
 target_link_libraries(ray_navigator PRIVATE Qt6::Widgets Qt6::Network)
-add_dependencies(ray_line system neighborhood ray_navigator)
+add_dependencies(ray_line system neighborhood regions ray_navigator)
 add_dependencies(ray_navigator regions)
 add_executable(past_test past_test.cpp past.cpp)
 target_link_libraries(past_test PRIVATE Qt6::Widgets Qt6::Network)

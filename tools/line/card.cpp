@@ -26,10 +26,13 @@ static QString said(const QJsonObject& of, const char* name, const std::function
     return (from == "drawn" ? "*" : from == "follows" ? "=" : "") + (v.isDouble() ? write(v.toDouble()) : v.toString()) + (o.contains("note") ? "?" : "");
 }
 
-std::vector<Way> waysOf(const Link& link, const QString& id) {
+std::vector<Way> waysOf(const Link& link, const QString& id, const QString& spot) {
     std::vector<Way> ways{{"near", "at " + id, {}}};
     for (const auto& p : link.now["worlds"].toObject()[id].toArray())
-        if (const auto name = p.toString(); name != "home") ways.push_back({name == "coast" ? "surface" : name, "go " + id + " " + name, {}});
+        if (const auto name = p.toString(); name != "home") {
+            const auto to = spot.isEmpty() || (name != "coast" && name != "orbit") ? name : name == "orbit" ? spot + " orbit" : spot;
+            ways.push_back({name == "coast" ? "surface" : name, "go " + id + " " + to, {}});
+        }
     if (link.now["paints"].toBool()) ways.push_back({"picture", "picture " + id, {}});
     return ways;
 }

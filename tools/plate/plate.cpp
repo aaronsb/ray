@@ -316,8 +316,9 @@ struct Look {
         return rough(p * 1.6 + bend * .2, 6, grain); // more would fold the ground over itself
     }
 
-    double height(const V& p) const {
-        double h = air ? .10 * std::max(land(p), level) : !icy ? .05 * rough(p * 2.2, 6, grain + 20) : .035 * rough(p * 3, 6, grain + 20);
+    // How deep a place lies in craters, below 0, or how high on their edges.
+    double cratered(const V& p) const {
+        double h = 0;
         for (const auto& c : craters) {
             const double near = dot(p, c.at);
             if (near < 1 - 1.3 * c.wide * c.wide) continue;
@@ -326,6 +327,7 @@ struct Look {
         }
         return h;
     }
+    double height(const V& p) const { return cratered(p) + (air ? .10 * std::max(land(p), level) : !icy ? .05 * rough(p * 2.2, 6, grain + 20) : .035 * rough(p * 3, 6, grain + 20)); }
 
     // What a place sends back of the light. The axis of the ball is its y.
     V color(const V& p, double toStar, double& smooth) const {
@@ -469,7 +471,7 @@ struct Ring {
 };
 
 // ---- PNG, not packed, so that no library is needed
-static std::string picture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed, const std::string& ball) {
+static std::string picture(const std::vector<unsigned char>& pixels, int size, int high, const std::string& guessed, const std::string& ball) {
     std::string out("\x89PNG\r\n\x1a\n", 8);
     std::array<uint32_t, 256> table;
     for (uint32_t n = 0; n < 256; ++n) {
@@ -484,11 +486,11 @@ static std::string picture(const std::vector<unsigned char>& pixels, int size, c
         for (const char b : body) c = table[(c ^ uint8_t(b)) & 255] ^ c >> 8;
         out += big(uint32_t(data.size())) + body + big(~c);
     };
-    chunk("IHDR", big(uint32_t(size)) + big(uint32_t(size)) + std::string("\x08\x06\0\0\0", 5));
+    chunk("IHDR", big(uint32_t(size)) + big(uint32_t(high)) + std::string("\x08\x06\0\0\0", 5));
     if (!guessed.empty()) chunk("tEXt", std::string("guessed") + '\0' + guessed);
     if (!ball.empty()) chunk("tEXt", std::string("ball") + '\0' + ball);
     std::string raw, packed("\x78\x01", 2);
-    for (int y = 0; y < size; ++y) raw += '\0', raw.append(reinterpret_cast<const char*>(&pixels[size_t(y) * size * 4]), size_t(size) * 4);
+    for (int y = 0; y < high; ++y) raw += '\0', raw.append(reinterpret_cast<const char*>(&pixels[size_t(y) * size * 4]), size_t(size) * 4);
     uint32_t a = 1, b = 0;
     for (const char c : raw) a = (a + uint8_t(c)) % 65521, b = (b + a) % 65521;
     for (size_t at = 0; at < raw.size(); at += 65535) {
@@ -499,6 +501,78 @@ static std::string picture(const std::vector<unsigned char>& pixels, int size, c
     chunk("IDAT", packed + big(b << 16 | a));
     chunk("IEND", "");
     return out;
+}
+
+// The seed of all odds of a body.
+static uint64_t seedOf(const Body& star, const Body& body) {
+    uint64_t seed = stir(uint64_t(star.number("seed", 0)));
+    for (const char c : body.word("id")) seed = stir(seed ^ uint8_t(c));
+    return seed;
+}
+static unsigned char byteOf(double share) { return (unsigned char)std::lround(255 * std::pow(std::clamp(share, 0., 1.), 1 / 2.2)); }
+
+// All sides of a body at once, for a program that lights it by itself: longitude to
+// the right from 180 degrees west to 180 east, latitude up, equal steps in both.
+// Each value is the share of light that a place sends back, and its mean over the ball is the
+// albedo in the data. One that always turns the same side to its star has that at longitude 0.
+// Of a ring it is a strip from the inner edge to the outer one, and alpha is what it holds
+// back straight from above.
+static std::string unrolled(const std::vector<Body>& all, const std::string& wanted, int wide, std::string& said) {
+    Body star, body, planet;
+    int rings = 0;
+    for (const Body& b : all) {
+        if (b.word("kind") == "star") star = b;
+        if (b.word("id") == wanted) body = b;
+    }
+    if (body.word("id").empty()) return said = "no body with the id " + wanted, "";
+    if (body.word("kind") == "ring") {
+        for (const Body& b : all) {
+            if (b.word("id") == body.word("parent")) planet = b;
+            rings += b.word("kind") == "ring" && b.word("parent") == body.word("parent");
+        }
+        if (planet.word("class").empty()) return said = wanted + " lies around nothing that is known", "";
+        for (const char* side : {"inner", "outer"}) if (body.word(std::string(side) + " unit") != "km") return said = std::string(side) + " of " + wanted + " has to be in km", "";
+        const uint64_t seed = seedOf(star, planet);
+        const Ring ring(body, planet.number("radius", 1) * 6371 / std::cbrt(1 - Look(planet, star, seed).flat), rings == 1, seed);
+        constexpr int high = 4; // the same line, since some programs want more than one
+        std::vector<unsigned char> pixels;
+        for (int y = 0; y < high; ++y) for (int x = 0; x < wide; ++x) {
+            const double step = (ring.to - ring.from) / wide, r = ring.from + (x + .5) * step;
+            const V c = ring.tint(r);
+            for (const double part : c) pixels.push_back(byteOf(part));
+            pixels.push_back((unsigned char)std::lround(255 * (1 - std::exp(-ring.at(r, step, step)))));
+        }
+        return picture(pixels, wide, high, said = ring.drawn ? "bands of the ring" : "", "");
+    }
+    if (body.word("kind") == "star") return said = "a star has light of its own, and no map", "";
+    if (body.word("class").empty()) return said = wanted + " has no class, so nothing says how it looks", "";
+    const Look look(body, star, seedOf(star, body));
+    const int high = wide / 2;
+    std::vector<V> seen(size_t(wide) * size_t(high));
+    V sum{};
+    double weight = 0;
+    for (int y = 0; y < high; ++y) {
+        const double north = M_PI * (.5 - (y + .5) / high), around = std::cos(north);
+        for (int x = 0; x < wide; ++x) {
+            const double east = 2 * M_PI * ((x + .5) / wide - .5);
+            const V p{around * std::sin(east), std::sin(north), around * std::cos(east)};
+            double smooth = 0;
+            // A moon turns away from the star and back, and gets the mean of that.
+            V c = look.color(p, body.word("kind") == "moon" ? .25 : p[2], smooth);
+            // A map has no slopes to light, so craters are painted: dark floors and bright edges.
+            if (look.bands == 0) c = c * std::clamp(1 + 9 * (1 - smooth) * look.cratered(p), .55, 1.35);
+            if (look.air) c = mix(mix(c, V{.80, .81, .83}, look.clouded(p)), V{.60, .37, .13}, .93 * look.haze);
+            seen[size_t(y) * size_t(wide) + size_t(x)] = c, sum = sum + c * around, weight += around;
+        }
+    }
+    const double mean = (sum[0] + sum[1] + sum[2]) / 3 / weight, gain = body.number("albedo", mean) / std::max(1e-9, mean);
+    std::vector<unsigned char> pixels;
+    pixels.reserve(seen.size() * 4);
+    for (const V& c : seen) {
+        for (const double part : c) pixels.push_back(byteOf(part * gain));
+        pixels.push_back(255);
+    }
+    return picture(pixels, wide, high, said = look.guessed(), "");
 }
 
 // Draws one body of the data. Without a picture `said` gives the reason, else
@@ -516,8 +590,7 @@ static std::string draw(const std::vector<Body>& all, const std::string& wanted,
     const bool shines = body.word("kind") == "star";
     if (!shines && body.word("class").empty()) return said = body.word("id") + " has no class, so nothing says how it looks", "";
 
-    uint64_t seed = stir(uint64_t(star.number("seed", 0)));
-    for (const char c : body.word("id")) seed = stir(seed ^ uint8_t(c));
+    const uint64_t seed = seedOf(star, body);
     const Odds odds{seed};
     // An eye gets used to the color of its light, though not wholly. Else ice under
     // a red star would look like a desert.
@@ -659,23 +732,23 @@ static std::string draw(const std::vector<Body>& all, const std::string& wanted,
     said = guessed;
     char ball[16] = "";
     if (!rings.empty()) std::snprintf(ball, sizeof ball, "%.3f", edge);
-    return picture(pixels, size, guessed, ball);
+    return picture(pixels, size, size, guessed, ball);
 }
 
 int main(int count, char** words) {
     // --fill FOLDER ID...: many at once, each in its place as soon as it is done.
-    const bool fill = count > 3 && !std::strcmp(words[1], "--fill");
-    const std::string wanted = count > 1 ? words[1] : "";
-    const int size = !fill && count > 2 ? std::atoi(words[2]) : 192;
-    if (!fill && (count > 3 || size < 8 || size > 2048 || wanted.rfind("--", 0) == 0)) {
-        std::fprintf(stderr, "system SEED | plate [BODY] [SIZE] > picture.png\nsystem SEED | plate --fill FOLDER BODY...\nReads bodies, one a line, and draws the one with this id, or the last. Without a star in the data the light is white.\n--fill draws each of the named bodies into FOLDER/BODY.png and prints its id when the file is there.\n");
+    const bool fill = count > 3 && !std::strcmp(words[1], "--fill"), map = count == 4 && !std::strcmp(words[1], "--map");
+    const std::string wanted = map ? words[2] : count > 1 ? words[1] : "";
+    const int size = map ? std::atoi(words[3]) : !fill && count > 2 ? std::atoi(words[2]) : 192;
+    if (!fill && ((count > 3 && !map) || size < 8 || size > (map ? 4096 : 2048) || (map && size % 2) || wanted.rfind("--", 0) == 0)) {
+        std::fprintf(stderr, "system SEED | plate [BODY] [SIZE] > picture.png\nsystem SEED | plate --fill FOLDER BODY...\nsystem SEED | plate --map BODY WIDTH > map.png\nReads bodies, one a line, and draws the one with this id, or the last. Without a star in the data the light is white.\n--fill draws each of the named bodies into FOLDER/BODY.png and prints its id when the file is there.\n--map draws all sides of a body, longitude to the right and latitude up, half as high as wide, or a ring from its inner edge to the outer one.\n");
         return 2;
     }
     std::vector<Body> all;
     for (std::string line; std::getline(std::cin, line);) all.push_back(read(line));
     std::string said;
     if (!fill) {
-        const std::string png = draw(all, wanted, size, said);
+        const std::string png = map ? unrolled(all, wanted, size, said) : draw(all, wanted, size, said);
         if (png.empty()) return std::fprintf(stderr, "plate: %s\n", said.c_str()), 1;
         if (!said.empty()) std::fprintf(stderr, "guessed: %s\n", said.c_str());
         return std::fwrite(png.data(), 1, png.size(), stdout) != png.size();

@@ -1,5 +1,6 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
+#include "../neighborhood/neighborhood.h"
 #include "../system/places.h"
 #include <QDir>
 #include <QFile>
@@ -21,11 +22,12 @@ static QJsonArray system(double kelvin, double radius, double orbit, double ligh
         QJsonObject{{"id", "p1"}, {"kind", "planet"}, {"parent", "star"}, {"class", v(cls)}, {"orbit", v(orbit)}, {"light", v(light)}, {"water", v(water)}, {"air", v("can stay")}, {"sea", v(.11)}},
         QJsonObject{{"id", "p1.m1"}, {"kind", "moon"}, {"parent", "p1"}, {"class", v("rock")}, {"orbit", v(.002)}, {"light", v(light)}, {"air", v("lost")}}};
 }
-struct Read { double r, g, b, strength, size; };
+struct Read { double r, g, b, strength, size, sky; };
 static Read read(const QString& text) {
-    const auto m = QRegularExpression(R"(\(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient \S+\) \(radius (\S+)\))").match(text);
-    return {m.captured(1).toDouble(), m.captured(2).toDouble(), m.captured(3).toDouble(), m.captured(4).toDouble(), m.captured(5).toDouble()};
+    const auto m = QRegularExpression(R"(\(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\))").match(text);
+    return {m.captured(1).toDouble(), m.captured(2).toDouble(), m.captured(3).toDouble(), m.captured(4).toDouble(), m.captured(6).toDouble(), m.captured(5).toDouble()};
 }
+static double angleOf(const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)); }
 static bool near(double a, double b) { return std::abs(a - b) <= 1e-3 * std::abs(b); }
 
 int main(int, char** argv) {
@@ -52,6 +54,9 @@ int main(int, char** argv) {
     const auto outside = looks::scene(system(5772, 109.1, 18, .0028), "p1", scenes);
     check(near(read(outside.text).strength, .02 * 3.6) && outside.said.join(" ").contains("stronger"), "too little light is raised, and said");
 
+    for (const auto& one : {c, hot, read(close.text), read(outside.text)}) check(near(one.sky / one.strength, e.sky / e.strength), "the light of the sky follows the star");
+    check(near(e.sky, .34), "and at the Earth it is that of continents.scene");
+
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
     check(moon.said.join(" ").contains("no air"), "a sky that would be black is said");
@@ -77,6 +82,26 @@ int main(int, char** argv) {
     for (QFile file(argv[2]); file.open(QIODevice::ReadOnly);) {
         for (const auto& line : file.readAll().split('\n')) if (const auto b = QJsonDocument::fromJson(line).object(); b.contains("kind")) kept << b;
         break;
+    }
+    // A planet between its moon and the star. The name says where a moon stands, so one is looked for behind its planet.
+    {
+        QJsonArray line = system(5772, 109.1, 1, 1);
+        places::Path planet, moon;
+        places::invent(planet, "p1");
+        double apart = 4;
+        QString name;
+        for (int k = 1; k < 200 && apart > .5; ++k) {
+            name = QString("p1.m%1").arg(k), moon = {}, places::invent(moon, name.toStdString());
+            apart = angleOf(moon.body(), planet.body());
+        }
+        const double far = .002;
+        auto big = line[1].toObject(), small = line[2].toObject();
+        // As large as it takes to reach the line, and then a little smaller.
+        for (const double share : {1.05, .95}) {
+            big["radius"] = v(share * std::sin(apart) * far * 149597870.7 / 6371), small["radius"] = v(.3), small["id"] = name, line[1] = big, line[2] = small;
+            const bool said = looks::scene(line, name, scenes, {.sky = true}).said.join(" ").contains("p1 stands before the star");
+            check(said == (share > 1), "a planet before the star is said, and only then");
+        }
     }
     int climates = 0;
     for (const auto& b : kept) {
@@ -120,7 +145,7 @@ int main(int, char** argv) {
         }
         return at;
     };
-    const auto angle = [](const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)) * 180 / places::pi; };
+    const auto angle = [](const places::Vec& a, const places::Vec& b) { return angleOf(a, b) * 180 / places::pi; };
     for (const QString id : {"p12", "p6", "p3", "p4.m1", "p13.m1"}) {
         const auto day = looks::scene(kept, id, scenes, {.sky = true}), night = looks::scene(kept, id, scenes, {.sky = true, .place = "night"});
         const auto shore = place(day.text, "coast")[0], sun = sunOf(day.text);
@@ -128,6 +153,35 @@ int main(int, char** argv) {
         check(high(sunOf(night.text), shore) < -16 + .01, "and well below the horizon at night");
         check(place(night.text, "night")[0] == shore, "the night is at the same coast");
         check(std::abs(high(sunOf(night.text), place(night.text, "orbit")[0]) - high(sun, place(day.text, "orbit")[0])) < .01, "the orbit has light at any hour");
+        const auto above = looks::scene(kept, id, scenes, {.sky = true, .place = "orbit"});
+        check(above.text == day.text && above.said.join(" ").contains(QString("stands %1 degrees high over the ground").arg(high(sun, place(day.text, "orbit")[0]), 0, 'f', 0)), "the words about the orbit are those of the orbit");
+        // Any other place has its own morning, by the same rule.
+        for (const auto& [north, east] : {std::pair{31.5, -14.}, {-33.8, 152.5}, {5.3, -179.5}}) {
+            const auto ground = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east}});
+            const auto over = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east, true}});
+            const double n = north * places::pi / 180, e = east * places::pi / 180, n0 = 29.3039 * places::pi / 180, e0 = 27.9987 * places::pi / 180;
+            const places::Vec up{std::cos(n) * std::sin(e), std::sin(n), std::cos(n) * std::cos(e)};
+            // From the axes of the scene, which begins at 29.3 degrees north and 28 east, to those of the planet.
+            const auto from = [&](const places::Vec& v) {
+                const double ahead = v[1] * std::cos(n0) + v[2] * std::sin(n0);
+                return places::Vec{ahead * std::sin(e0) + v[0] * std::cos(e0), v[1] * std::sin(n0) - v[2] * std::cos(n0), ahead * std::cos(e0) - v[0] * std::sin(e0)};
+            };
+            const auto eye = place(ground.text, "there")[0], above = place(over.text, "there")[0];
+            const auto middle = [&](places::Vec v) { v[1] += 6371000; return from(v); };
+            check(angle(middle(eye), up) < 1e-3 && angle(middle(above), up) < 1e-3 && std::abs(places::length(middle(above)) - 11371000) < 1, "the camera is above the place");
+            check(ground.stand && !ground.stand->height && over.stand->height == 5e6 && over.stand->pitch == -90 && over.stand->heading == 0, "on the ground, or high above and straight down");
+            const auto s = from(sunOf(ground.text));
+            const double height = std::asin(places::dot(s, up)) * 180 / places::pi, most = 90 - std::abs(north - std::asin(s[1]) * 180 / places::pi);
+            check(std::abs(height - std::min(10.4, most)) < .01, "the sun is as low there as at the coast");
+            check(places::dot(s, places::Vec{std::cos(e), 0, -std::sin(e)}) > -1e-6, "and in the east");
+            const auto said = ground.said.join(" ");
+            check(said.contains(height > 0 ? "The hour is our choice" : "The sun does not rise there"), "the hour is said, or that the sun stays down");
+            // The sun stands in the picture: upright above its middle, but for a moon that looks at its planet.
+            const auto look = place(ground.text, "there");
+            const auto ahead = from(places::unit(places::operator-(look[1], look[0]))), east_ = places::Vec{std::cos(e), 0, -std::sin(e)};
+            const auto azimuth = [&](const places::Vec& v) { return std::atan2(places::dot(v, east_), places::dot(v, places::cross(up, east_))); };
+            if (!id.contains('.')) check(std::abs(std::remainder(azimuth(ahead) - azimuth(s), 2 * places::pi)) < 1e-3, "one looks toward the sun");
+        }
         check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
         const auto here = standsAt(id);
         double worst = 0, wrong = 0, mirrored = 0;
@@ -157,6 +211,40 @@ int main(int, char** argv) {
                 mirrored = std::max(mirrored, std::abs(places::dot(places::cross(a, b), star) - places::dot(places::cross(way(i), way((i + 1) % all.size())), toStar)));
             }
         }
+        // The stars around, the light of each body, and the side that it turns to what it circles.
+        const auto vector = [](const QRegularExpressionMatch& m, int from) { return places::Vec{m.captured(from).toDouble(), m.captured(from + 1).toDouble(), m.captured(from + 2).toDouble()}; };
+        double lit = 0, faced = 0, starred = 0;
+        const auto stars = neighborhood::of(190).stars;
+        const auto lights = night.lights.split('\n');
+        check(lights.size() > 5000 && night.text.contains("(far-lights \"sky.lights\")") && looks::scene(kept, id, scenes).lights.isEmpty(), "the night has its stars");
+        const QRegularExpression whole(R"re(\(distant "(\S+)" \(at (\S+) (\S+) (\S+)\) \(r \S+\) \(axis (\S+) (\S+) (\S+)\)(?: \(turn (\S+)\))?.*\n.*\(light \(toward (\S+) (\S+) (\S+)\) \(strength ([^\s)]+)\))re");
+        int turned = 0;
+        for (auto m = whole.globalMatch(night.text); m.hasNext();) {
+            const auto one = m.next();
+            const auto there = standsAt(one.captured(1)), way = places::operator-(there, here), at = vector(one, 2);
+            lit = std::max({lit, std::abs(angle(vector(one, 9), at) - angle(places::operator*(there, -1), way)), std::abs(one.captured(12).toDouble() * places::dot(there, there) / places::dot(here, here) - 1)});
+            for (int k = 0; k < 40; ++k) {
+                const auto v = lights[k + 1].split(' ', Qt::SkipEmptyParts);
+                starred = std::max(starred, std::abs(angle({v[0].toDouble(), v[1].toDouble(), v[2].toDouble()}, at) - angle(stars[size_t(k)].toward, way)));
+            }
+            QString around;
+            for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) around = b.toObject()["parent"].toString();
+            if (one.captured(8).isEmpty() || around == id) continue;
+            // Longitude 0 as docs/scene-format.md of Ray has it: y goes to the axis by the shortest way, z comes along, and then `turn` to the east.
+            const auto a = vector(one, 5), side = places::unit(places::cross({0, 1, 0}, a));
+            const double by = std::acos(a[1]), c = std::cos(by), s = std::sin(by), t = one.captured(8).toDouble() * places::pi / 180;
+            using places::operator+, places::operator*;
+            const auto spin = [&](const places::Vec& v, const places::Vec& n, double c, double s) { return v * c + places::cross(n, v) * s + n * (places::dot(n, v) * (1 - c)); };
+            const auto zero = spin(spin({0, 0, 1}, side, c, s), a, std::cos(t), std::sin(t));
+            // It looks along the equator, so it misses a parent that stands north or south of that.
+            const auto to = places::operator-(standsAt(around), there);
+            const auto axis = [&] { places::Path p; for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) p.lean = b.toObject()["inclination"].toObject()["value"].toDouble() * places::pi / 180; places::invent(p, one.captured(1).toStdString()); return places::axisOf(p, 0); }();
+            const auto flat = places::operator-(to, axis * places::dot(to, axis));
+            faced = std::max(faced, std::abs(angle(zero, at) - angle(flat, way))), ++turned;
+        }
+        check(lit < 1e-3, "each body has the light of the star from its own place");
+        check(starred < 1e-3, "the stars stand where the neighborhood has them");
+        check(turned > 3 && faced < .01, "a moon turns its face to its planet");
         check(worst < 1e-3, "the bodies and the star stand as far apart as in the orbits");
         check(mirrored < 1e-4, "and the sky is not mirrored");
         check(wrong < 1e-3, "and look as large as they are");

@@ -14,6 +14,7 @@ class Ball {
     std::function<void()> changed;
     std::function<void(const QString&)> tell; // for tests
     std::function<void(const QString& line)> send;
+    std::function<void(const QString& body)> chosen; // a place on its map was clicked, so its card comes
     void put(const QJsonArray& places, double fine); // where, in pixels of the picture, fine for one of Qt's
     void ask(const QString& body, const QString& file); // of which body, and the bodies as JSON lines
     void paint(QPainter& g, bool resting);
@@ -24,6 +25,7 @@ class Ball {
     bool holds() const { return held.has_value(); }
     void leave();
     QRectF beside(const QString& body, const QRectF& room) const; // where its card has room without covering ball or map
+    QString spot(const QString& body) const; // the place that was clicked, as `go` takes it, or nothing
     std::vector<std::pair<QString, QString>> rows(const QString& body) const; // for the card, about the place that was clicked
 
   private:

@@ -83,22 +83,29 @@ std::optional<Sky> of(const QJsonArray& bodies, const QString& id) {
 
     Sky out;
     out.sun = along(sun);
+    out.axes = {along({1, 0, 0}), along({0, 1, 0}), along({0, 0, 1})};
     out.about = body["parent"].toString();
     out.fixed = body["kind"] == "moon" || !body["sun-day"].toObject()["value"].isDouble();
     const double light = value(body, "light");
     for (const auto& b : bodies) {
         const auto o = b.toObject();
+        if (o["kind"] == "ring" && o["parent"] != id && value(o, "inner") > 0 && value(o, "outer") > value(o, "inner"))
+            out.rings.push_back({o["id"].toString(), o["parent"].toString(), value(o, "inner") * 1000 * grown, value(o, "outer") * 1000 * grown});
         if (o["id"] == id || (o["kind"] != "planet" && o["kind"] != "moon") || o["class"].toObject()["value"].isNull()) continue;
         const auto there = placeOf(bodies, o);
         const double r = value(o, "radius") * earth;
         if (!there || !(r > 0)) continue;
         const auto way = *there - *here;
         const double far = length(way), fromStar = length(*there);
-        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, colorOf(o), dot(*here, *here) / (fromStar * fromStar), 99};
+        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, r * grown, colorOf(o), along(*there * (-1 / fromStar)), dot(*here, *here) / (fromStar * fromStar), {}, 99};
+        if (o["kind"] == "moon" || !o["sun-day"].toObject()["value"].isDouble())
+            if (const auto center = placeOf(bodies, find(bodies, one.about))) one.front = along(unit(*center - *there));
         const double albedo = (one.color[0] + one.color[1] + one.color[2]) / 3, share = 2. / 3 * albedo * lit(angle(way, *there)) * std::pow(r / far, 2) * one.light;
         if (share > 0 && light > 0) one.magnitude = -26.74 - 2.5 * std::log10(share * light);
         out.others.push_back(one);
     }
+    for (const auto& r : out.rings)
+        for (auto& o : out.others) if (o.id == r.about) o.reach = std::max(o.reach, r.outer);
     return out;
 }
 
@@ -106,7 +113,8 @@ Sky turned(Sky sky, double noon) {
     const double c = std::cos(noon), s = std::sin(noon);
     const auto east = [&](Vec& v) { v = {c * v[0] + s * v[2], v[1], c * v[2] - s * v[0]}; };
     east(sky.sun);
-    for (auto& o : sky.others) east(o.at), east(o.axis);
+    for (auto& o : sky.others) east(o.at), east(o.axis), east(o.sun), east(o.front);
+    for (auto& v : sky.axes) east(v);
     return sky;
 }
 
@@ -172,7 +180,7 @@ View byDay(const Sky& now, const Spot& at) {
     for (const auto& o : now.others) {
         if (o.id != now.about) continue;
         const auto it = seen(o.at, at);
-        const double half = std::asin(std::min(1., o.radius / length(o.at)));
+        const double half = std::asin(std::min(1., o.reach / length(o.at)));
         if (it.height < 0) break; // more than half of it is below the horizon
         const Thing parent{unit(o.at), half + 2 * degree};
         const double between = std::remainder(sun.azimuth - it.azimuth, 2 * pi);
@@ -192,7 +200,7 @@ View byNight(const Sky& now, const Spot& at) {
     View best{{12 * degree, 44.4 * degree}, half};
     double most = 0;
     for (const auto& o : now.others)
-        if (o.id == now.about && seen(o.at, at).height > 0) return holds(at, seen(o.at, at).azimuth, 0, {{unit(o.at), std::asin(std::min(1., o.radius / length(o.at))) + 2 * degree}});
+        if (o.id == now.about && seen(o.at, at).height > 0) return holds(at, seen(o.at, at).azimuth, 0, {{unit(o.at), std::asin(std::min(1., o.reach / length(o.at))) + 2 * degree}});
     for (int a = 0; a < 360; a += 2) {
         const Seen to{18 * degree, a * degree};
         double sum = 0;
