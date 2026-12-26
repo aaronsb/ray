@@ -343,6 +343,16 @@ snow 3 4 2000
 
 The first line has the number of latitudes, the number of heights, and the meters between two heights. A line for each latitude follows, evenly from the south pole to the north, with a share from 0 to 1 for each height, from the sea up. What follows a `#` is left out. Between two latitudes the height of the snow changes evenly. [How the planet uses it](planet.md#snow) is on the page about planets.
 
+### Bare ground
+
+```lisp
+(planet (seed 1) (bare 0.28 0.25 0.23))
+```
+
+With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it. The scene still has to bring the models of all plants.
+
+`(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
+
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```

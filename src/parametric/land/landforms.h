@@ -70,6 +70,8 @@ struct PlanetSpec {
     std::map<std::string, double> values; // the parameters that the scene sets
     double sea = 0;                       // share of the surface under water, 0 to 1
     std::shared_ptr<const Snow> snow;     // or none, for snow above one height everywhere
+    std::optional<std::array<float, 3>> bare; // ground without plants, and what it sends back of red, green and blue
+    std::optional<std::array<float, 3>> ice;  // the same of its sea, if that is frozen
     // For addresses. Two planets that differ have different names, and a planet
     // that sets nothing but its seed is called by that.
     std::string name() const {

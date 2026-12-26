@@ -87,6 +87,39 @@ int main(int count, char** argument) {
 
     check(refused("") && refused("snow 2 2 100 0 0 0") && refused("snow 2 2 100 0 0 0 1.5") && refused("snow 2 2 100 0 0 0 0 0") && refused("snow 1 2 100 0 0") && refused("hail 2 2 100 0 0 0 0"), "a table with something wrong is refused");
     check(!refused("# a remark\nsnow 2 2 100 # and one more\n0 1\n0 1\n"), "remarks are left out");
+    // Bare ground: the same heights, one rock, the snow of the table, and nothing that grows, at each level.
+    const std::array<float, 3> gray{.12f, .11f, .10f};
+    const Planet rock = after.bared(gray);
+    double mean = 0, count_ = 0;
+    int white = 0, plants = 0;
+    for (int k = 0; k < 40; ++k) {
+        const auto tile = Planet::under(globe::direction((k % 10 * 17 - 77) * M_PI / 180, k * 2.4), k % 10);
+        const auto was = after.ground(tile), is = rock.ground(tile);
+        check(was.height == is.height && was.point == is.point, "bare ground has the same heights");
+        for (size_t c = 0; c < is.cover.size(); ++c) {
+            check(is.cover[c] == Land::Rock0 || is.cover[c] == Land::Rock1 || is.cover[c] == Land::Snow, "bare ground is rock or snow");
+            check((is.cover[c] == Land::Snow) == (was.cover[c] == Land::Snow), "snow lies where it lay");
+            white += is.cover[c] == Land::Snow;
+            if (tile.level < 3 && is.cover[c] != Land::Snow) mean += is.color[c][1], ++count_;
+            if (tile.level < 3) check(is.cover[c] == Land::Snow || (is.color[c][0] / is.color[c][2] > 1.19f && is.color[c][0] / is.color[c][2] < 1.21f), "all of it has one hue");
+        }
+        plants += int(rock.forest(is).size()) + (tile.level < 3 ? int(rock.plants(rock.ground(tile, true)).size()) : 0);
+    }
+    check(!plants && white > 1000 && std::abs(mean / count_ - .11) < .012, "nothing grows, and its color is the one that it was given, not " + std::to_string(mean / count_));
+    // A frozen sea has one color, and all else stays.
+    PlanetSpec spec;
+    spec.landforms = "plates", spec.sea = .71;
+    const Planet open = planetOf(spec), shut = open.iced(std::array<float, 3>{.6f, .7f, .8f});
+    int frozen = 0, dry = 0;
+    for (int k = 0; k < 24; ++k) {
+        const auto tile = Planet::under(globe::direction((k % 8 * 20 - 70) * M_PI / 180, k * 2.4), k % 9);
+        const auto was = open.surface(tile), is = shut.surface(tile);
+        check(was.height == is.height && was.cover == is.cover, "ice moves nothing");
+        for (size_t c = 0; c < is.color.size(); ++c)
+            if (is.color[c] == was.color[c]) ++dry;
+            else ++frozen, check(is.color[c][1] == .7f, "the frozen sea has its color");
+    }
+    check(frozen > 10000 && dry > 1000, "there is ice, and there is land");
     if (failures) printf("%d failed\n", failures);
     return failures > 0;
 }

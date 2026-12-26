@@ -822,7 +822,14 @@ Land::Cover shoreAt(double above) { return above < -.3 ? Land::Rock1 : Land::Roc
 // together have the right shares, and the mean of their colors. `bare` is that
 // mean where no tree stands in the forest, for cells wide enough to have many.
 struct Covers { std::vector<Land::Cover> kind; std::vector<Small> color, bare; };
-Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row, const Snow* snow, double sea) {
+// On `barren` ground there is only rock of that color, and snow.
+Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row, const Snow* snow, double sea, const std::optional<Small>& barren) {
+    const auto left = [&](Land::Cover kind, double tone) { return !barren || kind == Land::Snow ? kind : tone > 0 ? Land::Rock1 : Land::Rock0; };
+    const auto paint = [&](Land::Cover kind) {
+        if (!barren || kind == Land::Snow) return Land::coverColors[kind];
+        const float light = kind == Land::Rock1 ? .85f : 1.15f; // as far apart as the two rocks of coverColors
+        return Small{std::min(1.f, light * (*barren)[0]), std::min(1.f, light * (*barren)[1]), std::min(1.f, light * (*barren)[2])};
+    };
     const double c = middle.cell;
     // Some regions are open, and some are all forest. No map shows a line at
     // one height where fields end.
@@ -876,9 +883,9 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             const Vec& q = middle.up[k];
             Random own{mixed(uint64_t(int64_t(q[0] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[1] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[2] * 0x1p40)) ^ 11)))};
             const double fray = 2.45 * (own.uniform() + own.uniform() - 1), spot = own.uniform(-.12, .12);
-            out.kind[k] = coverAt(y + 6 * fray, steep + .015 * fray, bands[0][k] + .5 * region, bands[1][k], bands[2][k] + spot + .5 * tiny[k], fields, white);
+            out.kind[k] = left(coverAt(y + 6 * fray, steep + .015 * fray, bands[0][k] + .5 * region, bands[1][k], bands[2][k] + spot + .5 * tiny[k], fields, white), bands[1][k] + bands[2][k]);
             if (const double above = y - h.shore[a]; above < 1.1 + .5 * fray) out.kind[k] = shoreAt(above + .4 * fray);
-            out.color[k] = Land::coverColors[out.kind[k]];
+            out.color[k] = paint(out.kind[k]);
             continue;
         }
         const double relief = (h.relief[a] + h.relief[b + 1]) / 2, soft = softness(y, wide[k][Regions::old]);
@@ -890,10 +897,11 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             for (int b = 0; b < 3; ++b) tone[b] = known[b] * bands[b][k] + (known[b] < 1 ? normal(chance[b]) : 0);
             // Some places are even and some rough.
             const double rough = random.uniform(0, 1.7) * more, a = steep + normal(rough), b = normal(rough);
-            const auto kind = coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields, white);
+            const auto kind = left(coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields, white), tone[1] + tone[2]);
             const auto shown = above < 1.1 ? shoreAt(above) : kind;
             if (!s) out.kind[k] = shown;
-            for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[shown][i], soil[i] += Land::coverColors[forested(shown) ? Land::Soil : shown][i];
+            const auto seen = paint(shown), below = forested(shown) ? Land::coverColors[Land::Soil] : seen;
+            for (int i = 0; i < 3; ++i) sum[i] += seen[i], soil[i] += below[i];
         }
         out.color[k] = small3({sum[0] / samples, sum[1] / samples, sum[2] / samples});
         out.bare[k] = small3({soil[0] / samples, soil[1] / samples, soil[2] / samples});
@@ -1113,7 +1121,7 @@ Planet planetOf(const PlanetSpec& spec) {
     std::shared_ptr<const Landforms> forms;
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
-    return Planet(spec.seed, spec.sea, std::move(forms)).snowed(spec.snow);
+    return Planet(spec.seed, spec.sea, std::move(forms)).snowed(spec.snow).bared(spec.bare).iced(spec.ice);
 }
 
 Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
@@ -1125,6 +1133,18 @@ Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
 Planet Planet::snowed(std::shared_ptr<const Snow> table) const {
     Planet out = *this;
     out.snow = std::move(table);
+    return out;
+}
+
+Planet Planet::bared(std::optional<Small> color) const {
+    Planet out = *this;
+    out.bare = color;
+    return out;
+}
+
+Planet Planet::iced(std::optional<Small> color) const {
+    Planet out = *this;
+    out.ice = color;
     return out;
 }
 
@@ -1297,12 +1317,12 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
     std::vector<Vec> p(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
-    auto covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level);
+    auto covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare);
     clearGround(middle, covers);
     if (filled) {
         for (size_t k = 0; k < covers.color.size(); ++k) {
             const size_t a = k / cells * wider + k % cells + wider + 1;
-            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = waterColor(depth);
+            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = ice ? *ice : waterColor(depth);
         }
         for (size_t k = 0; k < p.size(); ++k)
             if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
@@ -1369,7 +1389,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
             slope[k] = slopeOf(cross(p[k + wider] - p[k - wider], p[k + 1] - p[k - 1]), at.up[k]);
         }
     Sheet middle(seed, coarse, tile.x * n, tile.z * n, n, true);
-    const auto kind = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level).kind;
+    const auto kind = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare).kind;
     std::vector<Tree> out;
     if (std::none_of(kind.begin(), kind.end(), forested)) return out;
     const Patches patches(seed, tile, 0);
