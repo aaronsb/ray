@@ -4,6 +4,7 @@
 // Dice are for causes. The rest follows, and where the causes leave no room the
 // answer is none. A name has one unit for all bodies, so a file can be sorted.
 #include "stars.h"
+#include "glow.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -80,16 +81,9 @@ double smooth(double from, double to, double x) { const double t = std::clamp((x
 double burning(double m) { return m < .43 ? .23 * std::pow(m, 2.3) : m < 2 ? std::pow(m, 4) : 1.4 * std::pow(m, 3.5); }
 // The color of a glowing body as a screen shows it, the strongest part at full.
 std::string glowing(double kelvin) {
-    const double t = std::clamp(kelvin, 1667., 25000.), a = 1e3 / t, x = t < 4000 ? -.2661239 * a * a * a - .2343589 * a * a + .8776956 * a + .179910 : -3.0258469 * a * a * a + 2.1070379 * a * a + .2226347 * a + .240390;
-    const double y = t < 2222 ? -1.1063814 * x * x * x - 1.34811020 * x * x + 2.18555832 * x - .20219683
-                   : t < 4000 ? -.9549476 * x * x * x - 1.37418593 * x * x + 2.09137015 * x - .16748867
-                              : 3.0817580 * x * x * x - 5.87338670 * x * x + 3.75112997 * x - .37001483;
-    const double X = x / y, Z = (1 - x - y) / y;
-    double c[3] = {3.2406 * X - 1.5372 - .4986 * Z, -.9689 * X + 1.8758 + .0415 * Z, .0557 * X - .2040 + 1.0570 * Z};
-    const double most = std::max({c[0], c[1], c[2]});
     std::string out = "#";
-    for (double v : c) {
-        v = std::max(0., v / most), v = v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055;
+    for (double v : glow(kelvin)) {
+        v = v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055;
         const int n = int(std::lround(255 * v));
         out += "0123456789abcdef"[n / 16], out += "0123456789abcdef"[n % 16];
     }

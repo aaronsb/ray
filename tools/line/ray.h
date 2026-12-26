@@ -48,6 +48,9 @@ class Ray {
     // What Ray cannot do at all yet.
     static QString lacks(const QString& setting, const QString& value);
 
+    // Whether this program can draw other bodies in the sky, each in the light of its own star, and stars.
+    // It says so itself, and an older one does not know the question.
+    static bool drawsSky(const QString& program);
     static QString scenes(); // the folder with its scenes
     static QStringList places(const QString& text); // of a scene
     static bool knows(const QString& word);

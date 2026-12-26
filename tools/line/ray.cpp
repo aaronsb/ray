@@ -195,6 +195,20 @@ QString Ray::go(const QString& place) {
     return run("viewpoint " + place);
 }
 
+bool Ray::drawsSky(const QString& program) {
+    QProcess ask;
+    ask.start(program, {"--forms"});
+    if (!ask.waitForStarted(2000)) return false;
+    ask.closeWriteChannel();
+    if (!ask.waitForFinished(3000)) return ask.kill(), ask.waitForFinished(), false;
+    bool light = false, far = false;
+    for (const auto& line : QString::fromUtf8(ask.readAllStandardOutput()).split('\n')) {
+        const auto words = line.split(' ', Qt::SkipEmptyParts);
+        light |= words.value(0) == "distant" && words.contains("light"), far |= words.value(0) == "far-lights";
+    }
+    return !ask.exitCode() && light && far;
+}
+
 QString Ray::scenes() { return QStringLiteral(RAY_SCENE_DIR); }
 QStringList Ray::scenesHere() {
     QStringList all;

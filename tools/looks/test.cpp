@@ -1,13 +1,17 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
+#include "../neighborhood/neighborhood.h"
+#include "../system/places.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 static int faults = 0;
 static void check(bool good, const char* what) { if (!good) ++faults, printf("FAILED: %s\n", what); }
@@ -55,6 +59,19 @@ int main(int, char** argv) {
     check(!looks::scene(system(5772, 109.1, 5, .04, "giant"), "p1", scenes).refused.isEmpty(), "a giant has no ground");
     check(!looks::scene(system(5772, 109.1, 1, 1), "star", scenes).refused.isEmpty(), "a star has no ground");
     check(!looks::scene(system(5772, 109.1, 1, 1), "p7", scenes).refused.isEmpty(), "a body that is not there");
+    // The hour: a low sun in the morning, wherever the orbits tab has the star.
+    const auto place = [](const QString& text, const QString& name) {
+        const auto m = QRegularExpression("\\(viewpoint " + name + R"( \(at (\S+) (\S+) (\S+)\) \(target (\S+) (\S+) (\S+)\))").match(text);
+        std::array<places::Vec, 2> out{};
+        for (int k = 0; k < 6; ++k) out[size_t(k / 3)][size_t(k % 3)] = m.captured(k + 1).toDouble();
+        return out;
+    };
+    const auto sunOf = [](const QString& text) { // along the axes of the scene
+        const auto m = QRegularExpression(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\))").match(text);
+        const double a = m.captured(1).toDouble() * places::pi / 180, e = m.captured(2).toDouble() * places::pi / 180;
+        return places::Vec{std::cos(e) * std::sin(a), std::sin(e), std::cos(e) * std::cos(a)};
+    };
+    const auto high = [](const places::Vec& v, const places::Vec& eye) { return std::asin(places::dot(places::unit(v), places::unit({eye[0], eye[1] + 6371000, eye[2]}))) * 180 / places::pi; };
     // Snow, for a system that the generator printed with its climates. What is worked
     // out here again has to be the climate that it printed.
     QJsonArray kept;
@@ -86,6 +103,102 @@ int main(int, char** argv) {
     }
     check(climates > 0, "the kept system has a climate");
 
+    // The sky, against the numbers of tools/system/places.h, by what does not depend
+    // on how the body one stands on is turned: the angles between all of them.
+    const auto standsAt = [&](const QString& id) {
+        places::Vec at{};
+        for (QString of = id; !of.isEmpty();) {
+            QJsonObject b;
+            for (const auto& one : kept) if (one.toObject()["id"] == of) b = one.toObject();
+            const auto is = [&](const char* name) { return b[name].toObject()["value"].toDouble(); };
+            if (!b["parent"].toString().isEmpty()) {
+                places::Path p;
+                p.size = is("orbit") * 149597870700., p.eccentricity = is("eccentricity"), p.lean = is("inclination") * places::pi / 180;
+                places::invent(p, of.toStdString());
+                at = places::operator+(at, p.body());
+            }
+            of = b["parent"].toString();
+        }
+        return at;
+    };
+    const auto angle = [](const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)) * 180 / places::pi; };
+    for (const QString id : {"p12", "p6", "p3", "p4.m1", "p13.m1"}) {
+        const auto day = looks::scene(kept, id, scenes, {.sky = true}), night = looks::scene(kept, id, scenes, {.sky = true, .place = "night"});
+        const auto shore = place(day.text, "coast")[0], sun = sunOf(day.text);
+        check(std::abs(high(sun, shore) - 10.4) < .01, "the sun stands 10.4 degrees high at the coast");
+        check(high(sunOf(night.text), shore) < -16 + .01, "and well below the horizon at night");
+        check(place(night.text, "night")[0] == shore, "the night is at the same coast");
+        check(std::abs(high(sunOf(night.text), place(night.text, "orbit")[0]) - high(sun, place(day.text, "orbit")[0])) < .01, "the orbit has light at any hour");
+        const auto above = looks::scene(kept, id, scenes, {.sky = true, .place = "orbit"});
+        check(above.text == day.text && above.said.join(" ").contains(QString("stands %1 degrees high over the ground").arg(high(sun, place(day.text, "orbit")[0]), 0, 'f', 0)), "the words about the orbit are those of the orbit");
+        check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
+        const auto here = standsAt(id);
+        double worst = 0, wrong = 0, mirrored = 0;
+        for (const auto& text : {day.text, night.text}) {
+            std::vector<std::pair<QString, places::Vec>> all;
+            const QRegularExpression form(R"re(\(distant "(\S+)" \(at (\S+) (\S+) (\S+)\) \(r (\S+)\))re");
+            for (auto m = form.globalMatch(text); m.hasNext();) {
+                const auto one = m.next();
+                all.push_back({one.captured(1), {one.captured(2).toDouble(), one.captured(3).toDouble(), one.captured(4).toDouble()}});
+                const auto way = places::operator-(standsAt(one.captured(1)), here);
+                double r = 0;
+                for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) r = b.toObject()["radius"].toObject()["value"].toDouble() * 6371000;
+                wrong = std::max(wrong, std::abs(one.captured(5).toDouble() / places::length(all.back().second) / (r / places::length(way)) - 1));
+            }
+            check(all.size() == 14, "all other bodies of the system are there");
+            // The sun counts from the start of the scene, at 29.3 degrees north and 28 east.
+            const double north = 29.3039 * places::pi / 180, east = 27.9987 * places::pi / 180;
+            const auto s = sunOf(text);
+            const double ahead = s[1] * std::cos(north) + s[2] * std::sin(north), over = s[1] * std::sin(north) - s[2] * std::cos(north);
+            const places::Vec star{ahead * std::sin(east) + s[0] * std::cos(east), over, ahead * std::cos(east) - s[0] * std::sin(east)};
+            const auto way = [&](size_t i) { return places::unit(places::operator-(standsAt(all[i].first), here)); };
+            const auto toStar = places::unit(places::operator*(here, -1));
+            for (size_t i = 0; i < all.size(); ++i) {
+                const auto a = places::unit(all[i].second), b = places::unit(all[(i + 1) % all.size()].second);
+                worst = std::max({worst, std::abs(angle(a, b) - angle(way(i), way((i + 1) % all.size()))), std::abs(angle(a, star) - angle(way(i), toStar))});
+                // Left and right: a mirror keeps the angles and changes this sign.
+                mirrored = std::max(mirrored, std::abs(places::dot(places::cross(a, b), star) - places::dot(places::cross(way(i), way((i + 1) % all.size())), toStar)));
+            }
+        }
+        // The stars around, the light of each body, and the side that it turns to what it circles.
+        const auto vector = [](const QRegularExpressionMatch& m, int from) { return places::Vec{m.captured(from).toDouble(), m.captured(from + 1).toDouble(), m.captured(from + 2).toDouble()}; };
+        double lit = 0, faced = 0, starred = 0;
+        const auto stars = neighborhood::of(190).stars;
+        const auto lights = night.lights.split('\n');
+        check(lights.size() > 5000 && night.text.contains("(far-lights \"sky.lights\")") && looks::scene(kept, id, scenes).lights.isEmpty(), "the night has its stars");
+        const QRegularExpression whole(R"re(\(distant "(\S+)" \(at (\S+) (\S+) (\S+)\) \(r \S+\) \(axis (\S+) (\S+) (\S+)\)(?: \(turn (\S+)\))?.*\n.*\(light \(toward (\S+) (\S+) (\S+)\) \(strength ([^\s)]+)\))re");
+        int turned = 0;
+        for (auto m = whole.globalMatch(night.text); m.hasNext();) {
+            const auto one = m.next();
+            const auto there = standsAt(one.captured(1)), way = places::operator-(there, here), at = vector(one, 2);
+            lit = std::max({lit, std::abs(angle(vector(one, 9), at) - angle(places::operator*(there, -1), way)), std::abs(one.captured(12).toDouble() * places::dot(there, there) / places::dot(here, here) - 1)});
+            for (int k = 0; k < 40; ++k) {
+                const auto v = lights[k + 1].split(' ', Qt::SkipEmptyParts);
+                starred = std::max(starred, std::abs(angle({v[0].toDouble(), v[1].toDouble(), v[2].toDouble()}, at) - angle(stars[size_t(k)].toward, way)));
+            }
+            QString around;
+            for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) around = b.toObject()["parent"].toString();
+            if (one.captured(8).isEmpty() || around == id) continue;
+            // Longitude 0 as docs/scene-format.md of Ray has it: y goes to the axis by the shortest way, z comes along, and then `turn` to the east.
+            const auto a = vector(one, 5), side = places::unit(places::cross({0, 1, 0}, a));
+            const double by = std::acos(a[1]), c = std::cos(by), s = std::sin(by), t = one.captured(8).toDouble() * places::pi / 180;
+            using places::operator+, places::operator*;
+            const auto spin = [&](const places::Vec& v, const places::Vec& n, double c, double s) { return v * c + places::cross(n, v) * s + n * (places::dot(n, v) * (1 - c)); };
+            const auto zero = spin(spin({0, 0, 1}, side, c, s), a, std::cos(t), std::sin(t));
+            // It looks along the equator, so it misses a parent that stands north or south of that.
+            const auto to = places::operator-(standsAt(around), there);
+            const auto axis = [&] { places::Path p; for (const auto& b : kept) if (b.toObject()["id"] == one.captured(1)) p.lean = b.toObject()["inclination"].toObject()["value"].toDouble() * places::pi / 180; places::invent(p, one.captured(1).toStdString()); return places::axisOf(p, 0); }();
+            const auto flat = places::operator-(to, axis * places::dot(to, axis));
+            faced = std::max(faced, std::abs(angle(zero, at) - angle(flat, way))), ++turned;
+        }
+        check(lit < 1e-3, "each body has the light of the star from its own place");
+        check(starred < 1e-3, "the stars stand where the neighborhood has them");
+        check(turned > 3 && faced < .01, "a moon turns its face to its planet");
+        check(worst < 1e-3, "the bodies and the star stand as far apart as in the orbits");
+        check(mirrored < 1e-4, "and the sky is not mirrored");
+        check(wrong < 1e-3, "and look as large as they are");
+    }
+
     // A Ray that reads such tables has one in its own scene.
     QTemporaryDir other;
     QDir(other.path()).mkdir("planet");
@@ -98,7 +211,7 @@ int main(int, char** argv) {
     check(to.open(QIODevice::WriteOnly) && to.write(text.replace("water))", "water) (snow \"earth.snow\"))").toUtf8()) > 0, "another scene"), to.close();
     const auto snowy = looks::scene(kept, "p12", other.path());
     check(!snowy.snow.isEmpty() && snowy.text.contains("(snow \"body.snow\")") && !snowy.text.contains("earth.snow"), "a Ray with tables gets that of the body");
-    check(looks::scene(kept, "p12", other.path(), false).snow.isEmpty(), "but not for a question");
+    check(looks::scene(kept, "p12", other.path(), {.names = true}).snow.isEmpty(), "but not for a question");
     check(looks::scene(system(5772, 109.1, 1, 1), "p1", other.path()).text.contains("(snow \"" + other.path() + "/planet/earth.snow\")"), "without a climate it keeps the table of its scene");
     printf(faults ? "%d checks failed\n" : "all checks passed\n", faults);
     return faults != 0;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../system/places.h"
 #include "panes.h"
 #include <QElapsedTimer>
 #include <QHash>
@@ -7,27 +8,10 @@
 #include <cmath>
 #include <optional>
 
-// Orbits in space, and an eye that looks at them. Axes as in Ray: x to the
-// right, y up, z toward the viewer. The plane of reference is y = 0.
+// Orbits in space (tools/system/places.h), and an eye that looks at them. Axes as in
+// Ray: x to the right, y up, z toward the viewer. The plane of reference is y = 0.
 namespace orbits {
-using Vec = std::array<double, 3>;
-inline Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
-inline Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-inline Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
-inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-// An ellipse with what it goes around in one focus, at the origin. Seen from
-// above a body goes around against the clock. Angles in radians.
-struct Path {
-    double size = 1, eccentricity = 0, lean = 0; // size: half of the long axis
-    double node = 0, nearest = 0, place = 0;     // where it rises through the plane, its nearest point from there, and where the body is
-    double axis = 0;                             // which way the axis of the body leans
-    Vec at(double turn) const;                   // turn: around the middle of the ellipse, 0 at the nearest point
-    Vec body() const { return at(place); }
-};
-// What the data do not say: node, nearest, place and axis, from the name alone.
-void invent(Path& path, const QString& id);
-Vec axisOf(const Path& path, double tilt); // of the body's own turning, one long
+using namespace places;
 std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces = 48); // a circle of latitude, or a ring, from the middle of the body
 
 struct View {
