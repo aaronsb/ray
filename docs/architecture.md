@@ -299,6 +299,7 @@ python3 tests/images.py  # requires Pillow
 python3 tests/land.py    # requires Pillow, shapes on a planet
 python3 tests/distant.py # requires Pillow, balls and lights beyond the planet
 python3 tests/bodies.py  # requires Pillow and NumPy, bodies on a land
+python3 tests/lake.py    # requires Pillow, what lakes mirror
 ```
 
 CTest discovers playable scene files, excludes library data and runs the

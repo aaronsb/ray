@@ -40,7 +40,7 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::vector<uint32_t>& meshes, uint32_t covers)
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, const std::vector<uint32_t>& meshes, uint32_t covers)
     : r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
     if (ball) {
         QElapsedTimer spent;
@@ -51,6 +51,26 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         frame = next = start = sky = nextSky = Frame::above(home);
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
+        double widest = 0;
+        for (const auto& it : planet->bodies()) {
+            if (!it.radius) {
+                const auto own = liquids.find(it.liquid);
+                sea = Lake{{}, float(it.level), 0, own == liquids.end() ? parametric::Liquid{} : own->second,
+                           own == liquids.end() ? 1.333f : r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior};
+                continue;
+            }
+            const double from = Planet::radius + it.level;
+            const auto& liquid = liquids.at(it.liquid);
+            lakes.push_back({{it.middle[0] * from, it.middle[1] * from, it.middle[2] * from}, float(it.level), float(it.radius * Planet::Body::reach), liquid,
+                             r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior});
+            widest = std::max(widest, 2 * it.radius);
+        }
+        // A scene without wind has some at sea all the same, 6 m/s as on an
+        // ordinary day there. Chosen by eye.
+        const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
+        if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, 9.81, sea->liquid, mostWaves);
+        // Hills around a lake keep about half of the wind away.
+        if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
         const double made = spent.nsecsElapsed() * 1e-9;
         if (r.m_air > 0) { // or there is nothing for a cloud to float in
             weather.emplace(seed, look, *planet, home);
@@ -1152,8 +1172,10 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     // Beyond the map there is as much light as on it, on average.
     std::vector<std::array<double, 3>> sums(strips);
     // A coarse level of the heaps, for light that has wandered about inside them.
+    // Its fourth number is the share of the sky that heaps and sheets hide, for
+    // rough mirrors. Taken from the mean depth it would be too much.
     constexpr int coarse = side / softSide;
-    std::vector<std::vector<std::array<double, 3>>> parts(strips);
+    std::vector<std::vector<std::array<double, 4>>> parts(strips);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
             nameThread("ray clouds");
@@ -1191,7 +1213,9 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     const Cell none, &h = above.empty() ? none : above[size_t(j - first) * side + i];
                     const float all = c.amount + h.amount;
                     // All depths of a cloud together get 1 - exp(-amount).
-                    sum[0] += all, sum[1] += 1 - std::exp(-all), sum[2] += std::exp(-.7f * all);
+                    const float hides = 1 - std::exp(-all);
+                    sum[0] += all, sum[1] += hides, sum[2] += std::exp(-.7f * all);
+                    soft[size_t(j / coarse) * softSide + i / coarse][3] += hides;
                     const double mean = c.amount > 1e-4f ? c.place / c.amount : 0;
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
                     if (h.amount > 1e-2f) {
@@ -1213,10 +1237,10 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     double sum[3]{};
     for (const auto& part : sums)
         for (int k = 0; k < 3; ++k) sum[k] += part[k];
-    std::vector<std::array<double, 3>> soft(size_t(softSide) * softSide), wide(soft.size());
+    std::vector<std::array<double, 4>> soft(size_t(softSide) * softSide), wide(soft.size());
     for (const auto& part : parts)
         for (size_t c = 0; c < soft.size(); ++c)
-            for (int k = 0; k < 3; ++k) soft[c][k] += part[c][k] / (coarse * coarse);
+            for (int k = 0; k < 4; ++k) soft[c][k] += part[c][k] / (coarse * coarse);
     // Spread by one of its cells, along both sides.
     for (const int step : {1, softSide}) {
         constexpr double share[5] = {1 / 16., 4 / 16., 6 / 16., 4 / 16., 1 / 16.};
@@ -1225,17 +1249,68 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
             wide[c] = {};
             for (int d = -2; d <= 2; ++d)
                 if (at + d >= 0 && at + d < softSide)
-                    for (int k = 0; k < 3; ++k) wide[c][k] += share[d + 2] * soft[c + d * step][k];
+                    for (int k = 0; k < 4; ++k) wide[c][k] += share[d + 2] * soft[c + d * step][k];
         }
         soft.swap(wide);
     }
     std::vector<std::array<float, 4>> level(soft.size());
-    for (size_t c = 0; c < soft.size(); ++c)
-        if (const auto& [amount, place, square] = soft[c]; amount > 1e-4)
-            level[c] = {float(amount), float(place / amount), float(std::sqrt(std::max(2500., square / amount - std::pow(place / amount, 2)))), 0};
+    for (size_t c = 0; c < soft.size(); ++c) {
+        const auto& [amount, place, square, hides] = soft[c];
+        if (amount > 1e-4) level[c] = {float(amount), float(place / amount), float(std::sqrt(std::max(2500., square / amount - std::pow(place / amount, 2)))), 0};
+        level[c][3] = float(hides);
+    }
     memcpy(to + 16 + size_t(side) * side * 16, level.data(), level.size() * 16);
     const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
+}
+
+std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
+    // The origin of the waves follows the camera in steps, or their phases
+    // would outgrow a float. Each wave keeps its phase at every place.
+    if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
+        for (auto* waves : {&this->waves, &seaWaves})
+            for (auto& w : waves->list) w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
+        wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
+    }
+    std::vector<float> out(lakeBytes / 4);
+    const uint32_t counts[] = {uint32_t(lakes.size()), uint32_t(waves.list.size())};
+    std::memcpy(out.data(), counts, 8);
+    out[2] = float(waves.x), out[3] = float(waves.z), out[4] = float(waves.alongRest), out[5] = float(waves.acrossRest);
+    const auto from = frame.toScene(wavesFrom);
+    out[6] = from.x(), out[7] = from.z();
+    for (size_t i = 0; i < lakes.size(); ++i) {
+        const auto& lake = lakes[i];
+        const auto at = frame.toScene(lake.middle);
+        const auto deep = lake.liquid.endless();
+        const float words[] = {at.x(), at.y(), at.z(), lake.reach, lake.liquid.loss(0), lake.liquid.loss(1), lake.liquid.loss(2), lake.ior,
+                               deep[0], deep[1], deep[2], lake.level};
+        std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
+    }
+    float* to = out.data() + 8 + 12 * 8;
+    if (sea) {
+        const auto deep = sea->liquid.endless();
+        const float words[] = {0, 0, 0, 0, sea->liquid.loss(0), sea->liquid.loss(1), sea->liquid.loss(2), sea->ior, deep[0], deep[1], deep[2], sea->level};
+        std::copy(std::begin(words), std::end(words), to);
+        double along = seaWaves.alongRest, across = seaWaves.acrossRest;
+        for (const auto& w : seaWaves.list) {
+            const double part = std::pow(w.kx * seaWaves.x + w.kz * seaWaves.z, 2) / (w.kx * w.kx + w.kz * w.kz);
+            along += .5 * w.slope * w.slope * part, across += .5 * w.slope * w.slope * (1 - part);
+        }
+        const float wind[] = {float(seaWaves.x), float(seaWaves.z), float(along), float(across)};
+        std::copy(std::begin(wind), std::end(wind), to + 12);
+        const float rest[] = {float(seaWaves.alongRest), float(seaWaves.acrossRest), float(seaWaves.list.size()), 0};
+        std::copy(std::begin(rest), std::end(rest), to + 16);
+    }
+    to += 20;
+    for (const auto* list : {&waves.list, &seaWaves.list}) {
+        float* next = to;
+        for (const auto& w : *list) {
+            *next++ = float(w.kx), *next++ = float(w.kz), *next++ = float(w.slope);
+            *next++ = float(std::remainder(w.phase - w.speed * r.m_windTime, 2 * M_PI));
+        }
+        to += mostWaves * 4;
+    }
+    return out;
 }
 
 // Threads draw new maps into a second buffer, and the GPU copies them over.

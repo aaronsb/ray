@@ -72,8 +72,14 @@ struct PlanetSpec {
     std::shared_ptr<const Snow> snow;     // or none, for snow above one height everywhere
     std::optional<std::array<float, 3>> bare; // ground without plants, and what it sends back of red, green and blue
     std::optional<std::array<float, 3>> ice;  // the same of its sea, if that is frozen
-    // For addresses. Two planets that differ have different names, and a planet
-    // that sets nothing but its seed is called by that.
+    std::string seaOf = "water";          // the material of the sea
+    // x and z are meters from the start to the east and to the south. A level
+    // below 0 stands for a little under the lowest point of the rim.
+    struct Lake { double x, z, radius, depth, level; std::string liquid; };
+    std::vector<Lake> lakes; // not part of name(), so an address does not tell of them
+    // For addresses. Two planets that differ, apart from their lakes, have
+    // different names, and a planet that sets nothing but its seed is called by
+    // that.
     std::string name() const {
         std::string out = std::to_string(seed);
         const auto number = [](double v) { // the same in every language of the system

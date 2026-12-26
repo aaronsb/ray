@@ -154,7 +154,7 @@ void RayRenderer::initResources() {
                     sceneData.weather = "fair";
                 }
                 const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, sceneData.liquids, models, covers);
                 m_land->sunFromStart();
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
@@ -290,7 +290,11 @@ void RayRenderer::startBodyShaders(bool urgent) {
     if (b.modules.empty()) {
         for (auto& job : b.plan) {
             auto& module = b.modules[job->pass];
-            if (!module) module = createShaderModule(shaderFile(QString("bodies-%1.spv").arg(job->pass)));
+            // With lakes, the camera needs both water and moving meshes in the same ray.
+            if (!module) {
+                const bool wet = job->pass == 0 && !m_land->lakes.empty();
+                module = createShaderModule(shaderFile(wet ? QStringLiteral("lake.spv") : QString("bodies-%1.spv").arg(job->pass)));
+            }
             job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
         }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
@@ -432,6 +436,7 @@ void RayRenderer::initSwapChainResources() {
 void RayRenderer::releaseSwapChainResources() {
     releaseSplatPassImages();
     m_smooth.reset();
+    releaseLakePicture();
     VkDevice dev = m_window->device();
 
     if (m_lensBuffer) {
@@ -475,6 +480,8 @@ void RayRenderer::releaseResources() {
     VkDevice dev = m_window->device();
 
     releaseDistant();
+    if (m_lakeBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_lakeBuffer, nullptr); m_lakeBuffer = VK_NULL_HANDLE; }
+    if (m_lakeMemory) { m_devFuncs->vkFreeMemory(dev, m_lakeMemory, nullptr); m_lakeMemory = VK_NULL_HANDLE; }
     if (m_blockBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_blockBuffer, nullptr); m_blockBuffer = VK_NULL_HANDLE; }
     if (m_blockMemory) { m_devFuncs->vkFreeMemory(dev, m_blockMemory, nullptr); m_blockMemory = VK_NULL_HANDLE; }
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -508,6 +515,10 @@ void RayRenderer::releaseResources() {
         for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         m_passPipelines.clear();
         for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        if (m_lakeLooks) m_devFuncs->vkDestroyPipeline(dev, m_lakeLooks, nullptr);
+        m_lakeLooks = VK_NULL_HANDLE;
+        if (m_seaPass) m_devFuncs->vkDestroyPipeline(dev, m_seaPass, nullptr);
+        m_seaPass = VK_NULL_HANDLE;
         m_shapePipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
@@ -1464,7 +1475,7 @@ void RayRenderer::createDescriptorSet() {
     poolSizes[4] = {VK_DESCRIPTOR_TYPE_SAMPLER, 1};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 33};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 35};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1565,6 +1576,17 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 35;
         extraWrite.pBufferInfo = &distant;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        if (!m_lakeBuffer)
+            createBuffer(m_land ? LiveLand::lakeBytes : 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_lakeBuffer, m_lakeMemory);
+        const VkDescriptorBufferInfo lakes{m_lakeBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 39;
+        extraWrite.pBufferInfo = &lakes;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        if (m_land && !m_land->lakes.empty() && !m_lakePicture) createLakePicture();
+        const VkDescriptorBufferInfo lakePicture{m_lakePicture ? m_lakePicture : m_lakeBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 38;
+        extraWrite.pBufferInfo = &lakePicture;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1587,6 +1609,7 @@ void RayRenderer::createComputePipeline() {
 
     bindings.push_back({36, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size())), VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     bindings.push_back({37, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    for (uint32_t i : {38u, 39u}) bindings.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1614,9 +1637,13 @@ void RayRenderer::createComputePipeline() {
     }
 
     QString shaderPath = shaderFile(m_field.room ? "room.spv" : "ray.spv");
-    VkShaderModule shaderModule = createShaderModule(shaderPath);
+    const bool lakes = m_land && !m_land->lakes.empty();
+    const auto dryModule = createShaderModule(shaderPath);
+    const auto waterModule = lakes || (m_land && m_land->sea) ? createShaderModule(shaderFile("lake.spv")) : VK_NULL_HANDLE;
+    if (waterModule) m_makingFrom.push_back(waterModule);
+    const auto shaderModule = lakes ? waterModule : dryModule;
 
-    m_makingFrom.push_back(shaderModule);
+    m_makingFrom.push_back(dryModule);
     // Specialize on immutable scene topology, never the live instance count.
     // The latter can be zero while the physics dispenser is waiting to drop.
     struct DisplaySettings {
@@ -1637,6 +1664,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t show;
         float airThick, airSkyShare, airGround[3];
         VkBool32 groundless;
+        VkBool32 lakeLooks;
     };
     const auto& nodes = m_csgScene.nodes();
     DisplaySettings settings{
@@ -1658,7 +1686,7 @@ void RayRenderer::createComputePipeline() {
         false,
         uint32_t(showing()),
         float(m_air), 1, {1, 1, 1},
-        !m_ground
+        !m_ground, false
     };
     if (m_air < 1) {
         // Another air changes neither what the scene says of the sun nor the
@@ -1690,7 +1718,8 @@ void RayRenderer::createComputePipeline() {
         {17, offsetof(DisplaySettings, airGround) + 4, sizeof(float)},
         {18, offsetof(DisplaySettings, airGround) + 8, sizeof(float)},
         {19, offsetof(DisplaySettings, groundless), sizeof(VkBool32)},
-        {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
+        {20, offsetof(DisplaySettings, show), sizeof(uint32_t)},
+        {21, offsetof(DisplaySettings, lakeLooks), sizeof(VkBool32)}
     };
     const auto whole = [this](VkPipeline p) {
         if (!p) qFatal("Failed to create compute pipeline");
@@ -1721,6 +1750,8 @@ void RayRenderer::createComputePipeline() {
     for (const auto& i : m_meshInstances)
         if (i.materialId == UINT32_MAX) ownColors.insert(i.meshId);
     const auto matte = [&](uint32_t id) { return id >= materials.size() || materials[id].type == uint32_t(parametric::MaterialType::Diffuse); };
+    // A lake alone needs no shader for shapes.
+    const bool onlyLakes = lakes && !m_csgScene.rootCount() && !settings.ownMeshes;
     // Everything through the whole shader, to compare the picture with.
     const bool together = qEnvironmentVariableIntValue("RAY_ONE_SHADER") != 0;
     if (!together && m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
@@ -1730,28 +1761,54 @@ void RayRenderer::createComputePipeline() {
         }) &&
         (m_land || !m_csgScene.rootCount()) &&
         (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
-        const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes);
+        const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes || lakes);
         const auto make = [&](uint32_t pass, bool bare, bool matteShapes, std::function<void(VkPipeline)> keep) {
             DisplaySettings own = settings;
             own.onlyPass = pass;
             own.bare = bare;
             own.shares = shares;
             own.matteShapes = matteShapes;
-            makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
-            if (std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
+            makePipeline(bare ? dryModule : shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
+            if ((!lakes || pass != 0) && std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
         };
         const auto forPass = [this](uint32_t pass) { return [this, pass](VkPipeline p) { if (p) m_passPipelines[pass] = p; }; };
         // The other passes ask for the shadows of shapes everywhere.
         for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u, 35u})
-            if (!shares || !pass) make(pass, true, false, forPass(pass));
+            if (!shares || onlyLakes || !pass) make(pass, true, false, forPass(pass));
         if (shares) {
             make(33, false, false, forPass(33)); // who draws which block
-            for (bool matteShapes : {true, false})
-                make(0, false, matteShapes, [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); });
+            const auto shape = [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); };
+            if (onlyLakes) {
+                DisplaySettings own = settings;
+                own.onlyPass = 0;
+                own.bare = own.shares = true;
+                makePipeline(waterModule, m_pipelineLayout, entries, &own, sizeof(own), shape);
+            } else {
+                for (bool matteShapes : {true, false}) make(0, false, matteShapes, shape);
+            }
         }
     }
     for (uint32_t pass : bodyPasses)
         if (std::none_of(m_bodyShaders.plan.begin(), m_bodyShaders.plan.end(), [&](const auto& job) { return job->pass == pass; })) forBodies(settings, pass);
+    if (lakes) {
+        DisplaySettings looking = settings;
+        looking.onlyPass = 0;
+        looking.lakeLooks = true;
+        looking.bare = onlyLakes;
+        makePipeline(waterModule, m_pipelineLayout, entries, &looking, sizeof(looking), [this](VkPipeline p) {
+            if (!p) qFatal("Failed to create the pipeline that looks from lakes");
+            m_lakeLooks = p;
+        });
+    }
+    if (m_land && m_land->sea) {
+        DisplaySettings own = settings;
+        own.onlyPass = 37;
+        own.bare = true;
+        makePipeline(waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
+            if (!p) qFatal("Failed to create the pipeline of the sea");
+            m_seaPass = p;
+        });
+    }
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
@@ -3045,6 +3102,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
         }
+        if (m_land && (!m_land->lakes.empty() || m_land->sea)) {
+            const auto words = m_land->lakeWords({pc.camPosX, pc.camPosY, pc.camPosZ});
+            updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
+            if (m_lakePicture) clearLakePicture(cmdBuf);
+        }
         // Light the air before the pixels that look through it: first the shade
         // of the clouds along lines from the eye, then blocks of the picture.
         for (const auto& [pass, groups] : {std::pair(35u, WorldTree::shaftLines), std::pair(30u, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256)}) {
@@ -3075,8 +3137,23 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
-    bindPass(cmdBuf, UINT32_MAX);
+    if (m_lakeLooks && m_levelPass) {
+        VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_lakeLooks);
+        // One ray for a block of 4 x 4 pixels, then 2304 to all sides.
+        const uint32_t across = ((pc.width + 3) / 4 + 15) / 16;
+        m_devFuncs->vkCmdDispatch(cmdBuf, across, ((pc.height + 3) / 4 + 15) / 16 + (2304 + 256 * across - 1) / (256 * across), 1);
+    }
     mark(cmdBuf, "camera");
+    if (m_seaPass && m_levelPass && showing() == Show::Picture) {
+        VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_seaPass);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+        mark(cmdBuf, "sea");
+    }
+    bindPass(cmdBuf, UINT32_MAX);
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
     if (projectLens || fringe || aa || optics || depthPass) {
         auto post = [&](uint32_t pass, bool indirect = false) {
