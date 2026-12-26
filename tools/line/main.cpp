@@ -2,7 +2,6 @@
 // the terminal, from a script and from a local socket, and tells everybody on
 // that socket what changed, one JSON object on a line. Windows are programs of
 // their own: they can end, or be ended, without this one.
-#include "../neighborhood/neighborhood.h"
 #include "figure.h"
 #include "line.h"
 #include "looks.h"
@@ -54,6 +53,7 @@ int main(int argc, char** argv) {
     options.addPositionalArgument("system", "The system to begin with: a seed, or a file.", "[system]");
     const auto beside = QCoreApplication::applicationDirPath() + "/";
     options.addOptions({{"generator", "The program that makes a system (tools/system).", "file", beside + "system"},
+                        {"neighborhood", "The program that makes up the stars around one (tools/neighborhood). Without it there are none.", "file", beside + "neighborhood"},
                         {"navigator", "Open the navigator's window at once."},
                         {"scene", "Open Ray with this scene at once.", "name"},
                         {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
@@ -92,24 +92,32 @@ int main(int argc, char** argv) {
     };
     writing.callOnTimeout(write);
     line.keep = [&] { writing.start(); };
-    // The nearest stars, the brightest ones, and the center of the galaxy.
-    line.beyond = [](quint64 seed) {
-        const auto sky = neighborhood::of(seed);
-        std::vector<const neighborhood::Star*> all, chosen;
-        for (const auto& s : sky.stars) all.push_back(&s); // the brightest first
-        chosen.assign(all.begin(), all.begin() + std::min<size_t>(3, all.size()));
-        std::stable_sort(all.begin(), all.end(), [](const auto* a, const auto* b) { return a->distance < b->distance; });
-        for (size_t k = 0; k < 3 && k < all.size(); ++k)
-            if (std::find(chosen.begin(), chosen.end(), all[k]) == chosen.end()) chosen.push_back(all[k]);
+    // The nearest stars, the brightest ones, and the center of the galaxy, from what the program prints.
+    line.beyond = [&](quint64 seed) {
+        QProcess run;
+        run.start(options.value("neighborhood"), {QString::number(seed)});
+        if (!run.waitForFinished(5000) || run.exitStatus() != QProcess::NormalExit || run.exitCode()) return run.kill(), run.waitForFinished(), QJsonArray();
+        std::vector<QJsonObject> stars, chosen;
         QJsonArray signs;
-        const auto sign = [&](const QString& name, const QString& kind, const neighborhood::Vec& to, double distance) { signs << QJsonObject{{"name", name}, {"kind", kind}, {"toward", QJsonArray{to[0], to[1], to[2]}}, {"distance", distance}, {"unit", "pc"}, {"origin", "made up"}}; };
-        sign("center of the galaxy", "galaxy", sky.center, sky.centerDistance);
-        for (const auto* s : chosen) sign(QString::fromStdString(s->kind + (s->giant ? " giant " : " star ") + s->id), "star", s->toward, s->distance);
+        const auto sign = [&](const QString& name, const char* kind, const QJsonObject& of) { signs << QJsonObject{{"name", name}, {"kind", kind}, {"toward", of["toward"]}, {"distance", of["distance"]}, {"unit", "pc"}, {"origin", "made up"}}; };
+        for (const auto& text : run.readAllStandardOutput().split('\n')) {
+            const auto o = QJsonDocument::fromJson(text).object();
+            if (o["kind"] == "galaxy center") sign("center of the galaxy", "galaxy", o);
+            else if (o["kind"] == "star") stars.push_back(o);
+        }
+        const auto first = [&](const char* by) { // the three with the least of it
+            const auto end = stars.begin() + std::min<std::ptrdiff_t>(3, std::ssize(stars));
+            std::partial_sort(stars.begin(), end, stars.end(), [&](const auto& a, const auto& b) { return a[by].toDouble() < b[by].toDouble(); });
+            for (auto s = stars.begin(); s != end; ++s)
+                if (std::none_of(chosen.begin(), chosen.end(), [&](const auto& c) { return c["id"] == (*s)["id"]; })) chosen.push_back(*s);
+        };
+        first("magnitude"), first("distance");
+        for (const auto& s : chosen) sign(s["class"].toString() + (s["giant"].toBool() ? " giant " : " star ") + s["id"].toString(), "star", s);
         return signs;
     };
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
-        run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate"}));
+        run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate", "--with", "places"}));
         if (!run.waitForStarted()) return Line::Ran{1, {}, run.errorString().toUtf8()};
         run.write(input);
         run.closeWriteChannel();

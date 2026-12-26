@@ -86,6 +86,10 @@ def by_text():
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
+    # The generator says where the bodies stand, and nobody here makes it up.
+    placed = changed(script("at star\n"), "bodies")[-1]
+    assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"
+
     # Invented stars around an invented one, the same ones whatever somebody states. Nobody makes up those around the sun.
     around = changed(script("seed 5\nstate star.mass 1.2\n"), "signs")
     assert len(around) == 2 and around[0] != around[1], "the stars around change with something else than the system, or not with it"
