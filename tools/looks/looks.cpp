@@ -60,8 +60,8 @@ places::Vec turned(const places::Vec& v, double east) { // around the axis of th
 
 // The light of the sky has one number in a scene and no color, and Ray counts it from the sun at the start of the scene. While
 // the sun is low there, that number gives a sky much too blue or a forest much too dark elsewhere. So the hour goes to the
-// nearest one at which the sun has set at the start or stands higher, and not much lower at the place. A Ray that takes the
-// light above the air would need none of this.
+// nearest one at which the sun has set at the start or stands higher, and not much lower at the place. A Ray that
+// counts its sun the same at every hour needs neither this nor air::atStart.
 double clearOf(const sky::Sky& made, double noon, const sky::Spot& at) {
     const auto first = spotOf(start);
     const auto height = [&](const sky::Spot& of, double n) { return sky::seen(sky::turned(made, n).sun, of).height; };
@@ -231,10 +231,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // the Earth a distant moon had bright clouds before a dark brown sky.
     const double size = std::min(radius / sunRadius / far, widest / today(8));
     // Its numbers are the light on the ground at the start. There the sun has another height at each hour, and the star stays the same.
-    const double stood = std::sin(today(2) * degree);
-    const auto lets = air::carried(stood, sun[1]);
-    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red * lets[0]) + " " + number(today(4) * seen.green * lets[1])
-        + " " + number(today(5) * seen.blue * lets[2]) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength * air::carriedSky(stood, sun[1])) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
+    const auto given = air::atStart({{today(3) * seen.red, today(4) * seen.green, today(5) * seen.blue}, today(7) * strength}, std::sin(today(2) * degree), sun[1]);
+    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(given.color[0]) + " " + number(given.color[1])
+        + " " + number(given.color[2]) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(given.sky) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
     const auto sunHigh = [&](const sky::Spot& at) {
         const double is = sky::seen(now.sun, at).height / degree;

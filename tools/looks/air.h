@@ -55,4 +55,13 @@ inline double carriedSky(double from, double to) {
     const auto a = sky(from), b = sky(to);
     return std::min(b[1] / a[1], 1.5 * b[2] / a[2]);
 }
+
+// What a scene says of its sun: the color, and the light of the sky, which Ray calls ambient.
+struct Given { Light color; double sky; };
+// The one way in for a Ray that counts from the start of the scene: numbers that hold for a sun `stated` high (its sine),
+// for one that stands `start` high there. A Ray that counts them for the same height at every hour must not go through here.
+inline Given atStart(const Given& is, double stated, double start) {
+    const auto by = carried(stated, start);
+    return {{is.color[0] * by[0], is.color[1] * by[1], is.color[2] * by[2]}, is.sky * carriedSky(stated, start)};
+}
 } // namespace air
