@@ -26,9 +26,9 @@ To fill a region, note that a line around a pole is not closed: it runs from one
 
 ## What stands in for what
 
-- **Heights and coasts** are those of Ray's own planet, seed 1 with plates, for every body with ground. The build works them out once, in cells of half a degree, which takes about a minute of one core. `--heights FILE` uses or makes another file, in the form that [worldmap](../worldmap/README.md) reads.
+- **Heights and coasts** are those of Ray's own planet, seed 1 with plates, for every body with ground. They stand in [ground.heights](ground.heights), 96 kB for cells of half a degree in whole meters. The program `tools/heights` of [Ray](https://github.com/aaronsb/ray) has written it, and its README has the form. The file names the commit of Ray that it comes from. `--heights FILE` reads another one.
 - **The climate** is that of the body, by latitude and height, from [tools/climate](../climate/README.md).
-- **The classes** are those of Köppen and Geiger, by the rule in `classOf()` of [climate.cpp](../../src/parametric/land/climate.cpp), as if enough rain fell everywhere. The climate has no rain by place, so there are no deserts and steppes, and no dry seasons. `Da` is cold land with a hot summer, where the full rule has `Dfa`, `Dsa` and `Dwa`. All tropical land is `A`. Words and colors come from [koppen.txt](../worldmap/koppen.txt).
+- **The classes** are those of Köppen and Geiger by warmth alone, as if enough rain fell everywhere. The climate has no rain by place, so there are no deserts and steppes, and no dry seasons. `Da` is cold land with a hot summer, where the full rule has `Dfa`, `Dsa` and `Dwa`. All tropical land is `A`. The limits, the words and the colors are the same as in Ray, which has the full rule.
 
 A body without air, a giant and a star have no lines, and `says` tells why. A body with air whose climate is not known, for example since one side always faces the star, has its coasts and the class `land`.
 
