@@ -14,6 +14,8 @@
 #include <map>
 #include <thread>
 #ifdef __linux__
+#include <csignal>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #endif
 
@@ -417,18 +419,20 @@ void CardFeatures::ask(VkPhysicalDeviceFeatures2& features, QVulkanInstance& ins
 int prepareShaders(QVulkanInstance& instance, const QByteArray& key) {
 #ifdef __linux__
     setpriority(PRIO_PROCESS, 0, 19);
+    // Also when the viewer is killed. Else this would go on until it next tells its count.
+    if (!key.isEmpty()) prctl(PR_SET_PDEATHSIG, SIGKILL);
 #endif
     auto* f = instance.functions();
     uint32_t count = 0;
     f->vkEnumeratePhysicalDevices(instance.vkInstance(), &count, nullptr);
     std::vector<VkPhysicalDevice> cards(count);
     f->vkEnumeratePhysicalDevices(instance.vkInstance(), &count, cards.data());
-    // One at a time. The other one's work goes into the same file.
+    // One at a time. The next one waits, and then finds the other one's work in the file.
     const auto folder = PipelineFile::defaultFolder();
     QDir().mkpath(folder);
     QLockFile alone(folder + "/preparing.lock");
     alone.setStaleLockTime(0); // only when that process is gone
-    if (!alone.tryLock(0) && alone.error() == QLockFile::LockFailedError) return 0;
+    alone.lock();
     VkPhysicalDevice card = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties properties{};
     for (auto c : cards) {
