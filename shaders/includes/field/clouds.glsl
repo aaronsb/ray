@@ -18,7 +18,9 @@ const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
 // Then a finer map around the eye, which only land and water read: its corner and
 // the size of a cell, none from high up, and the cells.
 const int nearCells = 1024;
-const uint nearStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells);
+const int farCells = 512;
+const uint farStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells);
+const uint nearStart = farStart+1u+uint(farCells*farCells);
 const vec2 nearFades = vec2(.55,.72); // of its reach, by the distance from the eye
 const float cloudTop = 2600.; // over the base
 const float highestCloud = 20400.; // as Weather::highest
@@ -109,12 +111,39 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
 // The share of direct sun that clouds let through to a place in the haze: all of
 // them, and the sheets alone. Matte land also gets light that clouds pass on, see
 // cloudShade().
+// The outer map casts shadows into air and onto the surface. Interpolate
+// the transmitted light of its cells. Combining depths first makes a
+// single dark cloud fill the whole interval to the next one.
+float distantSun(vec3 p, float clear, float scale) {
+    vec4 grid = canopy[farStart];
+    if (grid.z <= 0.) return clear;
+    vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-grid.xy)/grid.z-.5;
+    vec2 inside = min(at,float(farCells-1)-at);
+    float edge = min(inside.x,inside.y);
+    if (edge <= 0.) return clear;
+    ivec2 c = ivec2(floor(at));
+    vec2 f = fract(at);
+    float place = dot(p,sun), lit = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        vec4 cell = canopy[farStart+1u+uint(q.y*farCells+q.x)];
+        vec2 w = mix(1.-f,f,vec2(o));
+        lit += w.x*w.y*exp(-scale*heapCrossed(cell.x,cell.y,cell.z,place));
+    }
+    return mix(clear,lit,smoothstep(0.,.15*float(farCells),edge));
+}
+
 vec2 sunThroughClouds(vec3 p, vec3 sun) {
     float between = cloudy() ? cloudsBetween(p) : 0.;
     if (between <= 0.) return vec2(1.);
     CloudAt cloud = cloudToward(p,sun);
     // Clouds shade no air above them.
     float beyond = mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.));
+    if (cloud.known < 1.) {
+        p.xz -= vec2(standColor[1].w,standColor[2].w);
+        beyond = distantSun(p,beyond,between);
+    }
     return mix(vec2(beyond,1.),exp(-between*vec2(cloud.above,cloud.lid)),cloud.known);
 }
 
@@ -195,7 +224,8 @@ float cloudShade(vec3 p) {
     float known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
     bool off = any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)));
-    return mix(mix(cloudMean(1),off ? 1. : blendCells(at.x,at.y,place,height),known),fine,share);
+    float beyond = known < 1. ? distantSun(p,cloudMean(1),.7) : 1.;
+    return mix(mix(beyond,off ? 1. : blendCells(at.x,at.y,place,height),known),fine,share);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl
@@ -234,6 +264,14 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
 #endif
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    // At grazing incidence the map collapses kilometers of a sheet
+    // into the same cell. Its depth along the sun cannot describe the
+    // thickness above the visible surface. Use the sheet's own depth
+    // until the sun rises clear of the slope limit in sheetSteps().
+    if (level > 0. && eyeSet.z <= 0.) {
+        float slope = sheetSlope(0.);
+        cloud.known *= mix(1.,smoothstep(slope,3.*slope,dot(sun,up)),level);
+    }
     float tilt = dot(dir,up), c = dot(dir,sun);
     own *= ownNeighbors*abs(tilt); // straight down
     float above = mix(mix(cloudMean(0),own*(tilt > 0. ? .85 : .1),level),cloud.above,cloud.known), whole = mix(mix(2.*cloudMean(0),own,level),cloud.whole,cloud.known);

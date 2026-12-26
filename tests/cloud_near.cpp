@@ -63,6 +63,17 @@ float lightAt(const Map& map, double u, double v, float place, float height) {
 int main() {
     int bad = 0;
     const auto check = [&](bool ok, const char* what) { if (!ok) printf("FAILED: %s\n", what), ++bad; };
+    // A bank well outside the local map, with a low sun. The ray
+    // behind it stays in shadow while the one in front gets sunlight.
+    {
+        const float reach = farReach(13000, 50000);
+        const Light sun(QVector3D(1, .03f, 0).normalized());
+        const Grid grid{-reach, -reach, 2 * reach / side};
+        const auto distant = made({{120000, 0, 90000, 12000, 2000*2000, 4, false}}, sun, grid);
+        check(reach > 450000 && lightAt(distant, 120000, 0, -30000, 0) < .2f, "a distant bank casts a long shadow");
+        check(lightAt(distant, 120000, 0, 110000, 0) > .99f, "no shadow on the sunward side");
+        check(farReach(2e7f, 4e7f) == 0, "no second map when the first covers the globe");
+    }
     // A broad puff above the upper right edge. Leaning one way carries its
     // center past the old tile bound, though its soft edge is still visible.
     {

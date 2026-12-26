@@ -15,6 +15,15 @@ struct Light {
 // Its corner on these sides, and the size of a cell. No size, no map.
 struct Grid { float u = 0, v = 0, cell = 0; };
 
+// Cover the horizon with room for the edge fade. From orbit the
+// local map itself covers the globe, so no extra pass is needed.
+inline float farReach(float height, float local) {
+    constexpr double r = parametric::Planet::radius;
+    const double h = std::max(3000.f, height);
+    const float reach = float(1.5 * r * std::sqrt(h * (2 * r + h)) / (r + h));
+    return reach > local ? reach : 0.f;
+}
+
 // The corner of a map around a middle, on cells that are counted from an anchor.
 // Two such maps with cells of one size have the same cells where they overlap,
 // and so the same light.

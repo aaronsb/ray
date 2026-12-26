@@ -1198,6 +1198,13 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     // The light that reaches the ground in view comes past these places.
     const auto middle = around - QVector3D(0, around.y(), 0) + sun * (1500 / std::max(.2f, sun.y()));
     const cloud_map::Grid grid{QVector3D::dotProduct(middle, light.u) - reach, QVector3D::dotProduct(middle, light.v) - reach, 2 * reach / side};
+    // Keep the detailed cells unchanged. A second, coarse grid reaches
+    // beyond the horizon of the ground, where long shadows show in haze.
+    const float far = cloud_map::farReach(around.y(), reach);
+    const cloud_map::Grid distant{grid.u + reach - far, grid.v + reach - far, 2 * far / WorldTree::farSide};
+    auto outer = std::async(std::launch::async, [&] {
+        fillPatch(clouds, sun, distant, to + cloudBytes - WorldTree::farBytes, WorldTree::farSide);
+    });
     const int strips = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16);
     std::vector<std::vector<cloud_map::Drop>> drops(strips);
     std::vector<std::future<void>> work;
@@ -1273,6 +1280,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     memcpy(to + 16 + size_t(side) * side * 16, level.data(), level.size() * 16);
     const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
+    outer.get();
 }
 
 std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
@@ -1344,14 +1352,19 @@ cloud_map::Grid RayRenderer::LiveLand::nearGrid(const Frame& in, QVector3D aroun
             cloud_map::cornerOn(QVector3D::dotProduct(ground, light.v), QVector3D::dotProduct(anchor, light.v), nearCell, WorldTree::nearSide), nearCell};
 }
 
-void RayRenderer::LiveLand::fillNear(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to) {
-    constexpr int side = WorldTree::nearSide;
+void RayRenderer::LiveLand::fillPatch(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to, int side) {
     const float head[4]{grid.u, grid.v, grid.cell, 0};
     memcpy(to, head, 16);
     if (!grid.cell) return;
     const cloud_map::Light light(sun);
     std::vector<cloud_map::Cell> heaps(size_t(side) * side), sheets;
-    cloud_map::draw(dropsOf(clouds, 0, 1, light, grid, .5f * side * grid.cell), side, 0, side, heaps, sheets);
+    auto drops = dropsOf(clouds, 0, 1, light, grid, .5f * side * grid.cell);
+    // Far from the eye, keep the distance along the sun ray for ice
+    // as well. At grazing angles height alone cannot tell which side
+    // of a distant cloud a receiver lies on.
+    if (side == WorldTree::farSide)
+        for (auto& drop : drops) drop.sheet = false;
+    cloud_map::draw(drops, side, 0, side, heaps, sheets);
     const cloud_map::Cell none;
     std::vector<std::array<float, 4>> row(side);
     for (int j = 0; j < side; ++j) {
@@ -1402,7 +1415,7 @@ void RayRenderer::LiveLand::refreshNear(VkCommandBuffer cmd) {
         nameThread("ray clouds");
         QElapsedTimer timer;
         timer.start();
-        fillNear(clouds, sun, grid, spareMap + nearSpare);
+        fillPatch(clouds, sun, grid, spareMap + nearSpare, WorldTree::nearSide);
         const float took = float(timer.nsecsElapsed() * 1e-6);
         // Sketches are quick, so they say nothing on the finer level.
         if (close) nearTook = took;
@@ -1473,7 +1486,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             timer.start();
             fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
             const auto hills = timer.elapsed();
-            if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart), fillNear(closer, sun, near, spareMap + nearSpare);
+            if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart), fillPatch(closer, sun, near, spareMap + nearSpare, WorldTree::nearSide);
             const auto sky = timer.elapsed() - hills;
             tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap);
             const auto trees = timer.elapsed() - sky - hills;

@@ -46,7 +46,8 @@ struct RayRenderer::WorldTree {
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
     // A finer map of clouds around the eye, after the large one: its corner and
     // the size of a cell, then the cells.
-    static constexpr int nearSide = 1024;
+    static constexpr int farSide = 512, nearSide = 1024;
+    static constexpr VkDeviceSize farBytes = 16 + VkDeviceSize(farSide) * farSide * 16;
     static constexpr VkDeviceSize nearBytes = 16 + VkDeviceSize(nearSide) * nearSide * 16;
     VkDeviceSize nearStart = 0;
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
