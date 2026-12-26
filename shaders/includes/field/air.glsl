@@ -335,6 +335,14 @@ vec3 airScale(out vec3 sun) {
 bool lampLit(); // lamps.glsl
 float distantLit(vec3 dir); // distant.glsl
 #include "exposure.glsl"
+float groundDiscriminant(vec3 dir, float along, float over) {
+    // Far away the squared range dwarfs the radius. Measure the distance
+    // from the ray to the center instead, keeping precision near the limb.
+    if (over < 4.*airRadius*airRadius) return along*along-over;
+    vec3 offset = cross(pc.camPos+vec3(0.,airRadius,0.),dir);
+    return airRadius*airRadius-dot(offset,offset);
+}
+
 // The least light that a white pixel stands for. White tells nothing about how
 // bright a place is, and with an exposure for the night all that the sun lights
 // is white. So whoever turns from the stars to a planet in the sun would be
@@ -344,7 +352,7 @@ float leastLight(vec3 dir, float height) {
     vec3 sun, color;
     getSunLight(sun,color);
     if (distance(dir,sun) < pc.sunAngularRadius) return 20.;
-    float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height), inside = level*level-over;
+    float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height), inside = groundDiscriminant(dir,level,over);
     if (groundless || level >= 0. || inside <= 0.) return distantLit(dir);
     // Dark land in the sun, as in airSeen(). Snow and clouds are brighter.
     return .08*max(0.,airMu(pc.camPos+over/(sqrt(inside)-level)*dir,sun))*dot(color,vec3(.25,.65,.10));
@@ -460,12 +468,13 @@ vec3 airLight(vec3 dir, float far) {
         // From high up all air lies far off in a thin layer, which the blocks
         // miss. Little else is in view there, so each pixel follows its ray.
         const float layer = 70000.;
-        float level = airRadius*dir.y+dot(pc.camPos,dir), square = level*level, over = high*(2.*airRadius+high);
-        float inside = square-over+layer*(2.*airRadius+layer);
+        float level = airRadius*dir.y+dot(pc.camPos,dir), over = high*(2.*airRadius+high);
+        float groundInside = groundDiscriminant(dir,level,over);
+        float inside = groundInside+layer*(2.*airRadius+layer);
         if (inside <= 0. || (high > layer && level > 0.)) return vec3(0.);
         float first = high > layer ? -level-sqrt(inside) : 0., last = min(far,-level+sqrt(inside));
-        bool ground = level < 0. && square > over;
-        if (ground) last = min(last,over/(-level+sqrt(square-over)));
+        bool ground = level < 0. && groundInside > 0.;
+        if (ground) last = min(last,over/(-level+sqrt(groundInside)));
         vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
         const int steps = 24;
         for (int k=0; k<steps; ++k) {
@@ -514,7 +523,7 @@ float discDepth = 0.;
 // What the camera sees where no mesh is: the sky, or far land beyond the last
 // piece of ground, in the mean color of forest and fields.
 vec3 airSeen(vec3 dir) {
-    float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir), inside = fall*fall-h*(2.*airRadius+h);
+    float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir), inside = groundDiscriminant(dir,fall,h*(2.*airRadius+h));
     if (groundless || fall <= 0. || h <= 0. || inside <= 0.) {
         vec3 disc = airDisk(dir);
         discSeen = disc;
