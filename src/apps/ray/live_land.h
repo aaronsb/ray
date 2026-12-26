@@ -128,6 +128,10 @@ struct RayRenderer::LiveLand {
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
     uint32_t firstAnchor = 0, firstSky = 0;
     uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;
+    // RAY_TREES_LATE is for tests: whole trees show only after so many frames in
+    // which nothing else came, so that a view rests on bare ground.
+    bool holdsTrees = false;
+    uint64_t othersCame = 0;
     uint64_t now = 0, stamps = 0; // frames so far
     int pending = 0;
     Focus focus, soon;         // the view, and where it is turning to
