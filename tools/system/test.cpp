@@ -574,6 +574,11 @@ static void namedKinds(const std::string& folder) {
     const auto kinds = kindsOf(made);
     check(queries.size() == hangs.size() && kinds.size() == hangs.size(), "kinds.txt, kinds.jsonl and the test do not have the same number of kinds");
     for (const auto& [id, found_] : kinds) check(found_ == id + " ", "the planet " + id + " is found as " + found_);
+    {   // The dice gave the giant a ring that hardly anybody would see, so the file states a heavy one.
+        Graph g(systems(), made.seed, made.statements);
+        Entry* ring = g.find("giant.r1");
+        check(ring && g.there(*ring) && g.get(*ring, "lets-through").number < .5, "the ring of the giant is gone, or as good as clear");
+    }
     for (const auto& [id, name] : hangs) {
         Read other = made;
         if (name.find('=') != std::string::npos) state(other, id + "." + name);
