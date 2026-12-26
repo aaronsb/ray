@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wind and shoreline · Ray</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101a1d;color:#ecf2ee;font:15px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1230px;margin:auto;padding:28px 4vw 30px}
+h1{font:clamp(28px,4vw,48px)/1.12 Georgia,serif;margin:8px 0 12px}h2{font-size:18px;font-weight:560;margin:0}
+p{margin:5px 0 15px;color:#b4c7ca}.tag{color:#f6bc72;font-size:11px;letter-spacing:.18em;font-weight:bold}
+section{display:grid;grid-template-columns:1.28fr 1fr;gap:30px;align-items:start;margin:22px 0} canvas{display:block;cursor:crosshair;width:100%;border-radius:5px;border:1px solid #44646c}
+aside{min-width:0}button{background:#1b292e;border:1px solid #3e5b60;padding:7px 10px;color:#d9e8eb;border-radius:5px;font:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}button:enabled:hover,button.sel{background:#ffca85;color:#17282c}nav{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+.small{font-size:13px;color:#b0c1c3}label,.line{display:flex;justify-content:space-between;align-items:center;gap:8px}output,.hot{color:#ffca85}input{width:100%;margin:16px 0;accent-color:#ffca85}hr{border:none;border-top:1px solid #365055;margin:14px 0}strong{font-size:32px;line-height:1.2;font-weight:500}
+.bar{height:7px;border-radius:2px;background:#507077;margin:8px 0 14px;overflow:hidden}.bar i{background:#ffca85;display:block;height:100%}
+.strip{display:inline-block;vertical-align:middle;background:linear-gradient(90deg,#aae3cf,#388b99,#1d3f67);width:36%;height:10px}.legend{display:flex;align-items:center;justify-content:space-evenly;margin:10px 0}
+details{border-top:1px solid #365055;padding:14px 0;color:#b0c1c3}summary{cursor:pointer;color:#e1eae9}a{color:#aae3cf}small{font-size:13px}
+@media(max-width:800px){section{grid-template-columns:1fr;gap:20px}main{padding:18px}button{font-size:13px}}
+</style>
+<main>
+<div class="tag">RAY &nbsp; / &nbsp; SHORELINE STUDY</div>
+<h1>Wind and shoreline</h1>
+<p>How much room do waves have to grow? Pick a point on the water, then turn the wind.</p>
+<section><div>
+<canvas width="1152" height="1060" id="map" aria-label="Local terrain around the camera, north up. Select water to inspect its upwind shoreline."></canvas>
+<div class="legend small">Short fetch <span class="strip"></span> 4 km or more</div>
+<p class="small">White dashes follow the camera heading. The yellow line looks upwind to the first land. Four lighter lines sample nearby directions.</p>
+</div>
+<p id="dry" hidden>No sea in this view. Try an address closer to the coast.</p>
+<aside>
+<h2 id="point">Water sample</h2>
+<nav id="presets"><button>500 m</button><button>900 m</button><button>3 km</button></nav>
+<label for="bearing">Wind blows toward <output id="angle"></output></label>
+<input id="bearing" type="range" min="0" max="359" value="65" step="1">
+<div class="line"><small><span id="speed"></span> m/s wind · North is 0°</small><button id="reset">Reset</button></div>
+<hr>
+<div class="line"><div>Direct fetch<br><strong id="single"></strong></div><div>Smoothed fetch<br><strong class="hot" id="mean"></strong></div></div>
+<p class="small" id="note"></p>
+<hr>
+<h2>What the wave model changes</h2>
+<p class="small"><span class="hot">Local estimate</span> as a share of Ray’s 500 km ocean setting at the same wind speed.</p>
+<div id="bars"></div>
+<p id="explanation" class="small">Short fetch can reduce long-wave motion. Ray normalizes the overall slope variance by wind speed, so the surface can still scatter almost as much light.</p>
+</aside></section>
+<details><summary>How to read the numbers</summary>
+<p>The terrain comes from Ray’s generated planet at the copied address. The grid spans 10.24 km at 32 m spacing. The visible map uses its central area. Small islands and narrow passages may be missed. The address supplies the camera heading. Wind and liquid properties are assumptions. This study treats all points at or below sea level as open water. It cannot infer ice cover or individual lakes.</p>
+<p>Fetch is uninterrupted water upwind. Five bearings spaced 15° apart use Gaussian weights with a 15° standard deviation. This is a proposed approximation. A ≥ mark means at least one measurement reached the grid boundary. The color scale uses the smoothed distance, capped at 4 km.</p>
+<p>Ray’s wave model supplies up to 48 waves plus residual roughness at ten fetches, using the specified wind, default liquid and Earth gravity. The bars interpolate in log distance and use the 100 m sample for shorter distances. A dash means the reference is zero. The long-wave bar sums half the squared slope amplitudes for wavelengths above 2 m. The total includes the residual. Height is the root mean square implied by the modeled waves. Ray shades these waves without displacing the mesh.</p>
+<p>The terrain was sampled offline. The viewer estimates wave statistics only. It excludes measured wind shelter, tides, swell, wave breaking, reflection brightness and GPU timings.</p>
+</details>
+</main>
+<script>
+const data = /*SAMPLE*/;
+const {side, step, waves} = data;
+const grid = Uint8Array.from(atob(data.map), c => c.charCodeAt(0));
+const by = id => document.getElementById(id);
+const canvas = by('map'), ctx = canvas.getContext('2d');
+const {width:w, height:h} = canvas;
+const back = document.createElement('canvas');
+back.width = w;
+back.height = h;
+const terrain = back.getContext('2d');
+const unit = 5, origin = side/2, rad = Math.PI/180;
+const x0 = Math.round(origin-w/(2*unit)), y0 = Math.round(origin-h/(2*unit));
+const X = x => (x-x0+.5)*unit, Y = y => (y-y0+.5)*unit;
+const water = (x,y) => grid[Math.round(y)*side+Math.round(x)] === 0;
+const east = Math.sin(data.heading*rad), south = -Math.cos(data.heading*rad);
+const points = [500,900,3000].map(d => [origin+d/step*east,origin+d/step*south]);
+const buttons = Array.from(by('presets').children);
+let point, directions;
+
+function fetches(x,y) {
+    let total=0, weight=0, edge=false;
+    const rays = directions.map(([dx,dy,q]) => {
+        let d=0, endX=x, endY=y, cut=false;
+        while (water(endX,endY)) {
+            d+=.5;
+            endX=x+d*dx;
+            endY=y+d*dy;
+            if (endX<0 || endY<0 || endX>=side-1 || endY>=side-1) {
+                cut=edge=true;
+                break;
+            }
+        }
+        total+=d*q;
+        weight+=q;
+        return {x:endX,y:endY,m:d*step,cut};
+    });
+    return {rays,m:total*step/weight,edge};
+}
+
+const palette = Array.from({length:257}, (_,i) => {
+    const a=i<128?[170,227,207]:[56,139,153], b=i<128?[56,139,153]:[29,63,103];
+    const t=i/128-(i>=128?1:0);
+    return 'rgb('+a.map((v,j)=>Math.round(v+(b[j]-v)*t)).join(',')+')';
+});
+
+function update() {
+    const heading=Number(by('bearing').value);
+    by('angle').textContent=heading+'°';
+    // Follow the wind backwards in a north-up image. Weight each ray by a Gaussian.
+    directions=[-2,-1,0,1,2].map(i => {
+        const angle=(heading+i*15)*rad;
+        return [-Math.sin(angle),Math.cos(angle),Math.exp(-.5*i*i)];
+    });
+    for (let y=0; y<h/unit; y++) {
+        for (let x=0; x<w/unit; x++) {
+            const v=grid[(y+y0)*side+x+x0];
+            terrain.fillStyle=v ? 'hsl(67,10%,'+(22+Math.min(20,v*.14))+'%)'
+                : palette[Math.min(256, Math.floor(fetches(x+x0,y+y0).m*256/4000))];
+            terrain.fillRect(x*unit,y*unit,unit,unit);
+        }
+    }
+    paint();
+}
+
+function bars(m) {
+    let i=1;
+    while (i<waves.length-1 && waves[i][0]<m) i++;
+    const a=waves[i-1], b=waves[i];
+    const t=Math.log(Math.max(m,a[0])/a[0])/Math.log(b[0]/a[0]);
+    const metrics=[['Long-wave slope variance',2],['Total slope variance',1],['Implied wave height, RMS',3]];
+    by('bars').innerHTML=metrics.map(([label,col]) => {
+        const val=a[col]+(b[col]-a[col])*t, ref=waves.at(-1)[col];
+        const p=ref ? 100*val/ref : 0;
+        return '<div class="line"><span>'+label+'</span><span class="hot">'+(ref?p.toFixed(1)+'%':'—')+
+            '</span></div><div class="bar"><i style="width:'+Math.min(100,p)+'%"></i></div>';
+    }).join('');
+}
+
+function line(x,y,a,b,color,width,dash=[]) {
+    ctx.beginPath();
+    ctx.setLineDash(dash);
+    ctx.moveTo(x,y);
+    ctx.lineTo(a,b);
+    ctx.strokeStyle=color;
+    ctx.lineWidth=width;
+    ctx.stroke();
+    ctx.setLineDash([]);
+}
+function dot(x,y,color,r) {
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,2*Math.PI);
+    ctx.fillStyle=color;
+    ctx.fill();
+    ctx.strokeStyle='#16252b';
+    ctx.lineWidth=4;
+    ctx.stroke();
+}
+function distance(v,edge=false) {
+    return (edge?'≥ ':'')+(v<1000?Math.round(v/10)*10+' m':(v/1000).toFixed(2)+' km');
+}
+function paint() {
+    ctx.drawImage(back,0,0);
+    const ax=X(origin), ay=Y(origin);
+    line(ax,ay,ax+w*east,ay+w*south,'#fff',3,[13,11]);
+    dot(ax,ay,'white',10);
+    if (point) {
+        const f=fetches(...point), mid=f.rays[2], px=X(point[0]), py=Y(point[1]);
+        for (const ray of f.rays) line(px,py,X(ray.x),Y(ray.y),'#ffe7b099',3);
+        line(px,py,X(mid.x),Y(mid.y),'#ffca60',6);
+        dot(px,py,'#ffca60',13);
+        by('single').textContent=distance(mid.m,mid.cut);
+        by('mean').textContent=distance(f.m,f.edge);
+        by('note').textContent=f.edge?'At least one ray reached the grid edge. Marked distances are lower bounds.'
+            :'Five upwind measurements give more weight to the central direction.';
+        const idx=points.indexOf(point);
+        buttons.forEach((b,i)=>b.classList.toggle('sel',idx===i));
+        by('point').textContent=distance(Math.hypot(point[0]-origin,point[1]-origin)*step)+(idx<0?' from camera':' ahead');
+        bars(f.m);
+    }
+    ctx.font='bold 25px system-ui';
+    ctx.fillStyle='#fff';
+    ctx.shadowColor='black';
+    ctx.shadowBlur=7;
+    ctx.fillText('Camera',ax-115,ay+38);
+    ctx.fillText('N',w-62,95);
+    line(w-52,27,w-52,66,'white',4);
+    line(w-63,43,w-52,27,'white',4);
+    line(w-41,43,w-52,27,'white',4);
+    line(40,h-42,40+1000/step*unit,h-42,'white',5);
+    ctx.fillText('1 km',40,h-58);
+    ctx.shadowBlur=0;
+}
+
+function initialPoint() {
+    for (const i of [1,0,2]) if (water(...points[i])) return points[i];
+    let nearest, best=Infinity;
+    for (let y=y0; y<y0+Math.floor(h/unit); y++) {
+        for (let x=x0; x<x0+Math.floor(w/unit); x++) {
+            const d=Math.hypot(x-origin,y-origin);
+            if (d<best && water(x,y)) {
+                best=d;
+                nearest=[x,y];
+            }
+        }
+    }
+    return nearest;
+}
+const start=initialPoint();
+by('dry').hidden=!!start;
+document.querySelector('aside').hidden=!start;
+by('speed').textContent=data.speed;
+if (!waves.at(-1)[1]) {
+    by('explanation').textContent='The model gives a flat surface at this speed, so there is no wave variance to compare. This study uses the specified wind directly. The live sea substitutes 6 m/s when scene wind is zero.';
+}
+by('bearing').oninput=update;
+by('reset').onclick=()=>{point=start; by('bearing').value=data.toward; update()};
+buttons.forEach((b,i)=>{
+    b.disabled=!water(...points[i]);
+    b.onclick=()=>{point=points[i]; paint()};
+});
+canvas.onclick=e=>{
+    const r=canvas.getBoundingClientRect();
+    const x=x0+(e.clientX-r.left)*w/r.width/unit-.5, y=y0+(e.clientY-r.top)*h/r.height/unit-.5;
+    if (water(x,y)) {
+        point=[x,y];
+        paint();
+    } else by('note').textContent='That point is on land. Pick a point in blue water.';
+};
+by('reset').click();
+</script>
+</html>

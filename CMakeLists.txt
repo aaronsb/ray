@@ -233,6 +233,10 @@ add_executable(scenecheck
 
 target_link_libraries(scenecheck PRIVATE ray_scene Qt6::Core)
 
+# Numerical sampler for tools/liquid/fetch.py. No display or GPU required.
+add_executable(wind_fetch tools/liquid/fetch.cpp)
+target_link_libraries(wind_fetch PRIVATE ray_land Qt6::Gui Threads::Threads)
+
 # worldmap - the standpoint classification map of a planet, as a picture
 add_executable(worldmap tools/worldmap/worldmap.cpp)
 target_link_libraries(worldmap PRIVATE ray_land Qt6::Gui Threads::Threads)
