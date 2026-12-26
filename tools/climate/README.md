@@ -100,7 +100,9 @@ The check is Proxima b with a sea, under 1 bar and under .01 bar of nitrogen, ag
 | Mean of the far half | 250 K | 232 K | 225 K | 216 K | 25 K apart |
 | Open water, share of the ball | .31 | .28 | .41 | .17 | .1 apart, **missed under .01 bar** |
 
-So the model is too warm by 12 to 15 K, and under thin air the open water reaches too far. Therefore `thawed` and `white` are not given where vapor over the warmest sea is more than a tenth of the air, a free choice between the two cases. `noEye` says so, and the warmth stays.
+A second planet has the same fault. TRAPPIST-1e with a sea under 1 bar of nitrogen gets a mean of 258.4 K, and four models of the whole air have 232 to 246 K, 241 in the mean (Ramirez 2023). With the same 15 K allowed it **misses by 2.4 K**.
+
+So the model is too warm by 12 to 17 K, and under thin air the open water reaches too far. Therefore `thawed` and `white` are not given where vapor over the warmest sea is more than a tenth of the air, a free choice between the two cases. `noEye` says so, and the warmth stays.
 
 Their numbers are read off the colors of figure 6. The same reading gives 253 and 303 K under 1 bar, where Ramirez 2023 quotes 252 and 303 K.
 
