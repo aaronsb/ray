@@ -347,7 +347,7 @@ def test_traced_depth(directory):
     for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"
         scene.write_text(views[name])
-        run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
+        run = subprocess.run([gpu.RAY, "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
                              env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG=count), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         gpu.check(run, directory / f"{name}.png")
         found = re.findall(r"wrong drops in (\d+) of (\d+) frames", run.stdout)
@@ -516,7 +516,7 @@ def test_same_light_at_every_start(directory):
         for name, seen in shots.items():
             scene, output = directory / f"{name}.scene", directory / f"{name}.png"
             scene.write_text(text + "".join(f"(instance speck (at {k} -300 0) speck)\n" for k in range(4 if name == "moved" else 1)))  # below the ground
-            run = subprocess.run(["./build/ray", "--view", "--scene", str(scene), "--frames", "2", "--screenshot", str(output)],
+            run = subprocess.run([gpu.RAY, "--view", "--scene", str(scene), "--frames", "2", "--screenshot", str(output)],
                                  env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
             gpu.check(run, output)
             with Image.open(output) as shot:

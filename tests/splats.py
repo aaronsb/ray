@@ -12,7 +12,7 @@ import gpu
 
 
 def render(scene, output, views=1, frames=16):
-    args = ["./build/ray", "--scene", str(scene), "--debug", "--frames", str(frames)]
+    args = [gpu.RAY, "--scene", str(scene), "--debug", "--frames", str(frames)]
     if output.suffix == ".ply":
         args += ["--splat-out", str(output), "--splat-views", str(views)]
     else:

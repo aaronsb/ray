@@ -44,7 +44,7 @@ def test_load_meanwhile(folder):
 
 def test_close_meanwhile(folder):
     image = folder / "closed.png"
-    run = subprocess.run(["./build/ray", "--debug", "--control-stdin", "--scene", str(meadow(folder)), "--frames", "4", "--screenshot", str(image)],
+    run = subprocess.run([gpu.RAY, "--debug", "--control-stdin", "--scene", str(meadow(folder)), "--frames", "4", "--screenshot", str(image)],
                          input='["toss","ball"]\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=gpu.environment(RAY_SHADER_DELAY=SLOW), text=True, timeout=400)
     gpu.check(run, image)
     assert MAKING in run.stdout and "The driver still compiles shaders." not in run.stdout, run.stdout
