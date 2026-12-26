@@ -39,6 +39,7 @@ class SceneSession : public QMainWindow {
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
     std::function<bool()> busy; // whether the viewer cannot close now without a long wait
+    std::function<bool(int key)> steering; // whether this key moves somebody just now
     std::function<QString()> address; // of the camera on a planet, or nothing
     // From dispatch: why a command did nothing, when it knows better than the
     // table, or what to know about one that worked.

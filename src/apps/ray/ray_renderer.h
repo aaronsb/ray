@@ -7,6 +7,7 @@
 #include "place.h"
 #include "pointer_hold.h"
 #include "spot.h"
+#include "gait.h"
 #include "walker.h"
 #include <QJsonArray>
 #include <QSet>
@@ -238,10 +239,12 @@ public:
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
     bool setWalking(bool on);
+    void setRoll(float left); // -1 to 1, for as long as it stays
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
     bool toggleFlight();
+    bool setSuperhero(bool on);
     // On a land: puts a ball, a box or a teapot in front of the camera, or
     // takes them all away with `nothing`. The remark says why not.
     bool drop(const std::string& what, std::string* remark = nullptr);
@@ -274,6 +277,19 @@ private:
 
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
+    float m_roll = 0;
+    // Superhero mode, for all scenes of the program: a touch of the ground lands, and Space held on foot
+    // takes off. Q and E lean only while they are down. Walk and flight have a weight and a gait.
+    static inline bool s_superhero = true;
+    Gait m_gait;
+    QVector3D m_gaitAway;     // how far the gait holds the eyes from where the walker has them
+    float m_leant = 0;        // and how far it leans them to the right
+    double m_spaceFor = 0;    // seconds that Space is down, on foot
+    bool m_aloft = false, m_launch = false; // off the ground since the start, and still rising from it
+    bool m_stood = true;
+    void heroics(float above, double seconds);
+    void leanHead(float right) { m_camera.tilt(m_leant - right), m_leant = right; }
+    std::optional<LandFrame::Vec> m_walkWaits; // the middle of the scene as long as it has not followed a far jump
     RayCamera m_walkCamera;           // the last camera that the walker set
     QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
@@ -791,6 +807,9 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
+    bool startWalking();
+    bool freePointer();
+    bool steeredBy(int key) const; // while the picture has the pointer
     // Runs a command as if it had been typed. Keys use it.
     std::function<bool(const QJsonArray&)> command;
 
@@ -849,7 +868,7 @@ protected:
 private:
     RayRenderer* m_renderer = nullptr;
     QPointF m_lastMousePos;
-    enum class Drag { None, Orbit, Pan, Ground, Grab };
+    enum class Drag { None, Look, Orbit, Pan, Ground, Grab };
     Drag drag = Drag::None;
     bool pointerRay(QPointF point, bool pick);
     void focusOutEvent(QFocusEvent*) override;
@@ -864,7 +883,7 @@ private:
     PointerHold m_pointer;
     QSet<int> m_walkKeys;
     quint64 m_lastSpace = 0;
-    bool m_holding = false, m_keyboard = false;
+    bool m_holding = false, m_keyboard = false, m_wantsPointer = false;
     bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;

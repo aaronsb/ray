@@ -74,6 +74,7 @@ int main(int argc, char* argv[]) {
     QCommandLineOption dispersionOption(
         "dispersion", "Override glass dispersion for all materials (0 to 0.1).", "offset", "0");
     parser.addOption(dispersionOption);
+    parser.addOption({"walk", "Walk or fly from the start on a land or planet. This is so without --control-stdin."});
     parser.addOption({"dispenser", "Open the gumballs example."});
     QCommandLineOption secondsOption("seconds", "Optional idle refinement limit in seconds (0 = until settled).",
                                      "duration", "0");
@@ -168,6 +169,9 @@ int main(int argc, char* argv[]) {
             if (shown && shown->renderer()) shown->renderer()->readStats(to);
         };
     }
+
+    // A program that steers Ray says itself whether it wants this.
+    const bool walk = !capturing && (parser.isSet("walk") || (direct && !parser.isSet(spinOption) && !parser.isSet(orbitOption) && !parser.isSet("control-stdin")));
 
     // Vulkan setup
     QVulkanInstance inst;
@@ -277,6 +281,7 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
+        session.steering = [&window](int key) { return window.steeredBy(key); };
         session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
@@ -306,6 +311,7 @@ int main(int argc, char* argv[]) {
                 return renderer->walking();
             }
             if (args[0] == "fly") return renderer->toggleFlight();
+            if (args[0] == "superhero") return renderer->setSuperhero(args[1].toBool());
             if (args[0] == "drop" || args[0] == "toss") {
                 std::string remark;
                 const auto what = args[1].toString().toStdString();
@@ -406,7 +412,10 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
-        QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        QObject::connect(&window, &RayWindow::firstFrame, &window, [walk, &window, &session] {
+            session.ready();
+            if (walk && window.renderer()->here().land) window.startWalking();
+        });
         // The frame that arrives is still being recorded.
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (direct) return owner; // the session shows it

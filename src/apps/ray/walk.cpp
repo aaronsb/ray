@@ -47,7 +47,10 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {}, m_walkSpeed = {};
+    m_walkInput = {}, m_walkSpeed = {}, m_roll = 0, m_walkWaits.reset();
+    if (on) m_leant = 0;
+    else leanHead(0);
+    m_gait = {}, m_gaitAway = {};
     jumped();
     if (on) {
         setOrbitSpeed(0);
@@ -122,11 +125,53 @@ void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
     m_walkSpeed = carriedSpeed(m_walkSpeed, {now.x - before.x, now.y - before.y, now.z - before.z}, seconds, Walker::longest);
 }
 
+// Between flight and foot, by a touch of the ground and by Space held down.
+void RayRenderer::heroics(float above, double seconds) {
+    m_launch = m_launch && m_flying && m_walkInput.jump;
+    if (m_flying) {
+        m_spaceFor = 0;
+        if (above > 1.6f * m_walkHeight) m_aloft = true;
+        if (!m_aloft || above > 1.2f * m_walkHeight || m_walkInput.up > 0) return;
+        m_gait.land(m_walkSpeed.length() * 1.6 / m_walkHeight);
+        toggleFlight();
+    } else {
+        m_spaceFor = m_walkInput.jump ? m_spaceFor + std::min(seconds, Walker::longest) : 0;
+        if (m_spaceFor < .4) return;
+        toggleFlight();
+        m_launch = true;
+    }
+    m_aloft = false;
+}
+
+bool RayRenderer::setSuperhero(bool on) {
+    s_superhero = on;
+    m_window->requestUpdate();
+    return true;
+}
+
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
-    if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere();
+    if (!m_camera.stands(m_walkCamera)) {
+        m_gait = {}, m_gaitAway = {}, m_leant = 0, m_spaceFor = 0;
+        m_walker->start(eyeOf(m_camera)), walkFromHere();
+        // A view may lie half a planet away. The scene follows once the light
+        // there is known, and until then that place is far below a floor that
+        // would throw the walker out into space.
+        const auto eye = m_walker->eye();
+        if (m_camera.frame() && std::hypot(eye.x, eye.z) > 5e4f) m_walkWaits = m_camera.frame()->at;
+        else if (m_land) startWalker(); // in the air or on foot, as one arrives
+    }
+    if (m_walkWaits) {
+        m_walkBusy = true;
+        if (m_camera.frame() && m_camera.frame()->at == *m_walkWaits) return;
+        m_walkWaits.reset();
+        startWalker();
+    }
     const auto before = m_walker->eye();
     moveWalkerScenery();
+    const bool hero = s_superhero && m_land;
+    const float lent = m_leant;
+    if (lent != 0) leanHead(0);
     if (m_land) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
@@ -134,15 +179,34 @@ void RayRenderer::advanceWalk(double seconds) {
         const bool solid = m_falls->surround(*m_walker, above);
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
+        if (hero) heroics(above, seconds);
         // The higher, the faster, or nobody would ever see the planet.
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
+        if (m_launch) m_walker->haste = std::max(m_walker->haste, 8.f);
+    }
+    m_walker->ease = !hero ? 0 : m_flying ? .35f : .14f;
+    if (m_roll != 0 && !(hero && !m_flying)) {
+        m_camera.roll(m_roll * float(std::min(seconds, Walker::longest)) * 1.2f);
+        if (!m_flying) m_camera.righten(); // on foot one leans only while the key is down
+        m_walkCamera = m_camera;
+        markCameraMotion();
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
-    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
+    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)}) || m_roll != 0;
     measureWalk(before, seconds);
     const auto to = m_walker->eye();
-    const QVector3D eye(to.x, to.y, to.z);
+    Gait::Pose pose;
+    if (hero) {
+        const double unit = m_walkHeight / 1.6;
+        const bool stands = m_walker->grounded();
+        if (stands && !m_stood && !m_flying) m_gait.land(std::max(0.f, -m_walkSpeed.y()) / unit * .5); // after a jump
+        m_stood = stands;
+        pose = m_gait.step(seconds, {std::hypot(m_walkSpeed.x(), m_walkSpeed.z()) / unit, m_walkInput.right, m_flying ? 0 : -m_roll, stands, m_flying});
+        m_gaitAway = float(unit) * (float(pose.up) * QVector3D(0, 1, 0) + float(pose.side) * ways.side);
+        m_walkBusy = m_walkBusy || !m_gait.still();
+    } else m_gait = {}, m_gaitAway = {};
+    const QVector3D eye = QVector3D(to.x, to.y, to.z) + m_gaitAway;
     const bool planet = m_camera.frame();
     // On a planet the camera adds up the steps in doubles. The walker counts in
     // floats, and thousands of kilometers up those are meters apart.
@@ -154,12 +218,17 @@ void RayRenderer::advanceWalk(double seconds) {
         else m_camera.standAt(eye);
         markCameraMotion();
     }
+    if (pose.lean != 0) leanHead(float(pose.lean));
+    if (m_leant != lent) markCameraMotion();
     m_walkCamera = m_camera;
 }
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
-    if (m_camera.frame()) m_camera.look(dAzimuth, dElevation);
+    if (m_camera.frame()) {
+        const float lent = m_leant;
+        leanHead(0), m_camera.look(dAzimuth, dElevation), leanHead(lent);
+    }
     else {
         const auto eye = m_walker->eye();
         m_camera.rotate(dAzimuth, dElevation);
@@ -167,6 +236,12 @@ void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     }
     m_walkCamera = m_camera;
     markCameraMotion();
+}
+
+void RayRenderer::setRoll(float left) {
+    if (left == 0 && m_roll != 0 && s_superhero) m_camera.righten(), m_walkCamera = m_camera;
+    m_roll = left;
+    m_window->requestUpdate();
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
@@ -179,6 +254,7 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
 bool RayRenderer::toggleFlight() {
     if (!m_walking || !m_land) return false;
     m_flying = !m_flying;
+    if (!m_flying) m_camera.righten();
     m_walker->fly(m_flying);
     return true;
 }
@@ -196,9 +272,38 @@ bool RayWindow::setWalking(bool on) {
     drag = Drag::None;
     // An embedded viewer may still be waiting for the keyboard. focusInEvent
     // holds the pointer then.
+    m_wantsPointer = on;
     holdPointer(on && m_keyboard);
     return true;
 }
+
+// As the first thing in a scene: the keys work, and the pointer stays free until
+// a click into the picture. Another window may be in use beside this one.
+bool RayWindow::startWalking() {
+    if (walking() || !setWalking(true)) return false;
+    m_wantsPointer = false;
+    holdPointer(false);
+    return true;
+}
+
+// Gives the pointer back and goes on walking. False if it was free already.
+bool RayWindow::freePointer() {
+    if (!walking() || !m_holding) return false;
+    m_wantsPointer = false;
+    holdPointer(false);
+    return true;
+}
+
+namespace {
+bool steers(int key) {
+    static const QSet<int> keys{Qt::Key_W,  Qt::Key_A,    Qt::Key_S,    Qt::Key_D,     Qt::Key_Up,   Qt::Key_Down,
+                                Qt::Key_Left, Qt::Key_Right, Qt::Key_Space, Qt::Key_Shift, Qt::Key_Q,    Qt::Key_E,
+                                Qt::Key_Control};
+    return keys.contains(key);
+}
+} // namespace
+
+bool RayWindow::steeredBy(int key) const { return walking() && m_holding && steers(key); }
 
 // Wayland gives an embedded window the keyboard only on a click. Until then its
 // container has it, and passes on what arrives.
@@ -207,6 +312,9 @@ bool RayWindow::eventFilter(QObject*, QEvent* event) {
     switch (event->type()) {
     case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::FocusOut: if (!direct) focusOutEvent(static_cast<QFocusEvent*>(event)); return false;
+    case QEvent::ShortcutOverride: // a key that steers is no shortcut meanwhile
+        if (steeredBy(static_cast<QKeyEvent*>(event)->key())) event->accept();
+        return event->isAccepted();
     case QEvent::KeyPress:
     case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
     default: return false;
@@ -240,11 +348,12 @@ void RayWindow::walkMouse(QMouseEvent* event) {
 }
 
 bool RayWindow::walkKey(QKeyEvent* event, bool down) {
-    static const QSet<int> keys{Qt::Key_W,  Qt::Key_A,    Qt::Key_S,    Qt::Key_D,     Qt::Key_Up,   Qt::Key_Down,
-                                Qt::Key_Left, Qt::Key_Right, Qt::Key_Space, Qt::Key_Shift};
     const int key = event->key();
-    if (!keys.contains(key)) return false;
-    if (down && event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+    if (!steers(key)) return false;
+    // Ctrl leads down. Its combinations with letters stay shortcuts, except
+    // while the picture has the pointer: then nobody means Ctrl+D as one.
+    const auto other = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    if (down && key != Qt::Key_Control && other && !(m_holding && other == Qt::ControlModifier)) return false;
     if (event->isAutoRepeat()) return true;
     if (down && key == Qt::Key_Space) {
         // Twice in a row starts and ends flight.
@@ -258,8 +367,10 @@ bool RayWindow::walkKey(QKeyEvent* event, bool down) {
     Walker::Input input;
     input.forward = held(Qt::Key_W, Qt::Key_Up) - held(Qt::Key_S, Qt::Key_Down);
     input.right = held(Qt::Key_D, Qt::Key_Right) - held(Qt::Key_A, Qt::Key_Left);
-    input.up = input.jump = m_walkKeys.contains(Qt::Key_Space);
+    input.jump = m_walkKeys.contains(Qt::Key_Space);
+    input.up = float(input.jump) - float(m_walkKeys.contains(Qt::Key_Control));
     input.run = m_walkKeys.contains(Qt::Key_Shift);
     m_renderer->setWalkInput(input);
+    m_renderer->setRoll(float(m_walkKeys.contains(Qt::Key_Q)) - float(m_walkKeys.contains(Qt::Key_E)));
     return true;
 }
