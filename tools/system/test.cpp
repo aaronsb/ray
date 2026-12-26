@@ -437,7 +437,7 @@ static void climates(const std::string& folder) {
         }
     }
     long there = 0, facing = 0;
-    for (uint64_t seed : {1, 66, 989, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
+    for (uint64_t seed : {1, 12, 66, 989, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
         Graph g(systems(), seed);
         g.parts = {"climate"};
         const std::string out = asLines(g);
@@ -450,9 +450,11 @@ static void climates(const std::string& folder) {
             const auto number = [&](const char* name) { return g.get(*e, name).number; };
             ++there;
             const bool faces = !g.get(*e, "sun-day").is(); facing += faces;
-            check(g.get(*e, "latitudes").is() != faces && g.get(*e, "snow-line").is() != faces && g.get(*e, "from-noon").is() == faces && g.get(*e, "thawed").is() == faces, e->id + " goes by latitude and by the angle from noon, or by neither, seed " + std::to_string(seed));
+            check(g.get(*e, "latitudes").is() != faces && g.get(*e, "snow-line").is() != faces && g.get(*e, "from-noon").is() == faces && (faces || !g.get(*e, "thawed").is()), e->id + " goes by latitude and by the angle from noon, or by neither, seed " + std::to_string(seed));
             if (faces) {
-                check((g.get(*e, "water").text == "may be liquid") == (number("thawed") > 0), e->id + " has another word for water than its eye, seed " + std::to_string(seed));
+                const Value& eye = g.get(*e, "thawed");
+                check(eye.is() == g.get(*e, "white").is() && eye.is() == eye.none.empty(), e->id + " has half an eye or no reason, seed " + std::to_string(seed));
+                check((g.get(*e, "water").text == "may be liquid") == (g.get(*e, "from-noon").list[0] > 273.16) && (!eye.is() || (eye.number > 0) == (g.get(*e, "water").text == "may be liquid")), e->id + " has another word for water than its eye, seed " + std::to_string(seed));
                 check(g.get(*e, "from-noon").list.size() == 19 && !g.get(*e, "latitudes").none.empty() && !g.get(*e, "warmth").note.empty(), e->id + " does not say what is missing, seed " + std::to_string(seed));
                 continue;
             }

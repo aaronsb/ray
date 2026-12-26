@@ -40,7 +40,7 @@ for line in sys.stdin:
         elif isinstance(words[1], str) and not (os.path.exists("{folder}/new") and isinstance(words[2], (int, float))): print("Rejected scene command: STOPS must be a number from -10 to 10.", flush=True)
         elif len(words) > 2 and not isinstance(words[2], (bool, int, float)): print("Rejected scene command: ADAPTS must be on or off.", flush=True)
         elif isinstance(words[1], str): print("The exposure is " + words[1] + ", " + str(words[2]) + " stops.", flush=True)
-    if line.startswith('["goto","1-plates@'):  # west of longitude 0 all is sea, east of it 812.4 m high
+    if line.startswith('["goto","1-plates'):  # west of longitude 0 all is sea, east of it 812.4 m high
         at = [float(v) for v in json.loads(line)[1].split("@")[1].split(",")]
         deep = (0 if at[1] < 0 else 812.4) - at[2]
         if deep > .05 and not os.path.exists("{folder}/says-no-height"): print("This address is %.*f m below the %s, so the view is from there." % (deep < 1000, deep, "surface of the sea" if at[1] < 0 else "ground"), flush=True)
@@ -782,14 +782,14 @@ def anywhere(folder):
         lands = lambda count, where: until(lambda: len(gone()) == count and gone()[-1], f"Ray does not come to {where}: {gone()}")
         said = lambda: "\n".join(a.get("said", "") for a in one.heard())
         whole.type("go p12 31.5n, 14 E"), whole.type("stats")  # what somebody says meanwhile leaves the camera on its way
-        assert lands(3, "land").startswith("1-plates@31.5000000,14.0000000,814.40,"), gone()
+        assert lands(3, "land").startswith("1-plates-sea0.11@31.5000000,14.0000000,814.40,"), gone()
         # Once deep, once closer for another digit, and then on the ground.
         assert [float(a.split(",")[2]) for a in gone()] == [-1000, 312, 814.4], gone()
         assert ["viewpoint", "there"] in inside() and "(viewpoint there " in Path(whole.read("ray.args").splitlines()[-1]).read_text()
         assert {"line": "go p12 31.5 N 14 E", "from": "terminal"} in one.heard() and "the sun stands 10 degrees high" in said(), said()
         assert "below the ground" not in said() and "is-this" not in str([a for a in one.heard() if "ray" not in a]), "what the line asks for itself is heard"
         whole.type("go p12 31.5 S 14 W")
-        assert float(lands(6, "the sea").split(",")[2]) == 30 and gone()[-1].startswith("1-plates@-31.5000000,-14.0000000,"), gone()
+        assert float(lands(6, "the sea").split(",")[2]) == 30 and gone()[-1].startswith("1-plates-sea0.11@-31.5000000,-14.0000000,"), gone()
         until(lambda: "There is sea. The camera is 30 m above the water." in said(), "nobody says that this is the sea")
         whole.type("go p12 31.5 S 14 W orbit")
         assert lands(7, "the orbit").endswith(",5000000.00,0.00,-90.00"), gone()

@@ -18,12 +18,20 @@ enum class Ground {
     Rock, // dry mountains, bare
 };
 inline Ground groundOf(const QJsonObject& body) {
-    const auto of = [&](const char* name) -> QJsonValue { return body[name].toObject()["value"]; }; // not auto: that would be a reference into an object that is gone
+    const auto of = [&](const char* name) -> QJsonValue { return body[name].toObject()["value"]; }; // here and below not auto, which would be a reference into an object that is gone
     const auto water = of("water").toString();
     const auto sea = of("sea");
     if (water == "may be liquid" && !(sea.isDouble() && sea.toDouble() <= 0)) return Ground::Sea;
     if (water == "frozen" && sea.toDouble() > 0) return Ground::Frozen;
     return water == "frozen" || of("class").toString() == "ice and rock" ? Ground::Ice : Ground::Rock;
+}
+
+// How many percent of the ground lie under the sea in Ray. Each has a planet of its own there, with
+// other coasts (coasts.h). Above 95 Ray may find no dry place to start.
+constexpr int usualSea = 71, mostSea = 95;
+inline int seaPercent(const QJsonObject& body) {
+    const QJsonValue sea = body["sea"].toObject()["value"];
+    return sea.isDouble() ? std::clamp(int(std::lround(100 * sea.toDouble())), 1, mostSea) : usualSea;
 }
 
 // Rock melts between some 1000 and 1500 K and glows, but Ray's ground has no light of its own.
@@ -47,7 +55,7 @@ inline std::optional<std::array<double, 3>> groundColor(const QJsonObject& body)
 // The words for the clouds of a planet, or nothing where nobody knows, and then a sea has those of the Earth.
 // Ray draws no less than .05 and no more than .95, and only of a weather that has a name.
 inline QString cloudsOf(const QJsonObject& body) {
-    const auto cloud = body["cloud"].toObject()["value"];
+    const QJsonValue cloud = body["cloud"].toObject()["value"];
     if (!cloud.isDouble() && groundOf(body) == Ground::Sea) return {};
     const double share = cloud.toDouble();
     return share < .05 ? " (weather wisps) (cover .05)" : " (weather fair) (cover " + QString::number(std::min(share, .95), 'f', 2) + ")";

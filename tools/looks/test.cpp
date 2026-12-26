@@ -1,6 +1,8 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
 #include "air.h"
+#include "ground.h"
+#include "shares.h"
 #include "../neighborhood/neighborhood.h"
 #include "../system/places.h"
 #include <QDir>
@@ -84,7 +86,7 @@ int main(int, char** argv) {
     // What the water is decides on the ground.
     const looks::Wish can{.sky = true, .bare = true};
     const auto shut = looks::scene(system(3900, 66, .993, .132, "rock", "frozen"), "p1", scenes, can);
-    check(shut.ground == earth.ground && shut.text.contains("(sea 0.71 water) (snow \"body.snow\") (weather wisps) (cover .05) (bare 0.3330 0.2970 0.2700) (ice ") && !shut.said.join(" ").contains("stays open"), "a frozen sea has the same coasts, and nothing grows there");
+    check(shut.ground == earth.ground && shut.text.contains("(sea 0.11 water) (snow \"body.snow\") (weather wisps) (cover .05) (bare 0.3330 0.2970 0.2700) (ice ") && !shut.said.join(" ").contains("stays open"), "a frozen sea has the same coasts, and nothing grows there");
     check(!looks::scene(system(5772, 109.1, 1, 1), "p1", scenes, can).text.contains("(bare "), "where water is liquid, plants grow");
     for (const auto& [cls, water, white] : {std::tuple{"rock", "boils away", false}, {"rock", "", false}, {"ice and rock", "", true}}) {
         auto dry = system(5772, 109.1, 1, 1, cls, water);
@@ -114,7 +116,7 @@ int main(int, char** argv) {
     const auto m = QRegularExpression(R"(\(bare (\S+) (\S+) (\S+)\))").match(lava.text);
     check(m.captured(1).toDouble() == 1 && m.captured(2).toDouble() < .6 && m.captured(3).toDouble() < .1 && lava.said.join(" ").contains("painted orange"), "ground that would glow is orange, and the line says that it is paint");
     check(with({{"sea", 0}, {"ground-color", rust}, {"balance", 1776}, {"warmth", 400}}).text.contains("(bare 0.1200 "), "the warmth of a climate counts before that of the light");
-    check(with({{"sea", .7}, {"cloud", .437}, {"ground-color", rust}}, "may be liquid").text.contains("(sea 0.71 water) (snow \"") && with({{"sea", .7}, {"cloud", .437}}, "may be liquid").text.contains("\") (weather fair) (cover 0.44))"), "a sea has the clouds of its climate");
+    check(with({{"sea", .7}, {"cloud", .437}, {"ground-color", rust}}, "may be liquid").text.contains("(sea 0.7 water) (snow \"") && with({{"sea", .7}, {"cloud", .437}}, "may be liquid").text.contains("\") (weather fair) (cover 0.44))"), "a sea has the clouds of its climate");
     check(with({{"sea", .7}, {"cloud", 1.}}, "may be liquid").text.contains("(weather fair) (cover 0.95)") && with({{"sea", .7}, {"cloud", 1e-7}}, "frozen").text.contains("(weather wisps) (cover .05) (bare "), "clouds stay within what Ray takes");
     check(!with({{"sea", .7}}, "may be liquid").text.contains("(cover "), "where nobody knows the clouds, a sea has those of Ray");
     for (const auto& [share, said] : {std::pair{1., " 100 %"}, {.066, " 6.6 %"}, {.71, " 71 %"}, {.0964, " 10 %"}, {.0012, " 0.12 %"}}) check(with({{"sea", share}}, "may be liquid").said.join(" ").contains("Its sea covers" + QString(said) + " of"), "a share is said in plain digits");
@@ -133,6 +135,18 @@ int main(int, char** argv) {
 
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
+    // The sea of the graph, in whole percent, and with it another planet of Ray with a start and a coast of its own.
+    for (const auto& [share, words, name] : {std::tuple{.0661, "(sea 0.07 water)", "1-plates-sea0.07"}, {.7096, "(sea 0.71 water)", "1-plates"}, {.004, "(sea 0.01 water)", "1-plates-sea0.01"}, {1., "(sea 0.95 water)", "1-plates-sea0.95"}}) {
+        auto all = system(5772, 109.1, 1, 1);
+        auto planet = all[1].toObject();
+        planet["sea"] = v(share), planet["ground-color"] = v(QJsonArray{.25, .17, .09}), all[1] = planet;
+        const auto wet = looks::scene(all, "p1", scenes, {.sky = true, .bare = true, .at = looks::Wish::At{10, 20}});
+        check(wet.text.contains(words) && wet.stand->planet == name, "the sea is that of the graph");
+        check(!wet.text.contains("(bare ") && wet.said.join(" ").contains("covers 100 % of the ground. In Ray it is 95 %") == (share == 1), "and what Ray cannot draw is said");
+        planet["sea"] = v(0), all[1] = planet;
+        check(looks::scene(all, "p1", scenes, {.sky = true, .bare = true}).text.contains("(bare 0.2500 0.1700 0.0900)"), "a desert has the color that the graph gives its ground");
+    }
+    check(looks::shareOf(71).start[0] / 6371000 > .409 && looks::shareOf(71).start[0] / 6371000 < .4098, "the usual sea has the usual start");
     check(moon.said.join(" ").contains("stand-in") && !moon.text.contains("(air "), "a sky that would be black is said");
     const auto black = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes, {.sky = true, .bare = true, .air = true});
     check(black.text.contains(" (air 0) (bare ") && black.said.join(" ").contains("black by day"), "without air the sky is black, if Ray can do that");
@@ -230,7 +244,10 @@ int main(int, char** argv) {
         check(wet == (id == "p12" || id == "p6" || id == "p3"), "a coast only where there is a sea");
         const auto shore = place(day.text, wet ? "coast" : "surface")[0], sun = sunOf(day.text);
         // Where the scene has its start on Ray's planet, in degrees north and east.
-        const double startNorth = wet ? 29.3039 : 43.69883, startEast = wet ? 27.9987 : -10.04356;
+        const auto body = [&] { for (const auto& b : kept) if (b.toObject()["id"] == id) return b.toObject(); return QJsonObject(); }();
+        const auto& own = looks::shareOf(looks::seaPercent(body));
+        const auto home = places::unit({own.start[0], own.start[1], own.start[2]});
+        const double startNorth = wet ? std::asin(home[1]) * 180 / places::pi : 43.69883, startEast = wet ? std::atan2(home[0], home[2]) * 180 / places::pi : -10.04356;
         check(high(sun, shore) > 7.4 && high(sun, shore) < 28, "the sun stands low at the coast");
         // A Ray that takes the sun along the axes of the planet gets the hour that was meant, and the plain numbers.
         const auto free = looks::scene(kept, id, scenes, {.sky = true, .toward = true});

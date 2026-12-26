@@ -133,7 +133,7 @@ QString Line::search(const QString& text, QString& said) {
         if (fits(b.kind)) where << "kind";
         // Every body has some mass and a trace of ice, so only what is said in words counts, and a sea.
         for (const auto& name : knownFirst(b.data.keys())) {
-            const auto v = b.data[name].toObject()["value"];
+            const QJsonValue v = b.data[name].toObject()["value"];
             const bool has = name.compare(text, Qt::CaseInsensitive) == 0 && Filter::some(v);
             if (name == "sea" ? has : known.contains(name) && v.isString() && (has || fits(v.toString()))) where << name + ": " + shownValue(b.data, name);
         }

@@ -1,6 +1,7 @@
 #include "looks.h"
 #include "air.h"
 #include "ground.h"
+#include "shares.h"
 #include "sky.h"
 #include "../climate/printed.h"
 #include "../climate/table.h"
@@ -20,7 +21,7 @@ QJsonObject find(const QJsonArray& bodies, const QString& id) {
 }
 QJsonValue value(const QJsonObject& body, const char* name) { return body[name].toObject()["value"]; }
 QString number(double x) { return QString::number(x, 'g', 4); }
-QString percent(double share) { return (share < .095 ? QString::number(100 * share, 'g', 2) : QString::number(100 * share, 'f', 0)) + " %"; } // 100 with two digits would be 1e+02
+QString percentOf(double share) { return (share < .095 ? QString::number(100 * share, 'g', 2) : QString::number(100 * share, 'f', 0)) + " %"; } // 100 with two digits would be 1e+02
 
 // A moon has the orbit of its planet.
 QJsonObject around(QJsonObject body, const QJsonArray& bodies) {
@@ -253,10 +254,13 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // and a place on a summit there with an open view, 1.8 m above the ground.
     const auto ground = groundOf(body);
     const bool wet = ground == Ground::Sea || ground == Ground::Frozen, open = ground == Ground::Sea || !wish.bare; // open: water, for all that this Ray can do
-    const auto& frame = wet ? coasts : mountains;
+    const int percent = seaPercent(body);
+    const auto& own = shareOf(percent); // the start and a coast of the planet with that much sea
+    const auto frame = wet ? Frame({own.start[0], own.start[1], own.start[2]}) : mountains;
     using places::operator*;
-    const places::Vec shore = wet ? coasts.fromMiddle({1040358.63, -9890966.04, -5207420.87}) : sky::up({23.6675 * degree, -156.03979 * degree}) * (planetRadius + 2413.9);
+    const places::Vec shore = wet ? sky::up({own.latitude * degree, own.longitude * degree}) * (planetRadius + own.height + 1.8) : sky::up({23.6675 * degree, -156.03979 * degree}) * (planetRadius + 2413.9);
     const auto here = spotOf(shore);
+    const auto share = QString::number(percent / 100., 'g', 2);
     const QString surface = wet ? "coast" : "surface";
     // The orbits tab says over which latitude the sun stands. The hour is chosen: a
     // low sun in the morning, or the night that has most to see.
@@ -273,7 +277,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto& now = dark ? after : day;
     auto drawn = day; // nobody looks at a planet that Ray does not draw
     if (!wish.sky) drawn.others.clear();
-    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(drawn, here);
+    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(drawn, here, !wet ? sky::seen(day.sun, here).azimuth : percent == usualSea ? 44.4 * degree : 90 * degree);
     text.replace(coast, viewpoint(frame, surface, shore, sky::toward(view.to, here), view.half, "k"));
     // The orbit is above another coast each time, so that the sun stands as high
     // there as it did in that scene, or as high as it gets.
@@ -295,11 +299,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     std::optional<Stand> stand;
     if (wish.at) {
         // From high above straight down, with north above as on a map.
-        auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(drawn, there);
-        // Without a planet in the sky byDay looks a little beside the sun, over the sea of the one coast. Here nobody knows what lies there.
-        const bool parent = std::any_of(drawn.others.begin(), drawn.others.end(), [&](const auto& o) { return o.id == now.about && sky::seen(o.at, there).height >= 0; });
-        if (!high && !parent) to.to.azimuth = sky::seen(now.sun, there).azimuth;
-        stand = Stand{wet ? "1-plates" : "1", wish.at->latitude, wish.at->longitude, to.to.azimuth / degree, to.to.height / degree, high ? std::optional(orbitHeight) : std::nullopt};
+        // Nobody knows where the sea lies there, so without a planet in the sky it is the sun that one looks at.
+        const auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(drawn, there, sky::seen(now.sun, there).azimuth);
+        stand = Stand{!wet ? "1" : percent == usualSea ? "1-plates" : "1-plates-sea" + share, wish.at->latitude, wish.at->longitude, to.to.azimuth / degree, to.to.height / degree, high ? std::optional(orbitHeight) : std::nullopt};
         // Above all mountains, and never quite straight down, which a scene does not allow.
         text += viewpoint(frame, "there", sky::up(there) * (planetRadius + (high ? orbitHeight : 9000)), sky::toward({std::max(to.to.height, -89.9 * degree), to.to.azimuth}, there), to.half, "j") + "\n";
     }
@@ -311,10 +313,13 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (wet) {
         // A Ray that reads tables of snow has one in this scene, by a name that counts from its folder.
         static const QRegularExpression named(R"re(\(snow "([^"]+)"\))re");
-        const auto own = named.match(text);
-        table = own.hasMatch() && !wish.names ? snow(bodies, id) : QString();
+        const auto snowy = named.match(text);
+        table = snowy.hasMatch() && !wish.names ? snow(bodies, id) : QString();
         if (table.isEmpty() && !open) table = white;
-        if (own.hasMatch()) text.replace(own.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + own.captured(1) : snowFile) + "\")" + cloudsOf(body) + (open ? QString() : bare + " (ice 0.62 0.7 0.78)"));
+        static const QRegularExpression sea(R"(\(sea 0\.71 water\))");
+        if (!sea.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "The sea in continents.scene is written in another way than tools/looks knows."};
+        text.replace(sea, "(sea " + share + " water)");
+        if (snowy.hasMatch()) text.replace(snowy.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + snowy.captured(1) : snowFile) + "\")" + cloudsOf(body) + (open ? QString() : bare + " (ice 0.62 0.7 0.78)"));
     } else {
         static const QRegularExpression planet(R"(\(planet .*\))"), home(R"(\(camera .*\))");
         if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no planet any more."};
@@ -343,15 +348,17 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     said << light.said();
     const auto water = value(body, "water").toString();
     if (value(body, "air").toString() == "lost") said << (wish.air ? id + " has no air, so its sky is black by day." : id + " has no air. The sky and the clouds are a stand-in.");
-    else if (const auto cloud = value(body, "cloud"); cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percent(cloud.toDouble()) + " of it, as its climate says.");
+    else if (const auto cloud = value(body, "cloud"); cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percentOf(cloud.toDouble()) + " of it, as its climate says.");
     if (glows(body) && !open) said << "The ground would glow. Ray cannot draw that yet, so it is painted orange.";
     if (ground == Ground::Ice) said << (water == "frozen" ? "Its water is frozen, so the ground is white all year." : "Its ground is of ice and rock, drawn white.");
     else if (ground == Ground::Rock) said << QString(water.startsWith("boils") ? "Its water boils away, so the ground is bare." : "Its ground is bare rock.") + (wish.bare ? "" : " This Ray gives it the colors of the Earth.");
     else {
         if (!table.isEmpty()) said << "Snow lies where the climate of " + id + " puts it, for more than half of the year.";
         if (ground == Ground::Frozen) said << (open ? "Its water is frozen. In Ray the sea stays open." : "Its water is frozen, and the sea too.");
-        if (value(body, "sea").isDouble()) said << "Its sea covers " + percent(value(body, "sea").toDouble()) + " of the ground. In Ray it is 71 %.";
+        const double states = value(body, "sea").toDouble(-1);
+        if (states * 100 > mostSea + .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 95 %, the most there is.";
+        else if (states >= 0) said << "Its sea covers " + percentOf(states) + " of the ground, but the coasts are Ray's own.";
     }
     if (wish.sky && (dark || high || wish.place == "orbit")) said << "The stars are made up.";
-    return {text, table, lights, wet ? "coasts" : "mountains", said, {}, stand};
+    return {text, table, lights, wet ? "coasts " + share : "mountains", said, {}, stand};
 }
