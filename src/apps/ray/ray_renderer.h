@@ -7,6 +7,7 @@
 #include "place.h"
 #include "pointer_hold.h"
 #include "spot.h"
+#include "gait.h"
 #include "walker.h"
 #include <QJsonArray>
 #include <QSet>
@@ -250,6 +251,7 @@ public:
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
     bool toggleFlight();
+    bool setSuperhero(bool on);
     // On a land: puts a ball, a box or a teapot in front of the camera, or
     // takes them all away with `nothing`. The remark says why not.
     bool drop(const std::string& what, std::string* remark = nullptr);
@@ -283,6 +285,17 @@ private:
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
     float m_roll = 0;
+    // Superhero mode, for all scenes of the program: a touch of the ground lands, and Space held on foot
+    // takes off. Q and E lean only while they are down. Walk and flight have a weight and a gait.
+    static inline bool s_superhero = true;
+    Gait m_gait;
+    QVector3D m_gaitAway;     // how far the gait holds the eyes from where the walker has them
+    float m_leant = 0;        // and how far it leans them to the right
+    double m_spaceFor = 0;    // seconds that Space is down, on foot
+    bool m_aloft = false, m_launch = false; // off the ground since the start, and still rising from it
+    bool m_stood = true;
+    void heroics(float above, double seconds);
+    void leanHead(float right) { m_camera.tilt(m_leant - right), m_leant = right; }
     std::optional<LandFrame::Vec> m_walkWaits; // the middle of the scene as long as it has not followed a far jump
     RayCamera m_walkCamera;           // the last camera that the walker set
     QVector3D m_walkEye;              // where the walker's eyes were then

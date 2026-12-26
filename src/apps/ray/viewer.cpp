@@ -124,6 +124,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return renderer->walking();
             }
             if (args[0] == "fly") return renderer->toggleFlight();
+            if (args[0] == "superhero") return renderer->setSuperhero(args[1].toBool());
             if (args[0] == "drop" || args[0] == "toss") {
                 std::string remark;
                 const auto what = args[1].toString().toStdString();

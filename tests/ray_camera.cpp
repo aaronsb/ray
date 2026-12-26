@@ -298,6 +298,11 @@ int main() {
         camera.righten();
         for (int i = 0; i < 400; ++i) camera.move(camera.forward() * .1f, .1);
         check(space ? std::abs(leans() - before) < 1e-3 : height < RayCamera::levelBelow ? std::abs(leans()) < 1e-3 : std::abs(leans()) < before, "righted, the horizon levels itself");
+        const double level = leans();
+        camera.tilt(.2f);
+        check(!camera.rolled() && std::abs(leans() - level) > .1, "a lean of the head is no roll");
+        camera.tilt(-.2f);
+        check(std::abs(leans() - level) < 1e-6, "and it goes back to where it was");
         camera.roll(.3f), camera.roll(-.3f);
         check(!camera.rolled(), "rolled back it is level again");
     }

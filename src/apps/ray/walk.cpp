@@ -48,6 +48,9 @@ bool RayRenderer::setWalking(bool on) {
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
     m_walkInput = {}, m_walkSpeed = {}, m_roll = 0, m_walkWaits.reset();
+    if (on) m_leant = 0;
+    else leanHead(0);
+    m_gait = {}, m_gaitAway = {};
     jumped();
     if (on) {
         setOrbitSpeed(0);
@@ -122,9 +125,34 @@ void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
     m_walkSpeed = carriedSpeed(m_walkSpeed, {now.x - before.x, now.y - before.y, now.z - before.z}, seconds, Walker::longest);
 }
 
+// Between flight and foot, by a touch of the ground and by Space held down.
+void RayRenderer::heroics(float above, double seconds) {
+    m_launch = m_launch && m_flying && m_walkInput.jump;
+    if (m_flying) {
+        m_spaceFor = 0;
+        if (above > 1.6f * m_walkHeight) m_aloft = true;
+        if (!m_aloft || above > 1.2f * m_walkHeight || m_walkInput.up > 0) return;
+        m_gait.land(m_walkSpeed.length() * 1.6 / m_walkHeight);
+        toggleFlight();
+    } else {
+        m_spaceFor = m_walkInput.jump ? m_spaceFor + std::min(seconds, Walker::longest) : 0;
+        if (m_spaceFor < .4) return;
+        toggleFlight();
+        m_launch = true;
+    }
+    m_aloft = false;
+}
+
+bool RayRenderer::setSuperhero(bool on) {
+    s_superhero = on;
+    m_window->requestUpdate();
+    return true;
+}
+
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) {
+        m_gait = {}, m_gaitAway = {}, m_leant = 0, m_spaceFor = 0;
         m_walker->start(eyeOf(m_camera)), walkFromHere();
         // A view may lie half a planet away. The scene follows once the light
         // there is known, and until then that place is far below a floor that
@@ -141,6 +169,9 @@ void RayRenderer::advanceWalk(double seconds) {
     }
     const auto before = m_walker->eye();
     moveWalkerScenery();
+    const bool hero = s_superhero && m_land;
+    const float lent = m_leant;
+    if (lent != 0) leanHead(0);
     if (m_land) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
@@ -148,12 +179,15 @@ void RayRenderer::advanceWalk(double seconds) {
         const bool solid = m_falls->surround(*m_walker, above);
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
+        if (hero && m_ground) heroics(above, seconds);
         // The higher, the faster, or nobody would ever see the planet.
         // Near another ball that one counts.
         m_walker->haste = float(std::clamp(std::min(m_ground ? double(m_walker->eye().y - ground) : 1e300, toDistant()) / 10, 1., 5e5));
+        if (m_launch) m_walker->haste = std::max(m_walker->haste, 8.f);
         if (!m_ground) m_walker->setFloor(-1e30f);
     }
-    if (m_roll != 0) {
+    m_walker->ease = !hero ? 0 : m_flying ? .35f : .14f;
+    if (m_roll != 0 && !(hero && !m_flying)) {
         m_camera.roll(m_roll * float(std::min(seconds, Walker::longest)) * 1.2f);
         if (!m_flying) m_camera.righten(); // on foot one leans only while the key is down
         m_walkCamera = m_camera;
@@ -164,7 +198,17 @@ void RayRenderer::advanceWalk(double seconds) {
     m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)}) || m_roll != 0;
     measureWalk(before, seconds);
     const auto to = m_walker->eye();
-    const QVector3D eye(to.x, to.y, to.z);
+    Gait::Pose pose;
+    if (hero) {
+        const double unit = m_walkHeight / 1.6;
+        const bool stands = m_walker->grounded();
+        if (stands && !m_stood && !m_flying) m_gait.land(std::max(0.f, -m_walkSpeed.y()) / unit * .5); // after a jump
+        m_stood = stands;
+        pose = m_gait.step(seconds, {std::hypot(m_walkSpeed.x(), m_walkSpeed.z()) / unit, m_walkInput.right, m_flying ? 0 : -m_roll, stands, m_flying});
+        m_gaitAway = float(unit) * (float(pose.up) * QVector3D(0, 1, 0) + float(pose.side) * ways.side);
+        m_walkBusy = m_walkBusy || !m_gait.still();
+    } else m_gait = {}, m_gaitAway = {};
+    const QVector3D eye = QVector3D(to.x, to.y, to.z) + m_gaitAway;
     const bool planet = m_camera.frame();
     // On a planet the camera adds up the steps in doubles. The walker counts in
     // floats, and thousands of kilometers up those are meters apart.
@@ -176,12 +220,17 @@ void RayRenderer::advanceWalk(double seconds) {
         else m_camera.standAt(eye);
         markCameraMotion();
     }
+    if (pose.lean != 0) leanHead(float(pose.lean));
+    if (m_leant != lent) markCameraMotion();
     m_walkCamera = m_camera;
 }
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
-    if (m_camera.frame()) m_camera.look(dAzimuth, dElevation);
+    if (m_camera.frame()) {
+        const float lent = m_leant;
+        leanHead(0), m_camera.look(dAzimuth, dElevation), leanHead(lent);
+    }
     else {
         const auto eye = m_walker->eye();
         m_camera.rotate(dAzimuth, dElevation);
@@ -192,6 +241,7 @@ void RayRenderer::turnHead(float dAzimuth, float dElevation) {
 }
 
 void RayRenderer::setRoll(float left) {
+    if (left == 0 && m_roll != 0 && s_superhero) m_camera.righten(), m_walkCamera = m_camera;
     m_roll = left;
     m_window->requestUpdate();
 }

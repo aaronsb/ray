@@ -565,7 +565,7 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
     timer.start();
     eye = to.toScene(eyeWorld);
     r.m_camera.follow(to);
-    if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
+    if (r.m_walker) r.m_walker->shift({eye.x() - r.m_gaitAway.x(), eye.y() - r.m_gaitAway.y(), eye.z() - r.m_gaitAway.z()});
     r.walkFromHere();
     for (int k : {0, 1}) r.m_prevCam[k] = to.toScene(from.toWorld(r.m_prevCam[k]));
     r.m_prevCam[2] = to.fromScene(from, r.m_prevCam[2]);

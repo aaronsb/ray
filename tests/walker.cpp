@@ -1,3 +1,4 @@
+#include "../src/apps/ray/gait.h"
 #include "../src/apps/ray/pointer_hold.h"
 #include "../src/apps/ray/walker.h"
 #include "scene/scene_loader.h"
@@ -348,6 +349,59 @@ int arrival() {
     return 0;
 }
 
+// The head beside the straight way: never far, never at once, and nothing at rest.
+int gait() {
+    const double h = 1.6;
+    Gait g;
+    CHECK(g.still());
+    Gait::Pose last = g.step(1. / 60, {});
+    CHECK(last.up == 0 && last.side == 0 && last.lean == 0 && g.still());
+    double low = 0, wide = 0, most = 0;
+    const auto run = [&](double seconds, const Gait::Way& way) {
+        low = wide = most = 0;
+        for (int k = 0; k < int(seconds * 60); ++k) {
+            const auto p = g.step(1. / 60, way);
+            low = std::min(low, p.up), wide = std::max(wide, std::abs(p.side));
+            most = std::max({most, std::abs(p.up - last.up), std::abs(p.side - last.side), std::abs(p.lean - last.lean)});
+            last = p;
+        }
+        return last;
+    };
+    run(5, {2.2, 0, 0, true, false});
+    CHECK(low < -.015 && low > -.025 && wide > .008 && wide < .02 && most < .005); // walking: about two centimeters
+    run(5, {5.5, 0, 0, true, false});
+    CHECK(low < -.03 && low > -.045 && wide < .03 && most < .01);
+    run(3, {0, 0, 0, true, false});
+    CHECK(g.still() && last.up == 0 && last.side == 0 && last.lean == 0);
+    CHECK(run(1, {0, 0, 1, true, false}).lean > .2 && last.side > .25 && most < .08); // around a corner, and back
+    run(1.5, {0, 0, 0, true, false});
+    CHECK(g.still() && last.lean == 0);
+    CHECK(run(1, {0, 0, 1, false, true}).side == 0); // in flight there is no corner
+    CHECK(run(2, {0, 1, 0, false, true}).lean > .08 && last.lean < .12);
+    run(3, {0, 0, 0, false, true});
+    g.land(1e6); // however fast somebody comes down
+    run(2, {0, 0, 0, true, false});
+    CHECK(low < -.05 && low > -.2 && g.still());
+    return 0;
+}
+
+// With a weight the walker gets going and stops within some tenths of a second, and stands still after.
+int weight() {
+    const double h = 1.6;
+    Walker heavy(1.6f), light(1.6f);
+    for (auto* w : {&heavy, &light}) w->setFloor(0), w->start({0, 1.6f, 0}), hold(*w, .5, {});
+    heavy.ease = .14f;
+    const Walker::Input go{1};
+    hold(heavy, .1, go), hold(light, .1, go);
+    CHECK(-heavy.eye().z > .01f && -heavy.eye().z < -.6f * light.eye().z);
+    hold(heavy, 1, go);
+    const float at = heavy.eye().z;
+    hold(heavy, 1.5, {});
+    CHECK(at - heavy.eye().z > .15f && at - heavy.eye().z < .5f);
+    CHECK(!heavy.step(1. / 60, {}, 0, 0));
+    return 0;
+}
+
 int form() {
     const double h = 0;
     SceneData plain, sized;
@@ -366,5 +420,5 @@ int form() {
 int main() {
     for (float h : {1.6f, .64f, 16.f})
         if (walk(h) || ledge(h) || flight(h) || land(h)) return 1;
-    return resize() || pointer() || arrival() || form();
+    return resize() || pointer() || arrival() || gait() || weight() || form();
 }

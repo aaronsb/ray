@@ -155,6 +155,10 @@ class RayCamera {
         // Far out nothing is level, and the way down shall find its horizon.
         m_body->rolled = freedom(height()) < 1 && (std::abs(now) > .02 || std::abs(now) > std::abs(before));
     }
+    // Leans the head to the left for a moment. Whoever does it takes it back, and nothing remembers it.
+    void tilt(float left) {
+        if (m_body) m_body->turn = (Attitude::about(worldForward(), -left) * m_body->turn).unit();
+    }
     // Lets the horizon level itself again while the camera moves.
     void righten() { if (m_body) m_body->rolled = false; }
     bool rolled() const { return m_body && m_body->rolled; }

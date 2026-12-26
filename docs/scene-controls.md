@@ -318,6 +318,8 @@ and other tracks keep moving around you.
 
 On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight. From about 100 km up the horizon lets go, and above 1,000 km you turn freely, as in space: the mouse and the keys follow the picture, also across the middle of the planet. On the way down the horizon levels itself again while you move.
 
+This is superhero mode, which is on at the start. Touch the ground in flight, and you land and walk. Hold Space for about half a second on foot, and you rise straight up and fly. Walking has a light gait, and starts and stops have some weight. Q and E hold only while they are down, and near the ground the horizon levels itself after a roll. `superhero off` in the terminal or the navigator ends it: then only Space twice changes between flight and foot, and a roll stays until you roll it back or land.
+
 | Input | Result |
 | --- | --- |
 | W, A, S, D or the arrow keys | Walk |
@@ -326,7 +328,8 @@ On a land or a planet you start in flight when the camera is more than 30 m abov
 | Space | Jump |
 | Space twice | On a land, start or end flight. The speed of flight grows with the height over the ground |
 | Space, Ctrl | In flight, rise and sink |
-| Q, E | Roll to the left and right. In flight the view keeps its lean until you roll it back or land |
+| Space, held down | On foot on a land, take off and rise |
+| Q, E | On foot, lean around a corner to the left and right. In flight, roll |
 | Wheel | Change the walking speed |
 | Esc | Free the pointer and go on. A click into the picture gives it back |
 | F7, or Esc with a free pointer | Return to the camera path, or to orbiting from where you stand |

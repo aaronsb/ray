@@ -4221,6 +4221,7 @@ commands::Here RayRenderer::here() const {
 // The arguments with which a command would change nothing.
 QJsonArray RayRenderer::setting(const QString& command) const {
     if (command == "walk") return {m_walking};
+    if (command == "superhero") return {s_superhero};
     if (command == "exposure") return {m_exposure, m_eyeAdapts};
     if (command == "stats") return {statsShown()};
     if (command == "shadow-cache") return {m_cacheShadows};
