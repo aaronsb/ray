@@ -144,6 +144,7 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
+    float nearestZoom() const; // how near the camera may come to what it circles
     // The driver still compiles, so letting go of this renderer would wait for it.
     bool preparing() const;
     float fps() const { return m_fps; }
@@ -479,6 +480,7 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
+    bool m_ground = true; // or the scene has nothing but what lies beyond the planet
     double m_air = 1; // the density of the air of a planet against that of the Earth
     float startSun() const; // the sine of the height of the sun that its color counts for
     struct DistantSky; // distant.cpp: balls and lights beyond the planet
@@ -488,6 +490,10 @@ private:
     void createDistantBuffer(std::vector<uint32_t> pictures);
     VkBuffer distantBuffer() const;
     void releaseDistant();
+    // How far the camera is from the nearest ball beyond the planet, or a very
+    // large number.
+    double toDistant() const;
+    void keepOutside(); // of those balls
     bool distantShown() const; // in the last picture
     void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land

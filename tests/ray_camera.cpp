@@ -252,6 +252,23 @@ int main() {
         const Vec at = camera.world();
         camera.turn(20), camera.nudge(1e-4f, 1e-4f), camera.look(.1f, 0);
         check(camera.world() == at, "and turns on the spot");
+        // The same around something as far away as a giant from its moon.
+        {
+            RayCamera far = camera;
+            far.setDistance(2e8f);
+            const Vec middle = far.worldTarget(), from = far.world();
+            const auto apart = [&] { const Vec w = sum(far.world(), -1, middle); return std::sqrt(dot(w, w)); };
+            far.rotate(.7f, .3f);
+            check(std::abs(apart() / 2e8 - 1) < 1e-6 && far.world() != from, "it circles what is far away");
+            far.zoom(3, 6e7f);
+            check(std::abs(apart() / (2e8 * std::exp(-.3)) - 1) < 1e-6, "the wheel nears it by a share of the way");
+            far.zoom(300, 6e7f);
+            check(std::abs(apart() / 6e7 - 1) < 1e-6, "and stops before it");
+            far.zoom(-20, 6e7f);
+            check(apart() > 4e8, "and goes away again");
+            const Vec now = sum(far.worldTarget(), -1, middle);
+            check(dot(now, now) < 1e4, "while its middle stays");
+        }
         // Its own pixels: what the shaders get gives the axes it has here.
         const auto ahead = (camera.aim() - camera.position()).normalized(), side = QVector3D::crossProduct(ahead, camera.over()).normalized();
         check((ahead - camera.forward()).length() < 1e-4f && (side - camera.right()).length() < 1e-4f, "the shaders see the same axes");

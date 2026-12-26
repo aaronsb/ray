@@ -264,6 +264,16 @@ int main(int count, char** argument) {
         }
     }
 
+    // Without the planet nothing hides them, and nobody gets into one.
+    {
+        const distant::Eye free{{0, 0, earth + 4e5}, {0, 0, -1}, 1e-3, .8, false};
+        check(bool(distant::seen(ball(4e8, moon), free, plain, {})), "where no planet is, it hides nothing", 0);
+        const std::vector<Distant> two{ball(4e8, moon), ball(5e8, 3e6)};
+        check(std::abs(distant::toNearest(two, {0, 0, -4.1e8}) - (1e7 - moon)) < 1, "the way to the nearest ball", distant::toNearest(two, {0, 0, -4.1e8}));
+        const Vec in{1e5, 0, -4e8}, freed = distant::outside(two, in), stays{0, 7, -4.1e8};
+        check(std::abs(distant::away(two[0].at, freed).far / moon - 1.001) < 1e-9 && freed[0] > moon && distant::outside(two, stays) == stays, "who gets into a ball stands on it", freed[0]);
+    }
+
     // ---- Rings
 
     const auto ringed = [&](double tilt) {
@@ -477,6 +487,10 @@ int main(int count, char** argument) {
             const std::string models = " (obj-mesh covers \"covers.obj\")";
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
             check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
+            parametric::SceneData space, far;
+            check(parametric::SceneLoader::loadString("(planet (seed 1) (ground off))" + models, space, base) && !space.ground && space.air == 0 && some.ground, "a scene without its planet", space.air);
+            check(parametric::SceneLoader::loadString(planet + models + "(camera (at 0 0 4000000000000) (target 1 0 0))", far, base) && far.camera && far.camera->eye[2] == 4e12, "a camera as far out as a planet of the same star", 0);
+            check(refused("(planet (seed 1) (ground maybe))", base, "on or off"), "ground is there or not", 0);
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.

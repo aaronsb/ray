@@ -135,7 +135,9 @@ void RayRenderer::advanceWalk(double seconds) {
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
         // The higher, the faster, or nobody would ever see the planet.
-        m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
+        // Near another ball that one counts.
+        m_walker->haste = float(std::clamp(std::min(m_ground ? double(m_walker->eye().y - ground) : 1e300, toDistant()) / 10, 1., 5e5));
+        if (!m_ground) m_walker->setFloor(-1e30f);
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
@@ -150,7 +152,7 @@ void RayRenderer::advanceWalk(double seconds) {
     const float moved = std::max({std::abs(by.x()), std::abs(by.y()), std::abs(by.z())});
     // Rounding must not restart the refinement of a still view.
     if (moved > 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0)) {
-        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye;
+        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye, keepOutside();
         else m_camera.standAt(eye);
         markCameraMotion();
     }

@@ -102,6 +102,19 @@ void RayRenderer::releaseDistant() {
     m_distant->buffer = VK_NULL_HANDLE, m_distant->memory = VK_NULL_HANDLE;
 }
 
+double RayRenderer::toDistant() const { return m_distant && m_camera.frame() ? distant::toNearest(m_distant->bodies, m_camera.world()) : 1e300; }
+
+float RayRenderer::nearestZoom() const {
+    if (m_distant && m_camera.frame())
+        for (const auto& b : m_distant->bodies)
+            if (distant::away(b.at, m_camera.worldTarget()).far < b.radius) return float(1.02 * b.radius);
+    return 1;
+}
+
+void RayRenderer::keepOutside() {
+    if (m_distant && m_camera.frame()) m_camera.place(distant::outside(m_distant->bodies, m_camera.world()));
+}
+
 bool RayRenderer::distantShown() const { return m_distant && m_distant->shown; }
 
 void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
@@ -112,7 +125,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     auto& d = *m_distant;
     const LandFrame& scene = *m_camera.frame();
     const double tall = .5 * m_camera.filmScale, across = tall * pc.width / pc.height;
-    const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across))};
+    const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across)), m_ground};
     QVector3D sun;
     m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     struct Seen { float size, far; distant::Body body; };

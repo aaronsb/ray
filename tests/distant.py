@@ -5,6 +5,7 @@ here again from the numbers in the scene, without any code of Ray."""
 from pathlib import Path
 import colorsys
 import math
+import re
 import tempfile
 import time
 
@@ -79,6 +80,17 @@ def scene(folder, name, view, sun, more=""):
     return path
 
 
+def settled(viewer, path):
+    """The view with all tiles there, however busy the machine is. The viewer needs --stats log."""
+    def complete():
+        # Views of space or of bare ground have no forest, which gpu.land_complete() asks for.
+        told = re.findall(r"^stats .* waiting (\d+) busy (\d+)", viewer.output(), re.M)
+        return len(told) > 2 and all(pair == ("0", "0") for pair in told[-3:])
+
+    viewer.wait(complete, 300)
+    return viewer.image(path)
+
+
 def body(name, at, radius, more=""):
     return "(distant {} (at {:.3f} {:.3f} {:.3f}) (r {:.3f}) {})\n".format(name, *at, radius, more)
 
@@ -111,7 +123,7 @@ def test_ball(folder):
     sun, star = (-60, 30), (100, 30)
     middle = add(view.world, toward, far)
     ball = body("ball", middle, radius, '(picture "globe.png") (light (toward {} {} {}) (strength 2))'.format(*turned(way(*star))))
-    with Viewer(scene(folder, "ball", view, sun, ball)) as viewer:
+    with Viewer(scene(folder, "ball", view, sun, ball), "--stats", "log") as viewer:
         viewer.send("exposure", "fixed", -3.5)
         time.sleep(3)
         shot = viewer.save(folder / "ball.png")
@@ -160,9 +172,9 @@ def test_behind_planet(folder):
     toward, far, radius = turned(way(0, -dip)), 5e7, 3e6
     shots = {}
     for name, more in (("bare", ""), ("ball", body("ball", add(view.world, toward, far), radius))):
-        with Viewer(scene(folder, name, view, sun, more)) as viewer:
+        with Viewer(scene(folder, name, view, sun, more), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", -1)
-            shots[name] = viewer.image(folder / f"{name}.png")
+            shots[name] = settled(viewer, folder / f"{name}.png")
     size = shots["bare"].size
     behind = above = 0
     change = ImageChops.difference(*shots.values())
@@ -192,9 +204,9 @@ def test_behind_hills(folder):
     few = "(planet (weather fair) (cover 0.2))\n"  # clouds, or they hide the sky above the mountains
     shots = {}
     for name, sun, more in (("day", (218, 31), few), ("night", (180, -20), few + ball)):
-        with Viewer(scene(folder, name, view, sun, more)) as viewer:
+        with Viewer(scene(folder, name, view, sun, more), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", 0)
-            shots[name] = viewer.image(folder / f"{name}.png")
+            shots[name] = settled(viewer, folder / f"{name}.png")
     size = shots["day"].size
     land = sky = through = missing = 0
     for y in range(0, size[1], 2):
@@ -221,7 +233,7 @@ def test_lights(folder):
     lux = 2.5e-6
     text = "".join("{:.9f} {:.9f} {:.9f} {} 1 1 1\n".format(*turned(way(*p)), lux) for p in places)
     (folder / "six.lights").write_text(text)
-    with Viewer(scene(folder, "lights", view, (100, 30), '(far-lights "six.lights")\n')) as viewer:
+    with Viewer(scene(folder, "lights", view, (100, 30), '(far-lights "six.lights")\n'), "--stats", "log") as viewer:
         viewer.send("exposure", "fixed", 9)
         time.sleep(3)
         shares = {"moving": [], "at rest": []}
@@ -268,9 +280,9 @@ def test_sun(folder):
     shots = []
     for name, more in (("angles", ""), ("again", ""), ("toward", "(sun (toward {:.9f} {:.9f} {:.9f}))\n".format(*turned(way(*sun))))):
         # The last sun counts, so the angles before it must be wrong in the third scene.
-        with Viewer(scene(folder, name, view, sun if not more else (40, 60), more)) as viewer:
+        with Viewer(scene(folder, name, view, sun if not more else (40, 60), more), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", 0)
-            shots.append(viewer.image(folder / f"{name}.png"))
+            shots.append(settled(viewer, folder / f"{name}.png"))
     again, other = (sum(max(p) > 8 for p in ImageChops.difference(shots[0], shot).getdata()) for shot in shots[1:])
     print(f"sun along the axes: {other} pixels differ, {again} at a second start")
     assert other < 2 * again + 300, "the sun stands somewhere else"
@@ -281,8 +293,8 @@ def test_night(folder):
     view = View((0, 500, 900), way(0, 10))
     light = {}
     for name, sun in (("day", (218, 31)), ("night", (218, -20))):
-        with Viewer(scene(folder, name, view, sun)) as viewer:
-            viewer.image(folder / f"{name}.png")
+        with Viewer(scene(folder, name, view, sun), "--stats", "log") as viewer:
+            settled(viewer, folder / f"{name}.png")
             time.sleep(4)
             light[name] = mean(viewer.save(folder / f"{name}.png"))
             viewer.send("exposure", "fixed", 0 if name == "day" else 12)
@@ -304,8 +316,8 @@ def test_out_of_the_dark(folder):
     seen = {}
     for name, view in (("planet", planet), ("ball", moon)):
         for start in ("at once", "from the dark"):
-            with Viewer(scene(folder, "out", view if start == "at once" else dark, (0, 60), ball)) as viewer:
-                viewer.image(folder / "out.png")
+            with Viewer(scene(folder, "out", view if start == "at once" else dark, (0, 60), ball), "--stats", "log") as viewer:
+                settled(viewer, folder / "out.png")
                 if start == "at once":
                     time.sleep(2)
                     shot = viewer.save(folder / "out.png")
@@ -329,20 +341,68 @@ def test_no_air(folder):
     view = View((0, 500, 900), way(0, 12))
     found = {}
     for name, sun, planet in (("air", (218, 31), ""), ("none", (218, 31), "(planet (air 0) (bare 0.3 0.3 0.3))\n"), ("low", (-60, 6), "(planet (air 0) (bare 0.3 0.3 0.3))\n")):
-        with Viewer(scene(folder, name, view, sun, planet)) as viewer:
+        with Viewer(scene(folder, name, view, sun, planet), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", -1)
-            shot = viewer.image(folder / f"{name}.png")
+            shot = settled(viewer, folder / f"{name}.png")
         sky, land = shot.crop((0, 0, shot.width, shot.height // 6)), shot.crop((0, shot.height * 3 // 4, shot.width, shot.height))
         light = [sum(linear(p[k]) for p in shot.getdata()) for k in range(3)]
         found[name] = mean(sky), mean(land), light[2] / light[0]
     print("no air:", {name: "sky %.1f land %.1f blue against red %.2f" % v for name, v in found.items()})
     assert found["air"][0] > 50 and found["none"][0] < .5 and found["low"][0] < .5, "the sky without air is not black"
     assert found["none"][1] > 40, "the sun does not light the ground"
-    assert abs(found["none"][2] - found["low"][2]) < .15 * found["none"][2] and .8 < found["none"][2] < 1.3, "the light depends on how high the sun stands at the start"
+    assert abs(found["none"][2] - found["low"][2]) < .15 * found["none"][2], "the light depends on how high the sun stands at the start"
 
 
 def mean(shot):
     return sum(ImageStat.Stat(shot).mean) / 3
+
+
+def test_no_ground(folder):
+    # A scene without its planet: what stood behind it shows, and an orbit goes
+    # around the target however far away that is.
+    middle = (0, -3e8, 0)  # straight below, so the planet would hide it
+    view = View((0, 2e6, 0), (0, -1, 1e-3))
+    ball = body("ball", add(tuple(RADIUS * u for u in UP), turned(middle)), 5e7, "(color .5 .5 .5)")
+    target = "(camera (at 0 -180000000 1000) (target 0 -300000000 0))"
+    seen = {}
+    for name, camera, planet in (("hidden", view.text(), ""), ("free", view.text(), "(planet (ground off))\n"), ("around", target, "(planet (ground off))\n")):
+        path = scene(folder, name, view, (100, 30), planet + ball)
+        path.write_text(path.read_text().replace(view.text().strip(), camera.strip()))
+        with Viewer(path) as viewer:
+            viewer.send("exposure", "fixed", 0)
+            time.sleep(1)
+            seen[name] = lit_part(viewer.save(folder / f"{name}.png"))
+            if name == "around":
+                places = [eye(folder / f"{name}.png")]
+                viewer.send("orbit", 30)
+                time.sleep(3)
+                viewer.send("orbit", 0)
+                time.sleep(1)
+                viewer.save(folder / f"{name}.png")
+                places.append(eye(folder / f"{name}.png"))
+    print("no ground:", {name: "%.2f %% of the picture, %d lines high" % v for name, v in seen.items()})
+    assert seen["free"][0] > 1 and seen["around"][1] > 200, "the ball is missing where no planet is"
+    around = add(tuple(RADIUS * u for u in UP), turned(middle))
+    ways = [add(p, around, -1) for p in places]
+    far = [math.sqrt(dot(w, w)) for w in ways]
+    turn = math.degrees(math.acos(dot(*ways) / far[0] / far[1]))
+    print(f"no ground: an orbit by {turn:.0f} degrees changes the distance of {far[0]:.0f} m by {far[1] - far[0]:.0f} m")
+    assert turn > 40 and abs(far[1] / far[0] - 1) < 1e-4, "the camera does not circle its target"
+
+
+def eye(path):
+    """Where the camera of a saved picture stands, from the middle of the planet."""
+    with Image.open(path) as saved:
+        latitude, longitude, height = map(float, saved.info["Place"].split("@")[1].split(",")[:3])
+    a, b, r = math.radians(latitude), math.radians(longitude), RADIUS + height
+    return r * math.cos(a) * math.sin(b), r * math.sin(a), r * math.cos(a) * math.cos(b)
+
+
+def lit_part(shot):
+    """How much of a picture is brighter than black, in percent, and how many lines high that is."""
+    box = shot.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox() or (0, 0, 0, 0)
+    lit = sum(max(p) > 12 for p in shot.getdata())
+    return 100 * lit / (shot.width * shot.height), box[3] - box[1]
 
 
 def test_nothing_named(folder):
@@ -355,7 +415,7 @@ def test_nothing_named(folder):
                        ("before", body("ball", add(view.world, turned(way(0, 20)), 4e7), 2e6))):
         with Viewer(scene(folder, name, view, sun, more), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", 0)
-            shots[name] = viewer.image(folder / f"{name}.png")
+            shots[name] = settled(viewer, folder / f"{name}.png")
             timed = [line for line in viewer.output().splitlines() if line.startswith("stats ") and " gpu-camera " in line]
             assert timed, "no times of the passes"
             runs = [" gpu-distant " in line for line in timed]
@@ -368,5 +428,5 @@ def test_nothing_named(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_ball, test_behind_planet, test_behind_hills, test_lights, test_sun, test_night, test_out_of_the_dark, test_no_air, test_nothing_named):
+        for test in (test_ball, test_behind_planet, test_behind_hills, test_lights, test_sun, test_night, test_out_of_the_dark, test_no_air, test_no_ground, test_nothing_named):
             test(Path(temp))

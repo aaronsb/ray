@@ -63,6 +63,7 @@ float distantLit(vec3 dir) {
 // The share of light from beyond the air that gets to the camera. From space it
 // is the light that crosses the edge of the air and leaves it again.
 vec3 airPassed(vec3 dir) {
+    if (groundless) return vec3(1.);
     float h = airHeight(pc.camPos);
     vec3 p = pc.camPos;
     if (h > airTop) {
@@ -83,7 +84,7 @@ void distantSky() {
     vec3 dir = getCameraRay(vec2(at.x/size.x,1.-at.y/size.y)).direction;
     // Land beyond the last piece of ground is only painted, see airSeen().
     float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir);
-    if (fall > 0. && h > 0. && fall*fall-h*(2.*airRadius+h) > 0.) return;
+    if (!groundless && fall > 0. && h > 0. && fall*fall-h*(2.*airRadius+h) > 0.) return;
 
     vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float pix = cam.prevCamPos.w/size.y, ahead = dot(dir,forward), solid = pix*pix*ahead*ahead*ahead;
