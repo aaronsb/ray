@@ -2,17 +2,19 @@
 layout(location=0) in vec2 uv;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
+layout(location=3) flat in vec3 lean;
 layout(location=0) out vec4 rgb;
 layout(location=1) out vec4 geometry;
 layout(constant_id=1) const bool towardZero = true; // how the card rounds
 #include "splat_share.glsl"
+#include "splat_lean.glsl"
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
 void main() {
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths. The depth
         // buffer has dropped most of what is hidden, see traced_depth.glsl.
         float front = abs(uintBitsToFloat(primary[4u*(uint(gl_FragCoord.y)*uint(surface.z)+uint(gl_FragCoord.x))]));
-        if (front != 0. && surface.x > front) discard;
+        if (front != 0. && leaningDepth(surface.x,lean,uv) > front) discard;
     }
     // Above 1 it is how much cloud there is in the middle, see sampleLight.
     float a = exp(-.5*dot(uv,uv));

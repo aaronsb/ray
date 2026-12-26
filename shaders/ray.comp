@@ -1865,6 +1865,7 @@ layout(std430,binding=19) buffer LiveCenters { vec4 liveCenter[]; };
 layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 // bindLiveSplats selects a single representation per dispatch.
 #include "level_draw.glsl"
+#include "splat_lean.glsl"
 layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
 
 void storeLevel(uint slot, PlacedLevel s, vec3 rgb, float cloud) {
@@ -2014,6 +2015,9 @@ void sampleLight(uint i) {
         // meet in a line of light and dark.
         vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,isHeap(material) ? 0. : 1.,own,rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
+        // The middle of a wide sheet lies below it, since the ball bends down on all
+        // sides. Lifted by that, it does not count as below the ground.
+        if (standColor[4].w > 0.) placed.p += high*bentDown(placed.cov[0][0]+placed.cov[1][1]+placed.cov[2][2]-tall*tall,6371000.);
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }
