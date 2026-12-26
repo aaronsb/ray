@@ -1,4 +1,5 @@
 #include "panes.h"
+#include "ball.h"
 #include "card.h"
 #include "entry.h"
 #include "past.h"
@@ -110,6 +111,7 @@ QPixmap rested(const QPixmap& picture, const QJsonArray& where, const Look& look
 // ---- The figure
 
 struct FigurePane::Page : QWidget {
+    Ball ball; // the body at the left
     QPixmap picture, gray;
     bool resting = false;
     QJsonArray places;
@@ -131,11 +133,12 @@ struct FigurePane::Page : QWidget {
         return !strip.isEmpty() && p.x() >= strip["left"].toDouble() && p.x() <= strip["right"].toDouble();
     }
 
-    Page() { setMouseTracking(true); }
+    explicit Page(const Look& look) : ball(this, look) { setMouseTracking(true), ball.changed = [this] { update(); }; }
     static QRectF area(const QJsonObject& o) { return {o["x"].toDouble(), o["y"].toDouble(), o["width"].toDouble(), o["height"].toDouble()}; }
     void paintEvent(QPaintEvent*) override {
         QPainter g(this);
         g.drawPixmap(0, 0, resting ? gray : picture);
+        ball.paint(g, resting);
         card = {};
         for (const auto& v : places) {
             const auto o = v.toObject();
@@ -167,18 +170,21 @@ struct FigurePane::Page : QWidget {
         return nullptr;
     }
     void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton && !card.box.contains(e->position()) && ball.press(e->position())) return;
         if (e->button() == Qt::LeftButton && onStrip(e->position()) && !card.box.contains(e->position())) held = e->globalPosition();
     }
     void mouseMoveEvent(QMouseEvent* e) override {
         const double far = held ? (held->x() - e->globalPosition().x()) * picture.devicePixelRatio() : 0;
         if (held && (pulling || std::abs(far) > 6)) return pulling = true, setCursor(Qt::ClosedHandCursor), pulled(far / column(), false);
-        if (card.box.contains(e->position())) return setCursor(way(e->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        if (ball.holds()) return void(ball.move(e->position()));
+        if (card.box.contains(e->position())) return ball.leave(), setCursor(way(e->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        if (ball.move(e->position())) return;
         setCursor(body(e->position()).isEmpty() ? onStrip(e->position()) ? Qt::OpenHandCursor : Qt::ArrowCursor : Qt::PointingHandCursor);
     }
     void mouseReleaseEvent(QMouseEvent* e) override {
         const auto from = std::exchange(held, {});
         if (std::exchange(pulling, false)) return setCursor(Qt::OpenHandCursor), pulled((from->x() - e->globalPosition().x()) * picture.devicePixelRatio() / column(), true);
-        if (e->button() != Qt::LeftButton) return;
+        if (e->button() != Qt::LeftButton || ball.release(e->position())) return;
         if (const auto* to = way(e->position())) {
             const auto line = to->line; // the card goes with it
             return close(), goes(line);
@@ -190,6 +196,7 @@ struct FigurePane::Page : QWidget {
         // The path at the top and the sign for the way up lead there at once.
         what == "breadcrumb" || what == "up" ? chosen(id) : kept(id);
     }
+    void leaveEvent(QEvent*) override { ball.leave(); }
     void contextMenuEvent(QContextMenuEvent* e) override { asked(body(e->pos()), e->globalPos()); }
     bool event(QEvent* e) override {
         if (e->type() != QEvent::ToolTip) return QWidget::event(e);
@@ -199,7 +206,7 @@ struct FigurePane::Page : QWidget {
     }
 };
 
-FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : link(link), look(look), program(program), page(new Page), scroll(new QScrollArea),
+FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : link(link), look(look), program(program), page(new Page(look)), scroll(new QScrollArea),
       // In memory, where there is such a folder.
       folder((QFileInfo("/dev/shm").isWritable() ? QString("/dev/shm") : QDir::tempPath()) + "/navigator-XXXXXX") {
     auto* all = new QVBoxLayout(this);
@@ -211,12 +218,13 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
         if (this->link.now["asks"].toString() == "body") return page->chosen(id);
         page->open = id, page->update();
     };
+    page->ball.send = [this](const QString& line) { this->link.send(line, "system"); };
     page->goes = [this](const QString& line) { this->link.send(line, "system"); };
     page->draws = [this](QPainter& g, const QString& id, const QRectF& at) {
         for (const auto& b : this->link.now["bodies"].toArray()) {
             if (b.toObject()["id"] != id) continue;
-            const auto room = QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8);
-            const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id));
+            const auto room = page->ball.beside(id, QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8));
+            const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id), page->ball.rows(id));
             if (this->link.tell) {
                 QJsonArray ways;
                 for (const auto& w : drawn.ways) ways.append(QJsonObject{{"way", w.name}, {"line", w.line}, {"x", w.box.center().x()}, {"y", w.box.center().y()}});
@@ -251,7 +259,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
         const auto key = o["changed"].toString();
         if (key == "at" || key == "seed") page->close();
         if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed" || key == "about") written = false;
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about") QTimer::singleShot(0, this, [this] { draw(); });
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about" || key == "settings") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
 
@@ -298,11 +306,16 @@ void FigurePane::draw() {
     if (!std::exchange(written, true)) {
         title = figure::title(link.now);
         if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
+        page->ball.ask(link.now["at"].toString(), data);
     }
     auto now = link.now;
     if (moving) now["from"] = from; // the line hears of it when the move is over
     auto words = figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")).mid(1);
     if (valued) words << "--valued";
+    // The map beside a body: open where nothing circles it, unless somebody has decided otherwise.
+    const auto all = now["bodies"].toArray();
+    const bool others = std::any_of(all.begin(), all.end(), [&](const auto& b) { const auto o = b.toObject(); return o["parent"] == now["at"] && o["kind"] != "ring"; });
+    words << "--turning" << "--atlas" << now["settings"].toObject()[others ? "atlas-with-others" : "atlas"].toString(others ? "closed" : "open");
     // Bare bytes are faster than a PNG, but there are only dark ones.
     if (look.mode == "dark") words.replace(words.indexOf("--draw"), "--raw");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
@@ -326,6 +339,7 @@ void FigurePane::take(const QString& error) {
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     page->gray = rested(page->picture, what["accents"].toArray(), look);
     page->resize(page->picture.deviceIndependentSize().toSize());
+    page->ball.put(page->places, page->picture.devicePixelRatio()), page->ball.tell = link.tell;
     page->update();
     const auto bodies = what["bodies"].toArray();
     if (drawn) drawn(page->size());

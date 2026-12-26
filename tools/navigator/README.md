@@ -52,6 +52,8 @@ A filter hands over a file with one id on a line. `--hide FILE` leaves these bod
 
 A mistake is answered with `{"error": "why"}` and ends nothing. The process ends with its input. It reads a data file again only if that has changed, and it keeps the shapes and words that it has drawn. `--raw FILE` writes the dark picture as bare bytes, four for a pixel, since a PNG takes about as long as all the rest. While panning along a hundred moons a picture then took 18 to 27 ms on a busy desktop processor.
 
+`--turning` leaves the body at the left to a window that draws it as a ball, with its map beside it. The figure keeps room for both, and `--atlas open` or `closed` says whether that map shows. The places `globe`, `atlas`, `drawer` and `legend` of `--map` say where they go.
+
 `--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked:
 
 ```json

@@ -262,6 +262,32 @@ class OneFigure(unittest.TestCase):
         self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
         self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
 
+    def test_room_for_a_ball_that_turns(self):
+        def places(at, atlas=None, system=None, width=1280):
+            return {p["what"]: p for p in Scope(system or kept(), at, width=width, turning=True, atlas=atlas).map()["places"] if "of" in p}
+
+        for width in (960, 1280, 2200):
+            for at, atlas in (("p12", None), ("p12", False), ("p4", None), ("p4", True), ("p1", None)):
+                found = places(at, atlas, width=width)
+                scope = Scope(kept(), at, width=width, turning=True, atlas=atlas)
+                self.assertEqual("atlas" in found, at != "p4" if atlas is None else atlas)
+                self.assertEqual(found["drawer"]["open"], "atlas" in found)
+                self.assertEqual(found["drawer"]["others"], at == "p4")
+                # The ball, the map, its handle and the others stand beside each other.
+                row = [found[w] for w in ("globe", "atlas", "drawer") if w in found]
+                for a, b in zip(row, row[1:]):
+                    self.assertLessEqual(a["x"] + a["width"], b["x"] + 1, (width, at, atlas))
+                last = row[-1]["x"] + row[-1]["width"]
+                self.assertLessEqual(last, min([x - scope.size(b) for b, x in zip(scope.majors, scope.xs)] + [width]), (width, at, atlas))
+                self.assertEqual(found["globe"]["width"], found["globe"]["height"])
+                if "atlas" in found:
+                    self.assertAlmostEqual(found["atlas"]["height"] / found["atlas"]["width"], .4867, delta=.01)
+                # Wherever regions show, there is room for the words on what they are based on.
+                self.assertEqual("legend" in found, "atlas" in found or at == "p12")
+        # Nothing is drawn where the window draws, and a star stays as it is.
+        self.assertFalse([s for s in Scope(kept(), "p12", turning=True).g.steps if s[0] == "path" and s[4] == "air tint" and max(y for _, y in s[1]) < 400])
+        self.assertNotIn("globe", places("star"))
+
     def test_values_that_stand_beside_the_figure(self):
         alone, beside = (texts(Scope(kept(), "p12", valued=v).g) for v in (False, True))
         self.assertIn("radius, km", alone)

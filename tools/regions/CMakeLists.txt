@@ -1,0 +1,22 @@
+# A program of its own, apart from Ray's build and sources:
+#   cmake -S tools/regions -B build-regions && cmake --build build-regions && ctest --test-dir build-regions
+cmake_minimum_required(VERSION 3.16)
+project(regions CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+enable_testing()
+add_executable(regions regions.cpp)
+target_compile_definitions(regions PRIVATE REGIONS_HEIGHTS="${CMAKE_CURRENT_LIST_DIR}/ground.heights")
+target_link_libraries(regions PRIVATE Qt6::Core)
+
+add_executable(regions_test test.cpp)
+target_link_libraries(regions_test PRIVATE Qt6::Core)
+if(NOT TARGET system)
+    add_subdirectory(../system generator)
+endif()
+add_dependencies(regions system)
+add_test(NAME regions COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/test.sh $<TARGET_FILE:system> $<TARGET_FILE:regions> $<TARGET_FILE:regions_test> ${CMAKE_CURRENT_LIST_DIR}/../system)
