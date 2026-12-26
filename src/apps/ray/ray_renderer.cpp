@@ -943,6 +943,16 @@ void RayRenderer::startNextFrame() {
         }
         return;
     }
+    // For tests/live_splats.py: hide the window for a second.
+    static const int hides = qEnvironmentVariableIntValue("RAY_TEST_HIDE");
+    if (hides && m_totalFrames == uint32_t(hides))
+        QTimer::singleShot(0, m_window, [this, window = m_window] {
+            window->hide();
+            QTimer::singleShot(1000, window, [this, window, before = m_totalFrames] {
+                printf("Hidden for a second with %u frames\n", uint32_t(m_totalFrames - before)), fflush(stdout);
+                window->show();
+            });
+        });
     // For tests/turned_view.py: the first frame of each new view. Here and now,
     // since another frame may already be asked for.
     static const QString firstFrames = qEnvironmentVariable("RAY_SAVE_FIRST");
@@ -4052,6 +4062,17 @@ void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
     if (m_renderer && m_renderer->physics())
         m_renderer->physics()->release();
     drag = Drag::None;
+}
+
+// A hidden window draws nothing. QWindow delivers requestUpdate() to it all the
+// same, and QVulkanWindow then draws and presents. On Wayland that attaches a
+// buffer to a surface that has lost its role. When the window shows again, the
+// surface gets an xdg_surface, which must not have a buffer before its first
+// configure event, and the compositor ends the connection. Once the window is
+// exposed, QVulkanWindow asks for the next frame itself.
+bool RayWindow::event(QEvent* event) {
+    if (event->type() == QEvent::UpdateRequest && !isVisible()) return true;
+    return QVulkanWindow::event(event);
 }
 
 void RayWindow::focusOutEvent(QFocusEvent* event) {
