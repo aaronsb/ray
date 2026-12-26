@@ -521,6 +521,21 @@ static long count(const std::string& conditions, uint64_t seeds, const std::set<
     const std::string out = search(systems(), {queryOf(systems(), conditions)}, in, seeds, parts, 0);
     return std::atol(out.c_str() + out.find("\"bodies\":") + 9);
 }
+// Each planet of kinds.jsonl is found by the query of its name in kinds.txt, and by no other.
+static void namedKinds(const std::string& folder) {
+    std::ifstream in(folder + "kinds.jsonl"), named(folder + "kinds.txt");
+    const Read made = fromLines({std::istreambuf_iterator<char>(in), {}});
+    std::vector<Query> queries;
+    for (std::string line; std::getline(named, line);) if (line.erase(std::min(line.find('#'), line.size())); !line.empty()) queries.push_back(queryOf(systems(), line));
+    std::map<std::string, std::string> kinds;
+    std::istringstream lines(search(systems(), queries, made, 1, {"climate"}, 100));
+    for (std::string line; std::getline(lines, line);) {
+        const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find('"', at) - at); };
+        if (line.find("{\"found\"") == 0 && after("\"kind\":\"") == "planet") kinds[after("\"id\":\"")] += after("\"found\":\"") + " ";
+    }
+    check(queries.size() == 12 && kinds.size() == 12, "kinds.txt and kinds.jsonl do not have twelve kinds");
+    for (const auto& [id, found_] : kinds) check(found_ == id + " ", "the planet " + id + " is found as " + found_);
+}
 static void searches() {
     // A word that some body has stands for that alone, and else for all that contain it.
     long rock = 0, ice = 0, all = 0;
@@ -564,7 +579,7 @@ int main(int count, char** given) try {
       const All old = everything(before), now = everything(after); for (const auto& name : differences(old, now)) check(name.rfind("p6", 0) && name.rfind("p7", 0) && name.rfind("p9", 0), "seed 14: 30 Earths at 11 au changed " + name); }
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
-    keptFile(folder + "kept-190.jsonl");
+    keptFile(folder + "kept-190.jsonl"), namedKinds(folder);
     { std::ifstream in(folder + "kept-1797.jsonl"); const Read r = fromLines({std::istreambuf_iterator<char>(in), {}}); besideBelts(r.seed, r.statements, r.kept); System s(r.seed, r.statements, r.kept); check(asLines(s).find("belt") == std::string::npos, "kept 1797 speaks of belts"); }
     {   // One that was kept with its belts has them for good.
         std::ifstream in(folder + "kept-278.jsonl");
