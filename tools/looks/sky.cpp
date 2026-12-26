@@ -97,13 +97,15 @@ std::optional<Sky> of(const QJsonArray& bodies, const QString& id) {
         if (!there || !(r > 0)) continue;
         const auto way = *there - *here;
         const double far = length(way), fromStar = length(*there);
-        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, colorOf(o), along(*there * (-1 / fromStar)), dot(*here, *here) / (fromStar * fromStar), {}, 99};
+        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, r * grown, colorOf(o), along(*there * (-1 / fromStar)), dot(*here, *here) / (fromStar * fromStar), {}, 99};
         if (o["kind"] == "moon" || !o["sun-day"].toObject()["value"].isDouble())
             if (const auto center = placeOf(bodies, find(bodies, one.about))) one.front = along(unit(*center - *there));
         const double albedo = (one.color[0] + one.color[1] + one.color[2]) / 3, share = 2. / 3 * albedo * lit(angle(way, *there)) * std::pow(r / far, 2) * one.light;
         if (share > 0 && light > 0) one.magnitude = -26.74 - 2.5 * std::log10(share * light);
         out.others.push_back(one);
     }
+    for (const auto& r : out.rings)
+        for (auto& o : out.others) if (o.id == r.about) o.reach = std::max(o.reach, r.outer);
     return out;
 }
 
@@ -178,7 +180,7 @@ View byDay(const Sky& now, const Spot& at) {
     for (const auto& o : now.others) {
         if (o.id != now.about) continue;
         const auto it = seen(o.at, at);
-        const double half = std::asin(std::min(1., o.radius / length(o.at)));
+        const double half = std::asin(std::min(1., o.reach / length(o.at)));
         if (it.height < 0) break; // more than half of it is below the horizon
         const Thing parent{unit(o.at), half + 2 * degree};
         const double between = std::remainder(sun.azimuth - it.azimuth, 2 * pi);
@@ -198,7 +200,7 @@ View byNight(const Sky& now, const Spot& at) {
     View best{{12 * degree, 44.4 * degree}, half};
     double most = 0;
     for (const auto& o : now.others)
-        if (o.id == now.about && seen(o.at, at).height > 0) return holds(at, seen(o.at, at).azimuth, 0, {{unit(o.at), std::asin(std::min(1., o.radius / length(o.at))) + 2 * degree}});
+        if (o.id == now.about && seen(o.at, at).height > 0) return holds(at, seen(o.at, at).azimuth, 0, {{unit(o.at), std::asin(std::min(1., o.reach / length(o.at))) + 2 * degree}});
     for (int a = 0; a < 360; a += 2) {
         const Seen to{18 * degree, a * degree};
         double sum = 0;

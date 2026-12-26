@@ -223,6 +223,10 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the coast."
         : "a coast in the morning, with the sun " + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
     said << (now.fixed ? "It always turns one side to " + now.about + "." + (dark ? " So its night is another place than its coast." : "") : "How far " + id + " has turned is made up, as in the orbits.");
+    if (wish.sky && !dark)
+        for (const auto& o : now.others)
+            if (places::dot(places::unit(o.at), now.sun) > std::cos(std::asin(std::min(1., o.radius / places::length(o.at)))))
+                if (o.radius / places::length(o.at) > radius / sunRadius / far * .27 * degree) said << o.id + " stands before the star, so it would be dark here. In Ray the day goes on.";
     if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
     if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
     if (value(body, "air").toString() == "lost") said << id + " has no air. Its sky would be black.";
