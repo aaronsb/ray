@@ -10,6 +10,7 @@ continents: water=liquid sea>=.1 sea<.9
 ocean:      water=liquid sea>=.9
 frozen:     class=rock water=frozen sea>.001
 ice:        class=ice ground=yes
+rock:       ground=yes class=rock air=lost balance<=1100 iron<=.5   # bare, as the Moon
 hull:       class=hulled ice<.1                                 # rock below a hull of hydrogen
 ice-giant:  class=hulled ice>=.1
 giant:      class=giant balance<=900

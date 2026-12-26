@@ -108,7 +108,7 @@ def by_text():
     assert "of 300 systems" in said[0] and "seed" in said[0].splitlines()[1] and rows(said[0]), said[0]
     assert [r[:2] for r in rows(said[1])] == [r[:2] for r in rows(said[0])] and "of the kind ocean" in said[1], said[1]
     table = {r[0]: int(r[1].replace(",", "")) for r in rows(said[2])}
-    assert len(table) == 12 and table["ocean"] == len(rows(said[1])) and table["ice"] > 500, table
+    assert len(table) == 13 and table["ocean"] == len(rows(said[1])) and table["ice"] > 500, table
     assert said[3].startswith("No body of the kind hot-giant in 3 systems"), said[3]
     seed, body = rows(said[1])[0][:2]
     lines = script(f"seed {seed} {body}\n")

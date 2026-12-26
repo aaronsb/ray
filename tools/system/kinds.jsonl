@@ -12,3 +12,4 @@
 {"id":"ice","mass":0.004,"orbit":6,"ice":0.45,"iron":0.1,"day":40,"candidates":0}
 {"id":"giant","mass":95,"orbit":9.5,"tilt":27,"candidates":6}
 {"id":"ice-giant","mass":16,"orbit":20,"ice":0.6,"tilt":30,"candidates":4}
+{"id":"rock","mass":0.06,"orbit":0.4,"ice":0,"iron":0.3,"candidates":0}
