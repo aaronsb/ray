@@ -160,7 +160,8 @@ def test_ball(folder):
             seen += 1
             wrong.append(abs((found - hue + .5) % 1 - .5) > .04)
     print(f"ball: {seen} lit pixels, {sum(wrong)} of the wrong color, {dark} dark ones")
-    assert seen > 500 and dark > 200, "the test sees too little of the ball"
+    whole = math.pi * (radius / far * size[1] / FILM) ** 2  # its pixels, whatever the size of the window
+    assert whole > 1000 and seen > .05 * whole and dark > .4 * whole, "the test sees too little of the ball"
     assert sum(wrong) < .01 * seen, "the picture does not lie on the ball as its longitudes say"
 
 
@@ -193,7 +194,8 @@ def test_behind_planet(folder):
                 above += 1
                 assert more > 40, f"the ball is missing above the edge at {x}, {y}: {more}"
     print(f"behind the planet: {behind} pixels of it hide the ball, {above} show it")
-    assert behind > 300 and above > 300, "the test sees too little of the ball"
+    looked = math.pi * (radius / far * size[1] / FILM) ** 2 / 4  # places on the ball, whatever the size of the window
+    assert looked > 300 and behind > .1 * looked and above > .1 * looked, "the test sees too little of the ball"
 
 
 def test_behind_hills(folder):
@@ -244,13 +246,15 @@ def test_lights(folder):
                 else:
                     time.sleep(1.5)
                 shot = viewer.save(folder / "lights.png")
-                light += spots(view, shot, .85 * math.pi / 30000 * lux * 2 ** 9)
-    for state, light in shares.items():
-        print(f"lights, {state}: {min(light):.2f} to {max(light):.2f} of the light in their file")
+                light.append(spots(view, shot, .85 * math.pi / 30000 * lux * 2 ** 9))
+    for state, shots in shares.items():
+        light = [share for shot in shots for share in shot]
+        change = max(max(one) / min(one) for one in zip(*shots))  # of each by itself. They lie differently between the pixels
+        print(f"lights, {state}: {min(light):.2f} to {max(light):.2f} of the light in their file, and one changes by a factor of up to {change:.2f}")
         # Ray smooths edges and adds frames up in the colors of the display, which
         # takes a part of the light from a spot of a few pixels.
         assert .7 < min(light) and max(light) < 1.15, "a light is not as bright as its file says"
-        assert max(light) < 1.25 * min(light), "a light twinkles when the view turns"
+        assert change < 1.25, "a light twinkles when the view turns"
 
 
 def spots(view, shot, whole):
@@ -423,7 +427,9 @@ def test_nothing_named(folder):
     apart = {name: sum(max(p) > 8 for p in ImageChops.difference(shots["without"], shots[name]).getdata()) for name in shots}
     print("nothing named: pixels that differ from the picture without:", apart)
     assert apart["behind"] < 2 * apart["again"] + 200, "a body that nobody sees changes the picture"
-    assert apart["before"] > 1000, "the test would not notice a body"
+    size = shots["before"].size
+    whole = math.pi * (2e6 / 4e7 * size[1] / FILM) ** 2  # its pixels. By day most of them are only a little brighter than the sky
+    assert apart["before"] > .05 * whole and apart["before"] > 10 * apart["again"], "the test would not notice a body"
 
 
 if __name__ == "__main__":
