@@ -64,6 +64,39 @@ Vec toward(const Seen& s, const Spot& at) {
     return u * std::sin(s.height) + (north * std::cos(s.azimuth) + east * std::sin(s.azimuth)) * std::cos(s.height);
 }
 
+// All other bodies as somebody sees them from `here`, a place near the body `id`, or in its
+// middle. `along` turns directions of the system, and `grown` is one meter in the picture.
+static Sky around(const QJsonArray& bodies, const QString& id, const Vec& here, const std::array<Vec, 3>& to, double grown, bool itself) {
+    const auto along = [&](const Vec& v) { return Vec{dot(v, to[0]), dot(v, to[1]), dot(v, to[2])}; };
+    const auto body = find(bodies, id);
+    Sky out;
+    out.sun = along(unit(here * -1));
+    out.axes = {along({1, 0, 0}), along({0, 1, 0}), along({0, 0, 1})};
+    out.about = body["parent"].toString();
+    out.fixed = body["kind"] == "moon" || !body["sun-day"].toObject()["value"].isDouble();
+    const double light = value(body, "light");
+    for (const auto& b : bodies) {
+        const auto o = b.toObject();
+        if (o["kind"] == "ring" && (itself || o["parent"] != id) && value(o, "inner") > 0 && value(o, "outer") > value(o, "inner"))
+            out.rings.push_back({o["id"].toString(), o["parent"].toString(), value(o, "inner") * 1000 * grown, value(o, "outer") * 1000 * grown});
+        if ((!itself && o["id"] == id) || (o["kind"] != "planet" && o["kind"] != "moon") || o["class"].toObject()["value"].isNull()) continue;
+        const auto there = placeOf(bodies, o);
+        const double r = value(o, "radius") * earth;
+        if (!there || !(r > 0)) continue;
+        const auto way = *there - here;
+        const double far = length(way), fromStar = length(*there);
+        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, r * grown, colorOf(o), along(*there * (-1 / fromStar)), dot(here, here) / (fromStar * fromStar), {}, 99};
+        if (o["kind"] == "moon" || !o["sun-day"].toObject()["value"].isDouble())
+            if (const auto center = placeOf(bodies, find(bodies, one.about))) one.front = along(unit(*center - *there));
+        const double albedo = (one.color[0] + one.color[1] + one.color[2]) / 3, share = 2. / 3 * albedo * lit(angle(way, *there)) * std::pow(r / far, 2) * one.light;
+        if (share > 0 && light > 0) one.magnitude = -26.74 - 2.5 * std::log10(share * light);
+        out.others.push_back(one);
+    }
+    for (const auto& r : out.rings)
+        for (auto& o : out.others) if (o.id == r.about) o.reach = std::max(o.reach, r.outer);
+    return out;
+}
+
 std::optional<Sky> of(const QJsonArray& bodies, const QString& id) {
     const auto body = find(bodies, id);
     const auto here = placeOf(bodies, body);
@@ -74,39 +107,48 @@ std::optional<Sky> of(const QJsonArray& bodies, const QString& id) {
     if (length(side) < 1e-9) return {}; // it stands above a pole, and no longitude has noon
     // The way to the middle of the sunlit side and a quarter turn east of it, on the equator.
     const auto z = unit(side), x = cross(pole, z);
-    const auto along = [&](const Vec& v) { return Vec{dot(v, x), dot(v, pole), dot(v, z)}; };
-
     // Ray draws every body with ground as large as the Earth. If all lengths grow
     // with it, each angle in the sky is as on the true body. This is the only place
     // that knows it, and it goes away once Ray draws a body in its own size.
-    const double grown = 1 / radius;
+    return around(bodies, id, *here, {x, pole, z}, 1 / radius, false);
+}
 
-    Sky out;
-    out.sun = along(sun);
-    out.axes = {along({1, 0, 0}), along({0, 1, 0}), along({0, 0, 1})};
-    out.about = body["parent"].toString();
-    out.fixed = body["kind"] == "moon" || !body["sun-day"].toObject()["value"].isDouble();
-    const double light = value(body, "light");
-    for (const auto& b : bodies) {
-        const auto o = b.toObject();
-        if (o["kind"] == "ring" && o["parent"] != id && value(o, "inner") > 0 && value(o, "outer") > value(o, "inner"))
-            out.rings.push_back({o["id"].toString(), o["parent"].toString(), value(o, "inner") * 1000 * grown, value(o, "outer") * 1000 * grown});
-        if (o["id"] == id || (o["kind"] != "planet" && o["kind"] != "moon") || o["class"].toObject()["value"].isNull()) continue;
-        const auto there = placeOf(bodies, o);
-        const double r = value(o, "radius") * earth;
-        if (!there || !(r > 0)) continue;
-        const auto way = *there - *here;
-        const double far = length(way), fromStar = length(*there);
-        Other one{o["id"].toString(), o["kind"].toString(), o["parent"].toString(), along(way) * grown, along(axisIn(o)), r * grown, r * grown, colorOf(o), along(*there * (-1 / fromStar)), dot(*here, *here) / (fromStar * fromStar), {}, 99};
-        if (o["kind"] == "moon" || !o["sun-day"].toObject()["value"].isDouble())
-            if (const auto center = placeOf(bodies, find(bodies, one.about))) one.front = along(unit(*center - *there));
-        const double albedo = (one.color[0] + one.color[1] + one.color[2]) / 3, share = 2. / 3 * albedo * lit(angle(way, *there)) * std::pow(r / far, 2) * one.light;
-        if (share > 0 && light > 0) one.magnitude = -26.74 - 2.5 * std::log10(share * light);
-        out.others.push_back(one);
+std::optional<Before> before(const QJsonArray& bodies, const QString& id, double away) {
+    const auto body = find(bodies, id);
+    const auto middle = placeOf(bodies, body);
+    const double radius = value(body, "radius") * earth;
+    if (!middle || !(length(*middle) > 0) || !(radius > 0)) return {};
+    const auto sun = unit(*middle * -1), pole = axisIn(body);
+    double reach = radius;
+    for (const auto& b : bodies)
+        if (const auto r = b.toObject(); r["kind"] == "ring" && r["parent"] == id) reach = std::max(reach, value(r, "outer") * 1000);
+    const double far = std::max(radius / std::sin(20 * degree), reach / std::sin(30 * degree)), half = std::asin(radius / far);
+    // Three quarters of the disc have light where the star stands 60 degrees beside the
+    // eye. Of all these places it is one a little above the plane of the rings, on the
+    // side that has light, and rather one that has moons in the picture.
+    const double above = (dot(sun, pole) < 0 ? -12 : 12) * degree;
+    const auto one = unit(std::abs(dot(sun, pole)) > .99 ? cross(sun, {1, 0, 0}) : cross(sun, pole)), two = cross(sun, one);
+    std::vector<std::pair<Vec, double>> moons;
+    for (const auto& b : bodies)
+        if (const auto o = b.toObject(); o["kind"] == "moon" && o["parent"] == id)
+            if (const auto at = placeOf(bodies, o)) moons.push_back({*at - *middle, value(o, "radius") * earth});
+    Vec best{};
+    double least = 1e9;
+    for (int k = 0; k < 360; ++k) {
+        const auto way = sun * .5 + (one * std::cos(k * degree) + two * std::sin(k * degree)) * std::sqrt(.75);
+        double cost = std::abs(std::asin(std::clamp(dot(way, pole), -1., 1.)) - above) / degree;
+        for (const auto& [at, r] : moons) {
+            const auto to = at - way * far;
+            const double off = angle(to, way * -1), wide = std::asin(std::min(1., r / length(to)));
+            if (wide > .3 * half && off < half + wide + 30 * degree) cost += 100; // it would hide what one came for
+            else if (off > half + 2 * degree && off < 28 * degree) cost -= 5;
+        }
+        if (cost < least) least = cost, best = way;
     }
-    for (const auto& r : out.rings)
-        for (auto& o : out.others) if (o.id == r.about) o.reach = std::max(o.reach, r.outer);
-    return out;
+    // Along the picture: to the right, up, and back to the eye. The north pole is up.
+    const auto right = unit(cross(pole, best)), top = cross(best, right);
+    const double grown = away / far;
+    return Before{around(bodies, id, *middle + best * far, {right, top, best}, grown, true), grown};
 }
 
 Sky turned(Sky sky, double noon) {

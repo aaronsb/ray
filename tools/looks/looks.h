@@ -24,6 +24,7 @@ struct Scene {
     QStringList said; // what the picture does not show, for people
     QString refused;  // why there is no picture. Then the rest is empty
     std::optional<Stand> stand = {}; // if somebody wished for a place. `there` is a viewpoint near it with the right lens
+    bool home = true; // the scene starts at a place of its own, in a valley, and not where one goes
 };
 struct Wish {
     bool names = false; // quick, and good only to know which places there are

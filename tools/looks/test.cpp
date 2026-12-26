@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <vector>
 
 static int faults = 0;
@@ -60,7 +61,9 @@ int main(int, char** argv) {
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
     check(moon.said.join(" ").contains("no air"), "a sky that would be black is said");
-    check(!looks::scene(system(5772, 109.1, 5, .04, "giant"), "p1", scenes).refused.isEmpty(), "a giant has no ground");
+    const auto giant = system(5772, 109.1, 5, .04, "giant");
+    check(looks::scene(giant, "p1", scenes).refused.contains("only bodies with ground"), "a Ray without other bodies cannot show a giant");
+    check(looks::scene(giant, "p1", scenes, {.sky = true, .at = looks::Wish::At{10, 20}}).refused.contains("no ground"), "nobody can stand on a giant");
     check(!looks::scene(system(5772, 109.1, 1, 1), "star", scenes).refused.isEmpty(), "a star has no ground");
     check(!looks::scene(system(5772, 109.1, 1, 1), "p7", scenes).refused.isEmpty(), "a body that is not there");
     // The hour: a low sun in the morning, wherever the orbits tab has the star.
@@ -242,6 +245,70 @@ int main(int, char** argv) {
         check(worst < 1e-3, "the bodies and the star stand as far apart as in the orbits");
         check(mirrored < 1e-4, "and the sky is not mirrored");
         check(wrong < 1e-3, "and look as large as they are");
+    }
+
+    // A giant from space, and one with a ring and without a moon.
+    auto ringed = system(5772, 109.1, 5, .04, "hulled");
+    {
+        auto planet = ringed[1].toObject();
+        planet["radius"] = v(4), planet["albedo"] = v(.4), planet["tilt"] = v(130), ringed[1] = planet;
+        ringed[2] = QJsonObject{{"id", "p1.r1"}, {"kind", "ring"}, {"parent", "p1"}, {"class", v("ice and rock")}, {"inner", v(45000)}, {"outer", v(60000)}};
+    }
+    for (const auto& [all, id] : {std::pair{kept, QString("p4")}, {ringed, QString("p1")}}) {
+        QStringList drawn;
+        const auto made = looks::scene(all, id, scenes, {.sky = true, .map = [&](const QString& of, int) { return drawn << of, "map-" + of; }});
+        check(made.refused.isEmpty() && !made.home && !made.text.contains("viewpoint coast") && made.text.count("(viewpoint ") == 1 && made.text.count("(camera ") == 1, "from space there is one place");
+        check(looks::scene(all, id, scenes, {.names = true, .sky = true}).text.contains("(viewpoint orbit "), "and its name is orbit");
+        check(drawn.contains(id), "the giant has its face");
+        const auto [eye, target] = place(made.text, "orbit");
+        const auto ahead = places::unit(places::operator-(target, eye));
+        double most = 0;
+        for (int k = 0; k < 3; ++k) most = std::max({most, std::abs(eye[k]), std::abs(target[k])});
+        check(most < 1e8, "Ray takes a camera only up to 100,000 km");
+        check(made.text.contains(QRegularExpression(R"(\(camera \(at \S+ \S+ \S+\) \(target \S+ \S+ \S+\)\)\n)")), "and it starts there");
+        // From the middle of Ray's planet along its axes to the scene, and to the eye.
+        const double n = 29.3039 * places::pi / 180, e = 27.9987 * places::pi / 180;
+        const auto turned = [&](const places::Vec& a) {
+            const double south = a[0] * std::sin(e) + a[2] * std::cos(e);
+            return places::Vec{a[0] * std::cos(e) - a[2] * std::sin(e), south * std::cos(n) + a[1] * std::sin(n), south * std::sin(n) - a[1] * std::cos(n)};
+        };
+        std::map<QString, std::pair<places::Vec, double>> seen;
+        const QRegularExpression form(R"re(\(distant "(\S+)" \(at (\S+) (\S+) (\S+)\) \(r (\S+)\))re");
+        for (auto m = form.globalMatch(made.text); m.hasNext();) {
+            const auto one = m.next();
+            auto at = turned({one.captured(2).toDouble(), one.captured(3).toDouble(), one.captured(4).toDouble()});
+            at[1] -= 6371000;
+            seen[one.captured(1)] = {places::operator-(at, eye), one.captured(5).toDouble()};
+        }
+        check(seen.size() == (id == "p4" ? 15 : 1), "all bodies are there, the giant too");
+        const auto [to, r] = seen[id];
+        const double far = places::length(to), wide = std::asin(r / far) * 180 / places::pi;
+        check(angle(to, ahead) < .1, "the camera looks at the giant");
+        check(id == "p4" ? std::abs(wide - 20) < .01 : std::abs(std::asin(60000. / 6371 / 4 * r / far) * 180 / places::pi - 30) < .01, "the giant or its ring fills the picture");
+        check(std::abs(angle(sunOf(made.text), places::operator*(to, -1)) - 60) < .1, "three quarters of it have light");
+        check(angle({0, -eye[1] - 6371000, 0}, ahead) > 90, "Ray's own planet is behind the camera");
+        check(near(read(made.text).strength, .5 * 3.6) && made.said.join(" ").contains("stronger"), "a dark giant is drawn brighter, and that is said");
+        check(made.said.join(" ").contains("Behind you is Ray's own planet"), "what does not belong there is said");
+        if (id != "p4") {
+            check(made.text.contains(QRegularExpression(R"re(\(rings \(inner \d+\) \(outer \d+\) \(picture "map-p1.r1"\)\))re")), "the ring is there");
+            continue;
+        }
+        // All others stand around it as in the orbits: the same lengths between them, but for one factor.
+        const double grown = r / (10.7541 * 6371000);
+        double worst = 0;
+        for (const auto& [a, one] : seen)
+            for (const auto& [b, two] : seen)
+                if (a < b) worst = std::max(worst, std::abs(places::length(places::operator-(one.first, two.first)) / places::length(places::operator-(standsAt(a), standsAt(b))) / grown - 1));
+        check(worst < 1e-4, "the bodies stand as in the orbits");
+        double side = 0;
+        const auto star = places::operator*(standsAt("p4"), -1);
+        for (const QString m : {"p4.m1", "p4.m2", "p4.m3"}) {
+            const auto here = places::unit(places::operator-(seen[m].first, to)), there = places::unit(places::operator-(standsAt(m), standsAt("p4")));
+            side = std::max(side, std::abs(angle(here, sunOf(made.text)) - angle(there, star)));
+            const auto next = places::unit(seen["p12"].first), way = places::unit(places::operator-(standsAt("p12"), standsAt("p4")));
+            side = std::max(side, 60 * std::abs(places::dot(places::cross(here, sunOf(made.text)), next) - places::dot(places::cross(there, places::unit(star)), way)));
+        }
+        check(side < .1, "with the star on the right side, and not mirrored");
     }
 
     // A Ray that reads such tables has one in its own scene.

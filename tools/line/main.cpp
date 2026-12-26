@@ -187,9 +187,14 @@ int main(int argc, char** argv) {
         } else run.kill(), run.waitForFinished(); // an older plate knows no maps, and the body has one color
         return *maps.insert(key, file);
     };
+    const auto placesOf = [](const looks::Scene& made) {
+        auto all = Ray::places(made.text);
+        if (!made.home) all.removeAll("home");
+        return all;
+    };
     line.places = [&](const QJsonArray& bodies, const QString& of) {
         const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = drawsSky()});
-        return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
+        return made.refused.isEmpty() ? placesOf(made) : QStringList();
     };
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
@@ -209,7 +214,7 @@ int main(int argc, char** argv) {
             if (!made.lights.isEmpty() && !write(lights, made.lights)) return {{}, {}, {}, {}, lights.fileName() + ": " + lights.errorString()};
             file = next.fileName();
         }
-        Line::Scene out{file, made.ground, Ray::places(made.text), made.said, {}};
+        Line::Scene out{file, made.ground, placesOf(made), made.said, {}};
         if (const auto& s = made.stand) out.spot = Ray::Goal{"there", Ray::Goal::Spot{s->planet, s->latitude, s->longitude, s->heading, s->pitch, s->height}};
         return out;
     };

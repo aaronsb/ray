@@ -816,7 +816,7 @@ for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str
         refused = lambda: [a["refused"] for a in one.heard() if "refused" in a]
         until(lambda: sorted(refused()) == ["The picture of p9 cannot be drawn. no light", "There is no body p99."], f"a picture that fails: {refused()}")
         one.send("go p4 orbit")
-        until(lambda: refused()[-1:] == ["p4 is a giant. Ray draws only bodies with ground."], f"why Ray has no p4: {refused()}")
+        until(lambda: refused()[-1:] == ["p4 is a giant. This Ray draws only bodies with ground."], f"why Ray has no p4: {refused()}")
         # The end does not wait for one that is being drawn, and calls it no fault.
         one.send("picture p8")
         until(lambda: any("picture of p8" in a.get("said", "") for a in one.heard()), "nothing says that a picture comes")
@@ -910,6 +910,15 @@ if sys.argv[1] == "--map":
         until(lambda: whole.read("ray.in").count('["scene"') == 2, "the change does not reach Ray")
         assert len(maps()) == 4, "only a change of its own star or of the body draws a map anew"
         assert "at night" in " ".join(a.get("said", "") for a in one.heard())
+        # A giant has one place, out in space.
+        assert one.heard()[0]["now"]["worlds"]["p4"] == ["orbit"], one.heard()[0]["now"]["worlds"]
+        whole.type("go p4 orbit")
+        far = until(lambda: whole.read("ray.in").count('["scene"') == 3 and [json.loads(line)[1] for line in whole.read("ray.in").splitlines() if line.startswith('["scene"')][-1], "one cannot go to a giant")
+        assert '(distant "p4" ' in Path(far).read_text() and "(viewpoint coast" not in Path(far).read_text()
+        until(lambda: any("p4 from space, 200,000 km" in a.get("said", "") for a in one.heard()), "nobody says where one is")
+        until(lambda: whole.read("ray.in").rstrip().endswith('["viewpoint","orbit"]'), "the camera does not go there")
+        whole.type("go p4 coast")
+        until(lambda: any("coast" in a.get("refused", "") for a in one.heard()), "a giant has a coast")
 
 
 def killed(folder):

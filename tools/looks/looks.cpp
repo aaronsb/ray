@@ -6,6 +6,7 @@
 #include "../system/glow.h"
 #include <QFile>
 #include <QJsonObject>
+#include <QLocale>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
@@ -48,9 +49,9 @@ sky::Spot spotOf(const places::Vec& middle) { const auto u = places::unit(middle
 QString plain(double x, int digits) { return QString::number(x, 'f', digits); } // a scene knows no exponents
 QString three(const places::Vec& v, int digits) { return plain(v[0], digits) + " " + plain(v[1], digits) + " " + plain(v[2], digits); }
 // From a place, toward a direction, both along the axes of the planet.
-QString viewpoint(const QString& name, const places::Vec& eye, const places::Vec& toward, double half, const QString& key) {
+QString viewpoint(const QString& name, const places::Vec& eye, const places::Vec& toward, double half, const QString& key, double ahead = 1000) {
     using places::operator+, places::operator*;
-    return "(viewpoint " + name + " (at " + three(inScene(eye), 2) + ") (target " + three(inScene(eye + toward * 1000), 2) + ") (focal-length " + number(12 / std::tan(half)) + ") (key " + key + "))";
+    return "(viewpoint " + name + " (at " + three(inScene(eye), 2) + ") (target " + three(inScene(eye + toward * ahead), 2) + ") (focal-length " + number(12 / std::tan(half)) + ") (key " + key + "))";
 }
 places::Vec turned(const places::Vec& v, double east) { // around the axis of the planet
     const double c = std::cos(east), s = std::sin(east);
@@ -68,15 +69,15 @@ double turnOf(const places::Vec& axis, const places::Vec& front) {
     return std::atan2(places::dot(front, places::cross(a, zero)), places::dot(front, zero)) / degree;
 }
 
-// What stands in the sky, in the words of Ray.
-QString inSky(const sky::Sky& now, const looks::Wish& wish) {
+// What stands in the sky, in the words of Ray. `eye` is where one looks from.
+QString inSky(const sky::Sky& now, const looks::Wish& wish, const places::Vec& eye = {}) {
     // From a third of a degree on a body is some pixels wide, and has a face. The map
     // gets about as many pixels as Ray draws of the ball, in a window of usual size.
     const auto wideOf = [](double angle) { return angle < .3 * degree ? 0 : angle < 5 * degree ? 512 : 2048; };
     const auto file = [&](const QString& id, int wide) { return wide && wish.map ? wish.map(id, wide) : QString(); };
     QString text;
     for (const auto& o : now.others) {
-        const double far = places::length(o.at);
+        const double far = places::length(places::operator-(o.at, eye));
         const auto map = file(o.id, wideOf(2 * o.radius / far));
         text += "(distant \"" + o.id + "\" (at " + three(o.at, 0) + ") (r " + plain(o.radius, 0) + ") (axis " + three(o.axis, 9) + ")";
         if (places::length(o.front) > 0) text += " (turn " + plain(turnOf(o.axis, o.front), 4) + ")";
@@ -108,8 +109,66 @@ QString starsOf(const sky::Sky& now, double seed) {
     return text;
 }
 
+// A body without ground, seen from space. Everything stands around a camera that is far from
+// Ray's own planet, since a scene has to have that planet. It is behind the camera, beside the
+// star, so it is small and mostly dark there.
+struct Space { sky::Sky now; places::Vec eye, toward; double farther; }; // farther: a true meter against one of the scene
+const sky::Other& find(const sky::Sky& now, const QString& id) { return *std::find_if(now.others.begin(), now.others.end(), [&](const auto& o) { return o.id == id; }); }
+constexpr double spaceHalf = 31 * degree; // of a lens of 20 mm
+std::optional<Space> space(const QJsonArray& bodies, const QString& id) {
+    using places::operator+, places::operator*;
+    // Ray takes places of a camera up to 100,000 km and flies 750 km in a second out there.
+    // So the body is 40 seconds away, whatever its size.
+    constexpr double height = 9e7, away = 3e7, up = 50 * degree;
+    auto made = sky::before(bodies, id, away);
+    if (!made) return {};
+    Space out{std::move(made->sky), fromMiddle({0, height, 0}), {}, 1 / made->grown};
+    // The picture has no horizon, but Ray holds its upper edge to the y of the scene.
+    const auto right = frame().back({1, 0, 0}), top = frame().back({0, std::cos(up), std::sin(up)}), back = places::cross(right, top);
+    const auto turn = [&](places::Vec& v) { v = right * v[0] + top * v[1] + back * v[2]; };
+    turn(out.now.sun);
+    for (auto& v : out.now.axes) turn(v);
+    for (auto& o : out.now.others) turn(o.at), turn(o.axis), turn(o.sun), turn(o.front), o.at = out.eye + o.at;
+    out.toward = back * -1;
+    return out;
+}
+
 constexpr double sunRadius = 109.1, sunKelvin = 5772; // radius in those of the Earth
 constexpr double dimmest = .02, brightest = 4, widest = 5; // what a picture can still show, by eye
+constexpr double dimmestInSpace = .5, brightestInSpace = 1.5; // where nothing else is lit, a camera sets itself to the one body
+// The light of the star at a body, and how a picture can show it.
+struct Light {
+    bool known = false;
+    looks::Sun seen{};
+    double strength = 0, size = 0; // against those of the Sun at the Earth
+    QStringList said() const {
+        if (strength > seen.strength) return {"The light is drawn stronger than it is, or the picture would be black."};
+        if (strength < seen.strength) return {"The light is drawn weaker than it is, or the picture would be white."};
+        return {};
+    }
+};
+Light lightOf(const QJsonObject& star, double far, double light, bool inSpace) {
+    const double kelvin = value(star, "temperature").toDouble(), radius = value(star, "radius").toDouble();
+    if (!(kelvin > 0 && radius > 0 && far > 0 && light > 0)) return {};
+    const auto seen = looks::sun(kelvin, light);
+    return {true, seen, std::clamp(seen.strength, inSpace ? dimmestInSpace : dimmest, inSpace ? brightestInSpace : brightest), radius / sunRadius / far};
+}
+// The sun of continents.scene is the Sun at the Earth, low and a little warm. This makes it
+// the star, which stands `toward` there, along the axes of the planet.
+const char* const noSun = "The sun in continents.scene is written in another way than tools/looks knows.";
+bool putSun(QString& text, const places::Vec& toward, const Light& light) {
+    static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
+    const auto m = form.match(text);
+    if (!m.hasMatch()) return false;
+    const auto today = [&](int i) { return m.captured(i).toDouble(); };
+    const auto sun = frame().of(toward);
+    // `ambient` is the light that the sky throws on clouds, ground and leaves. Ray
+    // does not take it from the sun, so it has to follow here. With the 0.34 of
+    // the Earth a distant moon had bright clouds before a dark brown sky.
+    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * light.seen.red) + " " + number(today(4) * light.seen.green)
+        + " " + number(today(5) * light.seen.blue) + ") (intensity " + number(today(6) * light.strength) + ") (ambient " + number(today(7) * light.strength) + ") (radius " + number(today(8) * std::min(light.size, widest / today(8))) + ") (haze " + m.captured(9) + "))");
+    return true;
+}
 }
 
 // Red, green and blue at 612, 549 and 465 nm after Planck, each against the Sun.
@@ -135,18 +194,39 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (body.isEmpty()) return {{}, {}, {}, {}, {}, "There is no " + id + "."};
     const auto kind = body["kind"].toString(), cls = value(body, "class").toString();
     if (kind != "planet" && kind != "moon") return {{}, {}, {}, {}, {}, id + " is a " + kind + ". Ray has no ground for it."};
-    if (cls == "giant" || cls == "hulled") return {{}, {}, {}, {}, {}, id + (cls == "giant" ? " is a giant" : " is hulled in hydrogen") + ". Ray draws only bodies with ground."};
+    // One without ground shows from space, if this Ray can draw a body there.
+    const bool floats = cls == "giant" || cls == "hulled";
+    const auto what = id + (cls == "giant" ? " is a giant" : " is hulled in hydrogen");
+    if (floats && !wish.sky) return {{}, {}, {}, {}, {}, what + ". This Ray draws only bodies with ground."};
+    if (floats && wish.at) return {{}, {}, {}, {}, {}, what + ", so it has no ground to stand on."};
 
     const auto round = around(body, bodies);
     const auto star = find(bodies, round["parent"].toString());
-    const double kelvin = value(star, "temperature").toDouble(), radius = value(star, "radius").toDouble();
-    const double far = value(round, "orbit").toDouble(), light = value(body, "light").toDouble();
-    if (!(kelvin > 0 && radius > 0 && far > 0 && light > 0)) return {{}, {}, {}, {}, {}, "Nothing says how much light reaches " + id + "."};
+    const auto light = lightOf(star, value(round, "orbit").toDouble(), value(body, "light").toDouble(), floats);
+    if (!light.known) return {{}, {}, {}, {}, {}, "Nothing says how much light reaches " + id + "."};
 
     QFile file(scenes + "/planet/continents.scene");
     if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, {}, {}, "Cannot read " + file.fileName() + "."};
     auto text = QString::fromUtf8(file.readAll());
     text.replace("\"plants.inc\"", "\"" + scenes + "/planet/plants.inc\"");
+    if (floats) {
+        const auto out = space(bodies, id);
+        if (!out) return {{}, {}, {}, {}, {}, "Nothing says where " + id + " stands."};
+        // The camera starts there too, so that nothing leads down to the stand-in.
+        static const QRegularExpression views(R"(\((camera|viewpoint) .*\)\n?)");
+        text.remove(views);
+        const auto view = viewpoint("orbit", out->eye, out->toward, spaceHalf, "o", 1e5);
+        text += view + "\n" + QString(view).replace("(viewpoint orbit", "(camera").remove(QRegularExpression(R"( \(focal-length .*\)(?=\)$))")) + "\n";
+        if (wish.names) return {text, {}, {}, {}, {}, {}, {}, false};
+        text += "; What is there, where the orbits show it.\n" + inSky(out->now, wish, out->eye) + "(far-lights \"" + lightsFile + "\")\n";
+        text.replace(QRegularExpression(R"re(\(snow "([^"]+)"\))re"), "(snow \"" + scenes + "/planet/\\1\")");
+        if (!putSun(text, out->now.sun, light)) return {{}, {}, {}, {}, {}, noSun};
+        const double from = places::length(places::operator-(find(out->now, id).at, out->eye)) * out->farther / 1000;
+        QStringList said{id + " from space, " + QLocale(QLocale::English, QLocale::UnitedStates).toString(std::round(from / 1000) * 1000, 'f', 0) + " km from its middle. The place is our choice.",
+            "Which way its moons stand is made up, as in the orbits, and so are the stars.", "Behind you is Ray's own planet, which does not belong here. Ray has no scene without it."};
+        said << light.said();
+        return {text, {}, starsOf(out->now, star["seed"].toDouble()), "space around " + id, said, {}, {}, false};
+    }
     // Another coast than in that scene, where few clouds stand before a low sun
     // over the sea, so that its color and strength show at a glance.
     static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
@@ -200,22 +280,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto own = named.match(text);
     const auto table = own.hasMatch() && !wish.names ? snow(bodies, id) : QString();
     if (own.hasMatch()) text.replace(own.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + own.captured(1) : snowFile) + "\")");
-    // The sun of that scene is the Sun at the Earth, low and a little warm.
-    static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
-    const auto m = form.match(text);
-    if (!m.hasMatch()) return {{}, {}, {}, {}, {}, "The sun in continents.scene is written in another way than tools/looks knows."};
-    const auto today = [&](int i) { return m.captured(i).toDouble(); };
-
-    const auto seen = looks::sun(kelvin, light);
-    const auto sun = frame().of(now.sun);
-    const double strength = std::clamp(seen.strength, dimmest, brightest);
-    // `ambient` is the light that the sky throws on clouds, ground and leaves. Ray
-    // does not take it from the sun, so it has to follow here. With the 0.34 of
-    // the Earth a distant moon had bright clouds before a dark brown sky.
-    const double size = std::min(radius / sunRadius / far, widest / today(8));
-    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
-        + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + number(today(7) * strength) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
-
+    if (!putSun(text, now.sun, light)) return {{}, {}, {}, {}, {}, noSun};
     const auto sunHigh = [&](const sky::Spot& at) {
         const double is = std::round(sky::seen(now.sun, at).height / degree);
         return is < 0 ? "the sun is " + plain(-is, 0) + " degrees below the horizon, the highest that it gets there" : "the sun stands " + plain(is, 0) + " degrees high";
@@ -229,9 +294,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (wish.sky && !dark)
         for (const auto& o : now.others)
             if (places::dot(places::unit(o.at), now.sun) > std::cos(std::asin(std::min(1., o.radius / places::length(o.at)))))
-                if (o.radius / places::length(o.at) > radius / sunRadius / far * .27 * degree) said << o.id + " stands before the star, so it would be dark here. In Ray the day goes on.";
-    if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
-    if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
+                if (o.radius / places::length(o.at) > light.size * .27 * degree) said << o.id + " stands before the star, so it would be dark here. In Ray the day goes on.";
+    said << light.said();
     if (value(body, "air").toString() == "lost") said << id + " has no air. Its sky would be black.";
     const auto water = value(body, "water").toString();
     if (!table.isEmpty()) said << "Snow lies where the climate of " + id + " puts it, for more than half of the year.";

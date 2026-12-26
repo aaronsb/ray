@@ -47,6 +47,11 @@ struct Sky {
 };
 // Of a body that has turned so far that the sun stands over longitude 0. Nothing if the data do not say where it stands.
 std::optional<Sky> of(const QJsonArray& bodies, const QString& id);
+// A body seen from space, with its sunlit side, its rings and some of its moons. Here
+// directions go along the picture: x to the right, y up and z back to the eye, which is where
+// places count from. The body itself is one of `others`, so many meters away as `away` says.
+struct Before { Sky sky; double grown; }; // grown: one true meter, in those of the picture
+std::optional<Before> before(const QJsonArray& bodies, const QString& id, double away);
 Sky turned(Sky sky, double noon); // the same when the sun stands over this longitude, in radians
 
 // The longitude over which the sun has to stand to be this high at a place in the

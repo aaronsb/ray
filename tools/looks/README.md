@@ -17,4 +17,13 @@ With `sky` in the wish, for a Ray that knows `distant` with a `light` of its own
 - **Light.** Each body says from where its star shines on it and how strongly, against the light on the ground here.
 - **Stars** are those of [tools/neighborhood](../neighborhood) down to magnitude 6.5, made up from the seed. They come as a file beside the scene.
 
-Ray's own planet stands in for every body with ground, with its own size, coasts, plants and air. `said` holds plain sentences about what the picture does not show, such as ice. A body without ground gets no scene, and `refused` says why.
+Ray's own planet stands in for every body with ground, with its own size, coasts, plants and air. `said` holds plain sentences about what the picture does not show, such as ice. A body of which nothing says how much light it gets has no scene, and `refused` says why.
+
+## Giants
+
+A giant or a planet hulled in hydrogen has no ground. With `sky` in the wish it has one place, `orbit`, from where it is 40 degrees wide, or its rings 60. The star stands 60 degrees to the side, so three quarters of the disc have light. Of all such places it is one that is a little above the sunlit side of the rings and has moons in the picture.
+
+- **Around the camera.** Ray takes a camera only up to 100,000 km from its own planet, and has no scene without one. So the camera hangs 90,000 km above that planet, looks away from it, and the system stands around the camera. The planet of Ray then is a small ball below and behind.
+- **Lengths** are scaled so that the giant is 30,000 km away, whatever its size. All angles are true from the start of the scene, and the way there takes 40 seconds at the fastest flight. Nobody can land.
+- **Light** is drawn at half to one and a half times that of the Earth, since nothing else is lit there and a camera would set itself to the giant.
+- Ray draws giants round, though they are a little flat, and one ring of several.
