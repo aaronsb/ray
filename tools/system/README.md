@@ -1,6 +1,6 @@
 # A star system from one seed
 
-`system` works out a star, its planets, their moons and rings from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
+`system` works out a star, its planets, their moons and rings, and its belts from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
 
 ```sh
 cmake -S tools/system -B build-system && cmake --build build-system
@@ -32,7 +32,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **`null` with `none`** states that there is no such thing. A limit is something else, see below.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
-- **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1. [kept-1797.jsonl](kept-1797.jsonl) is another, with a broad ring around `p16` and an ocean on `p4`.
+- **A kept file** has `{"kept":"2026-12-25","generator":4}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1. [kept-1797.jsonl](kept-1797.jsonl) is another, with a broad ring around `p16` and an ocean on `p4`. [kept-278.jsonl](kept-278.jsonl) has two belts, one between its planets and its giant, and a small world with a moon where water may be liquid.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
 ## Real stars and planets
@@ -89,7 +89,35 @@ A ring is countless pieces, from dust to blocks of ice, kept as one entry. No di
 | Uranus | 58,700 km | 51,149, Epsilon |
 | Neptune | 58,400 km | 62,933, Adams |
 
-No number was tuned to these four, but they were known when the rule was chosen. The seen edges are from the NASA fact sheets, for [Jupiter](https://nssdc.gsfc.nasa.gov/planetary/factsheet/jupringfact.html), [Saturn](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html), [Uranus](https://nssdc.gsfc.nasa.gov/planetary/factsheet/uranringfact.html) and [Neptune](https://nssdc.gsfc.nasa.gov/planetary/factsheet/nepringfact.html). The thin outer rings of dust, such as Saturn's E ring, are left out. So are bands within a ring, and belts around a star.
+No number was tuned to these four, but they were known when the rule was chosen. The seen edges are from the NASA fact sheets, for [Jupiter](https://nssdc.gsfc.nasa.gov/planetary/factsheet/jupringfact.html), [Saturn](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html), [Uranus](https://nssdc.gsfc.nasa.gov/planetary/factsheet/uranringfact.html) and [Neptune](https://nssdc.gsfc.nasa.gov/planetary/factsheet/nepringfact.html). The thin outer rings of dust, such as Saturn's E ring, are left out. So are bands within a ring.
+
+## Belts
+
+A belt is countless bodies that never grew into a planet, kept as one entry with the star as its parent. A star has at most two, `b1` beyond its last planet and `b2` between two planets. `--all` says why one is missing.
+
+- **Edges:** a planet sweeps 1.3 (its mass / the star's)^(2/7) of its orbit clean ([Wisdom 1980](https://ui.adsabs.harvard.edu/abs/1980AJ.....85.1122W)). One as heavy as Neptune sweeps up to where bodies go round twice for one of its turns, and outward to where they go round twice for three. Beyond the last planet a belt ends with the disk.
+- **Which gap:** the widest beside a giant, since the giant keeps bodies from growing together. Where no giant explains it, a gap has to have room for a whole planet that is missing. Its outer edge has to be 10 times as far as its inner one, **a free choice**, made so that a fifth to a quarter of all systems have an inner belt.
+- **How broad:** the outer edge is at most 4 times as far as the inner one, a free choice. Further in the bodies meet so much more often that they are gone.
+- **Mass:** the solids that no planet took there (`leftover`), times the share that is still there (`survives`). That share is drawn, from .00003 to .003, and is **a free choice**.
+- **Wearing down:** bodies in a belt grind each other to dust, and that sets a limit that falls with age ([Wyatt and others 2007](https://arxiv.org/abs/astro-ph/0610102), equation 19). How much the bodies withstand, 10,000 J/kg, is a free choice. A belt under a millionth of an Earth is not listed.
+- **Matter:** `ice` as for planets, by the frost line at the middle of the belt.
+- **Paths:** `eccentricity` is the mean of its bodies, drawn from .03 to .15, a free choice. `inclination` is half of it, in radians.
+- **Bodies:** the number above a size falls with the square of the size, so the `largest` one has half of the mass. `bodies` counts those above 1 km.
+
+Our own system has both belts [as stated values](sun.jsonl) with their sources. This is what the rule gives for them:
+
+| | Worked out | Seen |
+| --- | ---: | --- |
+| Main belt, edges | 1.69 to 3.28 au | 2.06 to 3.27 |
+| Main belt, bodies above 1 km, from its mass | 1.0 million | 1.2 million, give or take 0.5 ([Tedesco and Desert 2002](https://www.esa.int/Our_Activities/Space_Science/New_study_reveals_twice_as_many_asteroids_as_previously_believed)) |
+| Kuiper belt, edges, with 59 au for the disk | 39.5 to 59 au | 40 to 47, the main part ([Petit and others 2011](https://arxiv.org/abs/1108.4836)) |
+| Kuiper belt, solids left | none | |
+
+- **The Kuiper belt comes out empty.** Uranus and Neptune are taken to have grown where they are, and there they use up all solids out to the edge of the disk. They probably grew closer in and moved out later, and the generator knows no planets that move.
+- **The main belt** keeps .00004 of what was there, near the lower end of what is drawn.
+- **Far out there are too few small bodies:** the masses come from [Pitjeva and Pitjev 2018](https://arxiv.org/abs/1811.05191), and with that of the Kuiper belt the square gives some 2,000 bodies above 100 km, where [about 130,000](https://arxiv.org/abs/1108.4836) are estimated (Hahn and Malhotra 2005).
+
+**Not here yet:** comets, and a cloud of them far outside, like the Oort cloud around the Sun.
 
 ## How it works
 

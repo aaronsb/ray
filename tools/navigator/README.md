@@ -25,6 +25,7 @@ The chosen body stands at the left, what circles it in a line to the right from 
 - **Distances** stand on a scale above the bodies, and a line leads from each place on it down to the body in its column. The scale is true but for its cuts. The widest gap is cut out if it takes more than 40 % of the scale and squeezes others to less than 30 pixels, and torn edges show where, with the length that is missing.
 - **Signs** at a body: its axis with an arrow for the way the near side moves, or a small triangle if it always turns one side to what it circles, and a second ring if air can stay.
 - **Rings** lie around a body, half of each behind it and half before it. They lean with its equator, and their edges are true in radii of that body. The hatching says ice or rock. A ring that lets more than 90 % of the light through keeps its edges only, and a narrow one is a single line. A ring that reaches further than 4 radii, such as a belt around a star, is named below the table and not drawn.
+- **Belts** around the root are a cloud of dots between the columns of their neighbors, or behind the last one. They are lines with `kind` "belt" and the same edges as a ring, and have no column, since they have no size of their own.
 - **Known and made up:** where the place of at least one planet is given, a body of which nothing is given has a dashed outline. In a system that is all made up, nothing is dashed.
 - **Origin of a value:** one without a sign is given, by a person or by a measurement. `*` is drawn from the seed, `=` follows from others, and `^` marks a mass that follows from a given `least-mass` and the angle of view. Where only a limit is given and no value, it stands as `>` or `<`. `-` does not apply, and `?` says that a relation was used beyond its range.
 - **Makers of the data:** if the data name their `sources`, the figure gives them credit in its last lines.
@@ -64,7 +65,7 @@ A mistake is answered with `{"error": "why"}` and ends nothing. The process ends
 
 - **`at`** is the body at the left, and `outward` the one it circles, or null.
 - **`bodies`** has each body of the figure once, with the number of bodies `around` it.
-- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, name, plate, breadcrumb, torn or edge. A ring has a rectangle at each of its two ends.
+- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, belt, name, plate, breadcrumb, torn or edge. A ring has a rectangle at each of its two ends.
 - **A plate** names its `file` also if it is not there yet, and `drawn` says whether the figure holds it. `guessed` has the words of a guess.
 - **`strip`** is null if all bodies fit. Otherwise it says which column the figure begins `from`, how many `columns` are in view `of` how many, how many pixels a `column` takes, and between which `left` and `right` they move. A drag by d pixels leads to `from` - d / `column`. At a torn edge stands a place named edge with its `side` and the `count` of bodies beyond.
 - **`hidden`** counts the bodies left out, and those that step back have `back`.
@@ -92,7 +93,7 @@ Between rows of one system a line joins each body with itself, and it stands upr
 
 - There is no window. The figure is a picture, and the map says what was clicked.
 - A second star and orbits that are not round are not drawn.
-- The rows for tuning leave out rings.
+- The rows for tuning leave out rings and belts.
 - The figure needs a radius for each body and takes distance as the order along the line. Data without them, such as a family over some generations, get a table only.
 - At most eight minors stand in a column, and the figure says how many more there are.
 

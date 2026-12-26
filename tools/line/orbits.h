@@ -73,7 +73,16 @@ class OrbitsPane : public QWidget {
         orbits::Path path;
         bool air = false;
     };
-    enum Step { Alone, Main, All }; // how much of a body shows: itself with its rings, the main group of what circles it, or all of that
+    // Countless bodies around a star. Some dots stand for them, each on a path of its own.
+    struct Belt {
+        struct Dot { orbits::Vec way; double even, truly; }; // where it stands on an orbit of size 1, and the size in both scales
+        QString id, parent, kind;
+        double from = 0, to = 0; // au
+        QJsonObject data;
+        std::vector<Dot> dots;
+        std::vector<QPointF> drawn; // where they were in the last picture
+    };
+    enum Step { Alone, Main, All, Cloud }; // how much of a body shows: itself with its rings, the main group of what circles it, all of that, or up to the end of a belt
     struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
     struct Sign { QString name, far, kind; orbits::Vec way; bool made; }; // made: up, as the stars around are
     struct Spot { QString id, word, line; QPointF middle; double size = 0; QRectF box; }; // line: what a click sends
@@ -85,6 +94,8 @@ class OrbitsPane : public QWidget {
     QHash<QString, size_t> index;
     struct Ring { double from, to; QString kind; }; // in radii of the Earth
     QHash<QString, std::vector<Ring>> rings;        // by the body they lie around
+    std::vector<Belt> belts;
+    QString cloud;   // the belt that the view shows
     double most = 1; // au for a length of 1 in the true scale
     QHash<QString, std::vector<std::pair<double, double>>> steps; // au and the even size, for what circles a body
     // The view stands at a body, and `away` from it once somebody has moved it.
@@ -102,6 +113,9 @@ class OrbitsPane : public QWidget {
     QElapsedTimer closing;     // of the reticle
 
     void read();   // the bodies, from what the line says
+    void scatter(Belt& belt) const; // the dots of a belt, the same each time
+    const Belt* beltAt(const QString& id) const;
+    std::vector<std::pair<double, double>> sizesOf(const QString& id, double mix) const; // of the orbits and belts around a body, and the farthest point of each
     void follow(); // the line is somewhere, or knows something new
     double sizeOf(const Body& b, double mix) const;
     orbits::Vec placeOf(const QString& id, double mix) const;

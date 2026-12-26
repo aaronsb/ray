@@ -94,6 +94,10 @@ def by_text():
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
+    # A belt is one of the bodies around its star, with its edges where others have one distance.
+    said = "\n".join(all_of(script(f"load {ROOT}/tools/system/kept-278.jsonl\nlist\ntree\ngrep belt\nat b2\nup\nfilter kind=belt\n"), "said"))
+    assert "10 planets, 2 belts, 1 with air" in said and said.count("1.74 to 6.94 au") == 2 and '2 bodies for "belt"' in said and "2 of 30 bodies: b2, b1" in said, said
+
     # The generator says where the bodies stand, and nobody here makes it up.
     placed = changed(script("at star\n"), "bodies")[-1]
     assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"
@@ -340,7 +344,7 @@ def completes(folder):
         assert tab("set ") == ("set ", ["mode", "size", "lines", "atlas", "atlas-with-others", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
-        assert tab("load ") == ("load ", ["1797", "190", "sun"]) and tab("load 17") == ("load 1797", [])
+        assert tab("load ") == ("load ", ["1797", "190", "278", "sun"]) and tab("load 17") == ("load 1797", [])
         assert tab(f"load {ROOT}/tools/sys") == (f"load {ROOT}/tools/system/", [])
         assert tab(f"load {ROOT}/tools/system/kept-1") == (f"load {ROOT}/tools/system/kept-1", [f"{ROOT}/tools/system/kept-{n}.jsonl" for n in (1797, 190)])
         # Only where one can go.

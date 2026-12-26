@@ -277,9 +277,9 @@ class Scope:
         self.right = width - LEFT
         self.system, self.plates, self.guesses = system, Path(plates) if plates else None, []
         by_id = {b.id: b for b in system.bodies}
-        self.ring = next((ring for ring in system.rings if ring.id == at), None)  # shown at the body it lies around
-        if self.ring:
-            at = self.ring.parent
+        self.part = next((part for part in (*system.rings, *system.belts) if part.id == at), None)  # a ring or a belt, shown at the body it lies around
+        if self.part:
+            at = self.part.parent
         if at is not None and at not in by_id:
             raise ValueError(f"no body {at}. There are {', '.join(by_id)}")
         self.root = by_id[at] if at else system.roots()[0]
@@ -288,6 +288,9 @@ class Scope:
         self.minors = {b.id: [m for m in system.around(b) if m.id not in hide] for b in self.majors}
         inside = [m for b in found[1:] for m in system.around(b)]
         self.hidden = len(found) - 1 + len(inside) - len(self.majors) - sum(map(len, self.minors.values()))
+        around = [belt for belt in system.belts if belt.parent == self.root.id]
+        self.belts = [belt for belt in around if belt.id not in hide]
+        self.hidden += len(around) - len(self.belts)
         self.back = set(back) - {self.root.id}  # all else is seen from the root, so it never steps back
         self.chain = [self.root]
         while self.chain[0].parent in by_id:
@@ -427,7 +430,7 @@ class Scope:
         g, x = self.g, LEFT
         g.text(x, 40, self.system.title, style="b", big=2)
         x += 12 * len(painters.plain(self.system.title)) + 18
-        chain = self.chain + ([self.ring] if self.ring else [])
+        chain = self.chain + ([self.part] if self.part else [])
         for body in chain:
             here, wide = body is chain[-1], g.wide(body.name)
             g.text(x, 40, "›", color="thin")
@@ -484,9 +487,27 @@ class Scope:
                 below = spots[body.id][-1] + high
             lowest = max(lowest, below + (30 if len(self.minors[body.id]) > MOST_MINORS else 16))
         with self.window():
+            for belt in self.belts:
+                self.belt(belt, y + 76, line, min(48, largest))
             for body, x in self.seen:
                 self.major(body, x, line, spots[body.id])
         return lowest
+
+    def belt(self, belt, names, line, half):
+        """A cloud of dots between the columns of its neighbors, or behind the last. It has no size to compare, and no column."""
+        g, kind = self.g, "faint" if belt.id in self.back else kind_of(belt)
+        i = sum((b.get("distance") or 0) < math.sqrt(belt.get("inner") * belt.get("outer")) for b in self.majors)
+        x = self.begins + self.column * (i - self.start) - (10 if i == len(self.majors) else 0)
+        for k in range(44):  # evenly without a pattern, by two steps that never meet, and denser toward the middle
+            across, up = (k * .7548777 % 1) * 2 - 1, (k * .5698403 % 1) * 2 - 1
+            a, b = x + 8 * across * abs(across) ** .3, line + half * up
+            g.path([(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1), (a, b)], kind, fill=kind)
+        self.place("belt", x - 10, line - half, x + 10, line + half, body=belt.id)
+        wide = g.wide(belt.name) / 2 + 3
+        beside = [g.wide(self.majors[j].name) / 2 for j in (i - 1, i) if 0 <= j < len(self.majors)]
+        if i < len(self.majors) and wide + max(beside) < self.column / 2:  # else the card says it
+            g.text(x, names, belt.name, "middle", "faint" if belt.id in self.back else "thin")
+            self.place("name", x - wide, names - 13, x + wide, names + 5, body=belt.id)
 
     def ball(self, line):
         """Where a window draws the root as a ball that turns, and what it has to know for that."""
@@ -516,7 +537,7 @@ class Scope:
 
     def way_up(self, line):
         """A diamond left of the root for what it circles. A click on it leads there."""
-        chain = self.chain + ([self.ring] if self.ring else [])
+        chain = self.chain + ([self.part] if self.part else [])
         if len(chain) < 2:
             return
         g, up, kind = self.g, chain[-2], kind_of(chain[-2])
@@ -654,7 +675,7 @@ class Scope:
         g, x = self.g, 36
         minors = [b for around in self.minors.values() for b in around]
         rings = [ring for around in self.rings.values() for ring in around]
-        present = {kind_of(b) for b in (self.root, *self.majors, *minors, *rings)}
+        present = {kind_of(b) for b in (self.root, *self.majors, *minors, *rings, *self.belts)}
         for kind in (k for k in KINDS if k in present):
             g.path(ring(x, y, 10), kind, fill=kind + " tint")
             hatch(g, x, y, 10, kind)
@@ -687,6 +708,11 @@ class Scope:
             for size in (8, 14):
                 g.path([(x + 14 + size * math.cos(i * math.pi / 20), y - 3 + OPEN * size * math.sin(i * math.pi / 20)) for i in range(41)])
             x = explain(38, "ring above the equator")
+        if self.belts:
+            x, y = room(24, "belt of small bodies")
+            for a, b in ((0, 0), (5, -7), (10, -2), (3, 5), (14, -9), (13, 4), (8, 2)):
+                g.path([(x + a, y - 2 + b), (x + a + 1, y - 2 + b), (x + a + 1, y - 1 + b), (x + a, y - 1 + b), (x + a, y - 2 + b)], fill="ink")
+            x = explain(24, "belt of small bodies")
         if any(map(self.system.invented, [b for b in (*self.majors, *minors) if b.made_up][:1])):
             x, y = room(24, "not known, made up")
             g.path(ring(x + 8, y - 3, 8), dash=INVENTED)
@@ -736,8 +762,8 @@ class Scope:
         """What lies where in the picture, for a window that wants to know what somebody clicked."""
         shown = {place["body"] for place in self.places if "body" in place}
         bodies = [{"id": b.id, "name": b.name, "kind": b.kind, "parent": b.parent, "around": len(self.system.around(b))} | ({"back": True} if b.id in self.back else {})
-                  for b in (*self.system.bodies, *self.system.rings) if b.id in shown]
-        outward = self.root.id if self.ring else self.chain[-2].id if len(self.chain) > 1 else None
+                  for b in (*self.system.bodies, *self.system.rings, *self.system.belts) if b.id in shown]
+        outward = self.root.id if self.part else self.chain[-2].id if len(self.chain) > 1 else None
         strip = {"from": self.start, "columns": self.count, "of": len(self.majors), "column": self.column, "left": self.begins, "right": self.right}
-        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": (self.ring or self.root).id, "outward": outward,
+        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": (self.part or self.root).id, "outward": outward,
                 "strip": strip if self.is_strip else None, "hidden": self.hidden, "bodies": bodies, "places": self.places, "accents": self.g.accents()}

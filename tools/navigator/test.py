@@ -452,6 +452,38 @@ class Rings(unittest.TestCase):
         self.assertNotIn("b.ring", wells.table(scope.system))
         self.assertEqual([b.id for b in scope.majors], ["a", "b", "c"])
 
+    def test_a_belt_is_dots_between_its_neighbors_and_no_column(self):
+        """In its gap, whatever is hidden, or behind the last. It can be clicked, and steps back as others do."""
+        def belt(id, inner, outer, **more):
+            return ring(id, "s", inner, outer, "au") | {"kind": "belt"} | more
+
+        planets = [body(id, "planet", "s", orbit=k + 1, **{"class": value("giant")}) for k, id in enumerate("abcd")]
+        made = system(body("s", "star", radius=100), *planets, belt("inner", 2.2, 2.7, **{"class": value("rock", origin="follows")}), belt("outer", 5, 9))
+        plain, scope = Scope(system(body("s", "star", radius=100), *planets)), Scope(made)
+        spots = {p["body"]: p for p in scope.map()["places"] if p["what"] == "belt"}
+        middle = {id: x for (b, x) in scope.seen for id in [b.id]}
+        self.assertEqual(plain.xs, scope.xs)
+        self.assertEqual(plain.scale, scope.scale)
+        for id, low, high in (("inner", middle["b"], middle["c"]), ("outer", middle["d"], scope.right)):
+            self.assertTrue(low < spots[id]["x"] and spots[id]["x"] + spots[id]["width"] <= high + 1, id)
+        dots = [step[1] for step in scope.g.steps if step[0] == "path" and step[4] == "rock"]
+        self.assertGreater(len(dots), 30)
+        self.assertTrue(all(middle["b"] < x < middle["c"] for dot in dots for x, _ in dot))
+        self.assertEqual({b["id"]: b["kind"] for b in scope.map()["bodies"]}["outer"], "belt")
+        self.assertNotIn("outer", [b.id for b in scope.majors])
+        there = Scope(made, "inner").map()
+        self.assertEqual((there["at"], there["outward"]), ("inner", "s"))
+        less = Scope(made, hide=("inner", "a"))
+        self.assertEqual([p["body"] for p in less.map()["places"] if p["what"] == "belt"], ["outer"])
+        self.assertEqual(less.hidden, 2)
+        self.assertFalse([step for step in Scope(made, back=("inner",)).g.steps if step[0] == "path" and step[4] == "rock"])
+        with self.assertRaisesRegex(ValueError, "belt"):
+            system(body("s", "star", radius=100), belt("odd", 3, 2))
+        # On a strip it moves with its neighbors, and shows only in the window.
+        many = system(body("s", "star", radius=100), *(body(f"n{k}", "planet", "s", orbit=k + 1) for k in range(30)), belt("far", 20.2, 20.8))
+        self.assertFalse([p for p in Scope(many).map()["places"] if p["what"] == "belt"])
+        self.assertEqual(len([p for p in Scope(many, start=16).map()["places"] if p["what"] == "belt"]), 1)
+
     def test_each_edge_of_a_ring_has_its_own_origin(self):
         def row(inner, outer):
             made = ring("b.r", "b", 15000, 25000)
