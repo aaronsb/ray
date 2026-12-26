@@ -26,7 +26,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `why BODY.PROPERTY` | where a value comes from. `why p12.map` says what the map of its surface is based on |
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
 | `picture [BODY]` | a body large, as it looks from space. `--plate` names the program that draws it, and it comes into the history when it is ready |
-| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, and `load sun` for our own system |
+| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, `load kinds` for one made-up planet of each kind, and `load sun` for our own system |
 | `sort well`, `sort orbit` | the order of the table |
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |

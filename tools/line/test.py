@@ -327,7 +327,7 @@ def completes(folder):
         assert tab("set ") == ("set ", ["mode", "size", "lines", "atlas", "atlas-with-others", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
-        assert tab("load ") == ("load ", ["1797", "190", "sun"]) and tab("load 17") == ("load 1797", [])
+        assert tab("load ") == ("load ", ["1797", "190", "kinds", "sun"]) and tab("load 17") == ("load 1797", [])
         assert tab(f"load {ROOT}/tools/sys") == (f"load {ROOT}/tools/system/", [])
         assert tab(f"load {ROOT}/tools/system/kept-1") == (f"load {ROOT}/tools/system/kept-1", [f"{ROOT}/tools/system/kept-{n}.jsonl" for n in (1797, 190)])
         # Only where one can go.
