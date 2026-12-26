@@ -89,6 +89,11 @@ struct RayPushConstants {
     float bgR, bgG, bgB;
     float skyAmbient;
     // Row 7: 16 bytes
+    // In fieldFlags, bits 24 through 27 hold the age of late trees.
+    // Keep water passes outside that counter, as in ray.comp.
+    static constexpr uint32_t lateShift = 24;
+    static constexpr uint32_t seaFlag = 1u << (lateShift + 4);
+    static constexpr uint32_t lakeFlag = 1u << (lateShift + 5);
     uint32_t fieldFlags;
     uint32_t updateGI;     // 0 display, otherwise light-field pass
     uint32_t numMeshes;  // Local mesh asset count

@@ -2991,9 +2991,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
     const bool drawSea = m_seaPass && m_levelPass && showing() == Show::Picture;
-    if (drawSea) pc.fieldFlags |= 1u << 28; // mark sea triangles for pass 37
+    if (drawSea) pc.fieldFlags |= RayPushConstants::seaFlag;
     const bool lakePicture = m_lakeLooks && m_levelPass && m_lakePicture && (preview || m_render.aperture == 0);
-    if (lakePicture) pc.fieldFlags |= 16777216u;
+    if (lakePicture) pc.fieldFlags |= RayPushConstants::lakeFlag;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
     if (distantShown()) pc.fieldFlags |= 8388608u;
@@ -3002,7 +3002,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
-        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15)
+            pc.fieldFlags |= (steps + 1) << RayPushConstants::lateShift;
         // Places on the ground forget them altogether, see cellSun there. When
         // many tiles come one after the other they get some frames in between,
         // or none would ever have more than a ray or two.
