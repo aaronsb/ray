@@ -168,6 +168,20 @@ static void ownSystem(const std::string& file) {
     }
     for (const auto& [id, air] : std::map<std::string, std::string>{{"mercury", "lost"}, {"venus", "can stay"}, {"earth", "can stay"}, {"mars", "can stay"}, {"moon", "lost"}, {"io", "lost"}, {"titan", "can stay"}, {"jupiter", "hydrogen"}})
         check(s.get(*s.find(id), "air").text == air, "the air of " + id + " is " + s.get(*s.find(id), "air").text);
+    // The color of bare ground, against what is measured at 640, 550 and 440 nm. The hues of the Moon and
+    // of Mars were taken for the rule, so Mercury and the deserts of the Earth are what tests it.
+    struct Ground { const char* id; double red, green, blue, hue, bright; }; // within: of red and blue over green, and of the mean
+    for (const Ground& g : {Ground{"moon", .155, .136, .113, .02, .25}, {"mercury", .158, .142, .105, .13, .4}, {"mars", .250, .170, .088, .02, .05}, {"earth", .244, .165, .100, .15, .3}}) {
+        const auto c = s.get(*s.find(g.id), "ground-color").list;
+        if (c.size() != 3) { check(false, std::string(g.id) + " has no color of its ground"); continue; }
+        const double red = c[0] / c[1] / (g.red / g.green) - 1, blue = c[2] / c[1] / (g.blue / g.green) - 1, bright = (c[0] + c[1] + c[2]) / (g.red + g.green + g.blue) - 1;
+        std::printf("our own system: ground of %s %.3f %.3f %.3f, red %+.0f %%, blue %+.0f %%, brightness %+.0f %%\n", g.id, c[0], c[1], c[2], 100 * red, 100 * blue, 100 * bright);
+        check(std::max(std::abs(red), std::abs(blue)) <= g.hue && std::abs(bright) <= g.bright, std::string("the ground of ") + g.id + " has another color");
+    }
+    const auto venus = s.get(*s.find("venus"), "ground-color").list, ganymede = s.get(*s.find("ganymede"), "ground-color").list;
+    check(venus.size() == 3 && venus[0] == venus[2] && venus[0] < .15, "the ground of Venus is not dark and gray");
+    check(ganymede.size() == 3 && ganymede[0] == ganymede[2] && ganymede[0] > .3, "the ice of Ganymede has a hue");
+    check(!s.get(*s.find("jupiter"), "ground-color").is(), "Jupiter has a ground");
     // The four rings are stated. Worked out instead, their outer edges come close.
     Read without = read;
     without.statements.erase(std::remove_if(without.statements.begin(), without.statements.end(), [](const Statement& s) { return s.kind == Ring; }), without.statements.end());
@@ -422,8 +436,8 @@ static void climates(const std::string& folder) {
             check(why(g, "p12", "water").find("by the climate") != std::string::npos, "nobody says that the climate decides about water");
         }
     }
-    long there = 0;
-    for (uint64_t seed : {1, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
+    long there = 0, facing = 0;
+    for (uint64_t seed : {1, 12, 66, 989, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
         Graph g(systems(), seed);
         g.parts = {"climate"};
         const std::string out = asLines(g);
@@ -435,13 +449,22 @@ static void climates(const std::string& folder) {
         for (Entry* e : g.entries()) if (e->kind & (Planet | Moon) && g.get(*e, "warmth").is()) {
             const auto number = [&](const char* name) { return g.get(*e, name).number; };
             ++there;
+            const bool faces = !g.get(*e, "sun-day").is(); facing += faces;
+            check(g.get(*e, "latitudes").is() != faces && g.get(*e, "snow-line").is() != faces && g.get(*e, "from-noon").is() == faces && (faces || !g.get(*e, "thawed").is()), e->id + " goes by latitude and by the angle from noon, or by neither, seed " + std::to_string(seed));
+            if (faces) {
+                const Value& eye = g.get(*e, "thawed");
+                check(eye.is() == g.get(*e, "white").is() && eye.is() == eye.none.empty(), e->id + " has half an eye or no reason, seed " + std::to_string(seed));
+                check((g.get(*e, "water").text == "may be liquid") == (g.get(*e, "from-noon").list[0] > 273.16) && (!eye.is() || (eye.number > 0) == (g.get(*e, "water").text == "may be liquid")), e->id + " has another word for water than its eye, seed " + std::to_string(seed));
+                check(g.get(*e, "from-noon").list.size() == 19 && !g.get(*e, "latitudes").none.empty() && !g.get(*e, "warmth").note.empty(), e->id + " does not say what is missing, seed " + std::to_string(seed));
+                continue;
+            }
             const auto& hot = g.get(*e, "latitudes").list;
             if (const std::string word = g.get(*e, "water").text; word == "frozen") check(*std::max_element(hot.begin(), hot.end()) < 273.16 || number("white") > .9 || number("climate-pressure") < .0062, e->id + " is frozen and warm, seed " + std::to_string(seed));
             else if (word == "may be liquid") check(number("white") <= .9, e->id + " is wet and white, seed " + std::to_string(seed));
             check(number("warmth") > 0 && number("warmth") < 1500 && number("white") >= 0 && number("white") <= 1 && number("cloud") >= 0 && number("cloud") <= 1 && number("sea") >= 0 && number("sea") <= 1, e->id + " has an odd climate, seed " + std::to_string(seed));
         }
     }
-    check(there > 5, "hardly any body has a climate");
+    check(there > 5, "hardly any body has a climate"), check(facing > 1, "no body that always faces its star has a climate");
 }
 
 // Where the bodies stand, as somebody reads it who knows nothing of places.h: by the lists alone.
@@ -516,6 +539,47 @@ static void refuses() {
     check(!fromLines("{\"id\":\"p1\",\"mood\":2}").remarks.empty(), "an unknown property is passed on without a word");
 }
 
+// How many bodies a search finds for a query.
+static long count(const std::string& conditions, uint64_t seeds, const std::set<std::string>& parts = {}, const Read& in = {}) {
+    const std::string out = search(systems(), {queryOf(systems(), conditions)}, in, seeds, parts, 0);
+    return std::atol(out.c_str() + out.find("\"bodies\":") + 9);
+}
+// Each planet of kinds.jsonl is found by the query of its name in kinds.txt, and by no other.
+static void namedKinds(const std::string& folder) {
+    std::ifstream in(folder + "kinds.jsonl"), named(folder + "kinds.txt");
+    const Read made = fromLines({std::istreambuf_iterator<char>(in), {}});
+    std::vector<Query> queries;
+    for (std::string line; std::getline(named, line);) if (line.erase(std::min(line.find('#'), line.size())); !line.empty()) queries.push_back(queryOf(systems(), line));
+    std::map<std::string, std::string> kinds;
+    std::istringstream lines(search(systems(), queries, made, 1, {"climate"}, 100));
+    for (std::string line; std::getline(lines, line);) {
+        const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find('"', at) - at); };
+        if (line.find("{\"found\"") == 0 && after("\"kind\":\"") == "planet") kinds[after("\"id\":\"")] += after("\"found\":\"") + " ";
+    }
+    check(queries.size() == 13 && kinds.size() == 13, "kinds.txt and kinds.jsonl do not have thirteen kinds");
+    for (const auto& [id, found_] : kinds) check(found_ == id + " ", "the planet " + id + " is found as " + found_);
+}
+static void searches() {
+    // A word that some body has stands for that alone, and else for all that contain it.
+    long rock = 0, ice = 0, all = 0;
+    for (uint64_t seed = 1; seed <= 100; ++seed) {
+        System s(seed);
+        for (Body* b : s.entries()) if (b->kind & (Planet | Moon)) ++all, rock += s.get(*b, "class").text == "rock", ice += s.get(*b, "class").text == "ice and rock";
+    }
+    check(rock > 50 && count("class=rock kind!=belt kind!=ring", 100) == rock, "class=rock finds other bodies than those of rock");
+    check(ice > 50 && count("class=ice kind!=belt kind!=ring", 100) == ice, "class=ice does not find ice and rock");
+    check(count("class!=rock kind!=belt kind!=ring kind!=star", 100) == all - rock, "class!=rock leaves out others than those of rock");
+    check(count("class!=ice kind!=belt kind!=ring kind!=star", 100) == all - ice, "class!=ice keeps ice and rock");
+    // With the climate its values count, and without it they can be asked for as well.
+    check(count("water=liquid", 1000) != count("water=liquid", 1000, {"climate"}) && count("warmth>270 air=stay", 100) > 0, "a search does not know the climate");
+    // What somebody states is looked through as it is.
+    Read own;
+    state(own, "p1.mass=2 jupiter"), state(own, "p1.orbit=.02"), state(own, "star.mass=1 sun");
+    check(count("class=giant mass>600 balance>900 star.mass>300000", 1000, {}, own) == 1, "a stated system is not looked through, or others are");
+    state(own, "p1.room=none");
+    check(count("mass=635.6", 1, {}, own) == 0 && count("star.mass>300000 kind=star", 1, {}, own) == 1, "a body that somebody took away is found");
+}
+
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
@@ -529,7 +593,7 @@ int main(int count, char** given) try {
         try { fromLines("{\"id\":\"p1\",\"tilt\":3}\n{\"id\":\"p2\",\"orbit\":-1}"); check(false, "a file with a negative orbit is taken"); } catch (const std::exception& e) { check(std::string(e.what()).find("line 2, orbit: orbit cannot be -1") == 0, e.what()); }
         for (const auto& [name, range] : systems().ranges) check(std::any_of(systems().rules.begin(), systems().rules.end(), [&](const Rule& rule) { return rule.name == name; }), "a range for " + name + ", which nothing has");
     }
-    circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
+    searches(), circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
@@ -538,7 +602,7 @@ int main(int count, char** given) try {
       const All old = everything(before), now = everything(after); for (const auto& name : differences(old, now)) check(name.rfind("p6", 0) && name.rfind("p7", 0) && name.rfind("p9", 0), "seed 14: 30 Earths at 11 au changed " + name); }
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
-    keptFile(folder + "kept-190.jsonl");
+    keptFile(folder + "kept-190.jsonl"), namedKinds(folder);
     { std::ifstream in(folder + "kept-1797.jsonl"); const Read r = fromLines({std::istreambuf_iterator<char>(in), {}}); besideBelts(r.seed, r.statements, r.kept); System s(r.seed, r.statements, r.kept); check(asLines(s).find("belt") == std::string::npos, "kept 1797 speaks of belts"); }
     {   // One that was kept with its belts has them for good.
         std::ifstream in(folder + "kept-278.jsonl");

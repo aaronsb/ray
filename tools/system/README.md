@@ -35,6 +35,42 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A kept file** has `{"kept":"2026-12-25","generator":4}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1. [kept-1797.jsonl](kept-1797.jsonl) is another, with a broad ring around `p16` and an ocean on `p4`. [kept-278.jsonl](kept-278.jsonl) has two belts, one between its planets and its giant, and a small world with a moon where water may be liquid.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
+## Looking for a kind of body
+
+```sh
+./build-system/system --find "class=rock air sea<.2 warmth>270" --seeds 1000 --with climate
+./build-system/system --queries tools/system/kinds.txt --most 0 --with climate   # how many of each kind
+./build-system/system - --find "water=liquid" < tools/system/sun.jsonl
+```
+
+`--find` looks through the seeds from 1 on, or through one system on standard input, and prints a line for each body that meets all conditions, with its seed. Behind them comes a line with the counts. A condition is a name with a word or a number, in the usual unit, or a name alone for some of it. `star.class=G` asks about the star. A word such as `ice` finds `ice and rock` too, unless a body that meets the rest is just that word. Each system works out only what is asked for, and conditions that need the climate come last, so 1,000 systems took .4 and .9 seconds for the first two lines here, on four cores.
+
+[kinds.txt](kinds.txt) gives names to thirteen such queries, from `lava` to `hot-giant`. The generator knows none of them. [How often each comes out](kinds.md), and what holds the rare ones back, stands on a page of its own.
+
+## The color of bare ground
+
+`ground-color` holds three shares, of red, green and blue light that ground without plants and snow sends back. How bright it is follows from `albedo`, of which no more than .35 counts, since the rest is cloud.
+
+| Ground | Hue | From |
+| --- | --- | --- |
+| Rock without air | that of soil from the Moon | sample 62231, .108 at 415 nm and .178 at 753 nm ([Pieters 1999](https://sites.brown.edu/relab/files/2022/02/Pieters_NV99_8025.pdf)), evenly between them |
+| Rock with iron under air | rust, that of Mars | its geometric albedo in three bands ([Mallama and others 2017](https://arxiv.org/abs/1609.05048), table 7). It sends back more of the infrared, so visible light gets .68 of `albedo` |
+| Ice | gray | |
+| Under more than 10 bar, where the light boils a sea away | dark gray, .1, a free choice | the ground of Venus is dark and has no color ([Pieters and others 1986](https://ui.adsabs.harvard.edu/abs/1986Sci...234.1379P/abstract)) |
+
+The hues of the Moon and of Mars went into the rule, so those two prove nothing. Mercury and the deserts of the Earth do. The last columns say how far the rule is off, and what the test allows.
+
+| | Rule | Measured | Hue | Brightness |
+| --- | --- | --- | --- | --- |
+| Moon | .127 .111 .092 | .155 .136 .113 | taken from it | 18 % darker, 25 allowed |
+| Mars | .252 .170 .088 | .250 .170 .088 | taken from it | taken from it |
+| Mercury | .101 .089 .074 | .158 .142 .105 (Mallama) | 12 %, 13 allowed | 35 % darker, 40 allowed |
+| Earth, mean of four deserts | .308 .208 .108 | .24 .17 .10 | 14 %, 15 allowed | 23 % brighter, 30 allowed |
+
+The Moon and Mercury come out dark because their measured numbers are for light that falls straight on and comes straight back. The deserts are the Sahara, the Gobi, the Atacama and those of Australia, read by eye from figure 17 of [Roccetti and others 2024](https://arxiv.org/abs/2407.18030). They differ by a factor of three among themselves.
+
+The row `iron` holds the core as well, so it says only whether there is any iron to rust, below .01 there is not. How warm the ground is does not count, since most bodies with dense air have no `warmth`. Titan comes out gray, for nothing here knows its haze.
+
 ## Real stars and planets
 
 What is known about a real system is stated, and the generator draws the rest. Such a file needs a `seed` of its own on the line of the star, for example made from its name. Without one it is seed 1, and all such stars get the same dice. Three things that observers bring along have rows of their own. A plain seed does not show them.
@@ -71,7 +107,8 @@ Each of them has the `note` that it is made up. The size, the shape and the lean
 - **`--with climate`** works out warmth, snow and cloud by [tools/climate](../climate/README.md): `warmth`, `latitudes`, `snow-line`, `white`, `cloud`, `freezes`, `settled` and what the air came to be. It takes 1 to 60 ms for a body. `--why p3.warmth` works without it.
 - **`water` follows the climate** with this option, where there is one: what thaws at some time of the year may be liquid. Without it the word goes by the light alone, as air and sea do in any case. `--why` says which of them decided.
 - **`albedo` and `balance` stay the guess** without a climate, since air and water are worked out from them first. The light that the climate sends back is `climate-albedo`.
-- **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 527 planets in 1,500 systems where water may be liquid, 337 always turn one side to their star and 159 have more than 2 bar.
+- **Where one side always faces the star** nothing goes by latitude, so `latitudes` and `snow-line` are empty and say why. `from-noon` has the warmth for each 10 degrees from the point under the star, and `thawed` the share of the ground above freezing. Under thin air neither `thawed` nor `white` is known.
+- **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 4,963 bodies with air in 2,000 systems 256 have one. Of the 632 that always face their star and get light for liquid water, 134 have one, 196 have more than 2 bar, 133 have no sea, 96 have too much carbon dioxide for the model, 56 would lose carbon dioxide to the far side, and 17 have less than .01 bar.
 
 ## Rings
 

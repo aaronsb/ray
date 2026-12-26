@@ -66,6 +66,7 @@ double night(const Sky& sky, const Spot& at);
 // Where to look, and how wide.
 struct View { Seen to; double half = 0; }; // half: the angle from the middle of the picture to its upper edge
 // By day toward the parent of a moon, with the sun if both fit, or else toward the sun.
-View byDay(const Sky& sky, const Spot& at);
+// `open` is where the sea is widest, for a view over it that has the sun not too far to the side.
+View byDay(const Sky& sky, const Spot& at, double open);
 View byNight(const Sky& sky, const Spot& at);
 } // namespace sky

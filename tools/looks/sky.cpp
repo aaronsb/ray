@@ -217,7 +217,7 @@ View holds(const Spot& at, double azimuth, double around, const std::vector<Thin
 }
 } // namespace
 
-View byDay(const Sky& now, const Spot& at) {
+View byDay(const Sky& now, const Spot& at, double open) {
     const auto sun = seen(now.sun, at);
     for (const auto& o : now.others) {
         if (o.id != now.about) continue;
@@ -230,9 +230,9 @@ View byDay(const Sky& now, const Spot& at) {
             if (const auto both = holds(at, it.azimuth + between / 2, 40, {parent, {now.sun, 2 * degree}}); both.half <= widest) return both;
         return holds(at, it.azimuth, 0, {parent});
     }
-    // As the scene had it: over the sea, and no further to the side than the sun asks for.
-    constexpr double before = 44.4 * degree, side = 14 * degree;
-    const double off = std::remainder(sun.azimuth - before, 2 * pi);
+    // Over the sea, and no further to the side than the sun asks for.
+    constexpr double side = 14 * degree;
+    const double off = std::remainder(sun.azimuth - open, 2 * pi);
     return {{4 * degree, sun.azimuth - std::clamp(off, -side, side)}, usual};
 }
 

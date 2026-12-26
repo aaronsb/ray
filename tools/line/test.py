@@ -40,7 +40,7 @@ for line in sys.stdin:
         elif isinstance(words[1], str) and not (os.path.exists("{folder}/new") and isinstance(words[2], (int, float))): print("Rejected scene command: STOPS must be a number from -10 to 10.", flush=True)
         elif len(words) > 2 and not isinstance(words[2], (bool, int, float)): print("Rejected scene command: ADAPTS must be on or off.", flush=True)
         elif isinstance(words[1], str): print("The exposure is " + words[1] + ", " + str(words[2]) + " stops.", flush=True)
-    if line.startswith('["goto","1-plates@'):  # west of longitude 0 all is sea, east of it 812.4 m high
+    if line.startswith('["goto","1-plates'):  # west of longitude 0 all is sea, east of it 812.4 m high
         at = [float(v) for v in json.loads(line)[1].split("@")[1].split(",")]
         deep = (0 if at[1] < 0 else 812.4) - at[2]
         if deep > .05 and not os.path.exists("{folder}/says-no-height"): print("This address is %.*f m below the %s, so the view is from there." % (deep < 1000, deep, "surface of the sea" if at[1] < 0 else "ground"), flush=True)
@@ -100,6 +100,21 @@ def by_text():
     # A belt is one of the bodies around its star, with its edges where others have one distance.
     said = "\n".join(all_of(script(f"load {ROOT}/tools/system/kept-278.jsonl\nlist\ntree\ngrep belt\nat b2\nup\nfilter kind=belt\n"), "said"))
     assert "10 planets, 2 belts, 1 with air" in said and said.count("1.74 to 6.94 au") == 2 and '2 bodies for "belt"' in said and "2 of 30 bodies: b2, b1" in said, said
+
+    # Bodies from many systems. Each row leads to one, and a kind is a name for conditions.
+    lines = script("find 300 sea>.9 water=liquid\nfind 300 ocean\nfind 300 kinds\nfind 3 hot-giant\n")
+    said = all_of(lines, "said")
+    rows = lambda text: [row.split() for row in text.splitlines()[2:]]
+    assert "of 300 systems" in said[0] and "seed" in said[0].splitlines()[1] and rows(said[0]), said[0]
+    assert [r[:2] for r in rows(said[1])] == [r[:2] for r in rows(said[0])] and "of the kind ocean" in said[1], said[1]
+    table = {r[0]: int(r[1].replace(",", "")) for r in rows(said[2])}
+    assert len(table) == 13 and table["ocean"] == len(rows(said[1])) and table["ice"] > 500, table
+    assert said[3].startswith("No body of the kind hot-giant in 3 systems"), said[3]
+    seed, body = rows(said[1])[0][:2]
+    lines = script(f"seed {seed} {body}\n")
+    assert changed(lines, "at")[-1] == body and changed(lines, "seed")[-1] == seed and value(lines, body, "sea")["value"] >= .9 and "liquid" in value(lines, body, "water")["value"], lines
+    refused = all_of(script("find hats>3\nfind 0 ocean\n", code=1), "refused")
+    assert refused == ["There is no property hats.", "find looks through 1 to 20,000 systems."], refused
 
     # The generator says where the bodies stand, and nobody here makes it up.
     placed = changed(script("at star\n"), "bodies")[-1]
@@ -347,7 +362,7 @@ def completes(folder):
         assert tab("set ") == ("set ", ["mode", "size", "lines", "atlas", "atlas-with-others", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
-        assert tab("load ") == ("load ", ["1797", "190", "278", "sun"]) and tab("load 17") == ("load 1797", [])
+        assert tab("load ") == ("load ", ["1797", "190", "278", "kinds", "sun"]) and tab("load 17") == ("load 1797", [])
         assert tab(f"load {ROOT}/tools/sys") == (f"load {ROOT}/tools/system/", [])
         assert tab(f"load {ROOT}/tools/system/kept-1") == (f"load {ROOT}/tools/system/kept-1", [f"{ROOT}/tools/system/kept-{n}.jsonl" for n in (1797, 190)])
         # Only where one can go.
@@ -767,14 +782,14 @@ def anywhere(folder):
         lands = lambda count, where: until(lambda: len(gone()) == count and gone()[-1], f"Ray does not come to {where}: {gone()}")
         said = lambda: "\n".join(a.get("said", "") for a in one.heard())
         whole.type("go p12 31.5n, 14 E"), whole.type("stats")  # what somebody says meanwhile leaves the camera on its way
-        assert lands(3, "land").startswith("1-plates@31.5000000,14.0000000,814.40,"), gone()
+        assert lands(3, "land").startswith("1-plates-sea0.11@31.5000000,14.0000000,814.40,"), gone()
         # Once deep, once closer for another digit, and then on the ground.
         assert [float(a.split(",")[2]) for a in gone()] == [-1000, 312, 814.4], gone()
         assert ["viewpoint", "there"] in inside() and "(viewpoint there " in Path(whole.read("ray.args").splitlines()[-1]).read_text()
         assert {"line": "go p12 31.5 N 14 E", "from": "terminal"} in one.heard() and "the sun stands 10 degrees high" in said(), said()
         assert "below the ground" not in said() and "is-this" not in str([a for a in one.heard() if "ray" not in a]), "what the line asks for itself is heard"
         whole.type("go p12 31.5 S 14 W")
-        assert float(lands(6, "the sea").split(",")[2]) == 30 and gone()[-1].startswith("1-plates@-31.5000000,-14.0000000,"), gone()
+        assert float(lands(6, "the sea").split(",")[2]) == 30 and gone()[-1].startswith("1-plates-sea0.11@-31.5000000,-14.0000000,"), gone()
         until(lambda: "There is sea. The camera is 30 m above the water." in said(), "nobody says that this is the sea")
         whole.type("go p12 31.5 S 14 W orbit")
         assert lands(7, "the orbit").endswith(",5000000.00,0.00,-90.00"), gone()
@@ -920,7 +935,7 @@ if sys.argv[1] == "--map":
         stars = Path(whole.read("ray.args").splitlines()[-1]).with_name("sky.lights").read_text().splitlines()
         assert '(far-lights "sky.lights")' in day and len(stars) > 5000 and len(stars[1].split()) == 7
         until(lambda: '["viewpoint","surface"]\n' in whole.read("ray.in"), "no surface")
-        assert "(bare 0.4869 0.4869 0.4869)" in day and "(sea " not in day and "(ice " not in day, "a moon of ice has a sea, or plants"
+        assert "(bare 0.3500 0.3500 0.3500)" in day and "(sea " not in day and "(ice " not in day, "a moon of ice has a sea, or plants"
         whole.type("go p4.m1 orbit")  # the same hour, so the same scene
         until(lambda: '["viewpoint","orbit"]\n' in whole.read("ray.in"), "no orbit")
         assert '["scene"' not in whole.read("ray.in"), "the orbit loads another scene"
