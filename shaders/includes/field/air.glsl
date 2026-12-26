@@ -5,7 +5,7 @@
 // that leave the eye, see shafts.glsl. Then pass 30 follows the light along one
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 #include "shafts.glsl"
-#include "../ozone.glsl"
+#include "../air_way.glsl"
 const float airRadius = 6371000., airTop = 100000.;
 // How dense the air is against that of the Earth, 0 for none. The tables know it
 // already. Then what the sky gives by day against the Earth, and what the air of
@@ -504,10 +504,8 @@ vec3 airLight(vec3 dir, float far) {
 }
 // What the air between the camera and a surface does to its color.
 vec3 throughAir(vec3 color, vec3 dir, float far) {
-    float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
-    vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
-    vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    return color*exp(-far*airThick*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozoneBetween(a,b)))+airLight(dir,far);
+    vec3 end = pc.camPos+far*dir, way = airWay(airHeight(pc.camPos),airHeight(end),airRadius*dir.y+dot(end,dir),far,airRadius);
+    return color*exp(-airThick*(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z))+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().
