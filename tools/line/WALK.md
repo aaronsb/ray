@@ -61,7 +61,7 @@ To walk, click into Ray's window: W, A, S, D and the mouse. Two taps on the spac
 
 *Why:* Ray gets the light from the same values that you have just read in the table. It knows nothing of stars and orbits.
 
-**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. The snow lies where the climate of p12 puts it. The ice of the sea has one color that we chose. The line names what differs each time.
+**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 11 % of the ground, as that of p12 does, but the coasts are Ray's own. The snow lies where the climate of p12 puts it. The ice of the sea has one color that we chose. The line names what differs each time.
 
 ## 6. Look at the light itself
 

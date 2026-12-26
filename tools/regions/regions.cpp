@@ -2,6 +2,7 @@
 // the edge of the snow that lasts, as lines of longitude and latitude. README.md has the form.
 #include "../climate/printed.h"
 #include "../climate/table.h"
+#include "../looks/ground.h"
 #include "lines.h"
 #include <QFile>
 #include <QJsonDocument>
@@ -162,6 +163,9 @@ int run(int count, char** argument) {
     }
     const auto percent = [](double x) { return QString::number(100 * x, 'f', x < .01 && x > 0 ? 1 : 0) + " %"; };
     says << "Heights and coasts: Ray's own planet, " + percent(shares[Sea]) + " sea.";
+    // The map does not follow the graph yet, and the renderer does.
+    if (const auto its = looks::groundOf(body); its == looks::Ground::Ice || its == looks::Ground::Rock) says << "A stand-in: in Ray " + id + " has no sea.";
+    else if (const int now = looks::seaPercent(body); now != looks::usualSea) says << QString("A stand-in: in Ray %1 has %2 % sea and other coasts.").arg(id).arg(now);
     const auto own = climate::printedValue(body, "sea");
     if (known) says << "Warmth: the climate of " + id + (own.isDouble() ? ", which has " + percent(own.toDouble()) + " sea." : ".") << "No rain is known.";
     else says << "No climate is known: " + QString::fromStdString(c.outside) + ".";
