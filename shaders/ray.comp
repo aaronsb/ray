@@ -1958,7 +1958,7 @@ void sampleLight(uint i) {
         throughLeaf = material >= standMaterial ? (isCloud(material) ? 0. : .5) : materials[material].through;
         // Light a random piece of the group on the side in view, so that
         // shadows of the group on itself come out on average.
-        rngState = pcgHash(i ^ pcgHash(surface));
+        rngState = pcgHash(i); // not from the instance either, whose number is that of the slot
         vec3 any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
         vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
         float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
