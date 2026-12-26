@@ -462,9 +462,21 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         if (floating) move = in.forward * ahead + in.right * side + in.up * over;
         if (move.length2() > 1) move.normalize();
         const float share = ease > 0 ? -std::expm1(-dt / ease) : 1;
-        w.going += (move - w.going) * share, w.ran += (float(in.run) - w.ran) * share;
+        const btVector3 old = w.going - move;
+        const float change = w.ran - float(in.run);
+        w.going -= old * share, w.ran -= change * share;
         if ((move - w.going).length2() < 1e-6f) w.going = move;
-        const btVector3 stride = w.going * (dt * pace * (floating ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran));
+        const float extra = runSpeed - walkSpeed;
+        btVector3 travel = w.going * (dt * (walkSpeed + extra * w.ran));
+        if (w.flies && ease > 0) {
+            // Integrate direction times speed over the frame. Each has a
+            // decaying term, so their product also decays at twice the rate.
+            const float speed = in.run ? runSpeed : walkSpeed;
+            const float decay = ease * share;
+            travel = move * (dt * speed) + (old * speed + move * (change * extra)) * decay
+                     + old * (change * extra * decay * (1 - .5f * share));
+        }
+        const btVector3 stride = travel * (pace * (floating ? haste : 1));
         const float lift = w.shownY - w.eyeY();
         if (clear && w.flies) w.floats = true, w.grounds = false, w.went = stride;
         else w.advance(stride, in.jump || w.leap);

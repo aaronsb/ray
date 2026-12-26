@@ -456,6 +456,20 @@ int even(float h) {
         }
         CHECK(ends[1] - ends[0] < .02 * u && near(float(ends[1]), 2.2f * u, .16f * u)); // it starts a little slower than it stops
     }
+    // Flight eases both direction and speed. The distance to the moment
+    // the key is released must be independent of the number of frames.
+    auto accelerate = [&](int frames) {
+        Walker w(h);
+        w.fly(true);
+        w.start({0, h + 40 * u, 0});
+        w.ease = .35f;
+        Walker::Input in;
+        in.right = 1;
+        in.run = true;
+        for (int k = 0; k < frames; ++k) w.step(.1 / frames, in, 0, 0);
+        return w.eye().x;
+    };
+    CHECK(near(accelerate(1), accelerate(24), 1e-5f * u));
     // The scene may move at any time between two steps.
     Walker w(h);
     w.setFloor(0);
