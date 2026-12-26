@@ -95,7 +95,7 @@ A mesh has seven copies at most, because Ray treats a mesh with eight or more as
 
 ### Automatic exposure
 
-The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
+The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. High up, where white clouds fill the view, it falls earlier, and the dark of space does not count. That rule takes over little by little between 10 and 20 km. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
 ### Glass and mirrors
 

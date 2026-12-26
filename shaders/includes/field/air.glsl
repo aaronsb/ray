@@ -319,12 +319,12 @@ vec3 airScale(out vec3 sun) {
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
+#include "exposure.glsl"
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
-    bool high = fromHigh(); // white clouds fill the view, so the exposure falls earlier
-    float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
+    float now = standColor[0].w > 0. ? standColor[0].w : 1.;
+    vec2 sum = vec2(0.), seen = vec2(0.); // of all places, and of those that are not dark
     const ivec2 grid = ivec2(32,18);
-    int seen = 0;
     for (int k=0; k<grid.x*grid.y; ++k) {
         vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
         // What displayRGB pressed together comes apart again, or a white picture
@@ -334,15 +334,12 @@ void adaptEye() {
         if (peak > .75 && lights[0].intensity > 0.) c *= freePeak(peak)/peak;
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
-        // The dark of space tells nothing about the light.
-        if (bright < .03 && high) continue;
-        sum += log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
-        ++seen;
+        vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
+        sum += counts*log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
+        seen += counts;
     }
-    float mean = seen > 0 ? exp(sum/float(seen)) : .1, want = 1.;
-    if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
-    else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
-    want *= eyeSet.x;
+    vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
+    float want = eyeSet.x*exposureWanted(airHeight(pc.camPos),mean.x,mean.y,lampLit() ? 4000. : 7.);
     standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 
