@@ -75,10 +75,33 @@ STEPS = {
     "f": ("both", lambda f: run(f, "full", "driver")),
 }
 
+def alike(folder):
+    """What keeps the window from using what the second process has made? One scene, and only its pipelines."""
+    def go(name, debug, more):
+        env = {**os.environ, "QT_FORCE_STDERR_LOGGING": "1", "XDG_CACHE_HOME": str(folder / name), "RAY_LOG_SHADERS": "1", "RAY_PREPARE_SHADERS": "0", "MESA_SHADER_CACHE_DISABLE": "1", "__GL_SHADER_DISK_CACHE": "0"} | more
+        began = time.monotonic()
+        # Through env, so that nobody warms it up.
+        out = subprocess.run(["env", "./build/ray", *(["--debug"] if debug else []), *(more.get("ARGS") or "--scene scenes/optics/gem-spectrum.scene --frames 2 --screenshot /dev/shm/gem.png").split()], env=env, capture_output=True, text=True).stdout
+        return f"{time.monotonic() - began:.1f} s: " + "; ".join(f"{s} s {n} {how}" for n, how, s in re.findall(r"^Pipeline (.*): (built|from the cache), ([\d.]+) s", out, re.M) if float(s) > .2)
+    def second(name, debug=False, **more):
+        env = {**os.environ, "XDG_CACHE_HOME": str(folder / name), "RAY_LOG_SHADERS": "1", "RAY_PREPARE_ONLY": "0.016", "__GL_SHADER_DISK_CACHE": "0", "MESA_SHADER_CACHE_DISABLE": "1"} | more
+        began = time.monotonic()
+        subprocess.run(["./build/ray", *(["--debug"] if debug else []), "--prepare-shaders", ""], env=env, capture_output=True)
+        return f"{time.monotonic() - began:.1f} s"
+    print("window, nothing there:", go("x", False, {}), flush=True)
+    print("window again:", go("x", False, {}), flush=True)
+    print("window with the validation layers:", go("x", True, {}), flush=True)
+    print("and again:", go("x", True, {}), flush=True)
+    for like in ("", "swapchain"):
+        print(f"second process {like}:", second("y" + like, RAY_PREPARE_LIKE=like), "then the window:", go("y" + like, False, {}), flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(sys.argv[1] if len(sys.argv) > 1 else name)
         folder.mkdir(exist_ok=True)
+        if sys.argv[2:] == ["z"]:
+            sys.exit(alike(folder))
         print("From the start or the change to the pipelines / to the picture.")
         for step in sys.argv[2] if len(sys.argv) > 2 else STEPS:
             what, go = STEPS[step]

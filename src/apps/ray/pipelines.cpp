@@ -453,6 +453,7 @@ int prepareShaders(QVulkanInstance& instance, const QByteArray& key) {
         if (!offers(name.constData())) return fprintf(stderr, "This card has no %s.\n", name.constData()), 1;
     const bool tells = offers(CardFeatures::tells);
     if (tells) wanted << CardFeatures::tells;
+    if (qgetenv("RAY_PREPARE_LIKE").contains("swapchain")) wanted.prepend("VK_KHR_swapchain");
     std::vector<const char*> names;
     for (const auto& name : wanted) names.push_back(name.constData());
 
@@ -512,6 +513,7 @@ int prepareShaders(QVulkanInstance& instance, const QByteArray& key) {
             jobs.emplace_back(QString::fromStdString(p.name()), made.maker(isRoom ? room : light ? caustics : ray, light ? photons : of, p));
         }
 
+        if (const auto only = qgetenv("RAY_PREPARE_ONLY"); !only.isEmpty()) jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [&](const auto& j) { return !j.first.contains(only); }), jobs.end());
         // Half of the cores, and each pipeline goes into the file soon, so that
         // the next start goes on from here when this one is ended.
         std::mutex lock;
