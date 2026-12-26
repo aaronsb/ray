@@ -246,6 +246,7 @@ bool SceneSession::eventFilter(QObject* object, QEvent* event) {
     if (event->type() != QEvent::KeyPress || QApplication::activeModalWidget())
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
+    if (steering && steering(key->key())) return false; // Ctrl leads down, and D to the right
     // Workspace actions own their shortcuts. A standalone viewer has no menu bar.
     if (!direct || guest)
         return false;

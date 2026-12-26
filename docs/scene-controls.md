@@ -143,7 +143,8 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 
 | Gesture | Result |
 | --- | --- |
-| Left-drag empty space or middle-drag | Orbit |
+| Left-drag empty space | Orbit. On a land or a planet, look around from where the camera is |
+| Middle-drag | Orbit |
 | Shift+middle-drag | Pan in the screen plane |
 | Right-drag or Ctrl+right-drag | Move along the ground or vertically |
 | Wheel | Zoom |
@@ -172,6 +173,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | W A S D or arrows | Walk | `stride` | While walking |
 | Shift | Run | `stride` | While walking |
 | Space | Jump or rise | `stride` | While walking |
+| Ctrl | Sink | `stride` | While walking |
+| Q E | Roll | `stride` | While walking |
 | Space twice | Fly or land | `fly` | While walking on a land |
 | F3 | Copy address | `copy-address` | On a planet |
 | [ | Darker | `exposure` | In a landscape |
@@ -220,7 +223,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | Command | From a script | What it does |
 | --- | --- | --- |
 | `viewpoint NAME` | `["viewpoint","home"]` | Jump to a named viewpoint of the scene, or to home, where it started. |
-| `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. Lamps and other tracks keep moving. Works only outside the projection room. |
+| `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. In flight Space rises, Ctrl sinks, and Q and E roll. A click gives the picture the pointer, and Esc frees it. Lamps and other tracks keep moving. Works only outside the projection room. |
 | `stride FORWARD RIGHT UP RUN` | `["stride",1,0,0,true]` | Go on walking or flying without a key: forward, right and up as shares of full speed, and whether to run. Works only while walking. FORWARD, RIGHT and UP are numbers from -1 to 1. RUN is on or off. |
 | `fly` | `["fly"]` | Start or end flight. Works only while walking on a land. |
 | `turn DEGREES` | `["turn",90]` | Turn the camera on the spot, in degrees to the left. DEGREES is a number from -360 to 360. |
@@ -321,9 +324,12 @@ On a land or a planet you start in flight when the camera is more than 30 m abov
 | Mouse | Look around |
 | Shift | Run |
 | Space | Jump |
-| Space twice | On a land, start or end flight. Space also rises then, and the speed grows with the height over the ground |
+| Space twice | On a land, start or end flight. The speed of flight grows with the height over the ground |
+| Space, Ctrl | In flight, rise and sink |
+| Q, E | Roll to the left and right. In flight the view keeps its lean until you roll it back or land |
 | Wheel | Change the walking speed |
-| F7 or Esc | Return to the camera path, or to orbiting from where you stand |
+| Esc | Free the pointer and go on. A click into the picture gives it back |
+| F7, or Esc with a free pointer | Return to the camera path, or to orbiting from where you stand |
 
 The cursor is hidden and held in the window until you leave or switch to
 another window. If your desktop does not let Ray move the cursor, hold a

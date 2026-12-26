@@ -95,6 +95,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         }
 
         session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
+        session.steering = [&window](int key) { return window.steeredBy(key); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
             auto* r = window.renderer();
@@ -230,7 +231,10 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
-        QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
+            session.ready();
+            if (settings.walk && window.renderer()->here().land) window.startWalking();
+        });
         // The frame that arrives is still being recorded.
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (!embed) return owner; // the session shows it

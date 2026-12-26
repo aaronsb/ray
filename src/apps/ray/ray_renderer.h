@@ -244,6 +244,7 @@ public:
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
     bool setWalking(bool on);
+    void setRoll(float left); // -1 to 1, for as long as it stays
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
@@ -280,6 +281,8 @@ private:
 
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
+    float m_roll = 0;
+    std::optional<LandFrame::Vec> m_walkWaits; // the middle of the scene as long as it has not followed a far jump
     RayCamera m_walkCamera;           // the last camera that the walker set
     QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
@@ -806,6 +809,9 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
+    bool startWalking();
+    bool freePointer();
+    bool steeredBy(int key) const; // while the picture has the pointer
     // Lets this widget around the window take the mouse and the keys for it.
     // Otherwise the desktop gives the keyboard to the window on a click, and
     // nobody has it once the window goes with its scene.
@@ -868,7 +874,7 @@ protected:
 private:
     RayRenderer* m_renderer = nullptr;
     QPointF m_lastMousePos;
-    enum class Drag { None, Orbit, Pan, Ground, Grab };
+    enum class Drag { None, Look, Orbit, Pan, Ground, Grab };
     Drag drag = Drag::None;
     bool pointerRay(QPointF point, bool pick);
     void focusOutEvent(QFocusEvent*) override;
@@ -885,7 +891,7 @@ private:
     PointerHold m_pointer;
     QSet<int> m_walkKeys;
     quint64 m_lastSpace = 0;
-    bool m_holding = false, m_keyboard = false;
+    bool m_holding = false, m_keyboard = false, m_wantsPointer = false;
     bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
