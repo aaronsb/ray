@@ -9,14 +9,18 @@ import tempfile
 import time
 
 sys.path.insert(0, "tests")
+import gpu
 from live_splats import Viewer
 
 SCENES = ["planet/ridge", "showcase/cornell", "optics/gem-spectrum", "physics/pendant", "planet/town", "planet/forest"]
 
 
 class Quiet(Viewer):
-    def start(self, scene):
-        pass
+    """Without the validation layers, which need longer than the driver, and through env, so that nobody warms it up."""
+    def __init__(self, scene, **more):
+        self.log = open(scene.with_suffix(".log"), "w+")
+        self.run = subprocess.Popen(["env", "./build/ray", "--view", "--control-stdin", "--scene", str(scene)], env=gpu.environment(**more),
+                                    stdin=subprocess.PIPE, stdout=self.log, stderr=subprocess.STDOUT, text=True)
 
 
 def run(folder, ray, driver, prepare=False, scenes=SCENES):
