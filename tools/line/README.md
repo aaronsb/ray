@@ -217,6 +217,15 @@ A line that begins with a tab asks what Tab would make of the rest. Only who ask
 
 `now` comes once, to whoever connects. `--json` prints the same lines on standard output.
 
+## A tour with the real Ray
+
+```sh
+python3 tools/line/tour.py --ray build/ray --plate build-plate/plate --out tour     # one planet of each kind
+python3 tools/line/tour.py --ray build/ray --only p4,p12 --places all tools/system/kept-190.jsonl
+```
+
+[tour.py](tour.py) goes to every planet and moon of a system, to its surface or coast and into its orbit. It runs the line and Ray on a display that nobody sees, and leaves one picture with all places, `sheet.png`, and `table.md`: seconds until no tile was missing, frames per second, memory of the card, and all that was refused. It ends with code 0 only if every body answered at every place. Whether a picture is right, somebody has to see. `--jobs 2` runs two of Ray at once, which is faster and spoils the frame rates. It needs `kwin_wayland`, `dbus-run-session` and Pillow.
+
 ## What ties it to Ray
 
 [ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`, and [letters.h](letters.h) shares the letters of the figure with `tools/navigator`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
