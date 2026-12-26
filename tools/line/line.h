@@ -46,6 +46,8 @@ class Line {
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
     // Draws a body large, and tells when it is there. A reason, or nothing.
+    // What the map of a surface is based on, in sentences. A reason why there is none, or nothing.
+    std::function<QString(const QJsonArray& bodies, const QString& of, QString& said)> surface;
     std::function<QString(const QJsonArray& bodies, const QString& of)> paint;
 
     Line();
@@ -139,6 +141,7 @@ class Line {
     QString whole(QStringList& all) const;    // puts the whole names in. A reason, or nothing
     QStringList offers(Takes takes, const QString& start) const;
     QStringList names() const;            // of all commands, those of Ray too
+    bool mapped(const QString& id) const; // it has a map, so why BODY.map has an answer
     QMap<QString, QString> kept() const;  // the files in systems, by a short name
     std::vector<QJsonObject> values() const;
     // Lists (lists.cpp). offered: the names of a kind, for the list and for Tab alike.

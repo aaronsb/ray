@@ -37,7 +37,7 @@ Line::Line() {
     const auto which = [this](const QStringList& w) { return w.size() < 2 ? Ask{w[0] == "why" ? "why which body?" : w[0] + " which body?", "body", idsFromHere()} : Ask{}; };
     const auto value = [this, which](const QStringList& w) {
         if (const auto first = which(w); !first.question.isEmpty()) return first;
-        if (const auto* b = body(w[1]); b && w.size() < 3) return Ask{w[0] + " which value of " + w[1] + "?", "property", properties[b->kind]};
+        if (const auto* b = body(w[1]); b && w.size() < 3) return Ask{w[0] + " which value of " + w[1] + "?", "property", properties[b->kind] + (w[0] == "why" && mapped(w[1]) ? QStringList{"map"} : QStringList())};
         return Ask{};
     };
     words = {
@@ -249,6 +249,7 @@ Line::Line() {
              if (ran.code) return QString::fromUtf8(ran.error).trimmed();
              QFile file(w.mid(1).join(' '));
              if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(ran.out) != ran.out.size() || !file.flush()) return file.fileName() + ": " + file.errorString();
+             if (w[2] == "map" && mapped(w[1])) return surface(data(), w[1], said);
              said = "Kept in " + file.fileName();
              return {};
          }},
@@ -648,7 +649,8 @@ QString Line::reach(const QString& name) const {
     for (int k = 0; k < parts.size() && !here.isEmpty(); ++k) here = !k && !top && body(parts[k]) ? parts[k] : step(here, parts[k]);
     return here;
 }
-bool Line::has(const QString& id, const QString& property) const { return body(id) && properties[body(id)->kind].contains(property); }
+bool Line::has(const QString& id, const QString& property) const { return body(id) && (properties[body(id)->kind].contains(property) || (property == "map" && mapped(id))); }
+bool Line::mapped(const QString& id) const { return surface && body(id) && (body(id)->kind == "planet" || body(id)->kind == "moon"); }
 
 QString Line::whole(QStringList& all) const {
     const auto* word = all.size() > 1 ? find(all[0]) : nullptr;
@@ -890,3 +892,4 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     }
     return {(head + common + (on ? " " : "")).toStdString(), {}};
 }
+        if (const auto dot = start.lastIndexOf('.'); word->name == "why" && done.size() == 1 && mapped(dot > 0 ? reach(start.left(dot)) : state.at)) options << start.left(dot + 1) + "map";
