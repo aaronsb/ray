@@ -1,9 +1,9 @@
 [project]
 site_name = "Ray’s Bouncy Castle"
-site_url = "https://aaronsb.github.io/ray/"
+site_url = "https://splativerse.github.io/ray/"
 site_description = "Explore Ray’s Gaussian splats, light transport, scene editor and physics."
-repo_url = "https://github.com/aaronsb/ray"
-repo_name = "aaronsb/ray"
+repo_url = "https://github.com/splativerse/ray"
+repo_name = "splativerse/ray"
 docs_dir = "build/pages/docs"
 site_dir = "build/site"
 extra_css = ["ray.css"]

@@ -36,7 +36,7 @@ def rewrite(page, target, match):
         if not path.exists():
             sys.exit(f"Broken repository link in {page} to {path}")
         kind = "tree" if path.is_dir() else "blob"
-        url = f"https://github.com/aaronsb/ray/{kind}/main/{path}"
+        url = f"https://github.com/splativerse/ray/{kind}/main/{path}"
     return f"]({url}{sep}{anchor})"
 
 

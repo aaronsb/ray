@@ -1,8 +1,9 @@
 # Ray’s Bouncy Castle
 
-**[Explore Ray on GitHub Pages](https://aaronsb.github.io/ray/)** · Watch a swinging diamond, compare lighting and dispersion, or [orbit a Gaussian scene in 3D](https://aaronsb.github.io/ray/#splats).
+**[Explore Ray on GitHub Pages](https://splativerse.github.io/ray/)** · Watch a swinging diamond, compare lighting and dispersion, or [orbit a Gaussian scene in 3D](https://splativerse.github.io/ray/#splats).
 
 Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics.
+It is also the rendering engine for [Splativerse](https://github.com/splativerse/splativerse). A standalone scene needs no world graph. See the [engine boundary](docs/architecture.md#engine-and-application).
 Edit a scene, move the camera, or grab a swinging diamond. Ray stores indirect
 light on surfaces and keeps fine caustics in a separate photon map.
 It can [reuse camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal.

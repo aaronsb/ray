@@ -79,7 +79,7 @@ Ray is an interactive Vulkan renderer and scene editor. Follow light through a s
     <p>Ray captured 24 viewpoints as <strong>1.74 million Gaussian splats</strong>. Orbit the blue cube to see its reflection change. Fine checks soften between views.</p>
     <p>Drag to orbit, scroll or pinch to zoom, and right-drag to pan. Choose <strong>Start</strong> to reset. This viewer needs WebGL 2.</p>
     <a href="splats/round-trip.md">Bake your own scene →</a>
-    <a href="https://github.com/aaronsb/ray/releases/download/splat-basic-v1/basic.ply">Download the PLY (173 MiB) ↓</a>
+    <a href="https://github.com/splativerse/ray/releases/download/splat-basic-v1/basic.ply">Download the PLY (173 MiB) ↓</a>
     <a href="media/splat-sweep-back.png">Rear view</a> · <a href="licenses.txt">Viewer credits</a>
   </div>
 </section>
