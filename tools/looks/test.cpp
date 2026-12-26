@@ -22,10 +22,10 @@ static QJsonArray system(double kelvin, double radius, double orbit, double ligh
         QJsonObject{{"id", "p1"}, {"kind", "planet"}, {"parent", "star"}, {"class", v(cls)}, {"orbit", v(orbit)}, {"light", v(light)}, {"water", v(water)}, {"air", v("can stay")}, {"sea", v(.11)}},
         QJsonObject{{"id", "p1.m1"}, {"kind", "moon"}, {"parent", "p1"}, {"class", v("rock")}, {"orbit", v(.002)}, {"light", v(light)}, {"air", v("lost")}}};
 }
-struct Read { double r, g, b, strength, size; };
+struct Read { double r, g, b, strength, size, sky; };
 static Read read(const QString& text) {
-    const auto m = QRegularExpression(R"(\(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient \S+\) \(radius (\S+)\))").match(text);
-    return {m.captured(1).toDouble(), m.captured(2).toDouble(), m.captured(3).toDouble(), m.captured(4).toDouble(), m.captured(5).toDouble()};
+    const auto m = QRegularExpression(R"(\(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\))").match(text);
+    return {m.captured(1).toDouble(), m.captured(2).toDouble(), m.captured(3).toDouble(), m.captured(4).toDouble(), m.captured(6).toDouble(), m.captured(5).toDouble()};
 }
 static double angleOf(const places::Vec& a, const places::Vec& b) { return std::atan2(places::length(places::cross(a, b)), places::dot(a, b)); }
 static bool near(double a, double b) { return std::abs(a - b) <= 1e-3 * std::abs(b); }
@@ -53,6 +53,9 @@ int main(int, char** argv) {
     check(read(close.text).size <= 5.001, "the disc has a widest size");
     const auto outside = looks::scene(system(5772, 109.1, 18, .0028), "p1", scenes);
     check(near(read(outside.text).strength, .02 * 3.6) && outside.said.join(" ").contains("stronger"), "too little light is raised, and said");
+
+    for (const auto& one : {c, hot, read(close.text), read(outside.text)}) check(near(one.sky / one.strength, e.sky / e.strength), "the light of the sky follows the star");
+    check(near(e.sky, .34), "and at the Earth it is that of continents.scene");
 
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
