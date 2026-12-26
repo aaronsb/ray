@@ -1,5 +1,6 @@
 #include "ball.h"
 #include "letters.h"
+#include "coordinates.h"
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -108,7 +109,10 @@ bool Ball::release(QPointF p) {
     if (handle.contains(*from)) return handle.contains(p) ? send(QString("set atlas%1 %2").arg(others ? "-with-others" : "", open ? "closed" : "open")) : void(), true;
     if (!turned) {
         clicked = place(p);
-        if (!map.isNull() && map.contains(p) && clicked) return globe.view.at = *clicked, on->update(), true; // a click on the map turns the ball there
+        if (!map.isNull() && map.contains(p) && clicked) { // a click on the map turns the ball there
+            globe.view.at = *clicked, on->update();
+            return chosen ? chosen(of) : void(), true;
+        }
     }
     on->setCursor(Qt::OpenHandCursor);
     if (tell) tell(QString("{\"turned\":[%1,%2]}").arg(globe.view.at.x(), 0, 'f', 1).arg(globe.view.at.y(), 0, 'f', 1));
@@ -122,6 +126,12 @@ QRectF Ball::beside(const QString& body, const QRectF& room) const {
     if (body != of || at.isNull()) return room;
     const double below = at.bottom() + 34 * letters::unit(look.small, look.scale); // under its name
     return QRectF(QPointF(std::max(room.left(), at.left()), std::min(below, room.bottom())), room.bottomRight());
+}
+
+QString Ball::spot(const QString& body) const {
+    if (body != of || !clicked) return {};
+    const auto tenth = [](double v) { return std::round(v * 10) / 10; }; // as the card writes it
+    return Coordinates{tenth(clicked->y()), tenth(clicked->x())}.text();
 }
 
 std::vector<std::pair<QString, QString>> Ball::rows(const QString& body) const {

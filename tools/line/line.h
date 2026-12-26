@@ -37,6 +37,7 @@ class Line {
         QString file, ground; // ground: is the same as long as somebody can stay where they stand
         QStringList places, said;
         QString refused; // why there is nothing to see
+        std::optional<Ray::Goal> spot = {}; // if the place is not one of these
     };
     std::function<Scene(const QJsonArray& bodies, const QString& of, const QString& place)> scene; // the hour can depend on the place
     std::function<QStringList(const QJsonArray& bodies, const QString& of)> places; // the same without a file: where one can go there, or nothing
@@ -45,9 +46,9 @@ class Line {
     std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
-    // Draws a body large, and tells when it is there. A reason, or nothing.
     // What the map of a surface is based on, in sentences. A reason why there is none, or nothing.
     std::function<QString(const QJsonArray& bodies, const QString& of, QString& said)> surface;
+    // Draws a body large, and tells when it is there. A reason, or nothing.
     std::function<QString(const QJsonArray& bodies, const QString& of)> paint;
 
     Line();
@@ -113,6 +114,8 @@ class Line {
     QString told;  // the body that Ray shows, as everybody has heard
     Scene world;   // of the body that Ray can show
     QString place; // the last one that somebody went to
+    Ray::Goal goal() const; // that place in the scene
+    QMap<QString, QStringList> been; // by seed and body: the spots that somebody went to, the last one first
     Mappings mappings; // also those that are not saved
     MappingEdits edits;
     void choose(const QString& mapping);
@@ -138,10 +141,10 @@ class Line {
     QString step(const QString& from, const QString& name) const;
     QString reach(const QString& name) const; // the body, or nothing
     bool has(const QString& id, const QString& property) const;
+    bool mapped(const QString& id) const; // it has a map, so why BODY.map has an answer
     QString whole(QStringList& all) const;    // puts the whole names in. A reason, or nothing
     QStringList offers(Takes takes, const QString& start) const;
     QStringList names() const;            // of all commands, those of Ray too
-    bool mapped(const QString& id) const; // it has a map, so why BODY.map has an answer
     QMap<QString, QString> kept() const;  // the files in systems, by a short name
     std::vector<QJsonObject> values() const;
     // Lists (lists.cpp). offered: the names of a kind, for the list and for Tab alike.
