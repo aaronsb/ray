@@ -5,6 +5,7 @@
 // answer is none. A name has one unit for all bodies, so a file can be sorted.
 #include "stars.h"
 #include "glow.h"
+#include "places.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -298,6 +299,18 @@ bool hasAir(Ask& a) { return a.value("air").text == "can stay"; }
 // The year of the planet, also for its moons: light comes from the star.
 double yearOf(Ask& a) { return a.kind() == Moon ? a.up("period") : a("period"); }
 
+// ---- Where it stands, which no data say (places.h)
+places::Path pathOf(Ask& a) {
+    places::Path p;
+    p.size = 1, p.eccentricity = std::clamp(a("eccentricity"), 0., .99), p.lean = a("inclination") * pi / 180;
+    return places::invent(p, a.self().id), p;
+}
+Value madeUp(Ask& a, const places::Vec& v) {
+    a.note(true, "made up from the name, since no data say it");
+    Value out;
+    return out.list = {v[0], v[1], v[2]}, out;
+}
+
 } // namespace
 
 std::vector<Rule> rules() {
@@ -495,6 +508,16 @@ std::vector<Rule> rules() {
             if (a("hydrogen") > 0) return Value::nothing("there is no ground");
             const double fades = 2.9 * a("radius") * a("radius"), give = a("gravity") / 9.82 * std::exp(4.57 / 2.9 - a.root("age") / fades) * std::pow(2, bell(a.dice()));
             return give < .001 ? 0. : give; }},
+
+        // ---- Where it stands. Lists of x, y and z: y is up from the plane of reference, the same axes for all bodies
+        {"to-nearest", "", world, "the way from what it goes around to the nearest point of its orbit, of length 1. Made up from the name", [](Ask& a) {
+            auto p = pathOf(a); p.eccentricity = 0; return madeUp(a, p.at(0)); }, {}, "places"},
+        {"ahead", "", world, "the way it goes there, of length 1. Made up from the name", [](Ask& a) {
+            auto p = pathOf(a); p.eccentricity = 0; return madeUp(a, p.at(pi / 2)); }, {}, "places"},
+        {"place", "au", world, "where on its orbit it stands, from the middle of what it goes around. Made up from the name, evenly in time", [](Ask& a) {
+            const auto p = pathOf(a); return madeUp(a, places::operator*(p.body(), a("orbit"))); }, {}, "places"},
+        {"axis", "", world, "around which it turns, toward its north and of length 1: as far from upright on its orbit as the tilt says, and which way is made up from the name", [](Ask& a) {
+            return madeUp(a, places::axisOf(pathOf(a), a("tilt") * pi / 180)); }, {}, "places"},
         {"planets", "", Star, "how many have room", [](Ask& a) { return double(a.count(Planet)); }},
         {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count(Moon)); }},
 

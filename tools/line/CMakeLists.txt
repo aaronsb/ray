@@ -14,7 +14,7 @@ enable_testing()
 add_subdirectory(../system generator)
 set(LOOKS ${ROOT}/tools/looks CACHE PATH "What makes a scene for Ray from the bodies")
 add_subdirectory(${LOOKS} looks)
-# Where the climates of a body meet. Its first build works out heights for a minute.
+# Where the climates of a body meet.
 add_subdirectory(../regions outlines)
 
 # These three files are Ray's. README.md says what else ties this folder to it.
