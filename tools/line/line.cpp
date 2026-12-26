@@ -68,7 +68,7 @@ Line::Line() {
              return tree(rest.value(0, state.at), all, said);
          },
          [this](const QStringList& w, const QString& start) { return w.size() < 2 ? (start.startsWith('-') ? QStringList{"-a"} : idsFromHere()) : w.size() == 2 && w[1] == "-a" ? idsFromHere() : QStringList(); }},
-        {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, liquid. It hides nothing, filter does that.",
+        {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, belt, liquid. It hides nothing, filter does that.",
          [](const QStringList& w) { return w.size() < 2 ? Ask{"grep for what?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) { return search(w.mid(1).join(' '), said); }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body: one of those in list places, or any by latitude and longitude, such as go p12 31.5 N 14 W. With orbit behind it, high above that place.",
@@ -457,6 +457,10 @@ QString Line::change(const State& wanted, QString& said) {
     state = next, bodies = std::move(made), about = speaks;
     if (state.stated.isEmpty() && !first.contains(state.seed))
         for (const auto& b : bodies) first[state.seed][b.id] = b.data;
+    // A star that a file states is a real one, and nobody makes up its neighbors.
+    const auto star = first[state.seed].value(bodies[0].id, bodies[0].data);
+    const auto seed = star["seed"].isDouble() && (state.file.isEmpty() || star["mass"].toObject()["origin"] != "stated") ? std::optional(star["seed"].toVariant().toULongLong()) : std::nullopt;
+    if (std::exchange(signsOf, seed) != seed) signs = seed && beyond ? beyond(*seed) : QJsonArray();
     worlds = {};
     if (places)
         for (const auto all = data(); const auto& b : bodies)
@@ -611,7 +615,7 @@ QStringList Line::causes(const QString& id, const QString& property) const {
 QJsonObject Line::json() const {
     QJsonObject stated;
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"worlds", worlds}, {"paints", bool(paint)}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"worlds", worlds}, {"signs", signs}, {"paints", bool(paint)}};
 }
 QJsonObject Line::everything() const {
     auto o = json();

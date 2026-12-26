@@ -1,4 +1,5 @@
 #include "looks.h"
+#include "air.h"
 #include "ground.h"
 #include "sky.h"
 #include "../climate/printed.h"
@@ -55,6 +56,19 @@ places::Vec turned(const places::Vec& v, double east) { // around the axis of th
     return {c * v[0] + s * v[2], v[1], c * v[2] - s * v[0]};
 }
 
+// The light of the sky has one number in a scene and no color, and Ray counts it from the sun at the start of the scene. While
+// the sun is low there, that number gives a sky much too blue or a forest much too dark elsewhere. So the hour goes to the
+// nearest one at which the sun has set at the start or stands higher, and not much lower at the place. A Ray that takes the
+// sun along the axes of the planet needs none of this.
+double clearOf(const sky::Sky& made, double noon, const sky::Spot& at, const Frame& frame) {
+    const auto first = spotOf(frame.up);
+    const auto height = [&](const sky::Spot& of, double n) { return sky::seen(sky::turned(made, n).sun, of).height; };
+    const double wished = height(at, noon);
+    for (int k = 0; k <= 360; ++k)
+        for (const double n : {noon - k * .25 * degree, noon + k * .25 * degree}) // later first, when the sun is higher
+            if (const double is = height(first, n); (is < .9 * degree || is > 15 * degree) && height(at, n) > wished - 3 * degree) return n;
+    return noon;
+}
 constexpr double orbitHeight = 5e6; // as in that scene
 
 // The degrees by which a body is turned around its axis, so that longitude 0 lies in this
@@ -71,6 +85,8 @@ QString inSky(const sky::Sky& now, const looks::Wish& wish, const places::Vec& e
     // gets about as many pixels as Ray draws of the ball, in a window of usual size.
     const auto wideOf = [](double angle) { return angle < .3 * degree ? 0 : angle < 5 * degree ? 512 : 2048; };
     const auto file = [&](const QString& id, int wide) { return wide && wish.map ? wish.map(id, wide) : QString(); };
+    // From the middle of a planet its surface is so much nearer to a ring.
+    const double nearer = places::length(eye) > 0 ? 0 : planetRadius;
     QString text;
     for (const auto& o : now.others) {
         const double far = places::length(places::operator-(o.at, eye));
@@ -83,7 +99,7 @@ QString inSky(const sky::Sky& now, const looks::Wish& wish, const places::Vec& e
         // Ray takes one ring for a body, so of several it is the broadest.
         const sky::Ring* broad = nullptr;
         for (const auto& r : now.rings)
-            if (r.about == o.id && r.inner >= o.radius && r.outer + planetRadius < far && (!broad || r.outer - r.inner > broad->outer - broad->inner)) broad = &r;
+            if (r.about == o.id && r.inner >= o.radius && r.outer + nearer < far && (!broad || r.outer - r.inner > broad->outer - broad->inner)) broad = &r;
         if (broad)
             if (const auto strip = file(broad->id, wideOf(2 * broad->outer / far)); !strip.isEmpty())
                 text += "\n  (rings (inner " + plain(broad->inner, 0) + ") (outer " + plain(broad->outer, 0) + ") (picture \"" + strip + "\"))";
@@ -114,8 +130,8 @@ constexpr double spaceHalf = 31 * degree; // of a lens of 20 mm
 std::optional<Space> space(const QJsonArray& bodies, const QString& id) {
     using places::operator+, places::operator*;
     // Ray takes places of a camera up to 100,000 km and flies about 1,200 km in a second out there.
-    // So the body is 25 seconds away, whatever its size.
-    constexpr double height = 9e7, away = 3e7, up = 50 * degree;
+    // So its middle is 8 seconds away and the way around it takes 50, whatever its size.
+    constexpr double height = 9e7, away = 1e7, up = 50 * degree;
     auto made = sky::before(bodies, id, away);
     if (!made) return {};
     Space out{std::move(made->sky), coasts.fromMiddle({0, height, 0}), {}, 1 / made->grown};
@@ -152,7 +168,7 @@ Light lightOf(const QJsonObject& star, double far, double light, bool inSpace) {
 // The sun of continents.scene is the Sun at the Earth, low and a little warm. This makes it
 // the star, which stands `toward` there, along the axes of the planet.
 const char* const noSun = "The sun in continents.scene is written in another way than tools/looks knows.";
-bool putSun(QString& text, const Frame& frame, const places::Vec& toward, const Light& light) {
+bool putSun(QString& text, const Frame& frame, const places::Vec& toward, const Light& light, bool free) {
     static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
     const auto m = form.match(text);
     if (!m.hasMatch()) return false;
@@ -161,8 +177,14 @@ bool putSun(QString& text, const Frame& frame, const places::Vec& toward, const 
     // `ambient` is the light that the sky throws on clouds, ground and leaves. Ray
     // does not take it from the sun, so it has to follow here. With the 0.34 of
     // the Earth a distant moon had bright clouds before a dark brown sky.
-    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * light.seen.red) + " " + number(today(4) * light.seen.green)
-        + " " + number(today(5) * light.seen.blue) + ") (intensity " + number(today(6) * light.strength) + ") (ambient " + number(today(7) * light.strength) + ") (radius " + number(today(8) * std::min(light.size, widest / today(8))) + ") (haze " + m.captured(9) + "))");
+    // A Ray that takes the way to the sun along the axes of the planet counts these numbers for a sun 30 degrees high, about as
+    // in that scene. An older one counts them for the ground at the start, where the sun has another height at each hour. So
+    // they have to change with it, or the star would not stay the same.
+    air::Given given{{today(3) * light.seen.red, today(4) * light.seen.green, today(5) * light.seen.blue}, today(7) * light.strength};
+    if (!free) given = air::atStart(given, std::sin(today(2) * degree), sun[1]);
+    text.replace(m.captured(0), "(sun " + (free ? "(toward " + three(toward, 9) + ")" : "(azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ")")
+        + " (color " + number(given.color[0]) + " " + number(given.color[1]) + " " + number(given.color[2]) + ") (intensity " + number(today(6) * light.strength) + ") (ambient " + number(given.sky)
+        + ") (radius " + number(today(8) * std::min(light.size, widest / today(8))) + ") (haze " + m.captured(9) + "))");
     return true;
 }
 }
@@ -216,7 +238,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (wish.names) return {text, {}, {}, {}, {}, {}, {}, false};
         text += "; What is there, where the orbits show it.\n" + inSky(out->now, wish, out->eye) + "(far-lights \"" + lightsFile + "\")\n";
         text.replace(QRegularExpression(R"re(\(snow "([^"]+)"\))re"), "(snow \"" + scenes + "/planet/\\1\")");
-        if (!putSun(text, coasts, out->now.sun, light)) return {{}, {}, {}, {}, {}, noSun};
+        if (!putSun(text, coasts, out->now.sun, light, wish.toward)) return {{}, {}, {}, {}, {}, noSun};
         const double from = places::length(places::operator-(find(out->now, id).at, out->eye)) * out->farther / 1000;
         QStringList said{id + " from space, " + QLocale(QLocale::English, QLocale::UnitedStates).toString(std::round(from / 1000) * 1000, 'f', 0) + " km from its middle. The place is our choice.",
             "Which way its moons stand is made up, as in the orbits, and so are the stars.", "Behind you is Ray's own planet, which does not belong here. Ray has no scene without it."};
@@ -246,10 +268,12 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     constexpr double lowAbove = 31.1 * degree;
     const auto there = wish.at ? sky::Spot{wish.at->latitude * degree, wish.at->longitude * degree} : here;
     const bool high = wish.at && wish.at->orbit;
-    const auto day = sky::turned(*made, sky::morning(*made, there, high ? lowAbove : low));
+    const auto day = sky::turned(*made, wish.toward ? sky::morning(*made, there, high ? lowAbove : low) : clearOf(*made, sky::morning(*made, there, high ? lowAbove : low), there, frame));
     const auto after = wish.sky && !wish.names ? sky::turned(*made, sky::night(*made, here)) : day;
     const auto& now = dark ? after : day;
-    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(day, here);
+    auto drawn = day; // nobody looks at a planet that Ray does not draw
+    if (!wish.sky) drawn.others.clear();
+    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(drawn, here);
     text.replace(coast, viewpoint(frame, surface, shore, sky::toward(view.to, here), view.half, "k"));
     // The orbit is above another coast each time, so that the sun stands as high
     // there as it did in that scene, or as high as it gets.
@@ -271,7 +295,10 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     std::optional<Stand> stand;
     if (wish.at) {
         // From high above straight down, with north above as on a map.
-        const auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(now, there);
+        auto to = high ? sky::View{{-90 * degree, 0}, 21.8 * degree} : sky::byDay(drawn, there);
+        // Without a planet in the sky byDay looks a little beside the sun, over the sea of the one coast. Here nobody knows what lies there.
+        const bool parent = std::any_of(drawn.others.begin(), drawn.others.end(), [&](const auto& o) { return o.id == now.about && sky::seen(o.at, there).height >= 0; });
+        if (!high && !parent) to.to.azimuth = sky::seen(now.sun, there).azimuth;
         stand = Stand{wet ? "1-plates" : "1", wish.at->latitude, wish.at->longitude, to.to.azimuth / degree, to.to.height / degree, high ? std::optional(orbitHeight) : std::nullopt};
         // Above all mountains, and never quite straight down, which a scene does not allow.
         text += viewpoint(frame, "there", sky::up(there) * (planetRadius + (high ? orbitHeight : 9000)), sky::toward({std::max(to.to.height, -89.9 * degree), to.to.azimuth}, there), to.half, "j") + "\n";
@@ -294,16 +321,16 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         table = ground == Ground::Ice ? white : none;
         // An older Ray has no word for bare ground. There it is at least a clearing, though not everywhere.
         const auto look = wish.bare ? bare + ")" : QString(")\n(clear (box -10000000 -10000000 10000000 10000000))");
-        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\") (weather wisps) (cover .05)" + look);
+        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\") (weather wisps) (cover .05)" + (wish.air && value(body, "air").toString() == "lost" ? " (air 0)" : "") + look);
         text.replace(home, "(camera (at 0 500 900) (target 200 350 -600))"); // as in planet.scene
     }
-    if (!putSun(text, frame, now.sun, light)) return {{}, {}, {}, {}, {}, noSun};
+    if (!putSun(text, frame, now.sun, light, wish.toward)) return {{}, {}, {}, {}, {}, noSun};
     const auto sunHigh = [&](const sky::Spot& at) {
-        const double is = std::round(sky::seen(now.sun, at).height / degree);
-        return is < 0 ? "the sun is " + plain(-is, 0) + " degrees below the horizon, the highest that it gets there" : "the sun stands " + plain(is, 0) + " degrees high";
+        const double is = sky::seen(now.sun, at).height / degree;
+        return is < 0 ? QString("The sun does not rise there on this day, so ") + (is < -6 ? "it is dark." : "there is only twilight.") : "The hour is our choice: the sun stands " + plain(is, 0) + " degrees high.";
     };
     QStringList said{wet ? "Ray's own planet stands in for " + id + ", with its own size, coasts, " + (open ? "plants, " : "") + "air and weather." : "Ray's own mountains stand in for the ground of " + id + ", on a planet as large as the Earth.",
-        wish.at ? "The hour is our choice: " + sunHigh(there) + "."
+        wish.at ? sunHigh(there)
         : "The place is our choice: " + (dark ? QString(wet ? "a coast at night" : "a summit at night") + ", at the hour with most to see in the sky."
         : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the " + surface + "."
@@ -315,7 +342,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
                 if (o.radius / places::length(o.at) > light.size * .27 * degree) said << o.id + " stands before the star, so it would be dark here. In Ray the day goes on.";
     said << light.said();
     const auto water = value(body, "water").toString();
-    if (value(body, "air").toString() == "lost") said << id + " has no air, so its sky would be black, without clouds.";
+    if (value(body, "air").toString() == "lost") said << (wish.air ? id + " has no air, so its sky is black by day." : id + " has no air. The sky and the clouds are a stand-in.");
     if (ground == Ground::Ice) said << (water == "frozen" ? "Its water is frozen, so the ground is white all year." : "Its ground is of ice and rock, drawn white.");
     else if (ground == Ground::Rock) said << QString(water.startsWith("boils") ? "Its water boils away, so the ground is bare." : "Its ground is bare rock.") + (wish.bare ? "" : " This Ray gives it the colors of the Earth.");
     else {
@@ -323,6 +350,6 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (ground == Ground::Frozen) said << (open ? "Its water is frozen. In Ray the sea stays open." : "Its water is frozen, and the sea too.");
         if (value(body, "sea").isDouble()) said << "Its sea covers " + percent(value(body, "sea").toDouble()) + " of the ground. In Ray it is 71 %.";
     }
-    if (wish.sky && (dark || wish.place == "orbit")) said << "The stars are made up.";
+    if (wish.sky && (dark || high || wish.place == "orbit")) said << "The stars are made up.";
     return {text, table, lights, wet ? "coasts" : "mountains", said, {}, stand};
 }

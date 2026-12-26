@@ -162,7 +162,8 @@ void Ray::start() {
         finish(how);
         runs(false);
     });
-    process->start(program, {"--view", "--control-stdin", "--scene", scene});
+    if (!walking) walking = walks(program);
+    process->start(program, QStringList{"--view", "--control-stdin"} << (*walking ? QStringList{"--walk"} : QStringList()) << "--scene" << scene);
     probe();
     said("Ray starts.");
     runs(true);
@@ -258,13 +259,25 @@ Ray::Forms Ray::forms(const QString& program) {
     if (!ask.waitForStarted(2000)) return {};
     ask.closeWriteChannel();
     if (!ask.waitForFinished(3000)) return ask.kill(), ask.waitForFinished(), Forms{};
-    bool light = false, far = false, bare = false;
+    bool light = false, far = false, bare = false, toward = false, air = false;
     for (const auto& line : QString::fromUtf8(ask.readAllStandardOutput()).split('\n')) {
         const auto words = line.split(' ', Qt::SkipEmptyParts);
         light |= words.value(0) == "distant" && words.contains("light"), far |= words.value(0) == "far-lights";
+        toward |= words.value(0) == "sun" && words.contains("toward");
+        air |= words.value(0) == "planet" && words.contains("air");
         bare |= words.value(0) == "planet" && words.contains("bare") && words.contains("ice");
     }
-    return ask.exitCode() ? Forms{} : Forms{light && far, bare};
+    return ask.exitCode() ? Forms{} : Forms{light && far, toward, bare, air};
+}
+
+bool Ray::walks(const QString& program) {
+    QProcess ask;
+    ask.start(program, {"--help"});
+    if (!ask.waitForStarted(2000)) return false;
+    ask.closeWriteChannel();
+    if (!ask.waitForFinished(3000)) return ask.kill(), ask.waitForFinished(), false;
+    static const QRegularExpression option("^\\s*--walk\\b", QRegularExpression::MultilineOption);
+    return !ask.exitCode() && option.match(QString::fromUtf8(ask.readAllStandardOutput())).hasMatch();
 }
 
 QString Ray::scenes() { return QStringLiteral(RAY_SCENE_DIR); }

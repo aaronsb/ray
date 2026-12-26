@@ -57,7 +57,7 @@ Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on
 
 .13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. The grass is gone, snow covers the land, and the sea is ice.
 
-To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two taps on the space bar start and end flight. Each time Ray loads, it needs F7 once more.
+To walk, click into Ray's window: W, A, S, D and the mouse. Two taps on the space bar start and end flight. There Space rises, Ctrl sinks, and Q and E roll. Esc frees the pointer.
 
 *Why:* Ray gets the light from the same values that you have just read in the table. It knows nothing of stars and orbits.
 

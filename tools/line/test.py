@@ -23,6 +23,9 @@ os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
 import json, os, sys, time
 here = "{folder}/{name}"
+if "--help" in sys.argv:
+    print("  --walk  Walk or fly from the start" if os.path.exists("{folder}/walks") else "  --view  Open just the scene viewer")
+    sys.exit()
 if "--forms" in sys.argv:  # what a scene can say, asked by the line itself
     if os.path.exists("{folder}/sky"): print("planet seed landforms sea snow bare ice\\nsun azimuth elevation toward\\ndistant at r axis turn color light picture rings\\nfar-lights")
     sys.exit(0 if os.path.exists("{folder}/sky") else 1)
@@ -93,6 +96,23 @@ def by_text():
     assert changed(back, "bodies")[-1] == changed(before, "bodies")[-1] and changed(back, "stated")[-1] == {}
     assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
+
+    # A belt is one of the bodies around its star, with its edges where others have one distance.
+    said = "\n".join(all_of(script(f"load {ROOT}/tools/system/kept-278.jsonl\nlist\ntree\ngrep belt\nat b2\nup\nfilter kind=belt\n"), "said"))
+    assert "10 planets, 2 belts, 1 with air" in said and said.count("1.74 to 6.94 au") == 2 and '2 bodies for "belt"' in said and "2 of 30 bodies: b2, b1" in said, said
+
+    # The generator says where the bodies stand, and nobody here makes it up.
+    placed = changed(script("at star\n"), "bodies")[-1]
+    assert all(len(b[name]["value"]) == 3 for b in placed if b["kind"] in ("planet", "moon") for name in ("to-nearest", "ahead", "place", "axis")), "the bodies come without their places"
+
+    # Invented stars around an invented one, the same ones whatever somebody states. Nobody makes up those around the sun.
+    around = changed(script("seed 5\nstate star.mass 1.2\n"), "signs")
+    assert len(around) == 2 and around[0] != around[1], "the stars around change with something else than the system, or not with it"
+    for signs in around:
+        assert [s["kind"] for s in signs].count("galaxy") == 1 and 4 <= len(signs) <= 7 and len({s["name"] for s in signs}) == len(signs), signs
+        assert all(s["origin"] == "made up" and s["distance"] > 0 and abs(sum(x * x for x in s["toward"]) - 1) < 1e-6 for s in signs)
+    sun = subprocess.run([BUILD / "ray_line", ROOT / "tools/system/sun.jsonl", "--json"], input="at star\n", capture_output=True, text=True, timeout=60)
+    assert not any(changed([json.loads(line) for line in sun.stdout.splitlines()], "signs")), "the sun has invented neighbors"
 
     # A word that lacks something asks, takes the first letters, and ends with an empty line.
     lines = script("state\np12\nmas\n3\n")
@@ -327,7 +347,7 @@ def completes(folder):
         assert tab("set ") == ("set ", ["mode", "size", "lines", "atlas", "atlas-with-others", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
-        assert tab("load ") == ("load ", ["1797", "190", "kinds", "sun"]) and tab("load 17") == ("load 1797", [])
+        assert tab("load ") == ("load ", ["1797", "190", "278", "kinds", "sun"]) and tab("load 17") == ("load 1797", [])
         assert tab(f"load {ROOT}/tools/sys") == (f"load {ROOT}/tools/system/", [])
         assert tab(f"load {ROOT}/tools/system/kept-1") == (f"load {ROOT}/tools/system/kept-1", [f"{ROOT}/tools/system/kept-{n}.jsonl" for n in (1797, 190)])
         # Only where one can go.
@@ -677,13 +697,13 @@ def sizes(folder):
     """Letters and figures get larger while the window is open, and the next window has them so too."""
     with Whole(folder) as whole:
         one = Navigator(folder)
-        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().splitlines() if "size" in (t := json.loads(line))]
+        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().split("\n")[:-1] if "size" in (t := json.loads(line))]
         try:
             before = one.follows("star")["width"]
             whole.type("set size 1.5")
             until(lambda: told(one)[-1:] == [1.5] and one.shows()[-1]["width"] >= 1.5 * 960 > before * .9, f"the figure does not get larger: {before}, {one.shows()[-1:]}", 20)
             whole.type("set size 1.3")
-            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().splitlines()), "a size between the quarters is not refused")
+            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().split("\n")[:-1]), "a size between the quarters is not refused")
             assert told(one)[-1] == 1.5
             two = Navigator(folder)
             try:
@@ -874,6 +894,7 @@ def loading(folder):
 def sky(folder):
     """A Ray that can draw other bodies gets them, and a night of its own."""
     (folder / "sky").touch()
+    (folder / "walks").touch()
     plate = folder / "plate.py"
     plate.write_text(f"""#!/usr/bin/env python3
 import json, sys
@@ -890,6 +911,7 @@ if sys.argv[1] == "--map":
         whole.type("go p4.m1 surface")
         until(lambda: whole.read("ray.args"), "Ray does not start")
         day = scene()
+        assert "--walk" in whole.read("ray.args").splitlines(), "nobody can fly from the start"
         assert '(distant "p4" ' in day and '(distant "p4.m1" ' not in day
         maps = lambda: [line.split() for line in whole.read("maps").splitlines()]
         assert [m[:2] for m in maps()] == [["p4", "2048"], ["p4.m2", "512"]] and maps()[0][2:] == ["star", "p4"], maps()
