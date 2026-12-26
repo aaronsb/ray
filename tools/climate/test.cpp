@@ -81,7 +81,7 @@ int main() {
     line("ten times as much lets less warmth out, W/m2", leaves(3.3e-4, 288) - leaves(3.3e-3, 288), 5, 20);
     const Climate distant = far(1.4, 1, true); // Williams and Kasting 1997 have 2.12 bar and 291 K there
     std::printf("  known to miss: at 1.4 of the distance %.2f bar and %.1f K, where 1.06 to 4.2 bar and 276 to 306 K were allowed\n", distant.carbonDioxide, distant.warmth);
-    { Body x = e; x.light = .37, x.volcanoes = 1; const Climate c = climateOf(x); line("where 2 bar are not enough there is a reason, 1 is yes", std::isnan(c.warmth) && c.outside.find("2 bar") != std::string::npos, 1, 1);
+    { Body x = e; x.light = .37, x.volcanoes = 1; const Climate c = climateOf(x); line("where 2 bar are not enough there is a reason, 1 is yes", std::isnan(c.warmth) && c.outside.find("denser than 2 bar") != std::string::npos, 1, 1);
       x.light = .3; line("and with too little light for any amount it is white", climateOf(x).white, .9, 1); }
 
     std::printf("One side always faces the star. Nothing was tuned to it\n");
