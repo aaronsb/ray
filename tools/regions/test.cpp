@@ -79,6 +79,10 @@ int main(int count, char** argument) {
         for (const QJsonValue c : body["classes"].toArray()) cells[of(c["letters"])] = c["share"].toDouble();
         check(!body["says"].toArray().isEmpty(), name + ": says what stands in");
         if (cells.empty()) continue;
+        // The share of sea is that of the body, or of the nearest file: 11 % has 10, 64 has 60, 97 has 95, and no sea is none.
+        const double wet = cells.count(of("sea")) ? cells[of("sea")] : 0, wished = name == "dry.json" ? 0 : name == "p12-wet.json" ? .6 : name == "p4.json" ? .95 : .1;
+        check(std::abs(wet - wished) < .012, name + ": " + std::to_string(wet) + " of the map is sea, not " + std::to_string(wished));
+        check((wished > 0) == !body["coasts"]["fine"].toArray().isEmpty(), name + ": coasts are there if there is a sea");
         // The sea first, and then from cold to warm.
         double before = -2;
         for (const QJsonValue c : body["classes"].toArray()) {
@@ -106,7 +110,7 @@ int main(int count, char** argument) {
             const double off = apart(cells, sharesOf(found, of(body["poles"][set]["south"]), of(body["poles"][set]["north"])));
             std::printf("%s, %s: %zu lines, %zu points, shares off by at most %.2f %% of the globe\n", name.c_str(), set, found.size(), points, 100 * off);
             check(off < .01, name + ": the lines enclose the areas of the cells");
-            check(points > 20 && points < 4000, name + ": a number of points that can be drawn");
+            check((points > 20 || cells.size() == 1) && points < 4000, name + ": a number of points that can be drawn");
         }
     }
     std::printf(faults ? "%d checks failed\n" : "all checks passed\n", faults);
