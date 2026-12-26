@@ -11,7 +11,7 @@
 //     its color at a place with the normal n, over a pixel with those two sides
 //   float distantStrip(DistantBody b, float from, float to, OUT(vec3) color)
 //     how much its rings hide between two distances from the middle, seen from
-//     straight above, and in what color. Beyond their edges they hide nothing
+//     straight above, and in what color. Both places lie on the rings
 
 const float distantPi = 3.14159265;
 
@@ -145,7 +145,8 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
                 float away = -dot(n,b.pole)/towardSun;
                 if (away > 0.) {
                     float at = length(n+away*sun), soft = max(far*pixel,away*sunWide/max(.05,abs(towardSun)));
-                    if (at > b.inner-soft && at < b.outer+soft) lit = lit*exp(-distantDepth(distantStrip(b,at-soft,at+soft,any))/max(1.e-3,abs(towardSun)));
+                    float from = max(at-soft,b.inner), to = min(at+soft,b.outer);
+                    if (to > from) lit = lit*(1.-(to-from)/(2.*soft)*(1.-exp(-distantDepth(distantStrip(b,from,to,any))/max(1.e-3,abs(towardSun)))));
                 }
             }
             // The pixel lies on the ball as a long patch, longer toward the edge.
@@ -175,11 +176,14 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
                 float t = -up/steep;
                 vec3 p = eye+t*ray, out_ = normalize(p);
                 float at = length(p), soft = .25*t*pixel*length(out_-dot(out_,ray)/steep*b.flat_);
-                if (at < b.inner-soft || at > b.outer+soft) continue;
+                // Along the plane a pixel sees very far, and next to nothing of it is
+                // rings. So how much of it they fill counts by itself.
+                float from = max(at-soft,b.inner), to = min(at+soft,b.outer), fills = (to-from)/(2.*soft);
+                if (fills <= 0.) continue;
                 vec3 color = vec3(0.,0.,0.);
                 float toEye = b.thin < 1. ? eyeUp : -steep; // drawn less flat than they are, the first is right
-                float hides = distantStrip(b,at-soft,at+soft,color), seen = b.thin*ringRound*(1.-exp(-distantDepth(hides)/max(1.e-3,abs(toEye))));
-                vec3 sent = b.thin*ringRound*distantGlow(hides,towardSun,toEye)*distantShade(p,sun,sunWide)*color;
+                float hides = distantStrip(b,from,to,color), seen = fills*b.thin*ringRound*(1.-exp(-distantDepth(hides)/max(1.e-3,abs(toEye))));
+                vec3 sent = fills*b.thin*ringRound*distantGlow(hides,towardSun,toEye)*distantShade(p,sun,sunWide)*color;
                 if (t < first) { front = front+.25*sent; hidesFront += .25*seen; }
                 else { back = back+.25*sent; hidesBack += .25*seen; }
             }
