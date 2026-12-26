@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 REQUIRED COMPONENTS Core)
 enable_testing()
 add_executable(regions regions.cpp)
-target_compile_definitions(regions PRIVATE REGIONS_HEIGHTS="${CMAKE_CURRENT_LIST_DIR}/ground.heights")
+target_compile_definitions(regions PRIVATE REGIONS_HEIGHTS="${CMAKE_CURRENT_LIST_DIR}/ground-71.heights")
 target_link_libraries(regions PRIVATE Qt6::Core)
 
 add_executable(regions_test test.cpp)

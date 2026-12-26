@@ -26,7 +26,7 @@ To fill a region, note that a line around a pole is not closed: it runs from one
 
 ## What stands in for what
 
-- **Heights and coasts** are those of Ray's own planet, seed 1 with plates, for every body with ground. They stand in [ground.heights](ground.heights), 96 kB for cells of half a degree in whole meters. The program `tools/heights` of [Ray](https://github.com/aaronsb/ray) has written it, and its README has the form. The file names the commit of Ray that it comes from. `--heights FILE` reads another one.
+- **Heights and coasts** are those of Ray's own planet, seed 1 with plates, for every body with ground. They stand in [ground-71.heights](ground.heights), 96 kB for cells of half a degree in whole meters. The program `tools/heights` of [Ray](https://github.com/aaronsb/ray) has written it, and its README has the form. The file names the commit of Ray that it comes from. `--heights FILE` reads another one.
 - **The climate** is that of the body, by latitude and height, from [tools/climate](../climate/README.md).
 - **The classes** are those of Köppen and Geiger by warmth alone, as if enough rain fell everywhere. The climate has no rain by place, so there are no deserts and steppes, and no dry seasons. `Da` is cold land with a hot summer, where the full rule has `Dfa`, `Dsa` and `Dwa`. All tropical land is `A`. The limits, the words and the colors are the same as in Ray, which has the full rule.
 
