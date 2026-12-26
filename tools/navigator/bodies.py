@@ -139,13 +139,13 @@ class Ring(Body):
     def __init__(self, data):
         super().__init__(data)
         if self.parent is None:
-            raise ValueError("a ring needs a parent")
+            raise ValueError(f"a {self.kind} needs a parent")
         for what in EDGES:
             if not isinstance(data.get(what), dict) or data[what].get("value") is None:
                 raise ValueError(f"no {what!r}")
             self.values[what] = Value(what, data[what])
         if not 0 < self.get("inner") <= self.get("outer"):
-            raise ValueError("the inner edge of a ring lies outside of its outer one")
+            raise ValueError(f"the inner edge of a {self.kind} lies outside of its outer one")
         through = (data.get("lets-through") or {}).get("value")
         if through is not None and not (isinstance(through, (int, float)) and 0 <= through <= 1):
             raise ValueError("lets-through is no share between 0 and 1")
@@ -159,6 +159,10 @@ class Ring(Body):
         """Its edges in the unit that suits them."""
         inner, outer = (self.get(edge) for edge in EDGES)
         return f"{digits(inner / AU)} to {digits(outer / AU)} au" if outer > 1.5e10 else f"{inner / 1e3:,.0f} to {outer / 1e3:,.0f} km"
+
+
+class Belt(Ring):
+    """Countless bodies that circle a star and are kept as one thing."""
 
 
 def across(rings, body):
@@ -197,7 +201,7 @@ class System:
     """The bodies of one file, with its title. A line without an id speaks of the whole file."""
 
     def __init__(self, lines, name=""):
-        self.about, self.bodies, self.rings = {}, [], []
+        self.about, self.bodies, self.rings, self.belts = {}, [], [], []
         for number, line in enumerate(lines, 1):
             if not line.strip():
                 continue
@@ -205,6 +209,8 @@ class System:
                 data = json.loads(line)
                 if "id" in data and data.get("kind") == "ring":
                     self.rings.append(Ring(data))
+                elif "id" in data and data.get("kind") == "belt":
+                    self.belts.append(Belt(data))
                 elif "id" in data:
                     self.bodies.append(Body(data))
                     self.about.setdefault("seed", data.get("seed"))
@@ -217,11 +223,12 @@ class System:
         if not self.bodies:
             raise ValueError("no body in the data")
         ids = {b.id for b in self.bodies}
-        if len(ids | {ring.id for ring in self.rings}) < len(self.bodies) + len(self.rings):
+        parts = [*self.rings, *self.belts]
+        if len(ids | {part.id for part in parts}) < len(self.bodies) + len(parts):
             raise ValueError("two bodies with one id")
-        for ring in self.rings:
-            if ring.parent not in ids:
-                raise ValueError(f"the ring {ring.id} lies around {ring.parent}, which is not there")
+        for part in parts:
+            if part.parent not in ids:
+                raise ValueError(f"the {part.kind} {part.id} lies around {part.parent}, which is not there")
         self.inside = {}  # what circles each body
         for b in self.bodies:
             self.inside.setdefault(b.parent, []).append(b)
