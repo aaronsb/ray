@@ -30,7 +30,7 @@ Ray's own ground stands in for that of every body, with its own size and air. `s
 | Ice, and no sea | Mountains without a sea | White all year, steep rock shows |
 | Only rock, or the water boils away | The same mountains | Bare rock without snow |
 
-**The sea** has the share that the graph states, in whole percent from 1 to 95, or 71 if it states none. In Ray that is another planet for each percent, with other coasts and another start. [shares.h](shares.h) has the start and a coast of each, written by [tools/heights](../heights), since only Ray's sources can work them out. An address there names the share too, such as `1-plates-sea0.11`.
+**The sea** has the share that the graph states, in whole percent from 3 to 95, or 71 if it states none. In Ray that is another planet for each percent, with other coasts and another start. [shares.h](shares.h) has the start and a coast of each, written by [tools/heights](../heights), since only Ray's sources can work them out. An address there names the share too, such as `1-plates-sea0.11`.
 
 Bare ground has the color of the value `ground-color` of the graph, or else that of the ball of the body in the sky. The first two have a `coast`. The other two have a `surface`, a summit with an open view. Their clouds are few and high. Where the air is lost, a Ray whose `--forms` name `air` for `planet` gets `(air 0)`, a black sky without clouds. With another one the sky is a stand-in, and `said` tells so. A Ray without the words `bare` and `ice` shows the greens of the Earth there, with a clearing around the start, and open water in place of ice. `said` tells so.
 

@@ -355,6 +355,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (ground == Ground::Frozen) said << (open ? "Its water is frozen. In Ray the sea stays open." : "Its water is frozen, and the sea too.");
         const double states = value(body, "sea").toDouble(-1);
         if (states * 100 > mostSea + .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 95 %, the most there is.";
+        else if (states >= 0 && states * 100 < leastSea - .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 3 %, the least there is.";
         else if (states >= 0) said << "Its sea covers " + percentOf(states) + " of the ground, but the coasts are Ray's own.";
     }
     if (wish.sky && (dark || high || wish.place == "orbit")) said << "The stars are made up.";

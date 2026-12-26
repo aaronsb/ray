@@ -116,7 +116,7 @@ int main(int, char** argv) {
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
     // The sea of the graph, in whole percent, and with it another planet of Ray with a start and a coast of its own.
-    for (const auto& [share, words, name] : {std::tuple{.0661, "(sea 0.07 water)", "1-plates-sea0.07"}, {.7096, "(sea 0.71 water)", "1-plates"}, {.004, "(sea 0.01 water)", "1-plates-sea0.01"}, {1., "(sea 0.95 water)", "1-plates-sea0.95"}}) {
+    for (const auto& [share, words, name] : {std::tuple{.0661, "(sea 0.07 water)", "1-plates-sea0.07"}, {.7096, "(sea 0.71 water)", "1-plates"}, {.004, "(sea 0.03 water)", "1-plates-sea0.03"}, {1., "(sea 0.95 water)", "1-plates-sea0.95"}}) {
         auto all = system(5772, 109.1, 1, 1);
         auto planet = all[1].toObject();
         planet["sea"] = v(share), planet["ground-color"] = v(QJsonArray{.25, .17, .09}), all[1] = planet;

@@ -25,11 +25,12 @@ inline Ground groundOf(const QJsonObject& body) {
     return water == "frozen" || of("class").toString() == "ice and rock" ? Ground::Ice : Ground::Rock;
 }
 // How many percent of the ground lie under the sea in Ray. Each has a planet of its own there, with
-// other coasts (coasts.h). Above 95 Ray may find no dry place to start.
-constexpr int usualSea = 71, mostSea = 95;
+// other coasts (shares.h). Above 95 Ray may find no dry place to start,
+// and below 3 the sea lies deeper than an address there can say, so no place could be found on the ground.
+constexpr int usualSea = 71, leastSea = 3, mostSea = 95;
 inline int seaPercent(const QJsonObject& body) {
     const auto sea = body["sea"].toObject()["value"];
-    return sea.isDouble() ? std::clamp(int(std::lround(100 * sea.toDouble())), 1, mostSea) : usualSea;
+    return sea.isDouble() ? std::clamp(int(std::lround(100 * sea.toDouble())), leastSea, mostSea) : usualSea;
 }
 
 // What bare ground sends back of red, green and blue. This is the place to say so for any kind of body.
