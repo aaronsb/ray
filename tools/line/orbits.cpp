@@ -420,9 +420,16 @@ QJsonArray OrbitsPane::drawSigns(QPainter& g, const std::vector<Sign>& signs, st
         const double wide = std::max(letter.horizontalAdvance(s.name), letter.horizontalAdvance(s.far)), high = 2 * letter.height();
         const auto clear = [&](const QRectF& box) { return room.contains(box) && std::none_of(taken.begin(), taken.end(), [&](const QRectF& t) { return t.intersects(box); }); };
         const auto whole = [&](const QRectF& box) { return std::none_of(lines.begin(), lines.end(), [&](QPointF p) { return box.contains(p); }); };
+        // It does not move in among the orbits, by the distance in their plane. At the edge an arrow needs some room.
+        const double steep = std::max(.05, std::abs(std::sin(view.pitch)));
+        const bool edge = QLineF(*middle, *view.project(foot)).length() > far + 1;
+        const auto inward = [&](QPointF p) {
+            const QPointF to = p - *middle;
+            return edge ? std::hypot(to.x(), to.y()) < far - 36 * big : std::hypot(to.x(), to.y() / steep) < .9 * std::hypot(off.x(), off.y() / steep);
+        };
         const auto place = [&](QPointF foot_, bool strict) {
             const QRectF arrow = (straight ? QRectF(foot_ - QPointF(5, 5) * big, foot_ + QPointF(5, 5) * big) : QRectF(foot_, foot_ + along).normalized().adjusted(-4 * big, -4 * big, 4 * big, 4 * big));
-            if (!clear(arrow) || (strict && !whole(arrow))) return false;
+            if (inward(foot_) || !clear(arrow) || (strict && !whole(arrow))) return false;
             // The board stands beside the arrow: on the side that leads away from the orbits, or on another one.
             const QRectF right(arrow.right() + 4 * big, arrow.center().y() - high / 2, wide, high), left(arrow.left() - 4 * big - wide, right.top(), wide, high);
             const QRectF below(arrow.center().x() - wide / 2, arrow.bottom() + 2 * big, wide, high), above(below.left(), arrow.top() - 2 * big - high, wide, high);
@@ -453,10 +460,10 @@ QJsonArray OrbitsPane::drawSigns(QPainter& g, const std::vector<Sign>& signs, st
             }
             return false;
         };
-        // Where it belongs, and else as near to that as there is room.
+        // Where it belongs, and else as near to that as there is room. Far from it, it would mislead.
         bool stands = false;
         for (const bool strict : {true, false})
-            for (int k = 0; k < (strict ? 16 : 40) && !stands; ++k)
+            for (int k = 0; k * step < (strict ? 50 : 90) * big && !stands; ++k)
                 for (const auto& by : {outward, QPointF(0, -1), QPointF(0, 1), QPointF(-1, 0), QPointF(1, 0)})
                     if ((stands = place(*spot + by * (k * step), strict))) break;
     }
