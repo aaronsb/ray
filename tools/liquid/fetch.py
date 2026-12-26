@@ -12,7 +12,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("address", help="output of ray copy-address on a generated planet with a sea")
     parser.add_argument("-o", "--output", type=Path, default=Path("fetch.html"), help="standalone map (default fetch.html)")
-    parser.add_argument("--speed", type=float, default=9, help="wind speed in m/s, 0 to 60 (default 9)")
+    parser.add_argument("--speed", type=float, default=9, help="wind speed in m/s, 0 to 60 (default 9, zero forces a flat sea)")
     parser.add_argument("--toward", type=int, default=65, help="compass heading the wind blows toward (default 65)")
     parser.add_argument("--build", type=Path, default=here.parents[1] / "build", help="Ray build directory")
     args = parser.parse_args()

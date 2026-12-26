@@ -36,12 +36,12 @@ details{border-top:1px solid #365055;padding:14px 0;color:#b0c1c3}summary{cursor
 <h2>What the wave model changes</h2>
 <p class="small"><span class="hot">Local estimate</span> as a share of Ray’s 500 km ocean setting at the same wind speed.</p>
 <div id="bars"></div>
-<p class="small">Short fetch can reduce long-wave motion. Ray normalizes the overall slope variance by wind speed, so the surface can still scatter almost as much light.</p>
+<p id="explanation" class="small">Short fetch can reduce long-wave motion. Ray normalizes the overall slope variance by wind speed, so the surface can still scatter almost as much light.</p>
 </aside></section>
 <details><summary>How to read the numbers</summary>
 <p>The terrain comes from Ray’s generated planet at the copied address. The grid spans 10.24 km at 32 m spacing. The visible map uses its central area. Small islands and narrow passages may be missed. The address supplies the camera heading. Wind and liquid properties are assumptions. This study treats all points at or below sea level as open water. It cannot infer ice cover or individual lakes.</p>
 <p>Fetch is uninterrupted water upwind. Five bearings spaced 15° apart use Gaussian weights with a 15° standard deviation. This is a proposed approximation. A ≥ mark means at least one measurement reached the grid boundary. The color scale uses the smoothed distance, capped at 4 km.</p>
-<p>Ray’s Waves constructor supplied 48 waves plus residual roughness at ten fetches, using the default liquid, <span id="speed"></span> m/s wind and Earth gravity. Values between samples use logarithmic interpolation in fetch. The long-wave bar sums half the squared slope amplitudes for wavelengths above 2 m. The total includes the residual. Height is the root mean square implied by the modeled waves. Ray shades these waves without displacing the mesh.</p>
+<p>Ray’s wave model supplies up to 48 waves plus residual roughness at ten fetches, using the specified wind, default liquid and Earth gravity. The bars interpolate in log distance and use the 100 m sample for shorter distances. A dash means the reference is zero. The long-wave bar sums half the squared slope amplitudes for wavelengths above 2 m. The total includes the residual. Height is the root mean square implied by the modeled waves. Ray shades these waves without displacing the mesh.</p>
 <p>The terrain was sampled offline. The viewer estimates wave statistics only. It excludes measured wind shelter, tides, swell, wave breaking, reflection brightness and GPU timings.</p>
 </details>
 </main>
@@ -197,6 +197,9 @@ const start=initialPoint();
 by('dry').hidden=!!start;
 document.querySelector('aside').hidden=!start;
 by('speed').textContent=data.speed;
+if (!waves.at(-1)[1]) {
+    by('explanation').textContent='The model gives a flat surface at this speed, so there is no wave variance to compare. This study uses the specified wind directly. The live sea substitutes 6 m/s when scene wind is zero.';
+}
 by('bearing').oninput=update;
 by('reset').onclick=()=>{point=start; by('bearing').value=data.toward; update()};
 buttons.forEach((b,i)=>{
