@@ -82,6 +82,9 @@ struct Walker::Impl {
     double spare = 0;
     bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
+    btVector3 lastAt{0, 0, 0};
+    float lastY = 0;
+    void remember() { lastAt = at, lastY = shownY; }
     bool floats = false, flies = false;
     btVector3 going{0, 0, 0}; // the way it goes now, as a share of full speed
     float ran = 0;            // and how much of that is a run
@@ -423,6 +426,7 @@ void Walker::start(const Vec3& eye) {
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
     w.going.setZero(), w.ran = 0;
+    w.remember();
 }
 
 bool Walker::startAbove(const Vec3& eye, float ground) {
@@ -448,31 +452,46 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     const float shown = w.shownY;
     w.bounce = bounce;
     w.went.setZero();
-    w.spare += std::min(seconds, longest);
-    while (w.spare >= tick) {
-        w.spare -= tick;
+    seconds = std::clamp(seconds, 0., longest);
+    // Flight has no gravity to integrate. On foot keep the fixed physics
+    // step and interpolate the view between the last two positions.
+    const auto advance = [&](float dt) {
+        w.remember();
+        const bool floating = w.flies || w.floats;
         btVector3 move = in.forward * level + in.right * side;
-        if (w.floats) move = in.forward * ahead + in.right * side + in.up * over;
+        if (floating) move = in.forward * ahead + in.right * side + in.up * over;
         if (move.length2() > 1) move.normalize();
-        // Whoever has a weight neither starts nor stops at once.
-        const float share = ease > 0 ? 1 - std::exp(-tick / ease) : 1;
+        const float share = ease > 0 ? -std::expm1(-dt / ease) : 1;
         w.going += (move - w.going) * share, w.ran += (float(in.run) - w.ran) * share;
         if ((move - w.going).length2() < 1e-6f) w.going = move;
-        const btVector3 way = w.going * (tick * pace * (w.floats ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran));
-        if (clear && w.flies) w.floats = true, w.grounds = false, w.went += way;
-        else w.advance(way, in.jump || w.leap);
+        const btVector3 stride = w.going * (dt * pace * (floating ? haste : 1) * (walkSpeed + (runSpeed - walkSpeed) * w.ran));
+        const float lift = w.shownY - w.eyeY();
+        if (clear && w.flies) w.floats = true, w.grounds = false, w.went = stride;
+        else w.advance(stride, in.jump || w.leap);
         w.leap = false;
-        // Ease the eyes over steps, which lift the body at once.
-        w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
+        // Ease over a step, but never lag behind a climb in flight.
+        w.shownY = w.eyeY() + (w.flies ? lift : w.shownY - w.eyeY()) * std::exp(-18 * dt);
         if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
+    };
+    if (w.flies) {
+        if (seconds > 0) advance(float(seconds));
+        w.remember();
+    } else {
+        w.spare += seconds;
+        while (w.spare >= tick) {
+            w.spare -= tick;
+            advance(tick);
+        }
     }
     return in.forward || in.right || in.jump || w.leap || w.drift.length2() > 0 || w.going.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
-           (w.at - before).length2() > 1e-8f || w.shownY != shown;
+           (w.at - before).length2() > 1e-8f || w.shownY != shown || w.shownY != w.lastY || (w.at - w.lastAt).length2() > 1e-8f;
 }
 
 Vec3 Walker::eye() const {
-    const auto p = impl->at / impl->scale;
-    return {p.x(), impl->shownY / impl->scale, p.z()};
+    const auto& w = *impl;
+    const float part = float(w.spare / tick);
+    const auto p = w.lastAt.lerp(w.at, part) / w.scale;
+    return {p.x(), (w.lastY + (w.shownY - w.lastY) * part) / w.scale, p.z()};
 }
 Vec3 Walker::went() const {
     const auto p = impl->went / impl->scale;
@@ -480,12 +499,25 @@ Vec3 Walker::went() const {
 }
 void Walker::shift(const Vec3& eye) {
     auto& w = *impl;
+    if (!w.flies) {
+        const auto now = this->eye();
+        const btVector3 by = w.scale * btVector3(eye.x - now.x, eye.y - now.y, eye.z - now.z);
+        w.at += by, w.lastAt += by;
+        w.shownY += by.y(), w.lastY += by.y();
+        return;
+    }
     const btVector3 to = w.scale * btVector3(eye.x, eye.y, eye.z);
     // The eyes may still ease over a step. Far out a float has no digits left for that.
     const float lag = std::abs(w.shownY) < 1e5f ? w.shownY - w.eyeY() : 0;
     w.at = {to.x(), to.y() - lag - eyeMeters + skin + bodyMeters / 2, to.z()};
     w.shownY = to.y();
+    w.remember();
 }
-void Walker::fly(bool on) { impl->flies = on; }
+void Walker::fly(bool on) {
+    if (impl->flies == on) return;
+    impl->flies = on;
+    impl->spare = 0;
+    impl->remember();
+}
 bool Walker::grounded() const { return impl->grounds; }
 bool Walker::floating() const { return impl->floats; }

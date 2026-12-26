@@ -410,6 +410,66 @@ int weight() {
     return 0;
 }
 
+int even(float h) {
+    const float u = h / 1.6f;
+    for (const bool flight : {false, true}) {
+        double ends[2]{1e9, -1e9};
+        for (const double rate : {240., 120., 100., 90., 75., 41.}) {
+            Walker w(h);
+            w.setFloor(0);
+            w.fly(flight);
+            w.start({0, h + (flight ? 40 * u : 0), 0});
+            hold(w, 1, {});
+            Walker::Input in;
+            in.right = 1;
+            // One picture is up to a tenth longer or shorter than the next.
+            const auto picture = [&](int k) { return (1 + .1 * std::sin(k * 2.4)) / rate; };
+            double least = 1e9, most = 0, time = 0;
+            for (int k = 0; time < 2; ++k) {
+                const float before = w.eye().x;
+                w.step(picture(k), in, 0, 0);
+                const double speed = (w.eye().x - before) / (2.2 * u * picture(k));
+                // The first moments go into getting faster.
+                if (time > 1) least = std::min(least, speed), most = std::max(most, speed);
+                time += picture(k);
+            }
+            if (h == 1.6f) printf("%s at %3.0f pictures a second: %.1f to %.1f %% of the true speed\n", flight ? "In flight" : "On foot  ", rate, 100 * least, 100 * most);
+            CHECK(least > .99 && most < 1.01);
+            // It stops, and then keeps every bit.
+            const float x = w.eye().x;
+            for (int k = 0; k < int(rate); ++k) w.step(picture(k), {}, 0, 0);
+            const Vec3 rest = w.eye();
+            CHECK(rest.x >= x && rest.x < x + .5f * u);
+            CHECK(!w.step(1 / rate, {}, 0, 0) && !w.step(.6 / rate, {}, 0, 0));
+            CHECK(w.eye().x == rest.x && w.eye().y == rest.y && w.eye().z == rest.z);
+        }
+        // Where a second of keys leads does not depend on the pictures.
+        for (const double rate : {300., 144., 60., 25.}) {
+            Walker w(h);
+            w.setFloor(0);
+            w.fly(flight);
+            w.start({0, h + (flight ? 40 * u : 0), 0});
+            hold(w, 1, {});
+            for (int k = 0; k < int(rate); ++k) w.step(1 / rate, {0, 1}, 0, 0);
+            for (int k = 0; k < int(rate); ++k) w.step(1 / rate, {}, 0, 0);
+            ends[0] = std::min(ends[0], double(w.eye().x)), ends[1] = std::max(ends[1], double(w.eye().x));
+        }
+        CHECK(ends[1] - ends[0] < .02 * u && near(float(ends[1]), 2.2f * u, .16f * u)); // it starts a little slower than it stops
+    }
+    // The scene may move at any time between two steps.
+    Walker w(h);
+    w.setFloor(0);
+    w.start({0, h, 0});
+    hold(w, 1, {});
+    for (int k = 0; k < 50; ++k) w.step(.0111, {0, 1}, 0, 0);
+    const Vec3 at = w.eye();
+    w.shift({at.x + 7 * u, at.y, at.z - 3 * u});
+    CHECK(near(w.eye().x, at.x + 7 * u, 1e-4f * u) && near(w.eye().z, at.z - 3 * u, 1e-4f * u));
+    w.step(.0111, {0, 1}, 0, 0);
+    CHECK(near(w.eye().x, at.x + (7 + .0111f * 2.2f) * u, 1e-3f * u));
+    return 0;
+}
+
 int form() {
     const double h = 0;
     SceneData plain, sized;
@@ -427,6 +487,6 @@ int form() {
 
 int main() {
     for (float h : {1.6f, .64f, 16.f})
-        if (walk(h) || ledge(h) || flight(h) || land(h)) return 1;
+        if (walk(h) || ledge(h) || flight(h) || land(h) || even(h)) return 1;
     return resize() || pointer() || arrival() || gait() || weight() || form();
 }
