@@ -33,14 +33,6 @@ std::optional<Vec> placeOf(const QJsonArray& bodies, QJsonObject body) {
 }
 Vec axisIn(const QJsonObject& body) { return axisOf(pathOf(body), value(body, "tilt") * degree); }
 
-// Hues of the pictures of tools/plate, against its gray ice. How bright it is the albedo says.
-std::array<double, 3> colorOf(const QJsonObject& body) {
-    static const QHash<QString, std::array<double, 3>> hues{{"rock", {1.11, .99, .9}}, {"ice and rock", {1, 1, 1}}, {"giant", {1.25, 1.01, .74}}, {"hulled", {.97, 1.06, .97}}};
-    const double albedo = value(body, "albedo") > 0 ? value(body, "albedo") : .3;
-    auto hue = hues.value(body["class"].toObject()["value"].toString(), {1, 1, 1});
-    for (double& c : hue) c = std::min(1., c * albedo);
-    return hue;
-}
 // The light of a whole ball after Lambert, against that when it is full.
 double lit(double phase) { return (std::sin(phase) + (pi - phase) * std::cos(phase)) / pi; }
 double angle(const Vec& a, const Vec& b) { return std::atan2(length(cross(a, b)), dot(a, b)); }
@@ -53,6 +45,14 @@ double above(double height, double from, double to) {
 } // namespace
 
 namespace sky {
+// Hues of the pictures of tools/plate, against its gray ice. How bright it is the albedo says.
+std::array<double, 3> colorOf(const QJsonObject& body) {
+    static const QHash<QString, std::array<double, 3>> hues{{"rock", {1.11, .99, .9}}, {"ice and rock", {1, 1, 1}}, {"giant", {1.25, 1.01, .74}}, {"hulled", {.97, 1.06, .97}}};
+    const double albedo = value(body, "albedo") > 0 ? value(body, "albedo") : .3;
+    auto hue = hues.value(body["class"].toObject()["value"].toString(), {1, 1, 1});
+    for (double& c : hue) c = std::min(1., c * albedo);
+    return hue;
+}
 Vec up(const Spot& p) { return {std::cos(p.latitude) * std::sin(p.longitude), std::sin(p.latitude), std::cos(p.latitude) * std::cos(p.longitude)}; }
 static Vec eastAt(const Spot& p) { return {std::cos(p.longitude), 0, -std::sin(p.longitude)}; }
 Seen seen(const Vec& v, const Spot& at) {

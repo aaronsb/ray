@@ -24,7 +24,7 @@ STAND_IN = """#!/usr/bin/env python3
 import json, os, sys, time
 here = "{folder}/{name}"
 if "--forms" in sys.argv:  # what a scene can say, asked by the line itself
-    if os.path.exists("{folder}/sky"): print("planet\\nsun azimuth elevation toward\\ndistant at r axis turn color light picture rings\\nfar-lights")
+    if os.path.exists("{folder}/sky"): print("planet seed landforms sea snow bare ice\\nsun azimuth elevation toward\\ndistant at r axis turn color light picture rings\\nfar-lights")
     sys.exit(0 if os.path.exists("{folder}/sky") else 1)
 with open(here + ".pids", "a") as f: print(os.getpid(), file=f)
 with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
@@ -349,7 +349,7 @@ def completes(folder):
         until(lambda: {"changed": "at", "to": "p4"} in one.heard(), "nobody goes to p4")
         assert tab("at ")[1][:4] == ["m1", "m3", "m2", "star"] and tab("at m1") == ("at m1", []) and tab("why m1.wat")[1] == ["m1.water", "m1.water-by-light"]
         assert "class" in tab("why ")[1] and tab("state rad") == ("state radius ", []) and tab("at ../p1")[1] == ["../p13", "../p1", "../p12"]
-        assert "m1" in tab("go ")[1] and tab("go m1 co") == ("go m1 coast", [])
+        assert "m1" in tab("go ")[1] and tab("go m1 su") == ("go m1 surface", [])
         one.send("at p12")
         until(lambda: {"changed": "at", "to": "p12"} in one.heard(), "nobody goes to p12")
         assert tab("go ")[1][:3] == ["coast", "orbit", "home"] and tab("go co") == ("go coast", [])
@@ -885,9 +885,9 @@ if sys.argv[1] == "--map":
     plate.chmod(0o755)
     with Whole(folder, "--plate", plate) as whole:
         one = Visitor(folder / "s", "one")
-        assert until(lambda: one.heard(), "silence")[0]["now"]["worlds"]["p4.m1"] == ["coast", "orbit", "night", "home"]
+        assert until(lambda: one.heard(), "silence")[0]["now"]["worlds"]["p4.m1"] == ["surface", "orbit", "night", "home"]
         scene = lambda: Path(whole.read("ray.args").splitlines()[-1]).read_text()
-        whole.type("go p4.m1 coast")
+        whole.type("go p4.m1 surface")
         until(lambda: whole.read("ray.args"), "Ray does not start")
         day = scene()
         assert '(distant "p4" ' in day and '(distant "p4.m1" ' not in day
@@ -897,7 +897,8 @@ if sys.argv[1] == "--map":
         assert face.read_text().startswith("['p4', '2048']") and re.search(r'"p6" [^\n]*\(color ', day), day[-3000:]
         stars = Path(whole.read("ray.args").splitlines()[-1]).with_name("sky.lights").read_text().splitlines()
         assert '(far-lights "sky.lights")' in day and len(stars) > 5000 and len(stars[1].split()) == 7
-        until(lambda: '["viewpoint","coast"]\n' in whole.read("ray.in"), "no coast")
+        until(lambda: '["viewpoint","surface"]\n' in whole.read("ray.in"), "no surface")
+        assert "(bare 0.4869 0.4869 0.4869)" in day and "(sea " not in day and "(ice " not in day, "a moon of ice has a sea, or plants"
         whole.type("go p4.m1 orbit")  # the same hour, so the same scene
         until(lambda: '["viewpoint","orbit"]\n' in whole.read("ray.in"), "no orbit")
         assert '["scene"' not in whole.read("ray.in"), "the orbit loads another scene"
@@ -916,7 +917,7 @@ if sys.argv[1] == "--map":
         far = until(lambda: whole.read("ray.in").count('["scene"') == 3 and [json.loads(line)[1] for line in whole.read("ray.in").splitlines() if line.startswith('["scene"')][-1], "one cannot go to a giant")
         assert '(distant "p4" ' in Path(far).read_text() and "(viewpoint coast" not in Path(far).read_text()
         until(lambda: any("p4 from space, 200,000 km" in a.get("said", "") for a in one.heard()), "nobody says where one is")
-        until(lambda: whole.read("ray.in").rstrip().endswith('["viewpoint","orbit"]'), "the camera does not go there")
+        until(lambda: '["viewpoint","orbit"]' in whole.read("ray.in").split('["scene"')[-1], "the camera does not go there")
         whole.type("go p4 coast")
         until(lambda: any("coast" in a.get("refused", "") for a in one.heard()), "a giant has a coast")
 

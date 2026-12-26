@@ -2,7 +2,7 @@
 
 `looks::scene` takes the bodies as the generator prints them and the id of one, and gives back a scene file for Ray. It is the only place that knows both sides. Ray gets a sun with a color, a strength and a size, and balls that stand in its sky, and never a word about stars or orbits.
 
-`looks::snow` works out the climate of the body again, from the values that the generator printed, and gives back the share of the year under snow by latitude and height as a table of plain numbers. The line puts it beside the scene, which names it. This happens only with a Ray whose own `continents.scene` names such a table. Snow moves no ground, so the camera can stay where it is. The sea stays open, and the forest gives way only where snow lies all year.
+`looks::snow` works out the climate of the body again, from the values that the generator printed, and gives back the share of the year under snow by latitude and height as a table of plain numbers. The line puts it beside the scene, which names it. This happens only with a Ray whose own `continents.scene` names such a table. Snow moves no ground, so the camera can stay where it is. The forest gives way only where snow lies all year.
 
 - **Color and strength** follow from the temperature of the star after Planck, at three wavelengths, and from the light that reaches the body. A cool star sends much of its light as infrared, so less of it can be seen.
 - **Size** follows from the radius of the star and the distance.
@@ -17,7 +17,20 @@ With `sky` in the wish, for a Ray that knows `distant` with a `light` of its own
 - **Light.** Each body says from where its star shines on it and how strongly, against the light on the ground here.
 - **Stars** are those of [tools/neighborhood](../neighborhood) down to magnitude 6.5, made up from the seed. They come as a file beside the scene.
 
-Ray's own planet stands in for every body with ground, with its own size, coasts, plants and air. `said` holds plain sentences about what the picture does not show, such as ice. A body of which nothing says how much light it gets has no scene, and `refused` says why.
+Ray's own ground stands in for that of every body, with its own size and air. `said` holds plain sentences about what the picture does not show, such as ice. A body of which nothing says how much light it gets has no scene, and `refused` says why.
+
+## The ground
+
+[ground.h](ground.h) says which ground of Ray stands in, by the water of the body. Whoever draws a map of a body has to ask there too.
+
+| The body | Ray's ground | Color, snow and sea |
+| --- | --- | --- |
+| Liquid water, and a sea | Continents of plates | Plants, snow by the climate, open water |
+| A sea, but frozen | The same coasts | Bare rock, snow by the climate or everywhere, a sea of ice |
+| Ice, and no sea | Mountains without a sea | White all year, steep rock shows |
+| Only rock, or the water boils away | The same mountains | Bare rock without snow |
+
+Bare rock has the color and the brightness that the ball of the body has in the sky. The first two have a `coast`. The other two have a `surface`, a summit with an open view. Their clouds are few and high, since Ray cannot leave them out. A Ray without the words `bare` and `ice` shows the greens of the Earth there, with a clearing around the start, and open water in place of ice. `said` tells so.
 
 ## Giants
 

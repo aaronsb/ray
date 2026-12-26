@@ -252,18 +252,19 @@ void Ray::land() {
     if (sea) said(QString("There is sea. The camera is %1 m above the water.").arg(overSea));
 }
 
-bool Ray::drawsSky(const QString& program) {
+Ray::Forms Ray::forms(const QString& program) {
     QProcess ask;
     ask.start(program, {"--forms"});
-    if (!ask.waitForStarted(2000)) return false;
+    if (!ask.waitForStarted(2000)) return {};
     ask.closeWriteChannel();
-    if (!ask.waitForFinished(3000)) return ask.kill(), ask.waitForFinished(), false;
-    bool light = false, far = false;
+    if (!ask.waitForFinished(3000)) return ask.kill(), ask.waitForFinished(), Forms{};
+    bool light = false, far = false, bare = false;
     for (const auto& line : QString::fromUtf8(ask.readAllStandardOutput()).split('\n')) {
         const auto words = line.split(' ', Qt::SkipEmptyParts);
         light |= words.value(0) == "distant" && words.contains("light"), far |= words.value(0) == "far-lights";
+        bare |= words.value(0) == "planet" && words.contains("bare") && words.contains("ice");
     }
-    return !ask.exitCode() && light && far;
+    return ask.exitCode() ? Forms{} : Forms{light && far, bare};
 }
 
 QString Ray::scenes() { return QStringLiteral(RAY_SCENE_DIR); }

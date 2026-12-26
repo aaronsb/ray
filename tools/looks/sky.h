@@ -54,6 +54,9 @@ struct Before { Sky sky; double grown; }; // grown: one true meter, in those of 
 std::optional<Before> before(const QJsonArray& bodies, const QString& id, double away);
 Sky turned(Sky sky, double noon); // the same when the sun stands over this longitude, in radians
 
+// The share of red, green and blue that a body sends back.
+std::array<double, 3> colorOf(const QJsonObject& body);
+
 // The longitude over which the sun has to stand to be this high at a place in the
 // morning, or as near to that as it ever gets.
 double morning(const Sky& sky, const Spot& at, double height);

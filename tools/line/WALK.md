@@ -55,13 +55,13 @@ With masses in between, the climate can still get colder with more light, which 
 
 Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. Leave it like that for the next step.
 
-.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. The grass is gone, and snow covers the land.
+.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. The grass is gone, snow covers the land, and the sea is ice.
 
 To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two taps on the space bar start and end flight. Each time Ray loads, it needs F7 once more.
 
 *Why:* Ray gets the light from the same values that you have just read in the table. It knows nothing of stars and orbits.
 
-**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. The snow lies where the climate of p12 puts it. The sea should be frozen too, but in Ray it stays open. The line names what differs each time.
+**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. The snow lies where the climate of p12 puts it. The ice of the sea has one color that we chose. The line names what differs each time.
 
 ## 6. Look at the light itself
 
@@ -81,7 +81,7 @@ The names in the first line, such as **vegetation**, show how other light could 
 
 Type `go p12 orbit`, and you see the same planet from space. `go p12 coast` leads down again.
 
-Change the star once more from up there, with `state star.mass 0.6 sun`: all land turns white, and the sea stays blue. `undo` brings the green back.
+Change the star once more from up there, with `state star.mass 0.6 sun`: the land turns white, and the sea freezes. `undo` brings the green back.
 
 The navigator is still open beside it, and everything you did stands in its history as words. Those words are also a script: somebody else can type them and gets the same.
 
@@ -91,4 +91,4 @@ The navigator is still open beside it, and everything you did stands in its hist
 
 ## If you want more
 
-`load tools/system/kept-1797.jsonl` brings another system. `at p16` shows a planet with a broad ring and five moons, and `go p4 coast` leads to a planet that is nearly all sea. `go` works for every body with ground.
+`load tools/system/kept-1797.jsonl` brings another system. `at p16` shows a planet with a broad ring and five moons, and `go p4 coast` leads to a planet that is nearly all sea. `go p16 orbit` shows it from space, as a giant has no ground, and `go p16.m5 surface` leads to one of the moons.

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <vector>
 
 static int faults = 0;
@@ -44,7 +45,22 @@ int main(int, char** argv) {
     check(c.b / c.r < .7 * e.b / e.r && c.g / c.r < e.g / e.r, "a cool star is redder");
     check(c.strength < .132 * e.strength && c.strength > .05 * e.strength, "a cool star sends less of its light as visible light");
     check(c.size < e.size, "a small star is a small disc");
-    check(cool.said.join(" ").contains("frozen"), "ice that Ray cannot show is said");
+    check(cool.said.join(" ").contains("sea stays open") && !cool.text.contains("(ice "), "ice that Ray cannot show is said");
+    // What the water is decides on the ground.
+    const looks::Wish can{.sky = true, .bare = true};
+    const auto shut = looks::scene(system(3900, 66, .993, .132, "rock", "frozen"), "p1", scenes, can);
+    check(shut.ground == earth.ground && shut.text.contains("(sea 0.71 water) (snow \"body.snow\") (bare 0.3330 0.2970 0.2700) (ice ") && !shut.said.join(" ").contains("stays open"), "a frozen sea has the same coasts, and nothing grows there");
+    check(!looks::scene(system(5772, 109.1, 1, 1), "p1", scenes, can).text.contains("(bare "), "where water is liquid, plants grow");
+    for (const auto& [cls, water, white] : {std::tuple{"rock", "boils away", false}, {"rock", "", false}, {"ice and rock", "", true}}) {
+        auto dry = system(5772, 109.1, 1, 1, cls, water);
+        auto planet = dry[1].toObject();
+        planet["sea"] = v(0), dry[1] = planet;
+        const auto made = looks::scene(dry, "p1", scenes, can), old = looks::scene(dry, "p1", scenes);
+        check(made.ground != earth.ground && !made.text.contains("(sea ") && !made.text.contains("viewpoint coast") && made.text.contains("(viewpoint surface ") && made.text.contains(" (bare "), "dry ground has no sea and no coast");
+        check(made.snow == (white ? "snow 2 2 1000\n1 1\n1 1\n" : "snow 2 2 1000\n0 0\n0 0\n"), "ice is white all year, and rock never");
+        check(!old.text.contains("(bare ") && old.text.contains("(clear (box ") && old.ground == made.ground, "a Ray without that word gets a clearing");
+        check(made.text.count("(planet ") == 1 && made.text.count("(camera ") == 1, "one planet, and one start");
+    }
     check(cool.ground == earth.ground, "another star leaves the ground as it is");
 
     const auto hot = read(looks::scene(system(9000, 200, 2, 3), "p1", scenes).text);
@@ -151,7 +167,11 @@ int main(int, char** argv) {
     const auto angle = [](const places::Vec& a, const places::Vec& b) { return angleOf(a, b) * 180 / places::pi; };
     for (const QString id : {"p12", "p6", "p3", "p4.m1", "p13.m1"}) {
         const auto day = looks::scene(kept, id, scenes, {.sky = true}), night = looks::scene(kept, id, scenes, {.sky = true, .place = "night"});
-        const auto shore = place(day.text, "coast")[0], sun = sunOf(day.text);
+        const bool wet = day.text.contains("viewpoint coast");
+        check(wet == (id == "p12" || id == "p6" || id == "p3"), "a coast only where there is a sea");
+        const auto shore = place(day.text, wet ? "coast" : "surface")[0], sun = sunOf(day.text);
+        // Where the scene has its start on Ray's planet, in degrees north and east.
+        const double startNorth = wet ? 29.3039 : 43.69883, startEast = wet ? 27.9987 : -10.04356;
         check(std::abs(high(sun, shore) - 10.4) < .01, "the sun stands 10.4 degrees high at the coast");
         check(high(sunOf(night.text), shore) < -16 + .01, "and well below the horizon at night");
         check(place(night.text, "night")[0] == shore, "the night is at the same coast");
@@ -162,9 +182,9 @@ int main(int, char** argv) {
         for (const auto& [north, east] : {std::pair{31.5, -14.}, {-33.8, 152.5}, {5.3, -179.5}}) {
             const auto ground = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east}});
             const auto over = looks::scene(kept, id, scenes, {.sky = true, .at = looks::Wish::At{north, east, true}});
-            const double n = north * places::pi / 180, e = east * places::pi / 180, n0 = 29.3039 * places::pi / 180, e0 = 27.9987 * places::pi / 180;
+            const double n = north * places::pi / 180, e = east * places::pi / 180, n0 = startNorth * places::pi / 180, e0 = startEast * places::pi / 180;
             const places::Vec up{std::cos(n) * std::sin(e), std::sin(n), std::cos(n) * std::cos(e)};
-            // From the axes of the scene, which begins at 29.3 degrees north and 28 east, to those of the planet.
+            // From the axes of the scene to those of the planet.
             const auto from = [&](const places::Vec& v) {
                 const double ahead = v[1] * std::cos(n0) + v[2] * std::sin(n0);
                 return places::Vec{ahead * std::sin(e0) + v[0] * std::cos(e0), v[1] * std::sin(n0) - v[2] * std::cos(n0), ahead * std::cos(e0) - v[0] * std::sin(e0)};
@@ -194,8 +214,8 @@ int main(int, char** argv) {
                 wrong = std::max(wrong, std::abs(one.captured(5).toDouble() / places::length(all.back().second) / (r / places::length(way)) - 1));
             }
             check(all.size() == 14, "all other bodies of the system are there");
-            // The sun counts from the start of the scene, at 29.3 degrees north and 28 east.
-            const double north = 29.3039 * places::pi / 180, east = 27.9987 * places::pi / 180;
+            // The sun counts from the start of the scene.
+            const double north = startNorth * places::pi / 180, east = startEast * places::pi / 180;
             const auto s = sunOf(text);
             const double ahead = s[1] * std::cos(north) + s[2] * std::sin(north), over = s[1] * std::sin(north) - s[2] * std::cos(north);
             const places::Vec star{ahead * std::sin(east) + s[0] * std::cos(east), over, ahead * std::cos(east) - s[0] * std::sin(east)};
@@ -319,7 +339,7 @@ int main(int, char** argv) {
     auto text = QString::fromUtf8(from.readAll()).remove(QRegularExpression(R"re( \(snow "[^"]+"\))re"));
     to.write(text.toUtf8()), to.close();
     const auto none = looks::scene(kept, "p12", other.path());
-    check(none.snow.isEmpty() && !none.text.contains("(snow ") && none.said.join(" ").contains("cannot show the ice") == none.said.join(" ").contains("frozen"), "a Ray without tables gets none");
+    check(none.snow.isEmpty() && !none.text.contains("(snow ") && none.refused.isEmpty(), "a Ray without tables gets none");
     check(to.open(QIODevice::WriteOnly) && to.write(text.replace("water))", "water) (snow \"earth.snow\"))").toUtf8()) > 0, "another scene"), to.close();
     const auto snowy = looks::scene(kept, "p12", other.path());
     check(!snowy.snow.isEmpty() && snowy.text.contains("(snow \"body.snow\")") && !snowy.text.contains("earth.snow"), "a Ray with tables gets that of the body");

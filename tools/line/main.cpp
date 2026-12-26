@@ -161,8 +161,8 @@ int main(int argc, char** argv) {
         return to.path();
     };
     // tools/looks says what a body looks like, in the words of a scene file.
-    std::optional<bool> sky;
-    const auto drawsSky = [&] { return sky ? *sky : *(sky = Ray::drawsSky(options.value("ray"))); };
+    std::optional<Ray::Forms> known;
+    const auto forms = [&] { return known ? *known : *(known = Ray::forms(options.value("ray"))); };
     // The bodies in its sky get their faces from tools/plate. A map has its name from what is in it, so
     // the scene is another one only if the map is.
     QHash<QByteArray, QString> maps;
@@ -193,13 +193,13 @@ int main(int argc, char** argv) {
         return all;
     };
     line.places = [&](const QJsonArray& bodies, const QString& of) {
-        const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = drawsSky()});
+        const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = forms().sky});
         return made.refused.isEmpty() ? placesOf(made) : QStringList();
     };
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
-        looks::Wish wish{.sky = drawsSky(), .place = place};
+        looks::Wish wish{.sky = forms().sky, .bare = forms().bare, .place = place};
         if (options.isSet("plate")) wish.map = [&](const QString& id, int wide) { return unrolled(bodies, id, wide); };
         if (const auto at = Coordinates::read(place)) wish.at = looks::Wish::At{at->latitude, at->longitude, at->orbit};
         const auto made = looks::scene(bodies, of, Ray::scenes(), wish);
