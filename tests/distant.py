@@ -8,7 +8,7 @@ import math
 import tempfile
 import time
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 from live_splats import Viewer
 
@@ -106,15 +106,16 @@ def test_ball(folder):
     globe(folder / "globe.png")
     view = View((0, 6e6, 0), way(20, 60))
     toward, far, radius = turned(way(23, 62)), 3e7, 2e6
-    # The sun lights it from the side, so one part of it is dark.
-    sun = (100, 30)
+    # A star of its own lights it from the side, so one part of it is dark. The
+    # sun of the scene stands elsewhere.
+    sun, star = (-60, 10), (100, 30)
     middle = add(view.world, toward, far)
-    ball = body("ball", middle, radius, '(picture "globe.png")')
+    ball = body("ball", middle, radius, '(picture "globe.png") (light (toward {} {} {}) (strength 2))'.format(*turned(way(*star))))
     with Viewer(scene(folder, "ball", view, sun, ball)) as viewer:
-        viewer.send("exposure", "fixed", -2.5)
+        viewer.send("exposure", "fixed", -3.5)
         time.sleep(3)
         shot = viewer.save(folder / "ball.png")
-    size, light = shot.size, turned(way(*sun))
+    size, light = shot.size, turned(way(*star))
     seen, wrong, dark = 0, [], 0
     cx, cy = view.pixel(size, way(23, 62))
     reach = 1.3 * radius / far * size[1] / FILM
@@ -230,6 +231,71 @@ def spots(view, shot, whole):
     return found
 
 
+def test_sun(folder):
+    # The sun by its direction along the axes of the planet is the one by its angles at the start.
+    view, sun = View((0, 500, 900), way(0, 10)), (-90, 8)
+    shots = []
+    for name, more in (("angles", ""), ("again", ""), ("toward", "(sun (toward {:.9f} {:.9f} {:.9f}))\n".format(*turned(way(*sun))))):
+        # The last sun counts, so the angles before it must be wrong in the third scene.
+        with Viewer(scene(folder, name, view, sun if not more else (40, 60), more)) as viewer:
+            viewer.send("exposure", "fixed", 0)
+            shots.append(viewer.image(folder / f"{name}.png"))
+    again, other = (sum(max(p) > 8 for p in ImageChops.difference(shots[0], shot).getdata()) for shot in shots[1:])
+    print(f"sun along the axes: {other} pixels differ, {again} at a second start")
+    assert other < 2 * again + 300, "the sun stands somewhere else"
+
+
+def test_night(folder):
+    # Night land and stars show by themselves, and by day all is as with no exposure.
+    view = View((0, 500, 900), way(0, 10))
+    light = {}
+    for name, sun in (("day", (218, 31)), ("night", (218, -20))):
+        with Viewer(scene(folder, name, view, sun)) as viewer:
+            viewer.image(folder / f"{name}.png")
+            time.sleep(4)
+            light[name] = mean(viewer.save(folder / f"{name}.png"))
+            viewer.send("exposure", "fixed", 0 if name == "day" else 12)
+            time.sleep(2)
+            light[name + " fixed"] = mean(viewer.save(folder / f"{name}.png"))
+    print("night:", {name: round(v, 2) for name, v in light.items()})
+    assert abs(light["day"] / light["day fixed"] - 1) < .03, "the exposure by day has changed"
+    assert light["night"] > 5 and abs(light["night"] / light["night fixed"] - 1) < .1, "the exposure at night does not open to 12 stops"
+
+
+def test_out_of_the_dark(folder):
+    # Whoever turns from the stars to something in the sun sees it as well as
+    # whoever looked at it from the start.
+    high = 1e7
+    dark = View((0, high, 0), way(0, 30))
+    planet = View((0, high, 0), way(0, -62))
+    moon = View((0, high, 0), way(150, 40))
+    ball = body("ball", add(moon.world, turned(way(150, 40)), 1e8), 1.2e7)
+    seen = {}
+    for name, view in (("planet", planet), ("ball", moon)):
+        for start in ("at once", "from the dark"):
+            with Viewer(scene(folder, "out", view if start == "at once" else dark, (0, 60), ball)) as viewer:
+                viewer.image(folder / "out.png")
+                if start == "at once":
+                    time.sleep(2)
+                    shot = viewer.save(folder / "out.png")
+                    with Image.open(folder / "out.png") as saved:
+                        place = saved.info["Place"]
+                else:
+                    time.sleep(3)  # until the eye is used to the dark
+                    viewer.send("goto", place)
+                    time.sleep(4)
+                    shot = viewer.save(folder / "out.png")
+                seen[name, start] = mean(shot), sum(max(p) > 250 for p in shot.getdata()) / (shot.width * shot.height)
+    for name in ("planet", "ball"):
+        (a, white), (b, burnt) = seen[name, "at once"], seen[name, "from the dark"]
+        print(f"out of the dark, {name}: light {a:.1f} at once and {b:.1f} from the dark, white {100 * white:.1f} and {100 * burnt:.1f} %")
+        assert abs(a - b) < .1 * a + .5 and burnt < white + .01, "what the sun lights stays burnt out after a look at the stars"
+
+
+def mean(shot):
+    return sum(ImageStat.Stat(shot).mean) / 3
+
+
 def test_nothing_named(folder):
     # Without such things in the scene, or in view, no pass runs for them, and the picture is the same.
     view, sun = View((0, 500, 900), way(0, 10)), (218, 31)
@@ -253,5 +319,5 @@ def test_nothing_named(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_ball, test_behind_planet, test_lights, test_nothing_named):
+        for test in (test_ball, test_behind_planet, test_lights, test_sun, test_night, test_out_of_the_dark, test_nothing_named):
             test(Path(temp))

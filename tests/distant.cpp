@@ -1,11 +1,14 @@
 // Balls and lights beyond the planet: where they stand in the picture, how large
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
+#include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <random>
+#include <regex>
+#include <set>
 using uint = unsigned;
 #include "glsl.h"
 
@@ -68,9 +71,9 @@ static Picture take(const std::vector<Distant>& bodies, const Camera& c, const V
     const distant::Eye eye{c.at, c.forward, pixel, std::atan(.5 * c.film * std::hypot(1, double(c.wide) / c.high))};
     std::vector<std::pair<double, distant::Body>> seen;
     for (const auto& d : bodies)
-        if (const auto b = distant::seen(d, eye, scene)) seen.push_back({distant::away(d.at, c.at).far, *b});
+        if (const auto b = distant::seen(d, eye, scene, scene.turned(toSun))) seen.push_back({distant::away(d.at, c.at).far, *b});
     std::sort(seen.begin(), seen.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    const auto forward = v3(scene.turned(c.forward)), right = v3(scene.turned(c.right)), down = glsl::cross(forward, right), sun = v3(scene.turned(toSun));
+    const auto forward = v3(scene.turned(c.forward)), right = v3(scene.turned(c.right)), down = glsl::cross(forward, right);
     for (int y = 0; y < c.high; ++y)
         for (int x = 0; x < c.wide; ++x) {
             const float a = float((x + .5 - .5 * c.wide) * pixel), b = float((y + .5 - .5 * c.high) * pixel);
@@ -83,7 +86,7 @@ static Picture take(const std::vector<Distant>& bodies, const Camera& c, const V
                 if (glsl::dot(off, off) > g.reach) continue;
                 const float before = std::max(1e-6f, glsl::dot(g.toward, forward));
                 const float px = glsl::dot(g.toward, right) / before / float(pixel) + .5f * float(c.wide) - (float(x) + .5f), py = glsl::dot(g.toward, down) / before / float(pixel) + .5f * float(c.high) - (float(y) + .5f);
-                glsl::distantSeen(g, dir, right * pixel * ahead, down * pixel * ahead, px * px + py * py, float(pixel * pixel * ahead * ahead * ahead), sun, .0047f, out.at(x, y), out.left[size_t(y * c.wide + x)]);
+                glsl::distantSeen(g, dir, right * pixel * ahead, down * pixel * ahead, px * px + py * py, float(pixel * pixel * ahead * ahead * ahead), .0047f, out.at(x, y), out.left[size_t(y * c.wide + x)]);
             }
         }
     return out;
@@ -96,11 +99,11 @@ static bool refused(const std::string& text, const std::string& folder, const st
     std::string said;
     const bool loaded = parametric::SceneLoader::loadString(text, data, folder, &said);
     const bool ok = !loaded && said.find(why) != std::string::npos;
-    if (!ok) printf("  said: %s\n", said.c_str());
+    if (!ok && why != "Unknown scene form") printf("  said: %s\n", said.c_str());
     return ok;
 }
 
-int main() {
+int main(int count, char** argument) {
     constexpr double earth = parametric::Planet::radius, moon = 1737400;
     const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
     const LandFrame plain;
@@ -137,7 +140,7 @@ int main() {
         const Vec at{0, earth + 1000, 0};
         const distant::Eye eye{at, x, .8 / 1000, .8};
         const LandFrame here = LandFrame::above(at), there = LandFrame::above({4e6, 5e6, 1e6});
-        const auto a = distant::seen(d, eye, here), b = distant::seen(d, eye, there);
+        const auto a = distant::seen(d, eye, here, {}), b = distant::seen(d, eye, there, {});
         check(a && b, "the body is in view in both frames", 0);
         if (a && b) {
             const auto now = distant::away(d.at, at).toward;
@@ -222,6 +225,18 @@ int main() {
         for (const auto& l : take({d}, out, z, plain).light) peak = std::max(peak, l.y);
         check(std::abs(peak - 1) < .01, "a white ball is as bright as a white wall", peak);
     }
+    // A light of its own: another direction, and as strong as it says.
+    {
+        auto d = ball(1e7 + 2e7, moon), own = d;
+        own.light = Distant::Light{x, 385};
+        const auto scene = take({d}, out, z, plain), side = take({d}, out, x, plain), strong = take({own}, out, z, plain);
+        check(std::abs(strong.whole() / (385 * side.whole()) - 1) < 1e-3, "a body is lit by its own star and not by the sun of the scene", strong.whole() / side.whole());
+        check(std::abs(side.whole() / scene.whole() - lambert(distant::pi / 2) / lambert(0)) < .06, "the phase follows that star", side.whole() / scene.whole());
+        // Also as a point.
+        auto far = ball(1e7 + 3e9, moon), lit = far;
+        lit.light = Distant::Light{x, 2};
+        check(std::abs(take({lit}, out, z, plain).whole() / (2 * take({far}, out, x, plain).whole()) - 1) < 1e-3, "and as a point", 0);
+    }
     // Two in a line: the near one hides the far one, in whatever order they are named.
     {
         auto near = ball(1e7 + 2e7, 1e6), far = ball(1e7 + 4e7, 1e6);
@@ -233,10 +248,10 @@ int main() {
 
     {
         const distant::Eye eye{{0, 0, earth + 4e5}, {0, 0, -1}, 1e-3, .8};
-        check(!distant::seen(ball(4e8, moon), eye, plain), "a body behind the planet is not drawn", 0);
+        check(!distant::seen(ball(4e8, moon), eye, plain, {}), "a body behind the planet is not drawn", 0);
         const distant::Eye up{{0, 0, earth + 4e5}, {0, 0, 1}, 1e-3, .8};
-        check(!distant::seen(ball(4e8, moon), up, plain), "nor one behind the camera", 0);
-        check(bool(distant::seen(ball(-4e8, moon), up, plain)), "the one before it is", 0);
+        check(!distant::seen(ball(4e8, moon), up, plain, {}), "nor one behind the camera", 0);
+        check(bool(distant::seen(ball(-4e8, moon), up, plain, {})), "the one before it is", 0);
         // Just at the edge it has to stay, though its middle is hidden.
         const double r = earth + 4e5, edge = std::asin(earth / r);
         for (const double off : {-.8, .8, -1.5, 3.}) {
@@ -245,7 +260,7 @@ int main() {
             const double far = 4e8, a = edge + off * std::asin(moon / far);
             d.at = {far * std::sin(a), 0, r - far * std::cos(a)};
             const distant::Eye there{{0, 0, r}, unit(Vec{std::sin(edge), 0, -std::cos(edge)}), 1e-5, .8};
-            check(bool(distant::seen(d, there, plain)) == (off > -1), "a body sets behind the edge of the planet", off);
+            check(bool(distant::seen(d, there, plain, {})) == (off > -1), "a body sets behind the edge of the planet", off);
         }
     }
 
@@ -287,19 +302,18 @@ int main() {
         const Vec low = unit(Vec{0, -.1, 1}); // 23 degrees above the rings
         float shaded = 0;
         {
-            const auto e = distant::seen(d, {c.at, c.forward, pixel, .5}, plain);
+            const auto e = distant::seen(d, {c.at, c.forward, pixel, .5}, plain, plain.turned(low));
             glsl::DistantBody g;
             std::memcpy(static_cast<void*>(&g), &*e, sizeof(g));
             g.flat_ = glsl::vec3(0, 1, 0), g.thin = 0; // only their shadow
-            const glsl::vec3 s{low[0], low[1], low[2]};
             for (double lift = -.9; lift < .9; lift += .05) {
                 const auto dir = glsl::normalize(glsl::vec3(0, lift * 5e6 / 3e8, -1));
                 glsl::vec3 lit, free;
                 float l = 1, f = 1;
-                glsl::distantSeen(g, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), s, .0047f, lit, l);
+                glsl::distantSeen(g, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), .0047f, lit, l);
                 auto none = g;
                 none.outer = 0;
-                glsl::distantSeen(none, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), s, .0047f, free, f);
+                glsl::distantSeen(none, dir, glsl::vec3(pixel, 0, 0), glsl::vec3(0, -pixel, 0), 1e6, float(pixel * pixel), .0047f, free, f);
                 if (free.y > .1) shaded = std::max(shaded, 1 - lit.y / free.y);
             }
         }
@@ -417,6 +431,40 @@ int main() {
         check(refused(planet + body + "(glow 1))", base, "not glow"), "an unknown word", 0);
         check(refused(planet + body + "(picture \"c.png\"))", base, "there is no picture"), "a missing picture", 0);
         check(refused(planet + body + "(rings (inner 100) (outer 200) (picture \"a.png\")))", base, "outside of the ball"), "rings inside the ball", 0);
+        check(refused(planet + body + "(light (toward 1 0 0)))", base, "needs toward and strength"), "a light without its strength", 0);
+        check(refused(planet + body + "(light (toward 0 0 0) (strength 1)))", base, "needs a direction"), "a light from nowhere", 0);
+        check(refused(planet + "(sun (toward 0 0 1) (elevation 3))", base, "toward or elevation, not both"), "a sun in two places", 0);
+        check(refused("(sun (toward 0 0 1))", base, "sun toward needs a planet"), "the axes of no planet", 0);
+        {
+            const std::string models = "(obj-mesh covers \"covers.obj\")";
+            parametric::SceneData sun, after;
+            const bool one = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4) (intensity 2))" + body + "(light (toward 0 0 -2) (strength 385)))", sun, base);
+            check(one && sun.lights.sun.ofPlanet && sun.lights.sun.toward[1] == .6 && sun.lights.sun.toward[2] == .8 && sun.lights.sun.intensity == 2, "a sun along the axes of the planet", sun.lights.sun.toward[1]);
+            check(one && sun.distant[0].light && sun.distant[0].light->toward[2] == -1 && sun.distant[0].light->strength == 385, "a light of its own", 0);
+            const bool two = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4)) (sun (azimuth 10) (elevation 20))", after, base);
+            check(two && !after.lights.sun.ofPlanet && after.lights.sun.elevation == 20, "a second sun with angles takes its place", after.lights.sun.elevation);
+        }
+        // What `ray --forms` says is what the loader reads.
+        std::set<std::string> listed;
+        for (const std::string line : parametric::sceneForms) {
+            std::istringstream words(line);
+            std::string name, part;
+            words >> name, listed.insert(name);
+            check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
+            while (words >> part) {
+                if (name == "sun") continue; // it leaves out what it does not know, without a word
+                parametric::SceneData any;
+                std::string why;
+                parametric::SceneLoader::loadString(name == "distant" ? planet + "(distant a (" + part + "))" : "(planet (" + part + "))", any, base, &why);
+                check(why.find("not " + part) == std::string::npos, name + " does not take " + part, 0);
+            }
+        }
+        std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");
+        const std::string source{std::istreambuf_iterator<char>(loader), {}};
+        const std::regex asks("cmd == \"([a-z-]+)\"");
+        int found = 0;
+        for (std::sregex_iterator i(source.begin(), source.end(), asks), end; i != end; ++i, ++found) check(listed.count((*i)[1]) == 1, "ray --forms leaves out " + (*i)[1].str(), 0);
+        check(found > 30, "the source of the loader is there", found);
         check(refused(planet + "(far-lights \"bad.lights\")", base, "line 2: a light takes seven numbers"), "too few numbers", 0);
         check(refused(planet + "(far-lights \"word.lights\")", base, "seven numbers"), "a word after the numbers", 0);
         check(refused(planet + "(far-lights \"some.lights\" (gain 300))", base, "nothing else"), "lights are as bright as the file says", 0);

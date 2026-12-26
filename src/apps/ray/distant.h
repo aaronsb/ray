@@ -19,8 +19,9 @@ struct Body {
     uint32_t picture = 0, strip = 0;
     float reach = 0;
     uint32_t spare[2]{};
+    float sun[3]{}, strength = 1;
 };
-static_assert(sizeof(Body) == 96);
+static_assert(sizeof(Body) == 112);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -81,8 +82,9 @@ inline Turned ringsTurned(const Vec& pole, const Vec& toward, double outerPixels
     return {flat, std::abs(c) / least};
 }
 
-// Nothing if it is not in view, or the eye is inside of it.
-inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, const LandFrame& scene) {
+// Nothing if it is not in view, or the eye is inside of it. `sun` is that of the
+// scene, for bodies without a light of their own.
+inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, const LandFrame& scene, const QVector3D& sun) {
     const Away to = away(d.at, eye.at);
     if (to.far <= d.radius * 1.000001) return {};
     const double angle = wide(d.reach(), to.far);
@@ -93,6 +95,8 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
         for (int k = 0; k < 3; ++k) out[k] = turned[k];
     };
     put(to.toward, b.toward), put(d.axis, b.pole), put(d.zero(), b.zero);
+    if (d.light) put(d.light->toward, b.sun), b.strength = float(d.light->strength);
+    else for (int k = 0; k < 3; ++k) b.sun[k] = sun[k];
     b.far = float(to.far / d.radius);
     b.inner = d.rings ? float(d.rings->inner / d.radius) : 0, b.outer = d.rings ? float(d.rings->outer / d.radius) : 0;
     const Turned turned = d.rings ? ringsTurned(d.axis, to.toward, d.rings->outer / to.far / eye.pixel) : Turned{d.axis, 1};

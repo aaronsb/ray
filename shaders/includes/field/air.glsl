@@ -320,10 +320,33 @@ vec3 airScale(out vec3 sun) {
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
+float distantLit(vec3 dir); // distant.glsl
 #include "exposure.glsl"
+// The least light that a white pixel stands for. White tells nothing about how
+// bright a place is, and with an exposure for the night all that the sun lights
+// is white. So whoever turns from the stars to a planet in the sun would be
+// blinded for good. This knows the sun, the planet from far above and the balls
+// beyond it.
+float leastLight(vec3 dir, float height) {
+    vec3 sun, color;
+    getSunLight(sun,color);
+    if (distance(dir,sun) < pc.sunAngularRadius) return 20.;
+    float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height), inside = level*level-over;
+    if (level >= 0. || inside <= 0.) return distantLit(dir);
+    // Dark land in the sun, as in airSeen(). Snow and clouds are brighter.
+    return .08*max(0.,airMu(pc.camPos+over/(sqrt(inside)-level)*dir,sun))*dot(color,vec3(.25,.65,.10));
+}
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     float now = standColor[0].w > 0. ? standColor[0].w : 1.;
+    float height = max(airHeight(pc.camPos),0.), night = 0.;
+    if (standColor[4].w > 0.) { // on a planet
+        vec3 sun, any;
+        getSunLight(sun,any);
+        night = nightAt(degrees(acos(clamp(airMu(pc.camPos,sun),-1.,1.))-1.5707963-atan(sqrt(height*(2.*airRadius+height)),airRadius)),height);
+    }
+    // Lamps make it worth seeing in the dark, whatever the sun does.
+    float most = lampLit() ? exposureNight : exposureMost(night), least = lampLit() ? 1.e-7 : exposureLeast(night);
     vec2 sum = vec2(0.), seen = vec2(0.); // of all places, and of those that are not dark
     const ivec2 grid = ivec2(32,18);
     for (int k=0; k<grid.x*grid.y; ++k) {
@@ -335,6 +358,7 @@ void adaptEye() {
         if (peak > .75 && lights[0].intensity > 0.) c *= freePeak(peak)/peak;
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
+        if (peak > .98 && night > 0. && (!lampLit() || height > exposureHigh)) bright = max(bright,leastLight(getCameraRay(vec2(at.x,1.-at.y)).direction,height));
         vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
         // As a camera that gives a circle in the middle, 12 mm of the film's 24,
         // three quarters of the weight.
@@ -342,11 +366,11 @@ void adaptEye() {
             float wide = float(pc.width)/float(pc.height), circle = 3.14159265/16.;
             counts *= length((at-.5)*vec2(wide,1.)) < .25 ? .75/circle : .25/(wide-circle);
         }
-        sum += counts*log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
+        sum += counts*log(max(least,bright));
         seen += counts;
     }
     vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
-    float want = eyeSet.x*exposureWanted(airHeight(pc.camPos),mean.x,mean.y,lampLit() ? 4000. : 7.);
+    float want = eyeSet.x*exposureWanted(height,mean.x,mean.y,seen.y/seen.x,most,night);
     standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 

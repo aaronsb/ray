@@ -30,6 +30,8 @@ struct Distant {
         std::string picture;        // from the inner edge on the left to the outer one. Its alpha is what a ring hides, seen from straight above
     };
     std::optional<Rings> rings;
+    struct Light { Vec toward; double strength; }; // the way to its star, of length 1, and the light against that of the scene's sun outside of the air
+    std::optional<Light> light; // or that of the scene
     double reach() const { return rings ? rings->outer : radius; }
 
     // The way from its middle to the place where longitude and latitude are 0.

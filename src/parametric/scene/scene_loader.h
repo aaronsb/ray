@@ -347,6 +347,7 @@ public:
             if (!data.land && !data.clearing.empty()) throw std::runtime_error("clear needs a land or a planet");
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
+            if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             if (!data.planet && data.farLights) throw std::runtime_error("far-lights needs a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             if (data.land) {
@@ -902,6 +903,16 @@ public:
         data_.clearing.push_back({box->x0 - m, box->z0 - m, box->x1 + m, box->z1 + m});
     }
 
+    // (toward x y z), as a direction of length 1.
+    std::array<double, 3> wayOf(const SExp& p) const {
+        if (p.size() != 4 || !p[1].isNumber() || !p[2].isNumber() || !p[3].isNumber()) refuse(p, p.head() + " takes a direction of three numbers");
+        std::array<double, 3> v{p[1].asNumber(), p[2].asNumber(), p[3].asNumber()};
+        const double n = std::hypot(v[0], v[1], v[2]);
+        if (!(n > 0 && std::isfinite(n))) refuse(p, p.head() + " needs a direction, not 0 0 0");
+        for (double& x : v) x /= n;
+        return v;
+    }
+
     // A file named in a scene, which has to be there.
     std::string fileBeside(const SExp& p, const std::string& what) const {
         const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p.asSymbol()).string();
@@ -912,7 +923,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file) and (rings (inner meters) (outer meters) (picture file))";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (light (toward x y z) (strength n)) and (rings (inner meters) (outer meters) (picture file))";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -944,16 +955,23 @@ public:
             const auto key = read(p, seen, "distant " + d.name);
             if (key == "at") d.at = numbers(p, 3, -1e16, 1e16);
             else if (key == "r") d.radius = numbers(p, 1, 1, 1e13)[0];
-            else if (key == "axis") {
-                d.axis = numbers(p, 3, -1e16, 1e16);
-                const double n = std::hypot(d.axis[0], d.axis[1], d.axis[2]);
-                if (!(n > 0)) refuse(p, "an axis needs a direction, not 0 0 0");
-                for (double& x : d.axis) x /= n;
-            } else if (key == "turn") d.turn = numbers(p, 1, -1e6, 1e6)[0] * M_PI / 180;
+            else if (key == "axis") d.axis = wayOf(p);
+            else if (key == "turn") d.turn = numbers(p, 1, -1e6, 1e6)[0] * M_PI / 180;
             else if (key == "color") {
                 const auto c = numbers(p, 3, 0, 1);
                 d.color = {float(c[0]), float(c[1]), float(c[2])};
             } else if (key == "picture") d.picture = picture(p);
+            else if (key == "light") {
+                auto& light = d.light.emplace();
+                std::set<std::string> ofLight;
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto own = read(p[j], ofLight, "light");
+                    if (own == "toward") light.toward = wayOf(p[j]);
+                    else if (own == "strength") light.strength = numbers(p[j], 1, 0, 1e9)[0];
+                    else refuse(p[j], "the light of a distant body takes toward and strength, not " + own);
+                }
+                if (ofLight.size() != 2) refuse(p, "the light of a distant body needs toward and strength");
+            }
             else if (key == "rings") {
                 auto& rings = d.rings.emplace();
                 for (size_t j = 1; j < p.size(); ++j) {
@@ -1041,7 +1059,14 @@ public:
 
             const std::string& key = prop.head();
 
-            if (key == "azimuth" && prop.size() >= 2) {
+            if (key == "azimuth" || key == "elevation" || key == "direction") sun.ofPlanet = false;
+            if (key == "toward") {
+                // From the planet to the sun, along the axes of the planet
+                for (size_t k = 1; k < expr.size(); ++k)
+                    if (const auto& other = expr[k]; other.isList() && other.size() && (other.head() == "azimuth" || other.head() == "elevation" || other.head() == "direction")) refuse(prop, "sun takes toward or " + other.head() + ", not both");
+                const auto way = wayOf(prop);
+                std::copy(way.begin(), way.end(), sun.toward), sun.ofPlanet = true;
+            } else if (key == "azimuth" && prop.size() >= 2) {
                 sun.azimuth = static_cast<float>(prop[1].asNumber());
             } else if (key == "elevation" && prop.size() >= 2) {
                 sun.elevation = static_cast<float>(prop[1].asNumber());

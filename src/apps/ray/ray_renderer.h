@@ -486,6 +486,7 @@ private:
     void createDistantBuffer(std::vector<uint32_t> pictures);
     VkBuffer distantBuffer() const;
     void releaseDistant();
+    bool distantShown() const; // in the last picture
     void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;

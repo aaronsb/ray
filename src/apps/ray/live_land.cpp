@@ -545,7 +545,13 @@ void RayRenderer::LiveLand::cameraFromStart() {
     if (planet) r.m_camera.onPlanet(start, frame);
 }
 void RayRenderer::LiveLand::sunFromStart() {
-    if (planet && frame.at != start.at) turnSun(start, frame);
+    if (!planet) return;
+    if (auto& sun = r.m_lights.sun; sun.ofPlanet) {
+        const auto toward = start.turned({sun.toward[0], sun.toward[1], sun.toward[2]});
+        sun.elevation = std::asin(std::clamp(toward.y(), -1.f, 1.f)) * float(180 / M_PI);
+        sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+    }
+    if (frame.at != start.at) turnSun(start, frame);
 }
 
 // Everything goes to its place in the new frame, and the sun reads differently

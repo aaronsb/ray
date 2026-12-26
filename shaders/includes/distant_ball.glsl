@@ -93,6 +93,8 @@ struct DistantBody {
     uint strip;   // where the sums of its rings begin
     float reach;  // no ray sees it whose end is further from that of `toward`, squared
     uint spare0, spare1;
+    vec3 sun;       // the way from it to its light
+    float strength; // of that light, where the sun of the scene has 1
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
@@ -105,12 +107,15 @@ vec3 distantRay(int k, vec3 dir, vec3 across, vec3 down) {
 
 // Adds the light that comes from it along `dir` to `light`, and takes what it
 // hides from `left`, the share that still gets to the eye. Both count for a sun
-// that lets a flat white thing shine with 1. `across` and `down` lead to the next
+// of the scene that lets a flat white thing shine with 1. `sunWide` is the angle
+// from the middle of that sun to its edge. `across` and `down` lead to the next
 // pixels, `off2` is how far its middle is from this pixel, squared and in
 // pixels, and `solid` the angle of the pixel.
-void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, float solid, vec3 sun, float sunWide, INOUT(vec3) light, INOUT(float) left) {
+void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, float solid, float sunWide, INOUT(vec3) light, INOUT(float) left) {
     float pixel = sqrt(solid), radius = 1./(b.far*pixel), round_ = distantRound(radius), share = distantShare(off2);
-    vec3 eye = -b.far*b.toward, any = vec3(0.,0.,0.);
+    // The same star is so much wider where its light is stronger.
+    sunWide = sunWide*sqrt(b.strength);
+    vec3 sun = b.sun, eye = -b.far*b.toward, any = vec3(0.,0.,0.);
     float towardSun = dot(b.pole,sun);
 
     vec3 ball = vec3(0.,0.,0.), point = vec3(0.,0.,0.);
@@ -185,6 +190,6 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             point = point+(1.-ringRound)*share*distantPi*(b.outer*b.outer-b.inner*b.inner)*abs(eyeUp)*distantGlow(hides,towardSun,eyeUp)*radius*radius*color;
         }
     }
-    light = light+left*(front+(1.-hidesFront)*(ball+(1.-cover)*back)+point);
+    light = light+left*b.strength*(front+(1.-hidesFront)*(ball+(1.-cover)*back)+point);
     left = left*(1.-hidesFront)*(1.-cover)*(1.-hidesBack);
 }

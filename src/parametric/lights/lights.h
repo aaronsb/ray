@@ -48,6 +48,10 @@ struct alignas(16) SpotLight {
 
 // Sun parameters for scene
 struct SunLight {
+    // On a planet a scene can say the direction along the axes of the planet
+    // instead. The two angles then follow from where the scene starts.
+    bool ofPlanet = false;
+    double toward[3]{};        // of length 1
     float azimuth = 45.0f;     // Horizontal angle (degrees, 0 = north, 90 = east)
     float elevation = 45.0f;   // Vertical angle (degrees, 0 = horizon, 90 = zenith)
     float r = 1.0f, g = 0.98f, b = 0.9f;  // Warm white

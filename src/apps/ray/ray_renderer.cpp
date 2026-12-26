@@ -153,6 +153,7 @@ void RayRenderer::initResources() {
                 }
                 const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
                 m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, models, covers);
+                m_land->sunFromStart();
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -2890,6 +2891,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) pc.fieldFlags |= 524288u;
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
+    if (distantShown()) pc.fieldFlags |= 8388608u;
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
@@ -4159,7 +4161,7 @@ QString RayRenderer::exposureWords() const {
 bool RayRenderer::setExposure(float stops, bool adapts, bool centered) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
     // Automatic exposure reads its own picture, and a white one tells it little.
-    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_centered = centered, m_exposureChanged = true;
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 16.f), m_eyeAdapts = adapts, m_centered = centered, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();
     emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts, m_centered);

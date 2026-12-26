@@ -37,6 +37,29 @@ float distantStrip(DistantBody b, float from, float to, out vec3 color) {
     return clamp(sum.a/wide,0.,1.);
 }
 
+// About how bright a ball or its rings are along dir, for leastLight(). Flag
+// 8388608 says that the last picture had some.
+float distantLit(vec3 dir) {
+    if ((pc.fieldFlags & 8388608u) == 0u) return 0.;
+    vec3 sun, color;
+    getSunLight(sun,color);
+    for (uint k=0u; k<distantCount.x; ++k) {
+        DistantBody b = distantBody[k];
+        vec3 off = dir-b.toward;
+        if (dot(off,off) > b.reach) continue;
+        float middle = b.far*dot(b.toward,dir), lit = -1.;
+        vec3 nearest = middle*dir-b.far*b.toward;
+        float past = dot(nearest,nearest);
+        if (middle > 0. && past < 1.) lit = max(0.,dot(nearest-sqrt(1.-past)*dir,b.sun));
+        else if (b.outer > 0.) {
+            float t = b.far*dot(b.toward,b.pole)/dot(dir,b.pole), at = length(t*dir-b.far*b.toward);
+            if (t > 0. && at > b.inner && at < b.outer) lit = .5;
+        }
+        if (lit >= 0.) return .85*lit*b.strength*dot(b.color*color,vec3(.25,.65,.10));
+    }
+    return 0.;
+}
+
 // The share of light from beyond the air that gets to the camera. From space it
 // is the light that crosses the edge of the air and leaves it again.
 vec3 airPassed(vec3 dir) {
@@ -74,7 +97,7 @@ void distantSky() {
         if (dot(off,off) > b.reach) continue;
         float before = max(1.e-6,dot(b.toward,forward));
         vec2 middle = vec2(dot(b.toward,right),dot(b.toward,down))/(before*pix)+.5*size-at;
-        distantSeen(b,dir,right*pix*ahead,down*pix*ahead,dot(middle,middle),solid,sun,pc.sunAngularRadius,light,left);
+        distantSeen(b,dir,right*pix*ahead,down*pix*ahead,dot(middle,middle),solid,pc.sunAngularRadius,light,left);
     }
     // As the ground, which gets less of it below the air.
     light *= .85*sunColor/airGround(sun);

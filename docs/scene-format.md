@@ -365,7 +365,7 @@ are fine. Other plants, and the ground itself, stay as they were.
 (far-lights "sky.lights")
 ```
 
-`distant` puts a ball into the sky, lit by the sun of the scene. It needs a name, a place and a radius.
+`distant` puts a ball into the sky. It needs a name, a place and a radius.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
@@ -375,6 +375,7 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `turn` | 0 | Degrees that the ball is turned to the east around its axis |
 | `color` | 1 1 1 | The share of red, green and blue that it sends back |
 | `picture` | | An image around the ball, from 180 degrees west on the left to 180 east, with north at the top. `color` multiplies it |
+| `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
 
 The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them.
@@ -386,14 +387,15 @@ The planet, its clouds and its air lie in front of these balls, also where one i
 0.31 0.80 -0.51  0.0000025  1 0.95 0.9
 ```
 
-The first three numbers are a direction along the axes of the planet. Lux is the light that arrives before any air, and of the color only the ratio counts. Exponents such as `2.5e-6` work in this file. A light fills few pixels and keeps its brightness at any size of the picture. Such lights are faint, so they only show in the dark with an [exposure](scene-controls.md#commands-and-keys) that is long enough.
+The first three numbers are a direction along the axes of the planet. Lux is the light that arrives before any air, and of the color only the ratio counts. Exponents such as `2.5e-6` work in this file. A light fills few pixels and keeps its brightness at any size of the picture. Such lights are faint. They show at night, when the [exposure](planet.md#automatic-exposure) opens.
 
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
-  can replace the angles.
+  can replace the angles. On a planet `(toward x y z)` can replace them too: the way to the sun along the axes
+  of the planet, as for a [distant body](#beyond-the-planet), wherever the scene starts.
   `(haze 0.000025)` is the part of the light that haze takes away per meter
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where

@@ -6,14 +6,22 @@
 #include <QVBoxLayout>
 #include <QCommandLineParser>
 #include <cstdio>
+#include <cstring>
 
 #include "viewer.h"
+#include "../../parametric/scene/scene_forms.h"
 #include "scene_files.h"
 #include "console.h"
 #include <QDir>
 #include <clocale>
 
 int main(int argc, char* argv[]) {
+    // For other programs, which may have no display.
+    for (int i = 1; i < argc; ++i)
+        if (!strcmp(argv[i], "--forms")) {
+            for (const char* form : parametric::sceneForms) puts(form);
+            return 0;
+        }
     QApplication app(argc, argv);
     // Qt takes over the language of the system. In German or French, printf would
     // then write 0,5 where scripts expect 0.5.
@@ -79,6 +87,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
     parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, but off for captures and with --control-stdin).", "live|log|off"});
     parser.addOption({"commands", "List all commands and keys, then exit."});
+    parser.addOption({"forms", "List the forms that a scene file can have, one in each line with the parts of some, then exit."});
     parser.addPositionalArgument("scene", "A scene file, or the name of one below the scene folder, for the viewer alone.", "[scene]");
     // The parser knows no values that may be left out.
     const QStringList modes{"live", "log", "off"};

@@ -1,7 +1,7 @@
 // The exposure on the way up and down. Whatever the light of a view, no height
 // may make the picture jump, and below and above the band the rules are plain.
-// Where lamps shine at night, the exposure opens up to 4,000 times near the
-// ground, so it has further to go in the same band.
+// At night, and where lamps shine, the exposure opens up to 4,000 times near
+// the ground, so it has further to go in the same band.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,31 +25,55 @@ int main() {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
     bool same = true;
-    for (const bool lamps : {false, true}) {
-        const float open = lamps ? 4000 : 7; // how far it opens at most
-        const double least = lamps ? 1e-7 : .001; // the darkest that adaptEye() counts
+    // Whether lamps shine, and how much of the night there is.
+    const struct { const char* name; bool lamps; float night; } cases[] = {{"By day", false, 0}, {"At dusk", false, .5f}, {"At night", false, 1}, {"With lamps by day", true, 0}, {"With lamps at night", true, 1}};
+    for (const auto& c : cases) {
+        const float open = c.lamps ? exposureNight : exposureMost(c.night); // how far it opens at most
+        const double least = c.lamps ? 1e-7 : exposureLeast(c.night);       // the darkest that adaptEye() counts
         double most = 0, where = 0, light = 0;
-        for (double all = least; all < 10.5; all *= std::pow(10., 1 / 15.)) { // up to 10 times the brightest white of an ordinary day
-            for (const float bright : {max(float(all), .03f), max(2 * float(all), .1f), .1f}) {
-                float before = exposureWanted(0, float(all), bright, open);
-                for (int h = 20; h <= 40000; h += 20) {
-                    const float now = exposureWanted(float(h), float(all), bright, open);
-                    if (step(now, before) > most) most = step(now, before), where = h, light = all;
-                    before = now;
+        for (double all = least; all < 10.5; all *= std::pow(10., 1 / 15.)) // up to 10 times the brightest white of an ordinary day
+            for (const float bright : {max(float(all), .03f), max(2 * float(all), .1f), .1f})
+                for (const float lit : {0.f, .01f, .03f, .04f, 1.f}) {
+                    float before = exposureWanted(0, float(all), bright, lit, open, c.night);
+                    for (int h = 20; h <= 40000; h += 20) {
+                        const float now = exposureWanted(float(h), float(all), bright, lit, open, c.night);
+                        if (step(now, before) > most) most = step(now, before), where = h, light = all;
+                        before = now;
+                    }
+                    for (const float h : {0.f, 5000.f, 10000.f}) same &= std::abs(exposureWanted(h, float(all), bright, lit, open, c.night) / exposureFor(float(all), .35f, open) - 1) < 1e-5f;
+                    if (c.night == 0 || lit >= .04f)
+                        for (const float h : {20000.f, 30000.f, 1e8f}) same &= std::abs(exposureWanted(h, float(all), bright, lit, open, c.night) / exposureFor(bright, .13f, open) - 1) < 1e-5f;
                 }
-                for (const float h : {0.f, 5000.f, 10000.f}) same &= std::abs(exposureWanted(h, float(all), bright, open) / exposureFor(float(all), .35f, open) - 1) < 1e-5f;
-                for (const float h : {20000.f, 30000.f, 1e8f}) same &= std::abs(exposureWanted(h, float(all), bright, open) / exposureFor(bright, .13f, open) - 1) < 1e-5f;
-            }
-        }
-        printf("%s lamps, 20 m of height change the picture by %.2f of 255 at most, at %.0f m with a light of %.2g\n", lamps ? "With" : "Without", most, where, light);
-        check(most < (lamps ? 3 : 1), lamps ? "no height makes the picture jump where lamps shine" : "no height makes the picture jump");
+        printf("%s, 20 m of height change the picture by %.2f of 255 at most, at %.0f m with a light of %.2g\n", c.name, most, where, light);
+        check(most < (open > 7 ? 3 : 1), "no height makes the picture jump");
     }
     check(same, "the rule for the ground holds up to 10 km, and the one for great heights from 20 km on");
+
+    // The night comes evenly in stops while the sun sinks by 6 degrees, and by day nothing is different.
+    const auto close = [](float a, double b) { return std::abs(a / b - 1) < 1e-4; };
+    check(nightAt(-90, 0) == 0 && nightAt(0, 0) == 0 && nightAt(-.01f, 50000) == 0 && exposureMost(0) == 7 && exposureLeast(0) == .001f, "with the sun up it is day, also high in the air");
+    check(nightAt(6, 0) == 1 && nightAt(90, 0) == 1 && close(exposureMost(1), 4000) && close(exposureLeast(1), 1e-7), "6 degrees below the horizon it is night");
+    for (float sunk = 0; sunk < 6; sunk += .25f) check(std::abs(std::log2(exposureMost(nightAt(sunk + .25f, 0)) / exposureMost(nightAt(sunk, 0))) - std::log2(4000 / 7.) / 24) < 1e-3, "each part of a degree opens it as far");
+    // Out of the air the sun stands above the horizon, and still the sky is black.
+    check(nightAt(-30, 1e5f) == 1 && nightAt(-30, 1e8f) == 1, "out of the air the picture tells");
+    check(close(exposureWanted(1e6f, 1e-7f, .1f, 0, exposureMost(1), 1), 4000), "it opens for nothing but stars");
+    check(close(exposureWanted(1e6f, 1e-3f, .3f, .04f, exposureMost(1), 1), exposureFor(.3f, .13f, 7)), "a planet in the sun closes it as before");
+    // A crescent that grows in the view: no place more that is lit makes a switch of it.
+    {
+        double largest = 0;
+        for (int k = 0; k < 30; ++k) {
+            const auto at = [](int n) { return exposureWanted(1e6f, std::exp((1 - n / 576.f) * std::log(1e-7f) + n / 576.f * std::log(.3f)), n ? .3f : .1f, n / 576.f, exposureMost(1), 1); };
+            check(at(k + 1) <= at(k) * 1.0001f, "more light never opens it");
+            largest = std::max(largest, std::log2(double(at(k)) / at(k + 1)));
+        }
+        printf("One lit place more of 576 closes the exposure by %.2f stops at most\n", largest);
+        check(largest < 1, "a growing crescent closes it softly");
+    }
     // The light of two views at 15 km on 25 December 2026, and the night.
     const auto near = [](float a, double b) { return std::abs(a - b) < .001; };
-    check(near(exposureWanted(5000, .221f, .221f, 7), 1), "ordinary daylight stays as it is near the ground");
-    check(near(exposureWanted(30000, .221f, .221f, 7), .672), "broken clouds from high up");
-    check(near(exposureWanted(5000, 1.11f, 1.11f, 7), .421) && near(exposureWanted(30000, 1.11f, 1.11f, 7), .200), "a storm in the sun");
-    check(near(exposureWanted(100, .001f, .1f, 7), 7) && near(exposureWanted(1e6f, .001f, .1f, 7), 1), "it opens in the night, but not for the dark of space");
+    check(near(exposureWanted(5000, .221f, .221f, 1, 7, 0), 1), "ordinary daylight stays as it is near the ground");
+    check(near(exposureWanted(30000, .221f, .221f, 1, 7, 0), .672), "broken clouds from high up");
+    check(near(exposureWanted(5000, 1.11f, 1.11f, 1, 7, 0), .421) && near(exposureWanted(30000, 1.11f, 1.11f, 1, 7, 0), .200), "a storm in the sun");
+    check(near(exposureWanted(100, .001f, .1f, 1, 7, 0), 7) && near(exposureWanted(30000, .001f, .1f, 0, 7, 0), 1), "it opens below dark trees, but not for the dark sky of the day high up");
     return bad != 0;
 }

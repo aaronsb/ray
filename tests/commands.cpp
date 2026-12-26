@@ -55,7 +55,7 @@ bool accepted(const QJsonArray& args) {
     } else if (op == "exposure") {
         // These have words since then, which the old rules did not know.
         if (args.size() == 1 || (args[1].isString() && QStringList{"eye", "camera", "fixed"}.contains(args[1].toString()))) return refusal(args).isEmpty();
-        if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
+        if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(args[1].toDouble() >= -10 && args[1].toDouble() <= 16) || (args.size() == 3 && !args[2].isBool())) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
     } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {
@@ -143,7 +143,7 @@ int main(int argc, char** argv) {
     // Accepted and refused as ever. All short forms of these values, then long
     // ones by chance, made of values that some command takes.
     {
-        const QJsonArray values{QJsonValue(), true, false, "", "x", "a.png", "B.PNG", "a.ply", "b.Ply", ".png", -1e9, -1e8, -361, -360, -11, -10, -2, -1, -.5, 0, 1e-300, .001, .0009, .05, .049, .5, 1, 1.5, 2, 10, 10.01, 12,
+        const QJsonArray values{QJsonValue(), true, false, "", "x", "a.png", "B.PNG", "a.ply", "b.Ply", ".png", -1e9, -1e8, -361, -360, -11, -10, -2, -1, -.5, 0, 1e-300, .001, .0009, .05, .049, .5, 1, 1.5, 2, 10, 10.01, 12, 16, 16.01,
                                 64, 65, 360, 361, 999, 1000, 4096, 4097, 4e6, 4000001, 1e6, 1000001, 1e8, 1.1e8, 999999999.5, 1e9, 3e9, 1e300, QJsonArray{1}, QJsonObject{}};
         const QJsonArray likely{true, "a.ply", -1, 0, .5, 1, 2, 64, 1e9};
         size_t yes = 0, no = 0;
@@ -266,7 +266,7 @@ int main(int argc, char** argv) {
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));
         CHECK((press("Esc", walking, {true}) == QJsonArray{"walk", false}) && press("Esc", plain) == QJsonArray{"quit"});
-        CHECK((press("[", land, {0, true}) == QJsonArray{"exposure", -.5, true}) && (press("]", land, {9.8, false}) == QJsonArray{"exposure", 10, false}));
+        CHECK((press("[", land, {0, true}) == QJsonArray{"exposure", -.5, true}) && (press("]", land, {15.8, false}) == QJsonArray{"exposure", 16, false}));
         CHECK((press("F10", land, {1.5, true}) == QJsonArray{"exposure", 1.5, false}) && press("F10", plain).isEmpty());
         CHECK((press("G", plain, {false}) == QJsonArray{"field-coverage", true}) && (press("G", bench, {true}) == QJsonArray{"splat-geometry", false}));
         CHECK(press("G", dispenser).isEmpty() && press("C", dispenser).isEmpty() && press("Space", dispenser).isEmpty() && press("R", dispenser).isEmpty());
@@ -295,8 +295,8 @@ int main(int argc, char** argv) {
     CHECK(typedAs("call 7", {"call", "7"}) && typedAs("set radius 1.2", {"set", "radius", 1.2}));
     CHECK(parse("").args.isEmpty() && parse("  ").error.isEmpty());
     CHECK(typedAs("exposure", {"exposure"}) && typedAs("exposure eye", {"exposure", "eye"}) && typedAs("exposure camera -1", {"exposure", "camera", -1}) && typedAs("exposure fixed 1.5", {"exposure", "fixed", 1.5}));
-    CHECK(refusedWith("exposure camera 11", "STOPS must be a number from -10 to 10.") && refusedWith("exposure eye 1 on", "no more than the stops") && !refusal({"exposure", "spot"}).isEmpty() && !refusal({"exposure", "eye", "1"}).isEmpty());
-    CHECK(refusedWith("exposure 11", "STOPS must be a number from -10 to 10."));
+    CHECK(refusedWith("exposure camera 17", "STOPS must be a number from -10 to 16.") && refusedWith("exposure eye 1 on", "no more than the stops") && !refusal({"exposure", "spot"}).isEmpty() && !refusal({"exposure", "eye", "1"}).isEmpty());
+    CHECK(refusedWith("exposure 17", "STOPS must be a number from -10 to 16."));
     CHECK(refusedWith("exposure bright", "STOPS must be") && refusedWith("exposure nan", "STOPS must be") && refusedWith("exposure 0 1", "ADAPTS must be on or off"));
     CHECK(refusedWith("walk", "walk needs more: walk on/off") && refusedWith("walk maybe", "The value must be on or off.") && refusedWith("walk on off", "no more than 1 value") && refusedWith("fly high", "takes no values"));
     CHECK(refusedWith("save-image view.jpg", "ends in .png") && refusedWith("export-ply a.ply 24", "FRAMES") && refusedWith("save-image \"a.png", "quote"));
@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
         CHECK(help("help", 200).split('\n').size() < 16); // a line for each group
         CHECK(help("help", 80).startsWith("scene lists the scenes") && help("help scene", 80).startsWith("scene [NAME]\n") && help("help open", 80).contains("scene NAME opens one"));
         CHECK(answer("  ", 80, run).isEmpty() && answer("help", 80, run).contains("exposure") && asked.empty());
-        CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 10.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
+        CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 16.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
         CHECK(answer("help exposure", 80, run).contains("Key F10: automatic exposure.\n") && asked.empty());
         CHECK(answer(" fly ", 80, run).isEmpty() && asked.back() == "fly" && answer("bad", 80, run) == "No.\n");
         // What the help says about values is what the checks do.

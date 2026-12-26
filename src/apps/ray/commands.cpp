@@ -57,7 +57,7 @@ Argument address() {
 // How the exposure is found. These words may stand in front of the stops.
 QStringList meters() { return {"eye", "camera", "fixed"}; }
 Argument stops() {
-    Argument a = number("STOPS", -10, 10);
+    Argument a = number("STOPS", -10, 16);
     a.choices = meters;
     return a;
 }
