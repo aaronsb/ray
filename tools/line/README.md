@@ -26,7 +26,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `why BODY.PROPERTY` | where a value comes from. `why p12.map` says what the map of its surface is based on |
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
 | `picture [BODY]` | a body large, as it looks from space. `--plate` names the program that draws it, and it comes into the history when it is ready |
-| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, and `load sun` for our own system |
+| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, `load kinds` for one made-up planet of each kind, and `load sun` for our own system |
 | `sort well`, `sort orbit` | the order of the table |
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |
@@ -217,6 +217,15 @@ Around all that a command says stands its entry, once when it begins and once wh
 A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","of":"at p4","offers":["p4","p4.m1"]}`. `of` is the text that was asked about, since somebody may have typed on. Without `offers`, there is only one way to go on, or none if nothing was added.
 
 `now` comes once, to whoever connects. `--json` prints the same lines on standard output.
+
+## A tour with the real Ray
+
+```sh
+python3 tools/line/tour.py --ray build/ray --plate build-plate/plate --out tour     # one planet of each kind
+python3 tools/line/tour.py --ray build/ray --only p4,p12 --places all tools/system/kept-190.jsonl
+```
+
+[tour.py](tour.py) goes to every planet and moon of a system, to its surface or coast and into its orbit. It runs the line and Ray on a display that nobody sees, and leaves one picture with all places, `sheet.png`, and `table.md`: seconds until no tile was missing, frames per second, memory of the card, and all that was refused. It ends with code 0 only if every body answered at every place. Whether a picture is right, somebody has to see. `--jobs 2` runs two of Ray at once, which is faster and spoils the frame rates. It needs `kwin_wayland`, `dbus-run-session` and Pillow.
 
 ## What ties it to Ray
 

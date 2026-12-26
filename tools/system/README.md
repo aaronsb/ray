@@ -47,6 +47,8 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 [kinds.txt](kinds.txt) gives names to thirteen such queries, from `lava` to `hot-giant`. The generator knows none of them. [How often each comes out](kinds.md), and what holds the rare ones back, stands on a page of its own.
 
+[kinds.jsonl](kinds.jsonl) is a made-up system with one planet of each of these kinds. It states the few values that make each kind, and the rest is worked out. The test holds it against the queries, and takes one stated value away from each planet to see that it is of its kind no more.
+
 ## The color of bare ground
 
 `ground-color` holds three shares, of red, green and blue light that ground without plants and snow sends back. How bright it is follows from `albedo`, of which no more than .35 counts, since the rest is cloud.

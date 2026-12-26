@@ -467,6 +467,16 @@ static void climates(const std::string& folder) {
     check(there > 5, "hardly any body has a climate"), check(facing > 1, "no body that always faces its star has a climate");
 }
 
+// An air that is stated where none can stay has a pressure, but nothing says of what. This crashed the climate.
+static void airOfNothing(const std::string& folder) {
+    std::ifstream in(folder + "kinds.jsonl");
+    Read bare = fromLines({std::istreambuf_iterator<char>(in), {}});
+    state(bare, "desert.orbit=0.17");
+    Graph g(systems(), bare.seed, bare.statements);
+    const Value& warm = g.get(*g.find("desert"), "warmth");
+    check(!warm.is() && warm.none.find("does not keep") != std::string::npos, "a pressure without an air gets a climate");
+}
+
 // Where the bodies stand, as somebody reads it who knows nothing of places.h: by the lists alone.
 static void stand(const std::string& folder) {
     using places::Vec, places::operator+, places::operator-, places::operator*;
@@ -545,19 +555,40 @@ static long count(const std::string& conditions, uint64_t seeds, const std::set<
     return std::atol(out.c_str() + out.find("\"bodies\":") + 9);
 }
 // Each planet of kinds.jsonl is found by the query of its name in kinds.txt, and by no other.
+// And each hangs on a value that the file states: without that one it is another kind, or none.
+// Far from the star the dice make the same two kinds again, so those get an opposite value.
 static void namedKinds(const std::string& folder) {
     std::ifstream in(folder + "kinds.jsonl"), named(folder + "kinds.txt");
     const Read made = fromLines({std::istreambuf_iterator<char>(in), {}});
     std::vector<Query> queries;
     for (std::string line; std::getline(named, line);) if (line.erase(std::min(line.find('#'), line.size())); !line.empty()) queries.push_back(queryOf(systems(), line));
-    std::map<std::string, std::string> kinds;
-    std::istringstream lines(search(systems(), queries, made, 1, {"climate"}, 100));
-    for (std::string line; std::getline(lines, line);) {
-        const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find('"', at) - at); };
-        if (line.find("{\"found\"") == 0 && after("\"kind\":\"") == "planet") kinds[after("\"id\":\"")] += after("\"found\":\"") + " ";
-    }
-    check(queries.size() == 13 && kinds.size() == 13, "kinds.txt and kinds.jsonl do not have thirteen kinds");
+    const auto kindsOf = [&](const Read& read) {
+        std::map<std::string, std::string> kinds;
+        std::istringstream lines(search(systems(), queries, read, 1, {"climate"}, 100));
+        for (std::string line; std::getline(lines, line);) {
+            const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find('"', at) - at); };
+            if (line.find("{\"found\"") == 0 && after("\"kind\":\"") == "planet") kinds[after("\"id\":\"")] += after("\"found\":\"") + " ";
+        }
+        return kinds;
+    };
+    const std::map<std::string, std::string> hangs{{"lava", "orbit"}, {"hot-giant", "orbit"}, {"iron", "iron"}, {"rock", "mass"}, {"hull", "mass"}, {"desert", "ice"}, {"lakes", "ice"},
+        {"continents", "mass"}, {"ocean", "ice"}, {"frozen", "orbit"}, {"ice", "ice=0"}, {"giant", "mass=1"}, {"ice-giant", "mass"}};
+    const auto kinds = kindsOf(made);
+    check(queries.size() == hangs.size() && kinds.size() == hangs.size(), "kinds.txt, kinds.jsonl and the test do not have the same number of kinds");
     for (const auto& [id, found_] : kinds) check(found_ == id + " ", "the planet " + id + " is found as " + found_);
+    {   // The dice gave the giant a ring that hardly anybody would see, so the file states a heavy one.
+        Graph g(systems(), made.seed, made.statements);
+        Entry* ring = g.find("giant.r1");
+        check(ring && g.there(*ring) && g.get(*ring, "lets-through").number < .5, "the ring of the giant is gone, or as good as clear");
+    }
+    for (const auto& [id, name] : hangs) {
+        Read other = made;
+        if (name.find('=') != std::string::npos) state(other, id + "." + name);
+        else for (auto& s : other.statements) if (s.id == id) check(s.values.erase(name) == 1, "kinds.jsonl does not state " + id + "." + name);
+        const auto now = kindsOf(other);
+        const auto it = now.find(id);
+        check(it == now.end() || it->second != id + " ", "the planet " + id + " is of its kind whatever becomes of " + name);
+    }
 }
 static void searches() {
     // A word that some body has stands for that alone, and else for all that contain it.
@@ -615,7 +646,7 @@ int main(int count, char** given) try {
         System second(again.seed, again.statements, again.kept);
         check(asLines(second) == asLines(s), "kept 278 changes when it goes out and in again");
     }
-    ownSystem(folder + "sun.jsonl"), climates(folder), stand(folder);
+    ownSystem(folder + "sun.jsonl"), climates(folder), airOfNothing(folder), stand(folder);
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
