@@ -45,7 +45,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 `--find` looks through the seeds from 1 on, or through one system on standard input, and prints a line for each body that meets all conditions, with its seed. Behind them comes a line with the counts. A condition is a name with a word or a number, in the usual unit, or a name alone for some of it. `star.class=G` asks about the star. A word such as `ice` finds `ice and rock` too, unless a body that meets the rest is just that word. Each system works out only what is asked for, and conditions that need the climate come last, so 1,000 systems took .4 and .9 seconds for the first two lines here, on four cores.
 
-[kinds.txt](kinds.txt) gives names to twelve such queries, from `lava` to `hot-giant`. The generator knows none of them. [How often each comes out](kinds.md), and what holds the rare ones back, stands on a page of its own.
+[kinds.txt](kinds.txt) gives names to thirteen such queries, from `lava` to `hot-giant`. The generator knows none of them. [How often each comes out](kinds.md), and what holds the rare ones back, stands on a page of its own.
 
 ## The color of bare ground
 

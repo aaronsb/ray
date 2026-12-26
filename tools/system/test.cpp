@@ -547,7 +547,7 @@ static void namedKinds(const std::string& folder) {
         const auto after = [&](const std::string& what) { const size_t at = line.find(what) + what.size(); return line.substr(at, line.find('"', at) - at); };
         if (line.find("{\"found\"") == 0 && after("\"kind\":\"") == "planet") kinds[after("\"id\":\"")] += after("\"found\":\"") + " ";
     }
-    check(queries.size() == 12 && kinds.size() == 12, "kinds.txt and kinds.jsonl do not have twelve kinds");
+    check(queries.size() == 13 && kinds.size() == 13, "kinds.txt and kinds.jsonl do not have thirteen kinds");
     for (const auto& [id, found_] : kinds) check(found_ == id + " ", "the planet " + id + " is found as " + found_);
 }
 static void searches() {

@@ -11,6 +11,7 @@ A kind is a query on values ([kinds.txt](kinds.txt)), and all its limits are fre
 | Kind | Bodies | What holds it back | Against what is seen |
 | --- | ---: | --- | --- |
 | ice | 42,261 | | |
+| rock, bare and without air | 16,699 | | |
 | ice-giant | 5,619 | | |
 | desert | 4,574 | nearly all are hot or frozen. Where water may be liquid there are 9, for the row `ice` always leaves a rocky planet some water | |
 | hull | 2,034 | | |
@@ -22,8 +23,6 @@ A kind is a query on values ([kinds.txt](kinds.txt)), and all its limits are fre
 | giant | 363 | the odds in the row `mass` | |
 | iron | 36 | the row `iron` spreads by .06 around .325, and no blow takes rock away | [Adibekyan and others 2021](https://arxiv.org/abs/2102.12444) find a group of planets with more than about half iron among 22. That is no rate |
 | hot-giant | 9 | the same odds, a tenth as high inside the frost line | 14 giants within .1 au of 1,674 stars of class F, G and K, .8 %. [Wright and others 2012](https://arxiv.org/abs/1205.2273) find 1.2 % ± .4 within 10 days |
-
-**Bare rock without air** is none of the twelve, and there are 16,699 such bodies.
 
 **Worlds rich in carbon never come out:** no row says how much carbon a star has. They should be very rare. Of 849 stars like the Sun only four come near as many atoms of carbon as .8 for each of oxygen ([Brewer and Fischer 2016](https://arxiv.org/abs/1608.06286)).
 
