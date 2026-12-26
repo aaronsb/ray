@@ -13,7 +13,7 @@ cmake -S tools/system -B build-system && cmake --build build-system
 ctest --test-dir build-system
 ```
 
-`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--with climate` adds the climate, see below. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
+`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--with climate` adds the climate, and `--with places` where the bodies stand, see below. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
 
 ## The data
 
@@ -44,6 +44,25 @@ What is known about a real system is stated, and the generator draws the rest. S
 - **`found-pull` and `found-period`** on the star say how well somebody looked: down to which pull, in m/s, and up to which period, in days, the list of its planets is complete. A drawn planet that such a list would hold gives way, and `--all` shows it with that reason. No other planet moves up or changes. Without both nothing gives way. The pull is that of one planet alone: whether a real list would have seen it beside louder ones is not asked.
 
 - **`least` and `most`** beside `"value":null` are limits, for a value that nobody measured. It is drawn once, from the part of its odds that lies within them, and still says `drawn`. The limits stay beside it. If the odds never reach them, a note says so. A value that follows from others does not bend to a limit: a conflict is named.
+
+## Where the bodies stand
+
+No data say which way an orbit lies, nor where on it a body is. `--with places` prints what [places.h](places.h) makes up for that from the name of the body, the same each time, for whoever draws the system. Each planet and moon gets four lists of `x`, `y` and `z`, all along the same axes: `y` is up from the plane of reference, and the three are right-handed.
+
+| Property | What it holds |
+| --- | --- |
+| `to-nearest` | the way from what the body goes around to the nearest point of its orbit, of length 1 |
+| `ahead` | the way it goes there, of length 1 and at a right angle to `to-nearest` |
+| `place` | where it stands now, in au from the middle of what it goes around |
+| `axis` | the axis around which it turns, of length 1, toward its north |
+
+The whole orbit follows from the first two, in the length of `orbit`: `to-nearest` · (cos t − e) + `ahead` · √(1 − e²) · sin t, for t from 0 to 360 degrees, where e is the `eccentricity`, at most .99.
+
+```json
+"place":{"value":[-0.939098,-0.0360216,0.123926],"unit":"au","note":"made up from the name, since no data say it","origin":"follows"}
+```
+
+Each of them has the `note` that it is made up. The size, the shape and the lean of the orbit and the tilt are those of the data, so a place moves when somebody states another one of them. A star has none of the four: it stands in the middle, upright. Numbers have six digits.
 
 ## Sea, volcanoes and climate
 

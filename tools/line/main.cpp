@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
     options.addPositionalArgument("system", "The system to begin with: a seed, or a file.", "[system]");
     const auto beside = QCoreApplication::applicationDirPath() + "/";
     options.addOptions({{"generator", "The program that makes a system (tools/system).", "file", beside + "system"},
+                        {"neighborhood", "The program that makes up the stars around one (tools/neighborhood). Without it there are none.", "file", beside + "neighborhood"},
                         {"navigator", "Open the navigator's window at once."},
                         {"scene", "Open Ray with this scene at once.", "name"},
                         {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
@@ -93,9 +94,32 @@ int main(int argc, char** argv) {
     };
     writing.callOnTimeout(write);
     line.keep = [&] { writing.start(); };
+    // The nearest stars, the brightest ones, and the center of the galaxy, from what the program prints.
+    line.beyond = [&](quint64 seed) {
+        QProcess run;
+        run.start(options.value("neighborhood"), {QString::number(seed)});
+        if (!run.waitForFinished(5000) || run.exitStatus() != QProcess::NormalExit || run.exitCode()) return run.kill(), run.waitForFinished(), QJsonArray();
+        std::vector<QJsonObject> stars, chosen;
+        QJsonArray signs;
+        const auto sign = [&](const QString& name, const char* kind, const QJsonObject& of) { signs << QJsonObject{{"name", name}, {"kind", kind}, {"toward", of["toward"]}, {"distance", of["distance"]}, {"unit", "pc"}, {"origin", "made up"}}; };
+        for (const auto& text : run.readAllStandardOutput().split('\n')) {
+            const auto o = QJsonDocument::fromJson(text).object();
+            if (o["kind"] == "galaxy center") sign("center of the galaxy", "galaxy", o);
+            else if (o["kind"] == "star") stars.push_back(o);
+        }
+        const auto first = [&](const char* by) { // the three with the least of it
+            const auto end = stars.begin() + std::min<std::ptrdiff_t>(3, std::ssize(stars));
+            std::partial_sort(stars.begin(), end, stars.end(), [&](const auto& a, const auto& b) { return a[by].toDouble() < b[by].toDouble(); });
+            for (auto s = stars.begin(); s != end; ++s)
+                if (std::none_of(chosen.begin(), chosen.end(), [&](const auto& c) { return c["id"] == (*s)["id"]; })) chosen.push_back(*s);
+        };
+        first("magnitude"), first("distance");
+        for (const auto& s : chosen) sign(s["class"].toString() + (s["giant"].toBool() ? " giant " : " star ") + s["id"].toString(), "star", s);
+        return signs;
+    };
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
-        run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate"}));
+        run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate", "--with", "places"}));
         if (!run.waitForStarted()) return Line::Ran{1, {}, run.errorString().toUtf8()};
         run.write(input);
         run.closeWriteChannel();
@@ -199,7 +223,7 @@ int main(int argc, char** argv) {
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
-        looks::Wish wish{.sky = forms().sky, .bare = forms().bare, .place = place};
+        looks::Wish wish{.sky = forms().sky, .bare = forms().bare, .toward = forms().toward, .place = place};
         if (options.isSet("plate")) wish.map = [&](const QString& id, int wide) { return unrolled(bodies, id, wide); };
         if (const auto at = Coordinates::read(place)) wish.at = looks::Wish::At{at->latitude, at->longitude, at->orbit};
         const auto made = looks::scene(bodies, of, Ray::scenes(), wish);

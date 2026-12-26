@@ -62,6 +62,7 @@ class Ray {
     // What the scenes of this program can hold. It says so itself, and an older one does not know the question.
     struct Forms {
         bool sky = false;  // other bodies, each in the light of its own star, and stars
+        bool toward = false; // the way to the sun along the axes of the planet
         bool bare = false; // ground of one color where nothing grows, and a frozen sea
     };
     static Forms forms(const QString& program);

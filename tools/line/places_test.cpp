@@ -1,7 +1,5 @@
-// The orbits tab draws the bodies where tools/system/places.h says, and with it tools/looks,
-// so the sky in Ray shows the same system. orbits_test holds the numbers of some places.
-// places_test SYSTEM.jsonl
-#include "../system/places.h"
+// The orbits tab draws the bodies where the data say, which is what the sky in Ray shows too.
+// places_test SYSTEM.jsonl, printed with the places
 #include "orbits.h"
 #include <QApplication>
 #include <QElapsedTimer>
@@ -22,11 +20,7 @@ int main(int argc, char** argv) {
     while (!file.atEnd())
         if (const auto o = QJsonDocument::fromJson(file.readLine()).object(); o.contains("id")) bodies.append(o), all[o["id"].toString()] = o;
     const auto is = [&](const QString& id, const char* name) { return all[id][name].toObject()["value"].toDouble(); };
-    const auto pathOf = [&](const QString& id) {
-        places::Path p;
-        p.size = is(id, "orbit"), p.eccentricity = is(id, "eccentricity"), p.lean = is(id, "inclination") * places::pi / 180;
-        return places::invent(p, id.toStdString()), p;
-    };
+    const auto placeOf = [&](const QString& id) { return all[id]["place"].toObject()["value"].toArray(); };
 
     // The picture of the tab, in the true scale, from above and from the front.
     const Look look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
@@ -66,15 +60,15 @@ int main(int argc, char** argv) {
         QString far;
         for (const auto& id : all.keys())
             if (all[id]["parent"] == "star" && all[id]["kind"] == "planet" && spot("body", id).x() >= 0 && (far.isEmpty() || is(id, "orbit") > is(far, "orbit"))) far = id;
-        const double scale = (spot("body", far).x() - middle.x()) / pathOf(far).body()[0];
+        const double scale = (spot("body", far).x() - middle.x()) / placeOf(far)[0].toDouble();
         for (const auto& id : all.keys()) {
             if (all[id]["parent"] != "star" || all[id]["kind"] != "planet" || spot("body", id).x() < 0) continue;
-            const auto at = pathOf(id).body();
-            const auto off = spot("body", id) - middle - QPointF(at[0], above ? at[2] : -at[1]) * scale;
+            const auto at = placeOf(id);
+            const auto off = spot("body", id) - middle - QPointF(at[0].toDouble(), above ? at[2].toDouble() : -at[1].toDouble()) * scale;
             check(std::hypot(off.x(), off.y()) < .02, QString("the tab has %1 elsewhere, %2 and %3 pixels away").arg(id).arg(off.x()).arg(off.y())), ++compared;
         }
     }
     check(compared >= 16, QString("only %1 places were compared").arg(compared));
-    if (!bad) printf("The orbits and the sky agree about %d places.\n", compared);
+    if (!bad) printf("The orbits stand at %d places as the data say.\n", compared);
     return bad != 0;
 }

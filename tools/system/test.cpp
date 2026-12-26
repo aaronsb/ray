@@ -1,9 +1,11 @@
 // The rules that a generated system keeps, beside those of tools/graph/checks.h. test [HOW MANY SYSTEMS] [folder of the files]
 #include "../graph/checks.h"
+#include "places.h"
 #include "stars.h"
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <tuple>
 
 using namespace stars;
@@ -389,6 +391,66 @@ static void climates(const std::string& folder) {
     check(there > 5, "hardly any body has a climate");
 }
 
+// Where the bodies stand, as somebody reads it who knows nothing of places.h: by the lists alone.
+static void stand(const std::string& folder) {
+    using places::Vec, places::operator+, places::operator-, places::operator*;
+    const auto listOf = [](Graph& g, Entry& e, const char* name) {
+        const Value& v = g.get(e, name);
+        check(v.list.size() == 3 && v.note.find("made up") == 0, e.id + "." + name + " is no place, or nobody says that it is made up");
+        return v.list.size() == 3 ? Vec{v.list[0], v.list[1], v.list[2]} : Vec{};
+    };
+    double off = 0, bent = 0;
+    long there = 0;
+    const auto look = [&](Graph& g) {
+        for (Entry* e : g.entries()) {
+            if (!(e->kind & (Planet | Moon))) continue;
+            const auto number = [&](const char* name) { return g.get(*e, name).number; };
+            places::Path p;
+            p.eccentricity = std::min(number("eccentricity"), .99), p.lean = number("inclination") * places::pi / 180;
+            places::invent(p, e->id);
+            const Vec nearest = listOf(g, *e, "to-nearest"), ahead = listOf(g, *e, "ahead"), place = listOf(g, *e, "place") * (1 / number("orbit")), axis = listOf(g, *e, "axis");
+            const auto far = [&](const Vec& a, const Vec& b) { off = std::max(off, places::length(a - b)); };
+            const double ecc = p.eccentricity, flat = std::sqrt(1 - ecc * ecc);
+            for (double t = 0; t < 6.2; t += .7) far(nearest * (std::cos(t) - ecc) + ahead * (flat * std::sin(t)), p.at(t));
+            far(place, p.body()), far(axis, places::axisOf(p, number("tilt") * places::pi / 180));
+            // And without places.h: an ellipse, right-handed, and an axis that leans as the tilt says.
+            const double x = places::dot(place, nearest) + ecc, y = places::dot(place, ahead) / flat;
+            bent = std::max({bent, std::abs(x * x + y * y - 1), std::abs(places::dot(nearest, ahead)), std::abs(places::length(axis) - 1), std::abs(places::dot(places::cross(nearest, ahead), axis) - std::cos(number("tilt") * places::pi / 180)),
+                             std::abs(places::cross(nearest, ahead)[1] - std::cos(p.lean))});
+            ++there;
+        }
+    };
+    for (uint64_t seed = 1; seed <= 200; ++seed) { Graph g(systems(), seed); look(g); }
+    for (const char* file : {"kept-190.jsonl", "kept-1797.jsonl", "sun.jsonl"}) {
+        std::ifstream in(folder + file);
+        const Read r = fromLines({std::istreambuf_iterator<char>(in), {}});
+        Graph g(systems(), r.seed, r.statements, r.kept);
+        look(g);
+        check(asLines(g).find("\"to-nearest\"") == std::string::npos, "the places show without being asked for");
+        g.parts = {"places"};
+        const std::string out = asLines(g);
+        check(out.find("\"place\":{\"value\":[") != std::string::npos && out.find("\"warmth\"") == std::string::npos, "the places do not show, or the climate does");
+        const Read back = fromLines(r.about + out); // the first line says that it is kept
+        Graph again(systems(), back.seed, back.statements, back.kept);
+        again.parts = g.parts;
+        check(asLines(again) == out, std::string(file) + ": a place changes when it goes out and in again");
+    }
+    // The graph settles each number to six digits, for these lists as for all.
+    check(there > 1000 && off < 2e-5 && bent < 5e-5, "the places of " + std::to_string(there) + " bodies are off by up to " + std::to_string(off) + ", bent by " + std::to_string(bent));
+    // These are known to people by now, from the orbits tab and Ray's sky. They were taken down once.
+    struct Known { const char *id, *said; Vec place, axis; };
+    for (const Known& k : {Known{"p12", "orbit=2 eccentricity=.046 inclination=2.1886987771629 tilt=78.879099554606", {-1.891335502788, -.072459085929, .249567183099}, {.377298089058, .215286754168, -.900720692264}},
+                           Known{"p1", "orbit=2 eccentricity=.6 inclination=45.836623610466 tilt=143.23944878271", {1.660185312211, 1.660600350469, -1.849076489858}, {.105866175494, -.977354601001, -.183222096887}}}) {
+        Read r;
+        std::istringstream words(k.said);
+        for (std::string word; words >> word;) state(r, std::string(k.id) + "." + word);
+        Graph g(systems(), 1, r.statements);
+        Entry& e = *g.find(k.id);
+        check(places::length(listOf(g, e, "place") - k.place) < 2e-5 && places::length(listOf(g, e, "axis") - k.axis) < 2e-5, std::string(k.id) + " stands elsewhere than before, or its axis does");
+    }
+    std::printf("%ld bodies stand where places.h says\n", there);
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -424,7 +486,7 @@ int main(int count, char** given) try {
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
     keptFile(folder + "kept-190.jsonl");
-    ownSystem(folder + "sun.jsonl"), climates(folder);
+    ownSystem(folder + "sun.jsonl"), climates(folder), stand(folder);
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
