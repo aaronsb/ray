@@ -23,6 +23,9 @@ os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
 import json, os, sys, time
 here = "{folder}/{name}"
+if "--help" in sys.argv:
+    print("  --walk  Walk or fly from the start" if os.path.exists("{folder}/walks") else "  --view  Open just the scene viewer")
+    sys.exit()
 if "--forms" in sys.argv:  # what a scene can say, asked by the line itself
     if os.path.exists("{folder}/sky"): print("planet seed landforms sea snow bare ice\\nsun azimuth elevation toward\\ndistant at r axis turn color light picture rings\\nfar-lights")
     sys.exit(0 if os.path.exists("{folder}/sky") else 1)
@@ -891,6 +894,7 @@ def loading(folder):
 def sky(folder):
     """A Ray that can draw other bodies gets them, and a night of its own."""
     (folder / "sky").touch()
+    (folder / "walks").touch()
     plate = folder / "plate.py"
     plate.write_text(f"""#!/usr/bin/env python3
 import json, sys
@@ -907,6 +911,7 @@ if sys.argv[1] == "--map":
         whole.type("go p4.m1 surface")
         until(lambda: whole.read("ray.args"), "Ray does not start")
         day = scene()
+        assert "--walk" in whole.read("ray.args").splitlines(), "nobody can fly from the start"
         assert '(distant "p4" ' in day and '(distant "p4.m1" ' not in day
         maps = lambda: [line.split() for line in whole.read("maps").splitlines()]
         assert [m[:2] for m in maps()] == [["p4", "2048"], ["p4.m2", "512"]] and maps()[0][2:] == ["star", "p4"], maps()

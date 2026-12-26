@@ -93,6 +93,7 @@ int main(int, char** argv) {
         const auto made = looks::scene(dry, "p1", scenes, can), old = looks::scene(dry, "p1", scenes);
         check(made.ground != earth.ground && !made.text.contains("(sea ") && !made.text.contains("viewpoint coast") && made.text.contains("(viewpoint surface ") && made.text.contains(" (bare "), "dry ground has no sea and no coast");
         check(made.snow == (white ? "snow 2 2 1000\n1 1\n1 1\n" : "snow 2 2 1000\n0 0\n0 0\n"), "ice is white all year, and rock never");
+        check(!looks::scene(dry, "p1", scenes, {.sky = true, .bare = true, .air = true}).text.contains("(air 0)"), "a body that keeps air has some");
         check(!old.text.contains("(bare ") && old.text.contains("(clear (box ") && old.ground == made.ground, "a Ray without that word gets a clearing");
         check(made.text.count("(planet ") == 1 && made.text.count("(camera ") == 1, "one planet, and one start");
     }
@@ -112,7 +113,9 @@ int main(int, char** argv) {
 
     const auto moon = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes);
     check(near(read(moon.text).size, .27), "a moon sees the star from its planet's place");
-    check(moon.said.join(" ").contains("no air"), "a sky that would be black is said");
+    check(moon.said.join(" ").contains("stand-in") && !moon.text.contains("(air "), "a sky that would be black is said");
+    const auto black = looks::scene(system(5772, 109.1, 1, 1), "p1.m1", scenes, {.sky = true, .bare = true, .air = true});
+    check(black.text.contains(" (air 0) (bare ") && black.said.join(" ").contains("black by day"), "without air the sky is black, if Ray can do that");
     const auto giant = system(5772, 109.1, 5, .04, "giant");
     check(looks::scene(giant, "p1", scenes).refused.contains("only bodies with ground"), "a Ray without other bodies cannot show a giant");
     check(looks::scene(giant, "p1", scenes, {.sky = true, .at = looks::Wish::At{10, 20}}).refused.contains("no ground"), "nobody can stand on a giant");

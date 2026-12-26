@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
-        looks::Wish wish{.sky = forms().sky, .bare = forms().bare, .toward = forms().toward, .place = place};
+        looks::Wish wish{.sky = forms().sky, .bare = forms().bare, .air = forms().air, .toward = forms().toward, .place = place};
         if (options.isSet("plate")) wish.map = [&](const QString& id, int wide) { return unrolled(bodies, id, wide); };
         if (const auto at = Coordinates::read(place)) wish.at = looks::Wish::At{at->latitude, at->longitude, at->orbit};
         const auto made = looks::scene(bodies, of, Ray::scenes(), wish);

@@ -64,8 +64,11 @@ class Ray {
         bool sky = false;  // other bodies, each in the light of its own star, and stars
         bool toward = false; // the way to the sun along the axes of the planet
         bool bare = false; // ground of one color where nothing grows, and a frozen sea
+        bool air = false;  // a planet without air
     };
     static Forms forms(const QString& program);
+    // Whether one can walk and fly there from the start. Such a Ray has to be told, since a program steers it.
+    static bool walks(const QString& program);
     static QString scenes(); // the folder with its scenes
     static QStringList places(const QString& text); // of a scene
     static bool knows(const QString& word);
@@ -75,6 +78,7 @@ class Ray {
     static std::pair<std::string, std::vector<std::string>> complete(const std::string& typed);
 
   private:
+    std::optional<bool> walking;
     QString scene, trouble; // trouble: the last error that it printed
     bool stays = false;     // it has refused the scene, and shows the one before
     int unanswered = 0;     // questions whether the scene is there

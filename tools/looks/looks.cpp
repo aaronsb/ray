@@ -85,6 +85,8 @@ QString inSky(const sky::Sky& now, const looks::Wish& wish, const places::Vec& e
     // gets about as many pixels as Ray draws of the ball, in a window of usual size.
     const auto wideOf = [](double angle) { return angle < .3 * degree ? 0 : angle < 5 * degree ? 512 : 2048; };
     const auto file = [&](const QString& id, int wide) { return wide && wish.map ? wish.map(id, wide) : QString(); };
+    // From the middle of a planet its surface is so much nearer to a ring.
+    const double nearer = places::length(eye) > 0 ? 0 : planetRadius;
     QString text;
     for (const auto& o : now.others) {
         const double far = places::length(places::operator-(o.at, eye));
@@ -97,7 +99,7 @@ QString inSky(const sky::Sky& now, const looks::Wish& wish, const places::Vec& e
         // Ray takes one ring for a body, so of several it is the broadest.
         const sky::Ring* broad = nullptr;
         for (const auto& r : now.rings)
-            if (r.about == o.id && r.inner >= o.radius && r.outer + planetRadius < far && (!broad || r.outer - r.inner > broad->outer - broad->inner)) broad = &r;
+            if (r.about == o.id && r.inner >= o.radius && r.outer + nearer < far && (!broad || r.outer - r.inner > broad->outer - broad->inner)) broad = &r;
         if (broad)
             if (const auto strip = file(broad->id, wideOf(2 * broad->outer / far)); !strip.isEmpty())
                 text += "\n  (rings (inner " + plain(broad->inner, 0) + ") (outer " + plain(broad->outer, 0) + ") (picture \"" + strip + "\"))";
@@ -128,8 +130,8 @@ constexpr double spaceHalf = 31 * degree; // of a lens of 20 mm
 std::optional<Space> space(const QJsonArray& bodies, const QString& id) {
     using places::operator+, places::operator*;
     // Ray takes places of a camera up to 100,000 km and flies about 1,200 km in a second out there.
-    // So the body is 25 seconds away, whatever its size.
-    constexpr double height = 9e7, away = 3e7, up = 50 * degree;
+    // So its middle is 8 seconds away and the way around it takes 50, whatever its size.
+    constexpr double height = 9e7, away = 1e7, up = 50 * degree;
     auto made = sky::before(bodies, id, away);
     if (!made) return {};
     Space out{std::move(made->sky), coasts.fromMiddle({0, height, 0}), {}, 1 / made->grown};
@@ -319,7 +321,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         table = ground == Ground::Ice ? white : none;
         // An older Ray has no word for bare ground. There it is at least a clearing, though not everywhere.
         const auto look = wish.bare ? bare + ")" : QString(")\n(clear (box -10000000 -10000000 10000000 10000000))");
-        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\") (weather wisps) (cover .05)" + look);
+        text.replace(planet, QString("(planet (seed 1) (snow \"") + snowFile + "\") (weather wisps) (cover .05)" + (wish.air && value(body, "air").toString() == "lost" ? " (air 0)" : "") + look);
         text.replace(home, "(camera (at 0 500 900) (target 200 350 -600))"); // as in planet.scene
     }
     if (!putSun(text, frame, now.sun, light, wish.toward)) return {{}, {}, {}, {}, {}, noSun};
@@ -340,7 +342,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
                 if (o.radius / places::length(o.at) > light.size * .27 * degree) said << o.id + " stands before the star, so it would be dark here. In Ray the day goes on.";
     said << light.said();
     const auto water = value(body, "water").toString();
-    if (value(body, "air").toString() == "lost") said << id + " has no air. The sky and the clouds are a stand-in.";
+    if (value(body, "air").toString() == "lost") said << (wish.air ? id + " has no air, so its sky is black by day." : id + " has no air. The sky and the clouds are a stand-in.");
     if (ground == Ground::Ice) said << (water == "frozen" ? "Its water is frozen, so the ground is white all year." : "Its ground is of ice and rock, drawn white.");
     else if (ground == Ground::Rock) said << QString(water.startsWith("boils") ? "Its water boils away, so the ground is bare." : "Its ground is bare rock.") + (wish.bare ? "" : " This Ray gives it the colors of the Earth.");
     else {
