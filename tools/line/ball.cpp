@@ -7,6 +7,9 @@
 #include <cmath>
 #include <utility>
 
+// Sea, or land without a known climate, needs one word only.
+static QString named(const globe::Region& r) { return r.letters == "sea" || r.letters == r.words ? r.letters : r.letters + " " + r.words; }
+
 Ball::Ball(QWidget* on, const Look& look) : on(on), look(look) {
     QObject::connect(&regions, &QProcess::finished, on, [this] { answer(); });
     QObject::connect(&regions, &QProcess::errorOccurred, on, [this](QProcess::ProcessError e) {
@@ -73,7 +76,7 @@ std::optional<QPointF> Ball::place(QPointF p) const {
 
 QString Ball::words(QPointF p) const {
     const auto* region = globe.surface.at(p);
-    return globe::written(p) + (region ? "  " + (region->letters == "sea" ? QString("sea") : region->letters + " " + region->words) : QString());
+    return globe::written(p) + (region ? "  " + named(*region) : QString());
 }
 
 bool Ball::press(QPointF p) {
@@ -137,7 +140,7 @@ QString Ball::spot(const QString& body) const {
 std::vector<std::pair<QString, QString>> Ball::rows(const QString& body) const {
     if (body != of || !clicked) return {};
     std::vector<std::pair<QString, QString>> out{{"here", globe::written(*clicked)}};
-    if (const auto* region = globe.surface.at(*clicked)) out.push_back({"region", region->letters == "sea" ? "sea" : region->letters + " " + region->words});
+    if (const auto* region = globe.surface.at(*clicked)) out.push_back({"region", named(*region)});
     return out;
 }
 
@@ -154,7 +157,7 @@ void Ball::paint(QPainter& g, bool resting) {
         // The regions with their share of the surface, and then what all this is based on.
         double x = legend.left(), y = legend.top() + size.ascent();
         for (const auto& r : globe.surface.regions) {
-            const auto text = (r.letters == "sea" ? QString("sea") : r.letters + " " + r.words) + " " + (r.share < .001 ? "<.1" : QString::number(100 * r.share, 'f', r.share < .1 ? 1 : 0)) + " %";
+            const auto text = named(r) + " " + (r.share < .001 ? "<.1" : QString::number(100 * r.share, 'f', r.share < .1 ? 1 : 0)) + " %";
             const double wide = 14 * u + size.horizontalAdvance(text);
             if (x + wide > legend.right() && x > legend.left()) x = legend.left(), y += letters::line * u;
             g.fillRect(QRectF(x, y - 7 * u, 8 * u, 8 * u), globe.paint(c, r)), g.setPen(QPen(c.ink, line)), g.drawRect(QRectF(x, y - 7 * u, 8 * u, 8 * u));
