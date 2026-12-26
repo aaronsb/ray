@@ -299,6 +299,7 @@ inline Climate climateOf(const Body& body) {
     constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
     Climate out; const auto beyond = [&](const char* why) { out.outside = why; return out; };
     if (body.pressure > 2) return beyond("denser air than the model was tried on");
+    if (body.pressure > 0 && !(body.airWeight > 0)) return beyond("a pressure is stated for an air that the body does not keep, so nothing says what it is made of");
     if (body.methane > .001 || body.falls != "water") return beyond("the greenhouse of methane is not in the model");
     if (body.faces) return beyond("one side always faces the star, and the model knows no longitudes");
     double sea = body.sea; if (sea > 0 && body.pressure * 1e5 < water.pressure) sea = 0, out.note = "no sea lies under so little air";
