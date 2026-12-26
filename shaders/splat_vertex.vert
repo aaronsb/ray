@@ -10,6 +10,8 @@ layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
+layout(location=3) flat out vec3 lean; // how the depth changes over the splat, see splat_lean.glsl
+#include "splat_lean.glsl"
 
 vec3 radiance(uint id, vec3 dir) {
     float x=dir.x, y=dir.y, z=dir.z;
@@ -70,7 +72,14 @@ void main() {
     float reach = min(p.w > 1. && live ? 4.2 : 3.34,sqrt(2.*log(max(1.,255.*peak)))+.01);
     uv = reach*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
-    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(z)) : 0.,1);
+    lean = vec3(0.);
+    if (levels && unpackHalf2x16(levelDraw[id].rgb.y).y > .5) {
+        vec3 far = cov*view.forward;
+        lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
+        lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
+    }
+    // The buffer takes the nearest place of the splat, so it never drops too much.
+    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(max(.01,z-min(lean.z,reach*(abs(lean.x)+abs(lean.y)))))) : 0.,1);
     if (live) {
         uvec2 rgb;
         if (levels) rgb = levelDraw[id].rgb;

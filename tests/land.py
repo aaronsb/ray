@@ -46,34 +46,37 @@ def cast(on, off):
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
 
 
-def balls(directory, distances):
-    """The planet with continents from so many meters up, looking down on its day side. Yields the pixels of the ball."""
+def balls(directory, views):
+    """The planet with continents from so many meters up through lenses of so many millimeters, looking down on its
+    day side, with an exposure that stays. Yields the picture."""
     with Viewer(planet(directory, "continents")) as viewer:
         shot = directory / "ball.png"
-        for away in distances:
+        viewer.send("exposure", -1, False)
+        for away, lens in views:
+            viewer.send("lens", lens, 100, 0)
             viewer.send("goto", f"1-plates@29.3,28,{away:.0f},0,-90")
-            last, end = None, time.monotonic() + 30
-            while True:  # until the eye has got used to the light
-                time.sleep(1)
+            last, end = None, time.monotonic() + 120
+            while True:  # until no finer tiles come any more. The wind goes on
+                time.sleep(2)
                 picture = viewer.save(shot)
                 with Image.open(shot) as saved:
                     there = float(saved.info["Place"].split(",")[2])
                 assert abs(there / away - 1) < 1e-3, f"the camera is at {there:.0f} m instead of {away:.0f} m"
-                inside = disc(picture)
-                now = sum(map(sum, inside)) / len(inside)
-                if last is not None and abs(now - last) < 1:
+                if last is not None and max(ImageStat.Stat(ImageChops.difference(last, picture)).mean) < .5:
                     break
-                assert time.monotonic() < end, "the light does not come to rest"
-                last = now
-            yield away, inside
+                assert time.monotonic() < end, "the picture does not come to rest"
+                last = picture
+            yield picture
 
 
-def disc(picture):
-    """The pixels well inside of the ball, whose middle is that of the picture."""
-    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+def disc(picture, size=None, like=None):
+    """The pixels well inside of the ball, whose middle is that of the picture. With a size, as so many in a row, and
+    cut out as from another picture."""
+    lit = (like or picture).convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
     side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
     x, y = picture.width / 2, picture.height / 2
-    return list(picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1))).getdata())
+    inside = picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1)))
+    return list((inside.resize((size, size), Image.Resampling.BOX) if size else inside).getdata())
 
 
 def test_shared_picture(directory):
@@ -160,22 +163,28 @@ def test_high_clouds_from_space(directory):
 
 
 def test_ground_from_space(directory):
-    # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
-    # its land, so the blue in its light was lost. An address goes out to a million
-    # kilometers.
-    # Only a loss of blue fails, since the share also grows with the distance, from
-    # about .03 to .1. That is a fault of its own, named in pull request 71: far out
-    # part of the clouds counts as hidden behind the ground. Once it is repaired,
-    # this has to hold in both directions.
+    # An address goes out to a million kilometers. Two faults once showed on the
+    # way: rays ended at 100,000 km, so the ball lost its seas and its land, and the
+    # ground hid more and more of the clouds before it, which made the ball darker
+    # and bluer. The exposure stays the same here.
+    pictures = list(balls(directory, ((1e7, 30), (7.5e7, 60), (6e8, 480), (6e8, 30), (1e9, 30))))
+    print("pictures of %d x %d pixels" % pictures[0].size)
+    # From eight times as far through a lens eight times as long, it is the same
+    # picture of the ground. Both places are so far away that the clouds come from
+    # the coarsest tiles, which are chosen by the distance alone.
+    near, far = pictures[1:3]
+    found = [abs(p - q) for p, q in zip(*(sum(disc(i, 16, near), ()) for i in (near, far)))]
+    print("from 600,000 km through a long lens: mean difference %.1f" % (sum(found) / len(found)))
+    # The smaller the ball in the picture, the more each pixel holds. Its light stays.
     seen = []
-    for away, inside in balls(directory, (8.5e7, 1.7e8, 6e8, 1e9)):
+    for name, picture in (("10,000", pictures[0]), ("75,000", pictures[1]), ("600,000", pictures[3]), ("1,000,000", pictures[4])):
+        inside = disc(picture)
         mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
-        seen.append((mean[2] - mean[0]) / sum(mean))
-        print("from %.0f km: mean color %.0f %.0f %.0f of %d pixels, blue against red %.3f" % (away / 1000, *mean, len(inside), seen[-1]))
-    assert seen[0] > .02, "the picture has no sea to look for"
-    print("the share of blue changes by %+.3f on the way to 600,000 km and by %+.3f to a million" % (seen[2] - seen[0], seen[3] - seen[0]))
-    # From 170,000 km a loss is hardly larger than the noise.
-    assert min(seen[2:]) > seen[0] - .01, "the ground loses its color with the distance"
+        seen.append(((mean[2] - mean[0]) / sum(mean), sum(mean) / 3))
+        print("from %s km: blue against red %.3f, brightness %.0f of %d pixels" % (name, *seen[-1], len(inside)))
+    assert sum(found) / len(found) < 8, "the ground looks different from afar"
+    assert all(-.03 < blue - seen[0][0] < .02 for blue, _ in seen[1:]), "the ball changes its color with the distance"
+    assert all(bright > .9 * seen[0][1] for _, bright in seen[1:]), "the ball gets darker with the distance"
 
 
 def test_mesh_under_roof(directory):
