@@ -15,6 +15,13 @@ bool isHeap(uint material) { return (material & 16u) != 0u; }
 uint rowOf(uint material) { return min(material & 15u,7u); }
 const uint standMaterial = 0xffffff00u; // distant forest, plus its color
 const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
+// Then a finer map around the eye, which only land and water read: its corner and
+// the size of a cell, none from high up, and the cells.
+const int nearCells = 1024;
+const int farCells = 512;
+const uint farStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells);
+const uint nearStart = farStart+1u+uint(farCells*farCells);
+const vec2 nearFades = vec2(.55,.72); // of its reach, by the distance from the eye
 const float cloudTop = 2600.; // over the base
 const float highestCloud = 20400.; // as Weather::highest
 
@@ -54,11 +61,18 @@ float cloudsBetween(vec3 p) {
 // The first two cells use it for something else.
 uint sheetIn(ivec2 q, float number) { return eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(number); }
 
+// A complete sky needs no estimate beyond the map. For an open sky
+// measure distance before the wind offset, in the frame of the eye.
+float cloudLocal(vec3 p) {
+    return eyeSet.z > 0. ? 1. : localCloudShare(distance(p.xz,pc.camPos.xz),.5*float(cloudCells)*cloudPlace.z);
+}
+
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
 struct CloudAt { float above, density, spread, known, whole, veil, lid; }; // whole: the depth of all of it along the light, veil: how dense the sheets are, lid: the part of above that is sheets
 CloudAt cloudToward(vec3 p, vec3 sun) {
+    float local = cloudLocal(p);
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     sun = cloudSun.xyz; // of the map, since the sun may have moved on a little
     vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
@@ -68,7 +82,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., slope = sheetSlope(sun.y), all = 0.;
     CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
-    a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    a.known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return a;
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
@@ -97,12 +111,39 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
 // The share of direct sun that clouds let through to a place in the haze: all of
 // them, and the sheets alone. Matte land also gets light that clouds pass on, see
 // cloudShade().
+// The outer map casts shadows into air and onto the surface. Interpolate
+// the transmitted light of its cells. Combining depths first makes a
+// single dark cloud fill the whole interval to the next one.
+float distantSun(vec3 p, float clear, float scale) {
+    vec4 grid = canopy[farStart];
+    if (grid.z <= 0.) return clear;
+    vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-grid.xy)/grid.z-.5;
+    vec2 inside = min(at,float(farCells-1)-at);
+    float edge = min(inside.x,inside.y);
+    if (edge <= 0.) return clear;
+    ivec2 c = ivec2(floor(at));
+    vec2 f = fract(at);
+    float place = dot(p,sun), lit = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        vec4 cell = canopy[farStart+1u+uint(q.y*farCells+q.x)];
+        vec2 w = mix(1.-f,f,vec2(o));
+        lit += w.x*w.y*exp(-scale*heapCrossed(cell.x,cell.y,cell.z,place));
+    }
+    return mix(clear,lit,smoothstep(0.,.15*float(farCells),edge));
+}
+
 vec2 sunThroughClouds(vec3 p, vec3 sun) {
     float between = cloudy() ? cloudsBetween(p) : 0.;
     if (between <= 0.) return vec2(1.);
     CloudAt cloud = cloudToward(p,sun);
     // Clouds shade no air above them.
     float beyond = mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.));
+    if (cloud.known < 1.) {
+        p.xz -= vec2(standColor[1].w,standColor[2].w);
+        beyond = distantSun(p,beyond,between);
+    }
     return mix(vec2(beyond,1.),exp(-between*vec2(cloud.above,cloud.lid)),cloud.known);
 }
 
@@ -146,9 +187,10 @@ vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
     return vec3(standColor[1].w,0.,standColor[2].w)+.42*size*exp(-size/160.)*vec3(cos(around)*cos(turned),.8*sin(turned),sin(around)*cos(turned));
 }
 
-// Share of the sun that one cell of the map lets through.
+// Share of the sun that one cell of a map lets through.
+bool nearMap = false; // of the finer one
 float cellLight(int i, int j, float place, float height) {
-    vec4 cell = canopy[canopyCells*canopyCells+j*cloudCells+i];
+    vec4 cell = canopy[nearMap ? nearStart+1u+uint(j*nearCells+i) : uint(canopyCells*canopyCells+j*cloudCells+i)];
     return exp(-.7*(heapCrossed(cell.x,cell.y,cell.z,place)+sheetCrossed(sheetIn(ivec2(i,j),cell.w),height,sheetSlope(cloudSun.y))));
 }
 
@@ -157,17 +199,45 @@ float cellLight(int i, int j, float place, float height) {
 // bit, so its shadow would end along the cells and show their corners.
 float cloudShade(vec3 p) {
     if (!cloudy()) return 1.;
+    float local = cloudLocal(p);
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
-    vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
-    float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    vec2 across = vec2(dot(p,u),dot(p,v));
+    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0.;
+    // The finer map moves with the eye by steps. Its share does not, but goes by
+    // the way from the eye to the place, so that no step shows.
+    vec4 near = canopy[nearStart];
+    float share = 0., fine = 1.;
+    if (near.z > 0.) {
+        vec2 off = p.xz-pc.camPos.xz+vec2(standColor[1].w,standColor[2].w), at = (across-near.xy)/near.z-.5;
+        vec2 away = abs(vec2(dot(off,u.xz),dot(off,v.xz)))/(.5*near.z*float(nearCells)), inside = min(at,float(nearCells-1)-at);
+        // On high mountains the map may end earlier.
+        share = (1.-smoothstep(nearFades.x,nearFades.y,max(away.x,away.y)))*clamp(min(inside.x,inside.y)/32.-.1,0.,1.);
+        if (share > 0.) {
+            nearMap = true;
+            fine = blendCells(at.x,at.y,place,height);
+            nearMap = false;
+        }
+        if (share >= 1.) return fine;
+    }
+    vec2 at = (across-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
+    float known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
-    if (any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return mix(cloudMean(1),1.,known);
-    return mix(cloudMean(1),blendCells(at.x,at.y,dot(p,sun),eyeSet.w > 0. ? airHeight(p) : 0.),known);
+    bool off = any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)));
+    float beyond = known < 1. ? distantSun(p,cloudMean(1),.7) : 1.;
+    return mix(mix(beyond,off ? 1. : blendCells(at.x,at.y,place,height),known),fine,share);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl
 float lobe(float g, float c) { return (1.-g*g)/pow(1.+g*g-2.*g*c,1.5); }
+
+#ifdef LAKES
+// A rough mirror shows clouds that merge into each other, see cloudsAround(). It
+// also spreads the light that they throw forward, by this factor on its cosine.
+bool cloudsMerge = false;
+CloudAt cloudMerged;
+float cloudsRough = 1.;
+#endif
 
 // Light that a piece of a cloud sends to the camera. Particles throw most light
 // forward, which lines a cloud before the sun with silver. Light that bounced
@@ -186,9 +256,22 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     vec3 sun, color;
     getSunLight(sun,color);
     color *= airGain(p,sun);
+#ifdef LAKES
+    CloudAt cloud = cloudsMerge ? cloudMerged : cloudToward(p,sun);
+    if (!cloudsMerge && eyeSet.w > 0. && level < 1.) widen(p,cloud);
+#else
     CloudAt cloud = cloudToward(p,sun);
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
+#endif
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    // At grazing incidence the map collapses kilometers of a sheet
+    // into the same cell. Its depth along the sun cannot describe the
+    // thickness above the visible surface. Use the sheet's own depth
+    // until the sun rises clear of the slope limit in sheetSteps().
+    if (level > 0. && eyeSet.z <= 0.) {
+        float slope = sheetSlope(0.);
+        cloud.known *= mix(1.,smoothstep(slope,3.*slope,dot(sun,up)),level);
+    }
     float tilt = dot(dir,up), c = dot(dir,sun);
     own *= ownNeighbors*abs(tilt); // straight down
     float above = mix(mix(cloudMean(0),own*(tilt > 0. ? .85 : .1),level),cloud.above,cloud.known), whole = mix(mix(2.*cloudMean(0),own,level),cloud.whole,cloud.known);
@@ -206,6 +289,12 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(fromAbove.x,fromAbove.y,airHeight(pc.camPos)));
     vec3 sum = vec3(0.), left = kept, seen = lost*above;
     float back = lobe(b.w,c), g = a.w, part = 1., depth = 1.;
+#ifdef LAKES
+    if (cloudsMerge) {
+        g *= cloudsRough;
+        back = lobe(b.w*cloudsRough,c);
+    }
+#endif
     for (int i=0; i<5; ++i) {
         sum += left*part*exp(-depth*seen)*min(6.,mix(back,lobe(g,c),e.w));
         part *= i == 0 ? .62*many : .62;

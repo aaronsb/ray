@@ -215,6 +215,28 @@ int main(int argc, char** argv) {
         check(high < .01 * towers, "a high has no thunderstorms");
     }
 
+    // Over the tropics the tropopause is flat. Cirrus still changes
+    // height across a region, but neighboring wisps travel together.
+    {
+        std::vector<Vec> sites;
+        for (size_t k = 0; k < ball.size(); k += 4) {
+            if (std::abs(ball[k][1]) > .18 || cover(all[k], W::Cirrus) < .1) continue;
+            for (double east : {0., 5000., 200000.}) sites.push_back(beside(ball[k], east, 0));
+        }
+        const auto layers = columns(weather, sites, 4000);
+        double near = 0, far = 0;
+        int pairs = 0;
+        for (size_t i = 0; i < layers.size(); i += 3) {
+            if (cover(layers[i+1], W::Cirrus) < .1 || cover(layers[i+2], W::Cirrus) < .1) continue;
+            const float base = layers[i].layers[W::Upper].base;
+            near += std::abs(layers[i+1].layers[W::Upper].base - base);
+            far += std::abs(layers[i+2].layers[W::Upper].base - base);
+            ++pairs;
+        }
+        printf("Cirrus in %d groups: %.0f m apart in height over 5 km, %.0f m over 200 km\n", pairs, near / std::max(1, pairs), far / std::max(1, pairs));
+        check(pairs > 20 && far > 200 * pairs && near < .25 * far, "cirrus heights vary gradually across banks");
+    }
+
     // ---- Heights: the table of levels of the WMO, by region
     {
         double wrong = 0, bases = 0, tops = 0, pairs = 0;

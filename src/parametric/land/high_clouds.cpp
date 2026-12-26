@@ -412,25 +412,39 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
         if (live > share) continue;
         Random grow{own ^ 0x9E3779B97F4A7C15u};
         const Spot s = turned(up(i, j));
-        // Ice falls out of a small head and lags behind in slower air below, so
-        // the trail is steep at first and then lies down.
-        const double length = 5000 * std::exp(1.1 * (long_ - .4)), fall = std::min(.8 * (l.top - l.base), 1300.);
+        // Some trails fall steeply from a hook. Most spread out in a
+        // ribbon or fan. Fibers share the bend of the wind in each tuft.
+        const double form = grow.uniform();
+        const bool hook = form < .16, fan = form > .68;
+        const double length = (hook ? 5000 : 7600) * std::exp(1.1 * (long_ - .4));
+        const double fall = std::min(.8 * (l.top - l.base), 1300.) * (hook ? 1. : grow.uniform(.12, .52));
+        const double bend = grow.normal(hook ? .025 : .08), turn = grow.normal(.075);
         const int fibers = 9 + int(8 * many);
         constexpr int parts = 6;
         const double rest = 1 - (1 - hidden(l)) * std::exp(veilOf(l)); // what the veil does not hide
-        const double area = 2.1 * -std::log(1 - rest) * std::pow(t.size() / tufts, 2) / share;
+        // A diffuse streak overlaps itself less than a dense hook, so it
+        // takes less ice to hide the same share of the sky.
+        const double area = (hook ? 2.1 : 1.25) * -std::log(1 - rest) * std::pow(t.size() / tufts, 2) / share;
         std::vector<Puff> tuft;
         double sum = 0;
         for (int q = 0; q < fibers; ++q) {
-            const double side = grow.normal(260), ahead = grow.normal(500), lean = grow.normal(.045), reach = length * grow.uniform(.45, 1.15), strong = std::exp(grow.normal(.7)), wave = grow.normal(120), low = grow.uniform(.6, 1.1);
+            const double side = grow.normal(fan ? 160 : hook ? 260 : 510), ahead = grow.normal(hook ? 500 : 1100);
+            const double lean = turn + grow.normal(fan ? .14 : .045), reach = length * grow.uniform(.45, 1.15);
+            const double strong = std::exp(grow.normal(.7)), wave = grow.normal(120), low = grow.uniform(.6, 1.1);
+            const double width = grow.uniform(.65, 1.35), lag = hook ? 0 : grow.uniform(.04, .32) * (l.top - l.base);
             Vec last{};
             for (int p = 0; p <= parts; ++p) {
-                const double x = double(p) / parts, back = reach * std::pow(x, 1.5);
-                const Vec at = s.along * (ahead - back) + s.across * (side + lean * back + wave * std::sin(3.5 * x)) + s.up * (-fall * low * std::pow(x, .75));
+                const double x = double(p) / parts, back = reach * (hook ? std::pow(x, 1.5) : x);
+                const double offset = side + (lean + bend * (1 - x)) * back + wave * std::sin(3.5 * x);
+                const double down = lag + fall * low * (hook ? std::pow(x, .75) : x);
+                const Vec at = s.along * (ahead - back) + s.across * offset - s.up * down;
                 if (p) {
                     const Vec d = at - last, way = unit(d), across = unit(cross(s.up, way)), middle = (at + last) * .5;
-                    const float wide = float(28 + 110 * (x - .5 / parts)), long2 = float(.42 * std::sqrt(dot(d, d)));
-                    const float depth = float(strong * (1.1 - x) * 40 / wide);
+                    const double along = x - .5 / parts;
+                    const float wide = float(width * (hook ? 28 + 110 * along : fan ? 80 + 220 * along : 160 + 105 * along));
+                    const float long2 = float((hook ? .42 : .62) * std::sqrt(dot(d, d)));
+                    const double weight = hook ? 1.1 - x : .12 + std::sin(M_PI * along);
+                    const float depth = float(strong * weight * 40 / wide);
                     put(tuft, s.up * (Planet::radius + l.top) + middle - origin, {way, across, cross(way, across)}, long2, wide, .8f * wide, depth, l.substance);
                     sum += tuft.back().area;
                 }

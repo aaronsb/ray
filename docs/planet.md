@@ -66,7 +66,7 @@ Bushes, ferns and grass only grow up to 230 m from the camera.
 
 [![The edge of the planet from 180 km, with rows of small clouds below and an even gray cover toward the horizon](media/planet-orbit.png)](media/planet-orbit.png)
 
-The air reaches up to 100 km. Molecules scatter blue light, haze near the ground scatters all colors, and ozone takes away some orange. [air.glsl](../shaders/includes/field/air.glsl) adds up that light along the view, which gives the blue sky, the red of a low sun and the thin blue edge seen from orbit.
+The air reaches up to 100 km. Molecules scatter blue light, haze near the ground scatters all colors, and ozone takes away some orange. [air.glsl](../shaders/includes/field/air.glsl) adds up that light along the view, which gives the blue sky, the red of a low sun and the thin blue edge seen from orbit. What the air takes away from land and clouds behind it has a formula, [air_way.glsl](../shaders/includes/air_way.glsl). It follows the straight way over the round ground, so land and sea fade toward the edge of the planet.
 
 Hills and clouds cast shadows into the air, so shafts of light show between clouds. A map seen from the sun holds the shadows of the clouds. All rays of a view leave the same point, the eye, so in that map they are lines that leave one point. Before each frame, Ray adds up the shade along 1,024 such lines. The mean shade between any two places on a ray is then the difference of two sums, and no gap between clouds falls between two samples. Each sum holds the shade at eight heights, and a ray mixes between the heights it passes, since near and far clouds may shade the same stretch of it. Sheets of high cloud are wide and soft, so two places in each step find their shade. From 4 km over the base of the clouds on, where only towers reach, the same two places stand for all clouds. This is epipolar sampling (Engelhardt and Dachsbacher 2010) with running sums. The formulas are in [shafts.glsl](../shaders/includes/field/shafts.glsl), and [tests/shafts.cpp](../tests/shafts.cpp) compares them with 2,000 samples on each ray. Up to 4.6 km from the eye the map is read directly, at four places in each step. With the sun near the horizon the light runs nearly level and a ray may meet the shade of one cloud after the other for 200 km. So the direct part grows below 4 degrees, and below 2 degrees it is all there is. The shadows of hills are read that way at any distance. From above 15 km, where all clouds lie far below, each pixel follows its own ray and looks once at the clouds and once at the hills in each of 24 steps.
 
@@ -77,7 +77,7 @@ Hills and clouds cast shadows into the air, so shafts of light show between clou
 The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Only solids and meshes that a scene brings itself use them, near the camera. For ground and plants Ray uses maps, and it remembers rays.
 
 - **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray caches the results from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
-- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
+- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Further out, trees follow one function of how dense the forest is, how high they reach in it, the sun and the view. They go over to it between about 850 m and 1.4 km, so the end of the map does not show. On the ground, shadows of trees fade out between about 1.2 and 1.4 km. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
 - **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
 - **Leaves.** They pass on a part of the sunlight that falls on their far side.
 
@@ -109,6 +109,12 @@ The exposure rises below a dense forest and falls in the glare of snow, as an ey
 
 Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scene](../scenes/planet/spheres.scene). Their rays meet triangles and no Gaussians, so a reflection shows trees up to about 700 m away and the ground without them beyond that.
 
+### Lakes
+
+[![A lake in a valley on a sunny day. Waves glitter toward the sun on the left, and the bed shows through the water at the shore](media/lake-shore.jpg)](media/lake-shore.jpg)
+
+[lake.scene](../scenes/planet/lake.scene) puts a lake into the valley. Its surface mirrors land, distant forest and clouds from the picture itself, blurred by the slopes of the waves. Without wind it is a mirror. Light that goes in is lost with the depth, so the bed shows near the shore, and deeper water takes on a color of its own. The [scene format](scene-format.md#lakes) lists the properties of a lake and its liquid, and [ADR-021](adr/ADR-021-liquids-as-gaussians-of-slope.md) tells how it is drawn.
+
 ## Detail where the camera looks
 
 Ray draws up to 4 million Gaussians. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
@@ -130,13 +136,14 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 ## Limits
 
 - **One size and one air.** Those of the Earth are fixed in the code, but a scene can [thin the air or take it away](scene-format.md#bare-ground). A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
-- **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
+- **No river or puddle, and lakes only where a scene puts them.** The planet of these scenes has no sea, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, where liquid seas reflect the sky and sunlight.
+- **A lake is drawn from above only.** From below its surface Ray shows no sky and no total reflection.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics scenes.** The loader refuses a planet together with the `physics` form. [Bodies on a land](physics.md#bodies-on-a-land) need no form.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.
 - **You walk through branches.** The ground and the trunks stop you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
-- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
+- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once. The new trees have other outlines, while the mean color of the forest changes by at most about 6 percent up to 7 km away.
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.
 - **Whole clouds do not form or vanish.** They only drift with the wind.
 - **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Ground in the shadow of a tree still sends light back, because the thread that follows this light does not see the trees. On its last way to what you see, trees do block it.

@@ -107,7 +107,7 @@ Beyond 250 m a splat sends no rays and takes its share from the map, which costs
 
 The color tells how many rays are cached for a place. White places send one right now, red ones have none yet, and green ones have 12 or more. Blue is the reach of the map. Bare ground beyond a kilometer is green again, because there rays look for the edges of the shadows of hills. No tree gets in their way, so they are cheap.
 
-A cached result can become wrong. If a tile of trees arrives late, rays from before went past them. Then all older results count as four rays at most, and new ones soon outweigh them. If a mesh moves, or the [origin shifts](how-land-grows.md#an-origin-that-shifts), the whole table starts over. Dropping cached results or giving them less weight is called invalidation. And because four bits of time run around after 2,048 frames, each frame goes through a part of the table and drops what nobody used for long.
+A cached result can become wrong. If a tile of trees arrives late, rays from before went past them. Then older results of leaves and lamps count as four rays at most, and new ones soon outweigh them. Places on the ground and on shapes start over without the old ones, at most every 16 frames, because bare ground has about four rays by then and all of them are lit. If a mesh moves, or the [origin shifts](how-land-grows.md#an-origin-that-shifts), the whole table starts over. Dropping cached results or giving them less weight is called invalidation. And because four bits of time run around after 2,048 frames, each frame goes through a part of the table and drops what nobody used for long.
 
 ## Sunlight on the ground
 

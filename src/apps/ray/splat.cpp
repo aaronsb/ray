@@ -725,7 +725,7 @@ struct RayRenderer::LevelPass {
         const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id) {
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
-            if (inView(d, a.radius))
+            if (inView(d, a.soft ? a.cloudRadius : a.radius))
                 visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id});
         };
         if (r.m_land) {
@@ -774,7 +774,7 @@ struct RayRenderer::LevelPass {
                     const float scale = n->plants[i].scale, radius = a.radius * scale;
                     const auto d = n->middles[i] + drift - eye;
                     const uint32_t id = r.m_land->skyBase(*n) + uint32_t(i);
-                    if (inView(d, radius)) visible.push_back({id, &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius), id});
+                    if (inView(d, a.cloudRadius * scale)) visible.push_back({id, &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius), id});
                 }
             }
         }
@@ -1855,6 +1855,7 @@ bool RayRenderer::showLevels(bool on) {
     if (!on) {
         m_levelPass->view.releaseImages();
         m_levelPass.reset();
+        m_mirror.reset(); // it reads those pictures
         std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
         m_worldTree->left.clear();
         m_meshDirty = m_treeDirty = true;
@@ -1929,6 +1930,7 @@ bool RayRenderer::showLevels(bool on) {
         asset.center = (lo + hi) / 2;
         asset.radius = (hi - lo).length() / 2 + 100;
         asset.soft = m_worldTree->far[i][0].kind == 0;
+        if (asset.soft) asset.boundCloud(built, asset.center);
         for (auto &l : built.levels) {
             l.first += uint32_t(all.size());
             asset.levels.push_back(l);
@@ -1954,6 +1956,7 @@ bool RayRenderer::showLevels(bool on) {
 }
 
 bool RayRenderer::shapesReflect() const {
+    if (m_land && !m_land->lakes.empty()) return true;
     const auto& materials = m_materials.materials();
     const auto& nodes = m_csgScene.nodes();
     const auto reflects = [&](const auto& n) {
@@ -2077,6 +2080,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto vk = m_devFuncs;
     if (!p.count) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
+        mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, false);
         return;
     }
     const int stopAfter = lastLevelPass();
@@ -2122,6 +2126,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
+    mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, true);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;

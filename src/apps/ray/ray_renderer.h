@@ -489,6 +489,14 @@ private:
     uint32_t m_shift = 0;
     bool m_landMoved = false; // tiles changed since the last frame
     void smoothEdges(VkCommandBuffer cmd);
+    struct MirrorPass;
+    std::shared_ptr<MirrorPass> m_mirror;
+    VkPipeline m_lakeLooks = VK_NULL_HANDLE; // sends the rays that lakes need beside the picture
+    VkPipeline m_seaPass = VK_NULL_HANDLE;   // adds what the sea of a planet mirrors
+    void createLakePicture();
+    void releaseLakePicture();
+    void clearLakePicture(VkCommandBuffer cmd);
+    void mirrorLakes(VkCommandBuffer cmd, const RayPushConstants& pc, VkImageView splats, VkImageView depths, bool splatted);
     RayCamera shiftView();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
     void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
@@ -512,6 +520,10 @@ private:
     void keepOutside(); // of those balls
     bool distantShown() const; // in the last picture
     void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
+    VkBuffer m_lakeBuffer = VK_NULL_HANDLE; // the lakes of a planet and their waves
+    VkDeviceMemory m_lakeMemory = VK_NULL_HANDLE;
+    VkBuffer m_lakePicture = VK_NULL_HANDLE; // what the pixels of lakes still need, only in a scene with lakes
+    VkDeviceMemory m_lakePictureMemory = VK_NULL_HANDLE;
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     static constexpr VkDeviceSize cameraHeader = 96 + sizeof(LightField::Changes); // before the probe, see CameraHistory in scene_buffers.glsl
@@ -737,6 +749,8 @@ private:
     Focus focus() const;
     bool shapesReflect() const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
+    uint32_t m_forgot = 0, m_forgotFrame = 0; // how often places on the ground forgot their rays, and when
+    bool m_forgets = false;                   // they will as soon as they may again
     void pickLevels();
     bool levelsSettling() const;
     void settleLevels(); // go on drawing until a change has blended in

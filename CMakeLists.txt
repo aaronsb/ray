@@ -59,6 +59,7 @@ set(SHADERS
     splat_color.frag
     splat_resolve.comp
     smooth.comp
+    mirror.comp
     room.comp
     caustics.comp
     present_vertex.vert
@@ -68,6 +69,18 @@ set(SHADERS
     traced_depth_color.frag
     blend_probe_color.frag
 )
+
+# Sets COMPILE to the commands that make `to` from ray.comp, with more options for glslc.
+function(compile_ray to)
+    set(RAY ${SHADER_SOURCE_DIR}/ray.comp)
+    set(COMMON ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
+    if(SPIRV_OPT)
+        set(COMPILE COMMAND ${GLSLC} -O0 ${COMMON} ${RAY} -o ${to}.raw
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${to}.raw -o ${to} PARENT_SCOPE)
+    else()
+        set(COMPILE COMMAND ${GLSLC} -O ${COMMON} ${RAY} -o ${to} PARENT_SCOPE)
+    endif()
+endfunction()
 
 foreach(SHADER ${SHADERS})
     get_filename_component(SHADER_NAME ${SHADER} NAME_WE)
@@ -79,9 +92,8 @@ foreach(SHADER ${SHADERS})
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
-    if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
-        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    if(SHADER STREQUAL "ray.comp")
+        compile_ray(${SHADER_SPV})
     endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
@@ -104,6 +116,18 @@ foreach(PASS ${BODY_PASSES})
     add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
+
+# The same shader with lakes. Scenes without any keep the one they had.
+set(LAKE_SPV ${SHADER_BINARY_DIR}/lake.spv)
+file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
+compile_ray(${LAKE_SPV} -DLAKES)
+add_custom_command(
+    OUTPUT ${LAKE_SPV}
+    ${COMPILE}
+    DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
+    COMMENT "Compiling ray.comp with lakes"
+)
+list(APPEND SHADER_SPV_FILES ${LAKE_SPV})
 
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
@@ -169,6 +193,7 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
     src/apps/ray/distant.cpp
+    src/apps/ray/mirror.cpp
     src/apps/ray/stats.cpp
     src/apps/ray/terminal.cpp
     src/apps/ray/console.cpp
@@ -394,6 +419,10 @@ if(BUILD_TESTING)
     target_include_directories(ground_split_test PRIVATE src/apps/ray)
     target_link_libraries(ground_split_test PRIVATE ray_land Qt6::Gui Threads::Threads)
     add_test(NAME ground_split COMMAND ground_split_test)
+    add_executable(forest_density_test tests/forest_density.cpp)
+    target_include_directories(forest_density_test PRIVATE src/apps/ray)
+    target_link_libraries(forest_density_test PRIVATE Qt6::Gui)
+    add_test(NAME forest_density COMMAND forest_density_test)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
@@ -403,6 +432,8 @@ if(BUILD_TESTING)
     add_test(NAME traced_depth COMMAND traced_depth_test)
     add_executable(splat_lean_test tests/splat_lean.cpp)
     add_test(NAME splat_lean COMMAND splat_lean_test)
+    add_executable(lamp_rays_test tests/lamp_rays.cpp)
+    add_test(NAME lamp_rays COMMAND lamp_rays_test)
     add_executable(texture_test tests/texture.cpp)
     target_link_libraries(texture_test PRIVATE Threads::Threads)
     add_test(NAME texture COMMAND texture_test)
@@ -422,6 +453,8 @@ if(BUILD_TESTING)
     add_executable(distant_test tests/distant.cpp)
     target_link_libraries(distant_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME distant COMMAND distant_test ${CMAKE_SOURCE_DIR}/src/parametric/scene/scene_loader.h)
+    add_executable(air_way_test tests/air_way.cpp)
+    add_test(NAME air_way COMMAND air_way_test)
     add_executable(ozone_test tests/ozone.cpp)
     add_test(NAME ozone COMMAND ozone_test)
     add_executable(cloud_shade_test tests/cloud_shade.cpp)
@@ -429,6 +462,9 @@ if(BUILD_TESTING)
     add_test(NAME cloud_shade COMMAND cloud_shade_test)
     add_executable(exposure_test tests/exposure.cpp)
     add_test(NAME exposure COMMAND exposure_test)
+    add_executable(cloud_near_test tests/cloud_near.cpp)
+    target_link_libraries(cloud_near_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME cloud_near COMMAND cloud_near_test)
     add_executable(cloud_between_test tests/cloud_between.cpp)
     target_link_libraries(cloud_between_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME cloud_between COMMAND cloud_between_test)

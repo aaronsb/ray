@@ -27,7 +27,7 @@ def capture(directory, scene, frames, *extra):
     dump = directory / f"{path.name}-{frames}.bin"
     example = scene in ("rough-metal", "reflection-priority")
     source = Path("docs/examples" if example else "scenes") / f"{scene}.scene"
-    command = ["./build/ray", "--debug", "--scene", str(source),
+    command = [gpu.RAY, "--debug", "--scene", str(source),
                "--frames", str(frames), "--screenshot", str(path.with_suffix(".png")), *extra]
     env = gpu.environment(RAY_FIELD_DUMP=str(dump))
     if scene.startswith("physics/") or scene in ("optics/gem-spectrum", "showcase/dragon"):
@@ -155,7 +155,7 @@ def optical_motion(directory):
     # A slow orbit moves the eye enough to invalidate exact paths while
     # leaving some world-space footprints within the angular tolerance.
     dump = directory / "orbit.bin"
-    command = ["./build/ray", "--debug", "--scene", "scenes/showcase/dragon.scene",
+    command = [gpu.RAY, "--debug", "--scene", "scenes/showcase/dragon.scene",
                "--control-stdin", "--frames", "16", "--screenshot", str(directory / "orbit.png")]
     run = subprocess.run(command, env=gpu.environment(RAY_FIELD_DUMP=str(dump)),
                          input='["orbit",0.5]\n', text=True, stdout=subprocess.PIPE,
@@ -172,7 +172,7 @@ def reflection_change(directory):
     dump = directory / "marker.bin"
     first = directory / "left.png"
     scene = Path("docs/examples/reflection-change.scene").resolve()
-    command = [str(Path("build/ray").resolve()), "--scene", str(scene), "--no-exit",
+    command = [gpu.RAY, "--scene", str(scene), "--no-exit",
                "--control-stdin", "--frames", "112", "--screenshot", str(first)]
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
                           env=gpu.environment(RAY_FIELD_DUMP=str(dump))) as ray:

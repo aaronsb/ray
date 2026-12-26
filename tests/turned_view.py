@@ -54,7 +54,7 @@ class Viewer:
         self.first = first
         ours, its = pty.openpty()
         self.lines = []
-        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "log", "--scene", str(scene)],
+        self.run = subprocess.Popen([gpu.RAY, "--view", "--control-stdin", "--stats", "log", "--scene", str(scene)],
                                     env=gpu.environment(RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1", RAY_SAVE_FIRST=str(first)), stdin=subprocess.PIPE, stdout=its, stderr=its, text=True)
         os.close(its)
         threading.Thread(target=self.read, args=(ours,), daemon=True).start()

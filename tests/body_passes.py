@@ -43,7 +43,7 @@ def numbers(words):
     return {words[at + 1]: words[at + 3] for at, op in instructions(words) if op == 71 and words[at + 2] == 1}  # OpDecorate, SpecId
 
 
-def settle(words):
+def settle(words, constants):
     """Turn all of them but BODIES into plain constants. Returns the module and the place of the number of the pass."""
     names, out = numbers(words), words[:5]
     for at, op in instructions(words):
@@ -56,15 +56,16 @@ def settle(words):
                 place = len(out) + 3
             if op == 50:
                 line[0] -= 50 - 43  # OpConstant
-                line[3] = CONSTANTS.get(names[name], line[3])
+                line[3] = constants.get(names[name], line[3])
             else:
-                line[0] = 3 << 16 | (41 if CONSTANTS[names[name]] else 42)  # OpConstantTrue, OpConstantFalse
+                line[0] = 3 << 16 | (41 if constants[names[name]] else 42)  # OpConstantTrue, OpConstantFalse
         out += line
     return out + words[end:], place
 
 
 def asks(number):
     """Whether that pass still needs to know if there are bodies, once all else is settled."""
+    module, place = sea if number == 37 else ordinary
     words = array("I", module)
     words[place] = number
     with tempfile.TemporaryDirectory() as folder:
@@ -74,7 +75,10 @@ def asks(number):
         return bool(numbers(array("I", after.read_bytes())))
 
 
-module, place = settle(array("I", Path(compiled).read_bytes()))
+# As in RayRenderer, pass 37 runs bare in lake.spv. In ray.spv that
+# number would fall through to sampleLight, a different job entirely.
+ordinary = settle(array("I", Path(compiled).read_bytes()), CONSTANTS)
+sea = settle(array("I", Path(compiled).with_name("lake.spv").read_bytes()), {**CONSTANTS, 7: 1, 21: 0})
 with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
     known = {n for n, asked in zip(passes, pool.map(asks, passes)) if asked}
 print(f"Of {len(passes)} passes these ask for bodies: {sorted(known)}")

@@ -25,7 +25,7 @@
 | `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
 | `snow` | A file with a [table of snow](scene-format.md#snow-on-a-planet) | Snow above one height everywhere |
 
-The last word of `sea` names the liquid. It may be left out and then means water, and for now no other liquid is accepted.
+The last word of `sea` names the liquid. It may be left out and then means water. Another one needs a [material of the type `liquid`](scene-format.md#lakes) before the planet. For now a sea has the color of water, whatever it is made of.
 
 The 0.71 is the share of the Earth. For planets with plates it is a working assumption, set in `landformsKinds()` in [landforms.h](../src/parametric/land/landforms.h). A planet that sets only its seed keeps its ground, plants and clouds to the last bit.
 
@@ -49,7 +49,7 @@ The numbers in `plates.cpp` are of two kinds. The depths of floors, ridges and s
 
 ## The sea
 
-The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. There are no waves, no reflections and nothing to see below the surface, and the walker walks on it.
+The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. Wind tilts the reflection of the sky, clouds and sun. Waves smaller than a pixel spread the reflected light into glitter. A frozen sea keeps its solid color. The walker can walk on either surface.
 
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
 

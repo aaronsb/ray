@@ -13,7 +13,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from images import capture
 import gpu
-from live_splats import Viewer
+from live_splats import Viewer, difference
 from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
@@ -224,9 +224,12 @@ def test_cloud_before_glass(directory):
         scene.replace("(dispersion 0.03)", "(dispersion 0)"), scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"),
         re.sub(r"\(instance shard .*\)\n", "", scene)))
     found, seen = blocks(clear, split), blocks(clear, bare)
-    print("cloud before glass: worst block %.1f, with and without crystals %.1f" % (found[-1], seen[-1]))
-    # The largest one shimmers through a thin place by 6. In the open it would be more than 100.
-    assert 3 < seen[-1] < 12, "no cloud stands before the crystals, or they are not there"
+    # The largest one shimmers through a thin edge of the cloud, in about 210 pixels, whatever color the forest
+    # behind has. Two equal pictures differ that much in up to 14. In the open a block would differ by more than 100.
+    through = sum(max(p) > 8 for p in ImageChops.difference(clear, bare).getdata())
+    print("cloud before glass: worst block %.1f, with and without crystals %.1f and %d pixels" % (found[-1], seen[-1], through))
+    assert through > 100, "the crystals are not there"
+    assert seen[-1] < 12, "no cloud stands before the crystals"
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
@@ -344,7 +347,7 @@ def test_traced_depth(directory):
     for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"
         scene.write_text(views[name])
-        run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
+        run = subprocess.run([gpu.RAY, "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
                              env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG=count), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         gpu.check(run, directory / f"{name}.png")
         found = re.findall(r"wrong drops in (\d+) of (\d+) frames", run.stdout)
@@ -355,6 +358,34 @@ def test_traced_depth(directory):
             assert wrong == frames, "The count does not find splats that show"
         else:
             assert wrong == 0, "The depth buffer drops splats that show"
+
+
+def test_trees_come_late(directory):
+    # The view rests on bare ground for 40 frames, and the sun lights it. Rays
+    # from that time must not count once the trees are there. In still air Ray
+    # stops drawing, so what is wrong then stays wrong.
+    scene = directory / "late.scene"
+    scene.write_text(MEADOW.with_name("forest.scene").read_text()
+                     .replace('"world.inc"', f'"{MEADOW.with_name("world.inc").resolve()}"') + "\n(wind (speed 0) (azimuth 115))\n")
+    floors = []
+    for more in ({"RAY_TREES_LATE": "40", "RAY_LAND_WAIT": "0"}, {"RAY_LAND_WAIT": "250000"}):
+        with Viewer(scene, RAY_LOG_LAND="1", **more) as viewer:
+            last, same = None, 0
+            for _ in range(240):
+                shot = viewer.save(directory / "late.png")
+                same = same + 1 if last is not None and difference(last, shot) < .02 else 0
+                last = shot
+                if same == 8:
+                    break
+                time.sleep(1)
+            assert same == 8, "the picture did not come to rest"
+            late = viewer.output().count("tiles came late")
+        assert bool(late) == (not floors), f"tiles came late in {late} frames"
+        w, h = last.size
+        floors.append(last.crop((int(.6 * w), int(.76 * h), int(.775 * w), int(.88 * h))))
+    off = difference(*floors)
+    print(f"forest floor where trees came late: {off:.1f} of 255 off")
+    assert off < 2, "the floor remembers the sun from before the trees came"
 
 
 def cover(picture, lens):
@@ -395,11 +426,11 @@ def toward_sun(view):
     return along, rest
 
 
-def test_shafts(directory):
-    # The shadows of clouds in the haze run toward the sun. With one look at
-    # the clouds every few kilometers they were puffs that moved with the eye.
-    scene = directory / "shafts.scene"
-    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve())
+def shaft_view(directory, matte):
+    scene = directory / ("shafts-matte.scene" if matte else "shafts.scene")
+    # Hold the sea at the deep water color of planet.cpp to isolate the haze.
+    surface = "(planet (ice 0.018 0.050 0.095))\n" if matte else ""
+    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve() + surface)
     with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
         viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
         time.sleep(3)
@@ -414,11 +445,27 @@ def test_shafts(directory):
             if maps != seen or not missing or missing[-1] != "0":
                 seen, quiet = maps, time.monotonic()
         assert seen, "Ray says nothing about its maps"
-        view = viewer.image(directory / "shafts.png")
-    along, rest = toward_sun(view)
+        return viewer.image(scene.with_suffix(".png"))
+
+
+def test_shafts(directory):
+    # The shadows of clouds in the haze run toward the sun. With one look at
+    # the clouds every few kilometers they were puffs that moved with the eye.
+    matte = shaft_view(directory, True)
+    along, rest = toward_sun(matte)
     print("shafts below the sun: %.2f along lines through it, %.2f left over" % (along, rest))
     assert along > .8, "the haze shows no shadows of clouds"
     assert along > 1.3 * rest, "the shadows in the haze do not run toward the sun"
+    # Sun glints between cloud shadows add a pattern of their own. The shafts
+    # must still show, and the sea should gain light while the sky stays put.
+    sea = shaft_view(directory, False)
+    assert toward_sun(sea)[0] > .8, "the shafts disappear over open water"
+    width, height = sea.size
+    gain = ImageChops.subtract(sea.convert("L"), matte.convert("L"))
+    water = ImageStat.Stat(gain.crop((0, 2 * height // 3, width, height))).mean[0]
+    sky = (0, 0, width, height // 4)
+    assert water > 2, "the sea shows no reflection"
+    assert difference(sea.crop(sky), matte.crop(sky)) < 1, "the sea changes the sky"
 
 
 def test_cover_at_edge(directory):
@@ -485,7 +532,7 @@ def test_same_light_at_every_start(directory):
         for name, seen in shots.items():
             scene, output = directory / f"{name}.scene", directory / f"{name}.png"
             scene.write_text(text + "".join(f"(instance speck (at {k} -300 0) speck)\n" for k in range(4 if name == "moved" else 1)))  # below the ground
-            run = subprocess.run(["./build/ray", "--view", "--scene", str(scene), "--frames", "2", "--screenshot", str(output)],
+            run = subprocess.run([gpu.RAY, "--view", "--scene", str(scene), "--frames", "2", "--screenshot", str(output)],
                                  env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
             gpu.check(run, output)
             with Image.open(output) as shot:
@@ -514,5 +561,5 @@ if __name__ == "__main__":
                      test_high_clouds_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
-                     test_traced_depth, test_same_light_at_every_start):
+                     test_traced_depth, test_same_light_at_every_start, test_trees_come_late):
             test(Path(temp))

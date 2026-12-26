@@ -19,6 +19,16 @@ int main() {
     const auto check = [&](bool ok, const char* what) {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
+    // At sunrise even a point hundreds of km along the ground can
+    // project near the middle of the local shadow map.
+    for (float height : {12000.f, 42000.f, 285000.f}) {
+        const float reach = std::max(50000.f, 2*height);
+        const float horizon = float(R * std::sqrt(height*(2*R+height)) / (R+height));
+        check(localCloudShare(horizon, reach) == 0, "local cloud shadows do not stretch to the sunrise horizon");
+        check(localCloudShare(.4f*reach, reach) == 1, "nearby shadows keep full detail");
+        const float middle = localCloudShare(.675f*reach, reach);
+        check(middle > .49f && middle < .51f, "distant cloud shadows fade across the ground");
+    }
     // Against a walk along the light in steps of a kilometer.
     std::mt19937 random(3);
     std::uniform_real_distribution<double> any;

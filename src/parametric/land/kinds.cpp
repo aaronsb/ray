@@ -472,7 +472,15 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
             // The sun shines through the thin end of a veil.
             const float thinner = 1 - .68f * part * rules::step(.62, .92, d[k]);
             const float veil = std::max(.56f * top, climb[k]) * part + .62f * top * (1 - part);
-            set(Upper, high, high == Cirrostratus ? veil : .70f * top, high == Cirrostratus ? std::max(veil + 1200, .72f * top) : high == Cirrocumulus ? .70f * top + 300 : .70f * top + 1500);
+            if (high == Cirrus) {
+                // Let banks rise and fall with the same broad bends as the
+                // weather fronts. The layer follows the wind across tiles,
+                // even where the tropical tropopause is nearly level.
+                const float bend = .7f * b1[k] + .3f * b0[k];
+                const float ice = top * (.78f - .16f * rules::step(-1.65, 1.65, bend));
+                set(Upper, high, ice, ice + 1500);
+            } else if (high == Cirrocumulus) set(Upper, high, .70f * top, .70f * top + 300);
+            else set(Upper, high, veil, std::max(veil + 1200, .72f * top));
             if (high == Cirrostratus) l[Upper].depth *= thinner;
             const float slab = std::clamp(climb[k], 2100.f, .42f * top) * part + .27f * top * (1 - part);
             if (mid == Altocumulus) set(Middle, mid, .30f * top, .30f * top + 450);

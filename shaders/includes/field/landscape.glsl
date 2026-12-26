@@ -106,10 +106,18 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
     return lit/float(n);
 }
 bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }
+// The maps reach as far around the place where the camera was when they were
+// made. All that stands or lies far off leaves them before that, slowly and by
+// its distance from here, so neither their edge nor a new map shows. Trees have
+// a function to go over to and start early. Ground has none, so it keeps the
+// shadows of trees as long as the maps are sure to hold them.
+float leftMaps(vec3 p, float from) { return shadePlace.w > 1. ? smoothstep(from,.85,length(p-pc.camPos)/shadePlace.w) : 0.; }
+float leftMaps(vec3 p) { return leftMaps(p,.72); }
 
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other, which there are none of without air.
 // ambient scales all of it.
+vec2 crownOpen = vec2(0.); // for far trees the share of open sky, and how much it counts against the map
 vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
@@ -124,7 +132,10 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         sunward -= (dot(sunward,over)-mu)*over;
     }
     // A little outside its own twig, a leaf sees what lies in front of it.
-    float open = skyShare(p+2.*n)*bodySky(p,n), up = .5+.5*dot(n,over), high = dot(sunward,over);
+    float left = crownOpen.y > 0. ? crownOpen.y : leftMaps(p);
+    float distantOpen = crownOpen.y > 0. ? crownOpen.x : 1.;
+    float open = (left < 1. ? mix(skyShare(p+2.*n),distantOpen,left) : distantOpen)*bodySky(p,n);
+    float up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
     float toward = dot(n,normalize(sunward+(.3-high)*over));
@@ -211,16 +222,18 @@ float sunShareNow(vec3 p, vec3 sun) {
     return lit/float(n);
 }
 
+#include "lamp_rays.glsl"
 // Where the rays for a key are stored, in one of four places. A new key takes
 // one that has been out of use for a while, or else the one with the fewest
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
 // 128 frames, how many rays there were and how many met nothing.
 //
-// moved is the frame in which a lamp last moved plus 1, or 0. Rays from
-// before that count as 4 at most, so new ones soon outweigh them.
+// moved is the frame in which a lamp last moved plus 1, or 0. late is how many
+// steps of 128 frames ago trees came late, plus 1, or 0. Rays from before that
+// count as 4 at most, so new ones soon outweigh them.
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
-bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
-uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
+bool moves(uint moved) { return sinceMove(pc.fieldFrame,moved) < lampFollows; }
+uint sunSlot(uint key, vec3 sun, uint late, uint moved, uint keep, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
     uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
@@ -230,13 +243,12 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
         if (word >> 12 == tag && (word & 0xf0u) != 0u) {
             rays = uvec2(word >> 4 & 15u,word & 15u);
             // Ground or trees came late, and rays from before went past them,
-            // or a lamp has moved. Such rays count as 4 at most, so new ones
-            // soon outweigh them.
-            uint late = pc.fieldFlags >> 24 & 15u;
+            // or a lamp has moved. Such rays count as `keep` at most, so new
+            // ones soon outweigh them.
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
             // Random rounding needs a new number in every frame, which rand()
             // does not give, or the same share would come out forever.
-            if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
+            if (old = old && rays.x > keep) rays = keepRays(rays,keep,pcgHash(tag ^ pcgHash(pc.fieldFrame)));
             if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
         }
@@ -248,11 +260,21 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
     }
     return best;
 }
-uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
-void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    // The old ones count for less. Random rounding lets a share reach 0 and 1.
-    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
-    sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
+uint sunSlot(uint key, vec3 light, uint moved, uint keep, out uint tag, out uvec2 rays) { return sunSlot(key,light,pc.fieldFlags >> 24 & 15u,moved,keep,tag,rays); }
+uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,4u,tag,rays); }
+uint rayWord(uint tag, uvec2 rays) { return tag << 12 | sunTime() << 8 | rays.x << 4 | rays.y; }
+void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) { sunSeen[slot] = rayWord(tag,addRay(rays,!blocked,min(14u,uint(15.*rand())))); }
+// The same for rays that were queued. Those of neighbors lie side by side in the
+// queue and come at the same time, also for one wide cell. Each has to count, or
+// a cell that keeps many old rays would fall behind. In each round one of them
+// gets through, and what is left after eight is spare.
+void countRay(uint slot, uint tag, bool blocked) {
+    uint word = sunSeen[slot], dice = min(14u,uint(15.*rand()));
+    for (int i=0; i<8; ++i) {
+        uint was = atomicCompSwap(sunSeen[slot],word,rayWord(tag,addRay(word >> 12 == tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),!blocked,dice)));
+        if (was == word) return;
+        word = was;
+    }
 }
 
 uint cellKey(vec3 p, vec3 n, uint surface, int level) {
@@ -269,7 +291,8 @@ vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
-    // From afar the map of shadows is as good, and it costs no ray.
+    // From afar the map of shadows has to do, since it costs no ray. It lets more
+    // light through than rays do, 9 to 28 % on two views of whole trees.
     float mapped = treeShade(p,sun);
     if (length(p-pc.camPos) > 250.) {
         if (show == showRays) showHue = showRamp[6];
@@ -304,6 +327,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // only use their rays.
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    if (mapped >= 0.) mapped = mix(mapped,1.,leftMaps(p));
     // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
@@ -317,9 +341,15 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         mapped = mapped < 0. ? 1. : mapped;
         if (sure) return mapped*hills;
     }
+    // Bare ground has about 4 rays for a place when its trees come late, all of
+    // them lit, and at rest Ray stops drawing before new ones outweigh those. So
+    // on ground and shapes the key also holds how often trees came late, and a
+    // place starts again without them. Trees keep them, as splats do.
+    uint times = uint(cam.camUp.w), late = 0u;
     // Told apart by where the instance stands. Its number may go to another.
     if ((surface & 0x80000000u) != 0u) {
         MeshInstance inst = meshInstances[surface & 0x7fffffffu];
+        if ((inst.flags & 16u) != 0u) times = 0u, late = pc.fieldFlags >> 24 & 15u;
         surface = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
     }
     if (bare) surface = pcgHash(~surface);
@@ -338,8 +368,8 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     }
     uint tag, broadTag;
     uvec2 rays, broad;
-    uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
-    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel),sun,broadTag,broad);
+    uint slot = sunSlot(cellKey(p,n,surface,level)+0x9e3779b9u*times,sun,late,0u,4u,tag,rays);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel)+0x9e3779b9u*times,sun,late,0u,4u,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     // Where the wide cell knows enough, the rest can come a little later.
     bool sends = (chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u;
@@ -418,11 +448,8 @@ void sendSun(uint i) {
     meshMask = heldMeshes;
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
     bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
-    uint word = sunSeen[a.slot];
-    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
-    if (a.broadSlot == noSlot) return;
-    word = sunSeen[a.broadSlot];
-    storeSun(a.broadSlot,a.broadTag,word >> 12 == a.broadTag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
+    countRay(a.slot,a.tag,blocked);
+    if (a.broadSlot != noSlot) countRay(a.broadSlot,a.broadTag,blocked);
 }
 
 float groundNoise(vec2 p) {
