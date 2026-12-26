@@ -8,6 +8,7 @@
 #include "ray.h"
 #include "screen.h"
 #include "settings.h"
+#include "coordinates.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -195,6 +196,7 @@ int main(int argc, char** argv) {
     line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
         looks::Wish wish{.sky = drawsSky(), .place = place};
         if (options.isSet("plate")) wish.map = [&](const QString& id, int wide) { return unrolled(bodies, id, wide); };
+        if (const auto at = Coordinates::read(place)) wish.at = looks::Wish::At{at->latitude, at->longitude, at->orbit};
         const auto made = looks::scene(bodies, of, Ray::scenes(), wish);
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
         auto& file = written[made.text + made.snow + made.lights];
@@ -207,7 +209,9 @@ int main(int argc, char** argv) {
             if (!made.lights.isEmpty() && !write(lights, made.lights)) return {{}, {}, {}, {}, lights.fileName() + ": " + lights.errorString()};
             file = next.fileName();
         }
-        return {file, made.ground, Ray::places(made.text), made.said, {}};
+        Line::Scene out{file, made.ground, Ray::places(made.text), made.said, {}};
+        if (const auto& s = made.stand) out.spot = Ray::Goal{"there", Ray::Goal::Spot{s->planet, s->latitude, s->longitude, s->heading, s->pitch, s->height}};
+        return out;
     };
     // What the words under a map say in short.
     line.surface = [&](const QJsonArray& bodies, const QString& of, QString& said) -> QString {

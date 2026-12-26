@@ -92,13 +92,16 @@ int main(int argc, char** argv) {
     Ball ball(&on, look);
     QString told, sent;
     ball.tell = [&](const QString& t) { told = t; }, ball.send = [&](const QString& t) { sent = t; }, ball.changed = [] {};
+    QString chosen;
+    ball.chosen = [&](const QString& t) { chosen = t; };
     const auto place = [](const char* what, int x, int y, int w, int h) { return QJsonObject{{"what", what}, {"of", "p"}, {"x", x}, {"y", y}, {"width", w}, {"height", h}, {"color", QJsonObject{{"dark", "#00ff00"}}}, {"tilt", 0}, {"open", true}, {"others", true}}; };
     ball.put({place("globe", 0, 100, 300, 300), place("atlas", 400, 100, 400, 195), place("drawer", 820, 100, 20, 200)}, 1);
     check(ball.press({150, 250}) && ball.move({180, 250}) && ball.release({180, 250}) && told.contains("turned"), "a pull turns the ball");
     check(ball.press({150, 250}) && !ball.release({150, 250}), "a click without a pull is a click on the body");
     const auto rows = ball.rows("p");
     check(rows.size() == 1 && rows[0].first == "here" && ball.rows("q").empty(), "the card says where one clicked");
-    check(ball.press({600, 197}) && ball.release({600, 197}), "a click on the map");
+    check(QRegularExpression("^[\\d.]+ [NS] [\\d.]+ [EW]$").match(ball.spot("p")).hasMatch() && ball.spot("q").isEmpty(), "and go takes that place: " + ball.spot("p"));
+    check(ball.press({600, 197}) && ball.release({600, 197}) && chosen == "p", "a click on the map asks for the card");
     check(ball.press({150, 250}) && !ball.release({150, 250}) && ball.rows("p")[0].second.startsWith("0."), "turns the ball there: " + ball.rows("p")[0].second);
     check(!ball.press({350, 250}) && !ball.press({405, 105}), "beside the two nothing is held");
     check(ball.press({830, 200}) && ball.release({830, 200}) && sent == "set atlas-with-others closed", "the handle sends: " + sent);
