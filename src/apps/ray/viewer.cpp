@@ -95,6 +95,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         }
 
         session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
+        session.steering = [&window](int key) { return window.steeredBy(key); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
             auto* r = window.renderer();

@@ -801,6 +801,7 @@ public:
     bool setWalking(bool on);
     bool startWalking();
     bool freePointer();
+    bool steeredBy(int key) const; // while the picture has the pointer
     // Lets this widget around the window take the mouse and the keys for it.
     // Otherwise the desktop gives the keyboard to the window on a click, and
     // nobody has it once the window goes with its scene.

@@ -239,6 +239,8 @@ bool steers(int key) {
 }
 } // namespace
 
+bool RayWindow::steeredBy(int key) const { return walking() && m_holding && steers(key); }
+
 // Wayland gives an embedded window the keyboard only on a click. Until then its
 // container has it, and passes on what arrives.
 bool RayWindow::eventFilter(QObject* object, QEvent* event) {
@@ -247,7 +249,7 @@ bool RayWindow::eventFilter(QObject* object, QEvent* event) {
     case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::FocusOut: if (!direct) focusOutEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::ShortcutOverride: // a key that steers is no shortcut meanwhile
-        if (walking() && m_holding && steers(static_cast<QKeyEvent*>(event)->key())) event->accept();
+        if (steeredBy(static_cast<QKeyEvent*>(event)->key())) event->accept();
         return event->isAccepted();
     case QEvent::KeyPress:
     case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
