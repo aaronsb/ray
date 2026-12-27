@@ -528,6 +528,7 @@ private:
     // How far the camera is from the nearest ball beyond the planet, or a very
     // large number.
     const std::vector<parametric::Distant>& guideBodies() const;
+    std::vector<size_t> m_visibleGuides;
     double toDistant() const;
     void keepOutside(); // of those balls
     bool distantShown() const; // in the last picture

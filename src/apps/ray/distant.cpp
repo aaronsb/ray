@@ -123,6 +123,7 @@ void RayRenderer::keepOutside() {
 bool RayRenderer::distantShown() const { return m_distant && m_distant->shown; }
 
 void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
+    m_visibleGuides.clear();
     if (m_distant) m_distant->shown = false;
     if (!m_distant || !m_distant->buffer || !m_passPipelines.count(36) || !m_levelPass || !m_camera.frame()) return;
     // With an open lens the words that tell of the sky belong to the lens, and a view of the insides shows no light.
@@ -133,13 +134,13 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across)), m_ground};
     QVector3D sun;
     m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
-    struct Seen { float size, far; distant::Body body; };
+    struct Seen { float size, far; distant::Body body; size_t index; };
     std::vector<Seen> view;
     for (size_t i = 0; i < d.bodies.size(); ++i)
         if (auto b = distant::seen(d.bodies[i], eye, scene, sun)) {
             b->picture = d.pictures[i], b->strip = d.strips[i];
             const double far = distant::away(d.bodies[i].at, eye.at).far;
-            view.push_back({float(d.bodies[i].radius / far), float(far), *b});
+            view.push_back({float(d.bodies[i].radius / far), float(far), *b, i});
         }
     // Near ones first. If there are too many, the smallest stay out.
     if (view.size() > distant::mostBodies) {
@@ -151,6 +152,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     if (view.empty() && !lights) return;
 
     d.shown = !view.empty();
+    if (m_hudMode) for (const auto& item : view) m_visibleGuides.push_back(item.index);
     distant::Head head;
     head.count[0] = uint32_t(view.size()), head.count[1] = lights ? distant::cells : 0, head.count[2] = d.firstLight;
     for (int j = 0; j < 3; ++j)

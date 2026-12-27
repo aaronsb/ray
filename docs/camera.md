@@ -47,12 +47,12 @@ Directions pointing almost straight into or out of the screen disappear. Recedin
 
 ### Provide a reference and a path
 
-A scene provider can check `ray --forms` for `focus` and `track` under `distant`. Here the scene uses kilometres. The first body is 12,000 km wide. The second sits on a circular path at its positive X extremity.
+A scene provider can check `ray --forms` for `focus` and `track` under `distant`. Add these forms to a planet scene with ground off. The example uses kilometres and keeps the bodies outside the reserved ground sphere. The first body is 12,000 km wide. The second sits on a circular path at its positive X extremity.
 
 ```lisp
-(distant planet (at 0 0 0) (r 6000) (focus 1000))
-(distant moon (at 40000 0 0) (r 500)
-  (track (center 0 0 0) (u 40000 0 0) (v 0 0 40000)))
+(distant planet (at 0 0 10000000) (r 6000) (focus 1000))
+(distant moon (at 40000 0 10000000) (r 500)
+  (track (center 0 0 10000000) (u 40000 0 0) (v 0 0 40000)))
 ```
 
 At most one body can supply the metres per scene unit with `focus`. The provider gives the centre and two independent vectors of an ellipse in the same frame as the bodies. Ray projects `center + u cos(t) + v sin(t)`. The path describes geometry only. The provider remains responsible for the moon's position and the time of the scene.

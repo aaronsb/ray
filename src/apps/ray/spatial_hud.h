@@ -135,7 +135,13 @@ inline const Ball* reference(const std::vector<Ball>& bodies) {
     for (const auto& b : bodies) if (b.focus > 0) return &b;
     return nullptr;
 }
-inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies, bool detail) {
+inline double extent(const Ball::Track& t) {
+    // Semimajor axis, including rotated or non-orthogonal parameterizations.
+    const double a = dot(t.u,t.u), b = dot(t.v,t.v);
+    return std::sqrt(.5*(a+b+std::hypot(a-b,2*dot(t.u,t.v))));
+}
+inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
+                 const std::vector<size_t>& visible, bool detail) {
     if (v.w < 240 || v.h < 180) return;
     const Ball* focus = reference(bodies);
     compass(c,v,focus);
@@ -143,14 +149,14 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies, bool
     const Vec center = delta(focus ? focus->at : Vec{},v.eye);
     const double radius = focus ? focus->radius : v.surface ? parametric::Planet::radius : 0;
     int tracks = 0;
-    for (const auto& b : bodies) {
+    for (const auto i : visible) {
+        const auto& b = bodies[i];
         if (!b.track || tracks >= 12) continue;
         // In a close-up a distant orbit can look like a stray straight line.
         // Keep its context by requiring the corresponding object in frame.
         const auto ray = delta(b.at,v.eye);
         if (v.depth(ray) <= b.radius || (radius && behind(ray,center,radius))) continue;
-        const auto& u = b.track->u;
-        if (v.focal*std::sqrt(dot(u,u)) > v.w*v.depth(ray)) continue;
+        if (v.focal*extent(*b.track) > v.w*v.depth(ray)) continue;
         const auto p = v.project(ray);
         if (p.x < 0 || p.x >= v.w || p.y < 0 || p.y >= v.h) continue;
         track(c,v,*b.track,center,radius);
@@ -193,7 +199,7 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies, bool
         }
         c.text({x,y},label,color);
     };
-    if (focus) mark(*focus);
-    for (const auto& b : bodies) if (&b != focus && taken.size()<12) mark(b);
+    for (const auto i : visible) if (&bodies[i] == focus) mark(*focus);
+    for (const auto i : visible) if (&bodies[i] != focus && taken.size()<12) mark(bodies[i]);
 }
 } // namespace guides

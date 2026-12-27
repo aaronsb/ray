@@ -157,7 +157,7 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         auto& canvas = p.canvas;
         canvas.items.clear();
         canvas.scale = std::clamp(scale,1,2);
-        guides::draw(canvas,view,guideBodies(),m_hudMode == hud::Maximum && showing() == Show::Picture);
+        guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
         const auto offset = (slot+1)*StatsPlate::stride - guides::limit*sizeof(guides::Item);
         if (!canvas.items.empty()) {
             std::memcpy(p.map+offset,canvas.items.data(),canvas.items.size()*sizeof(guides::Item));

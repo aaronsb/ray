@@ -115,7 +115,17 @@ int main(int count, char** argument) {
         check(q.x == 300 && q.y == 250, "rolling turns the guides with the view", q.x);
         check(guides::behind({0,0,-12},{0,0,-10},1) && !guides::behind({0,0,-8},{0,0,-10},1),
               "a track in front remains visible", 0);
+        check(guides::extent({{}, {1,0,0}, {0,9,0}}) == 9 && guides::extent({{}, {0,9,0}, {1,0,0}}) == 9,
+              "the larger path axis in either order",0);
         guides::Canvas c{{},1};
+        parametric::Distant visible;
+        visible.at = {0,0,-10}, visible.radius = 1, visible.name = "companion";
+        guides::draw(c,view,{visible},{},true);
+        const auto compassOnly = c.items.size();
+        c.items.clear();
+        guides::draw(c,view,{visible},{0},true);
+        check(c.items.size() > compassOnly, "only a rendered companion gets a label",0);
+        c.items.clear();
         guides::track(c,view,{{0,0,-1},{3,0,0},{0,1,3}}, {}, 0);
         check(!c.items.empty(), "a track across the near plane", 0);
         for (auto& item : c.items)
@@ -511,6 +521,14 @@ int main(int count, char** argument) {
             const std::string models = " (obj-mesh covers \"covers.obj\")";
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
             check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
+            parametric::SceneData example;
+            const auto guide = "(planet (seed 1) (ground off))" + models +
+                "(distant planet (at 0 0 10000000) (r 6000) (focus 1000))"
+                "(distant moon (at 40000 0 10000000) (r 500)"
+                " (track (center 0 0 10000000) (u 40000 0 0) (v 0 0 40000)))";
+            check(parametric::SceneLoader::loadString(guide,example,base) && example.distant.size() == 2 &&
+                  example.distant[0].focus == 1000 && example.distant[1].track &&
+                  example.distant[1].track->center[2] == 10000000, "camera guide example",0);
             parametric::SceneData space, far;
             check(parametric::SceneLoader::loadString("(planet (seed 1) (ground off))" + models, space, base) && !space.ground && space.air == 0 && some.ground, "a scene without its planet", space.air);
             check(parametric::SceneLoader::loadString(planet + models + "(camera (at 0 0 4000000000000) (target 1 0 0))", far, base) && far.camera && far.camera->eye[2] == 4e12, "a camera as far out as a planet of the same star", 0);
