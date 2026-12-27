@@ -112,7 +112,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         return r.startBodyShaders(true), r.lookAgain(), true;
     }
     const auto& land = *r.m_land;
-    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
+    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
     if (!fall) {
         fall = std::make_unique<Fall>(solids, pot);
         if (bounce >= 0) fall->bounce = bounce;
@@ -245,7 +245,7 @@ void RayRenderer::LiveFall::lamps(uint32_t time, std::vector<lamp_tree::Lamp>& o
 
 bool RayRenderer::LiveFall::surround(Walker& walker, float above) {
     const auto& land = *r.m_land;
-    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
+    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
     return around.follow(walker, *solids, land.frame, above);
 }
 

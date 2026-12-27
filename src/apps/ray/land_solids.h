@@ -20,13 +20,14 @@ inline bool cutOther(const QVector3D& a, const QVector3D& b, const QVector3D& c,
 class LandSolids : public Solids {
   public:
     // A flat land is bent like the Earth, as in the picture.
-    LandSolids(const parametric::Land& land, const std::optional<parametric::Planet>& planet);
+    LandSolids(const parametric::Land& land, const std::optional<parametric::Planet>& planet, double gravity = 9.81);
     ~LandSolids() override;
     void near(const Vec& at, double reach, double size, std::vector<Key>& out) const override;
     std::shared_ptr<const Piece> piece(Key key, bool wait, double far) const override;
     Vec gravity(const Vec& at) const override;
 
   private:
+    const double pull;
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

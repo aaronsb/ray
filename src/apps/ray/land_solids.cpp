@@ -12,7 +12,6 @@ using Vec = Solids::Vec;
 namespace {
 using Tile = Planet::Tile;
 constexpr int side = Land::cells + 1, parts = 4, part = Land::cells / parts; // pieces along a tile, and cells along a piece
-constexpr double pull = 9.81;
 double length(const Vec& a) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
 double bend(double x, double z) { return (x * x + z * z) / (2 * Planet::radius); }
 uint64_t keyOf(const Tile& t, int piece) { return uint64_t(t.face) << 58 | uint64_t(t.level) << 52 | uint64_t(t.x) << 28 | uint64_t(t.z) << 4 | uint64_t(piece); }
@@ -91,7 +90,7 @@ struct LandSolids::Impl {
     uint64_t now = 0;
 };
 
-LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet) : impl(std::make_unique<Impl>()) { impl->source = std::make_shared<Source>(Source{land, planet}); }
+LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, double gravity) : pull(gravity), impl(std::make_unique<Impl>()) { impl->source = std::make_shared<Source>(Source{land, planet}); }
 LandSolids::~LandSolids() = default;
 
 void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>& out) const {

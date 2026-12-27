@@ -81,7 +81,7 @@ void RayRenderer::startWalker() {
 }
 
 void RayRenderer::buildWalker() {
-    m_walker = std::make_unique<Walker>(m_walkHeight);
+    m_walker = std::make_unique<Walker>(m_walkHeight, float(m_surfaceGravity.value_or(9.8)));
     m_walkerInstances = 0;
     std::map<std::pair<uint32_t, bool>, size_t> meshes;
     auto collider = [&](uint32_t id, bool ownMaterials) {

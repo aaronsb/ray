@@ -12,7 +12,7 @@ namespace {
 // Bullet's margins and speeds suit a person in meters. The walker therefore
 // scales the world until the eyes are this high, whatever the scene's units.
 constexpr float eyeMeters = 1.6f, bodyMeters = 1.7f, radius = .25f, stepMeters = .4f;
-constexpr float walkSpeed = 2.2f, runSpeed = 5.5f, gravity = 9.8f, jumpHeight = .55f;
+constexpr float walkSpeed = 2.2f, runSpeed = 5.5f, jumpHeight = .55f;
 constexpr float tick = 1.f / 120, far = 1e5f;
 constexpr float skin = .01f;           // gap kept to every surface, so that a sweep never starts inside one
 constexpr float walkable = .64f;       // upward part of the normal of the steepest floor, 50 degrees
@@ -40,6 +40,7 @@ void torus(btTriangleMesh& mesh, float major, float minor) {
 } // namespace
 
 struct Walker::Impl {
+    const float gravity; // m/s^2 in walker metres
     const float scale; // walker units per scene unit
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
@@ -90,7 +91,7 @@ struct Walker::Impl {
     float ran = 0;            // and how much of that is a run
     btVector3 went{0, 0, 0};  // the way of the last step, while nothing is near
 
-    explicit Impl(float eyeHeight) : scale(eyeMeters / eyeHeight) {
+    Impl(float eyeHeight, float g) : gravity(g), scale(eyeMeters / eyeHeight) {
         world.setForceUpdateAllAabbs(false); // scenery only moves through moveInstance and setShapes
         body.setMargin(.005f);
     }
@@ -272,7 +273,7 @@ struct Walker::Impl {
     }
 };
 
-Walker::Walker(float eyeHeight) : impl(std::make_unique<Impl>(eyeHeight)) {}
+Walker::Walker(float eyeHeight, float gravity) : impl(std::make_unique<Impl>(eyeHeight, gravity)) {}
 Walker::~Walker() = default;
 
 size_t Walker::addMesh(const GPUVertex* v, const GPUTriangle* t, size_t count) {

@@ -80,6 +80,7 @@ struct RayRenderer::LiveLand {
     struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; std::string name; };
     std::vector<Lake> lakes;
     std::optional<Lake> sea;  // drawn by a pass of its own, see field/sea.glsl
+    const double gravity; // surface acceleration shared by liquid waves and solid objects
     double widest = 0;
     void makeWaves();
     parametric::Waves seaWaves;
