@@ -114,7 +114,8 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return true;
             }
             if (renderer->exporting()) return false;
-            if (args[0] != "save-image" && args[0] != "screenshot") renderer->expectChange();
+            if (args[0] != "save-image" && args[0] != "screenshot" && args[0] != "whereami" && args[0] != "keys")
+                renderer->expectChange();
             if (args[0] == "walk")
                 return window.setWalking(args[1].toBool());
             if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run

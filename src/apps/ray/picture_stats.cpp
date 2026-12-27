@@ -51,7 +51,7 @@ QString RayRenderer::whereAmI() const {
     const auto up = world ? m_camera.worldUp() : xyz(m_camera.up());
     const double film = m_camera.filmScale;
     const auto fov = [](double span) { return 2*std::atan(.5*span)/place_math::degree; };
-    QJsonObject result{{"scene",m_scenePath}, {"pointer",static_cast<RayWindow*>(m_window)->looking() ? "look" : "picker"}, {"frame",world ? "world" : "scene"}, {"position",array(eye)},
+    QJsonObject result{{"sample","live"}, {"lastRecordedFrame",qint64(m_totalFrames)}, {"scene",m_scenePath}, {"pointer",static_cast<RayWindow*>(m_window)->looking() ? "look" : "picker"}, {"frame",world ? "world" : "scene"}, {"position",array(eye)},
         {"forward",array(forward)}, {"up",array(up)}, {"target",array(world ? m_camera.worldTarget() : xyz(m_camera.target()))},
         {"pixels",QJsonArray{size.width(),size.height()}}, {"verticalFovDeg",fov(film)},
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},

@@ -15,6 +15,10 @@ recall earlier input and Esc closes the panel. Use `whereami` to capture
 the current position, forward and up vectors, field of view and lens.
 A surface address omits roll and the lens, so keep the full report for
 a rendering problem. The scene path can be temporary.
+The report samples the live camera. Its `lastRecordedFrame` counts completed
+command recordings for this renderer. Clean PNG files carry `RecordedFrame`
+for the frame saved, which may differ as the scene continues to refine.
+Neither counter confirms desktop presentation.
 
 When launched by Splativerse, the palette connects to the local session
 through `SPLATIVERSE_CONTROL`. The session supplies shortcuts, resolves

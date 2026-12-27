@@ -52,9 +52,17 @@ struct Standpoint {
                 uint32_t(4+i+16*gap),bits(dot(sun,right)),bits(-dot(sun,view.top)),bits(dot(sun,view.forward))});
         }
         const auto arc = [&](auto&& self, Vec a, Vec b, int depth) -> void {
-            if (c.items.size() >= limit) return;
-            double da = dot(a,eye)-radius, db = dot(b,eye)-radius;
-            if (depth < 8 && dot(a,b) < .99996) {
+            // Leave room for the compass, twelve orbit tracks and labels.
+            if (c.items.size() >= limit-4096) return;
+            const double da = dot(a,eye)-radius, db = dot(b,eye)-radius;
+            const double half = std::sqrt(std::max(0.,(1.+dot(a,b))*.5));
+            if (half < 1e-10) return; // no unique short arc between antipodes
+            // A visible arc can have two hidden endpoints near the ground.
+            // Normalizing its chord stretches by at most 1/half.
+            const double sag = radius*(1.-half);
+            if (std::max(da,db) < -sag) return;
+            const double range = std::sqrt(std::max(0.,dot(eye,eye)-radius*radius-2*radius*std::max(da,db)));
+            if (depth < 16 && sag > 1e-7 && ((da < 0 && db < 0) || sag*view.focal > .25*range)) {
                 const auto m = unit(Vec{a[0]+b[0],a[1]+b[1],a[2]+b[2]});
                 self(self,a,m,depth+1);
                 self(self,m,b,depth+1);

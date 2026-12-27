@@ -11,7 +11,7 @@
 #include <QLineEdit>
 #include <QLocalSocket>
 #include <QPlainTextEdit>
-#include <QPointer>
+#include <QScopedValueRollback>
 #include <algorithm>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -63,7 +63,10 @@ class Palette final : public QObject {
         }
     }
     void submit(bool tab) {
-        const auto text = line.text();
+        // A pasted newline must never turn a completion into a second command.
+        auto text = line.text();
+        text.replace('\r',' ').replace('\n',' ');
+        if (line.text() != text) line.setText(text);
         if (!tab && text.trimmed().isEmpty()) return;
         if (!endpoint.isEmpty() && socket.state() != QLocalSocket::ConnectedState)
             return past.appendPlainText("Session unavailable. Close and reopen to reconnect.");
@@ -83,13 +86,11 @@ class Palette final : public QObject {
             for (const auto& name : names) offers << QString::fromStdString(name);
             if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
         } else {
-            // Opening a scene may replace this window during dispatch.
-            QPointer<Palette> alive(this);
-            session.remark.clear();
-            const auto why = session.run(text);
-            if (!alive) return;
-            if (!why.isEmpty()) past.appendPlainText(why);
-            else if (!session.remark.isEmpty()) past.appendPlainText(session.remark);
+            // Capture the same replies as the terminal for this dispatch only.
+            QScopedValueRollback restore(session.told);
+            session.told = [this](const QString& reply) { past.appendPlainText(reply.trimmed()); };
+            const auto reply = commands::answer(text, 80, [this](const QString& command) { return session.run(command); });
+            if (!reply.isEmpty()) past.appendPlainText(reply.trimmed());
         }
     }
     bool eventFilter(QObject* on, QEvent* e) override {

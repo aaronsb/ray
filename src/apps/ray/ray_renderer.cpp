@@ -4148,6 +4148,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     // The alpha of the picture may tell which shader drew a block. A file is opaque.
     image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
+    image.setText("RecordedFrame", QString::number(m_totalFrames));
     if (m_recordedPlace) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     if (m_outdated) image.setText("Outdated", "A command has come since this frame.");
     // Whoever waits for the file must not find half of it.

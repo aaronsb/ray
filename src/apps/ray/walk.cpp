@@ -403,11 +403,10 @@ void RayWindow::centerPointer() { QCursor::setPos(mapToGlobal(QPoint(width() / 2
 
 void RayWindow::walkMouse(QMouseEvent* event) {
     const auto at = event->position();
-    if (!m_holding) {
-        if (m_gesture.timer.isActive() && (at - m_pressAt).manhattanLength() > QGuiApplication::styleHints()->startDragDistance())
-            m_gesture.cancel();
-        return;
-    }
+    // Dragging to look on a desktop without cursor warping is not a hold.
+    if (m_gesture.timer.isActive() && (at - m_pressAt).manhattanLength() > QGuiApplication::styleHints()->startDragDistance())
+        m_gesture.cancel();
+    if (!m_holding) return;
     const auto moved = m_pointer.move({float(at.x()), float(at.y())}, pointerCenter());
     if (!m_pointer.usable()) {
         hideCursor(false);

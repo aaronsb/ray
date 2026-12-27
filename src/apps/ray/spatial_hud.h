@@ -223,7 +223,8 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
         const auto r = std::max(8*s, pixels+5*s);
         if (r > .49*v.h) return;
         const auto label = b.name.substr(0,18);
-        if (v.w < 6*s*label.size()+6.) return;
+        // Never leave a clickable target for marks that cannot be drawn.
+        if (v.w < 6*s*label.size()+6. || c.items.size()+8+label.size() > limit) return;
         const auto x = std::clamp(p.x-3*s*label.size(), 3., v.w-6*s*label.size()-3.);
         const auto right = x + 6*s*label.size();
         const auto free = [&](double y) {
