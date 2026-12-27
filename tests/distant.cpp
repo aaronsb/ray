@@ -140,6 +140,18 @@ int main(int count, char** argument) {
     constexpr double earth = parametric::Planet::radius, moon = 1737400;
     const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
     const LandFrame plain;
+    {
+        parametric::Distant ring;
+        ring.radius = 1;
+        ring.rings.emplace().inner = 1.5, ring.rings->outer = 3.;
+        // At (2, .25, 0) an outward and downward ray reaches the ring
+        // at (2.25, 0, 0), behind the old hemisphere cutoff.
+        const auto outward = unit(Vec{1,-1,0});
+        const auto bound = distant::seen(ring, {{2,.25,0},outward,.001,.3,false}, plain, {0,1,0});
+        check(bound && bound->reach >= 4, "ring remains visible looking away from its center",0);
+        check(!distant::seen(ring, {{8,.25,0},x,.001,.3,false}, plain, {0,1,0}),
+              "keep rejecting a distant ring behind the camera",0);
+    }
 
     // ---- Places in doubles
 

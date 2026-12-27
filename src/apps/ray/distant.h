@@ -46,8 +46,9 @@ inline double between(const Vec& a, const Vec& b) {
     const Vec less{a[0] - b[0], a[1] - b[1], a[2] - b[2]}, more{a[0] + b[0], a[1] + b[1], a[2] + b[2]};
     return 2 * std::atan2(std::sqrt(land_math::dot(less, less)), std::sqrt(land_math::dot(more, more)));
 }
-// The angle from the middle of a ball to its edge.
-inline double wide(double radius, double far) { return radius >= far ? pi / 2 : std::asin(radius / far); }
+// Inside the outer bound of a ring, even a ray pointing away from
+// the planet can reach the annulus. Let the plane test decide there.
+inline double wide(double radius, double far) { return radius >= far ? pi : std::asin(radius / far); }
 
 // Who looks, in meters from the center of the planet and along its axes.
 struct Eye {
@@ -104,7 +105,7 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
     put(turned.flat, b.flat), b.thin = float(turned.thin);
     std::copy(d.color.begin(), d.color.end(), b.color);
     const double chord = 2 * std::sin(std::min(pi, angle + 4 * eye.pixel) / 2);
-    b.reach = float(chord * chord);
+    b.reach = angle == pi ? 5.f : float(chord * chord); // above the maximum squared chord, including roundoff
     return b;
 }
 
