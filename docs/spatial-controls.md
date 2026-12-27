@@ -95,3 +95,15 @@ In the log, `timeMs` is movie time and `sourceTimeMs` identifies the captured
 sample. The live camera report accompanies the readback. It cannot verify
 what a compositor presented. Keep the window visible and wait for the
 saved paths before shutting down.
+
+## Spectral status
+
+The HUD shows the mapping Ray actually draws. The current display path
+uses `eye`. When the session supplies a different saved profile, a separate
+**Requested** row identifies it. Editing an unsaved draft in Navigator
+does not change the viewer request.
+
+Use `whereami` or the JSONL beside a movie to compare `spectralMapping`
+with `requestedSpectralMapping` when present. Check `exposureMode`,
+`exposureStops` and the lens at the same pose before comparing colors.
+A request alone supplies no evidence of an infrared or ultraviolet image.

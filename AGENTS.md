@@ -1,0 +1,24 @@
+# Working on Ray
+
+Ray owns local rendering and simulation. Preserve direct scene loading,
+geometry, reflections, refraction and dynamics without a graph or UI host.
+Keep entity classification and generation in providers. Accept geometry,
+optical parameters and physical inputs. Report missing capabilities and
+fallbacks to the caller.
+
+- Start with [architecture](docs/architecture.md), [light field](docs/light-field.md)
+  and [viewer controls](docs/spatial-controls.md). Under src/apps/ray,
+  viewer_link.cpp handles session events, viewer.cpp owns the window,
+  picture_stats.cpp reports camera and HUD state and movie.cpp records.
+  Keep observation independent of command entry. Distinguish a request,
+  the active renderer state, a recorded sample and presentation.
+- Configure with cmake -S . -B build and build with cmake --build build
+  --parallel. Select relevant checks from ctest --test-dir build -N.
+  Try ./build/ray --view --scene scenes/physics/pendant.scene for a
+  standalone view. Compare local tracing costs when changing shared paths.
+- See [tools](tools/README.md) for standalone diagnostics including
+  tools/liquid/fetch.py. Keep these available when adding session commands.
+  Follow the [Splativerse programming guide](https://github.com/splativerse/splativerse/tree/main/programs)
+  for automated journeys, recording and clip review. Use a fixed pose and
+  light for comparisons. Keep the movie, camera log and clean image together
+  outside Git. Update command help and the guide when behavior changes.

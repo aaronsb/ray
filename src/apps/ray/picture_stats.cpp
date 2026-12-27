@@ -47,6 +47,15 @@ struct RayRenderer::StatsPlate {
     VkPipeline pipeline = VK_NULL_HANDLE;
 };
 
+void RayRenderer::setMappingRequest(const QString& name) {
+    if (m_requestedMapping == name) return;
+    m_requestedMapping = name;
+    if (m_hudMode && m_statsPlate) {
+        refreshStats();
+        m_window->requestUpdate();
+    }
+}
+
 // One observation of the live lens. The legacy address omits roll and
 // cannot by itself distinguish two scaled scenes using the same carrier.
 QJsonObject RayRenderer::cameraReport() const {
@@ -66,6 +75,10 @@ QJsonObject RayRenderer::cameraReport() const {
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
         {"aperture",m_render.aperture}, {"focusDistance",m_render.focusDistance}, {"exposureStops",m_exposure},
         {"navigation",travelling() ? "journey" : m_walking ? (m_flying ? "flight" : "walk") : "camera"}};
+    result["spectralMapping"] = spectralMapping();
+    if (!m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
+    if (!exposureWords().isEmpty())
+        result["exposureMode"] = !m_eyeAdapts ? "fixed" : m_centered ? "camera" : "eye";
     if (const auto at = place()) {
         result["address"] = QString::fromStdString(at->text());
         result["latitudeDeg"] = at->latitude;
@@ -239,6 +252,12 @@ void RayRenderer::refreshStats() {
     }
     auto rows = hud::rows(hud::Mode(m_hudMode), m_ground ? place() : std::nullopt, {eye.x(), eye.y(), eye.z()},
                           travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room, location);
+    if (m_hudMode) {
+        const auto active = spectralMapping();
+        rows.push_back({"Spectrum",active.toStdString()});
+        if (!m_requestedMapping.isEmpty() && m_requestedMapping != active)
+            rows.push_back({"Requested",m_requestedMapping.left(16).toStdString(),true});
+    }
     if (m_hudMode && m_walking) {
         const auto* window = static_cast<RayWindow*>(m_window);
         const auto& gesture = window->gesture();

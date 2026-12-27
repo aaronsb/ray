@@ -255,6 +255,7 @@ public:
     bool setHud(const QString& mode);
     std::function<qint64()> movieTime;
     void navigationOverlay(bool on);
+    void setMappingRequest(const QString& name);
     QJsonObject cameraReport() const;
     QString whereAmI() const;
     bool standpoint(bool on);
@@ -640,6 +641,10 @@ private:
     void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
     bool m_showFigures = false, m_hudSolid = false;
+    // The display transform is currently fixed. A session request alone
+    // cannot enable an alternate pass or change the meaning of a capture.
+    QString spectralMapping() const { return QStringLiteral("eye"); }
+    QString m_requestedMapping;
     QElapsedTimer m_navigationClock;
     int m_hudMode = 0;
     void updatePlate();

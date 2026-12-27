@@ -16,6 +16,11 @@ Viewer::Viewer(Settings given) : settings(std::move(given)) {
     }
 }
 
+void Viewer::setMappingRequest(const QString& name) {
+    requestedMapping = name;
+    if (shown && shown->renderer()) shown->renderer()->setMappingRequest(name);
+}
+
 void Viewer::replace(QLayout& room, QWidget& view) {
     while (const std::unique_ptr<QLayoutItem> before{room.takeAt(0)})
         if (before->widget()) before->widget()->hide();
@@ -277,6 +282,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
+            window.renderer()->setMappingRequest(requestedMapping);
             window.renderer()->movieTime = [this]{ return movie.timecode(); };
             if (navigation) window.renderer()->navigationOverlay(true);
             if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);

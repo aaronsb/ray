@@ -7,6 +7,7 @@ ViewerLink::ViewerLink(Viewer& source, QObject& owner) : QObject(&owner), viewer
     connect(&observer,&QTimer::timeout,this,[this]{ publish(); });
     connect(&socket,&QLocalSocket::connected,this,[this]{ socket.write("hello ray-viewer\n"); });
     connect(&socket,&QLocalSocket::disconnected,this,[this] {
+        viewer.setMappingRequest({});
         observer.stop();
         lastPose.clear();
         actions = {};
@@ -17,7 +18,7 @@ ViewerLink::ViewerLink(Viewer& source, QObject& owner) : QObject(&owner), viewer
     if (!endpoint.isEmpty()) socket.connectToServer(endpoint);
 }
 
-void ViewerLink::follow(const QJsonObject& settings) {
+void ViewerLink::applySettings(const QJsonObject& settings) {
     if (settings["follow"] == "on") {
         if (!observer.isActive()) observer.start();
     } else {
@@ -41,6 +42,12 @@ void ViewerLink::publish() {
     }
 }
 
+// A saved user profile can shadow the bundled eye without changing Ray's display.
+static QString requestName(const QJsonObject& profile) {
+    const auto name = profile["name"].toString();
+    return name == "eye" && profile["own"].toBool() ? QStringLiteral("eye (custom)") : name;
+}
+
 void ViewerLink::hear() {
     while (socket.canReadLine()) {
         const auto o = QJsonDocument::fromJson(socket.readLine()).object();
@@ -49,9 +56,11 @@ void ViewerLink::hear() {
             actions = now["guideActions"].toObject();
             shown = now["shown"].toString();
             mapped = now["canStandpoint"].toBool();
-            follow(now["settings"].toObject());
+            viewer.setMappingRequest(requestName(now["spectralProfile"].toObject()));
+            applySettings(now["settings"].toObject());
         }
-        if (o["changed"] == "settings") follow(o["to"].toObject());
+        if (o["changed"] == "spectralProfile") viewer.setMappingRequest(requestName(o["to"].toObject()));
+        if (o["changed"] == "settings") applySettings(o["to"].toObject());
         if (o["changed"] == "guideActions") actions = o["to"].toObject();
         if (o["changed"] == "shown") shown = o["to"].toString(), lastPose.clear();
         if (o["changed"] == "canStandpoint") mapped = o["to"].toBool(), lastPose.clear();
