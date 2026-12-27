@@ -857,7 +857,8 @@ void RayRenderer::startNextFrame() {
     // needs them for a picture from the command line.
     if (advance && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
     if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
-    if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
+    if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
+    else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
     const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
     if (orbit != m_reportedOrbit) {
@@ -986,7 +987,7 @@ void RayRenderer::startNextFrame() {
         ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
-        (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
+        (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || travelling() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
         m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
@@ -4387,6 +4388,7 @@ void RayWindow::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void RayWindow::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape && m_renderer && m_renderer->cancelJourney()) return;
     if (walking() && walkKey(event, true)) return;
     if (event->key() == Qt::Key_Escape && walking()) { // also with Shift held to run
         if (!freePointer() && command) command({"walk", false});

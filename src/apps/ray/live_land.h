@@ -2,7 +2,7 @@
 #include "cloud_map.h"
 #include "ground_split.h"
 #include "land_frame.h"
-#include "place.h"
+#include "journey.h"
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "tile_pages.h"
@@ -104,7 +104,9 @@ struct RayRenderer::LiveLand {
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
     Vec camera() const; // on the planet, and it may have moved since the last frame
-    bool go(const Place& to, std::string* remark);
+    bool go(const Place& to, std::string* remark, bool ease = false, bool surface = false);
+    std::optional<Journey> journey;
+    void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty() || !nearWork.empty(); }

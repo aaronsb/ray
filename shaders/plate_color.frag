@@ -15,5 +15,5 @@ void main() {
     // 2 x 2 at its edge. Reading outside of the page there can lose the device.
     const ivec2 p = clamp((ivec2(gl_FragCoord.xy) - corner) / scale, ivec2(0), size - 1);
     const uint at = uint(p.y * size.x + p.x), tone = page.tones[at >> 2] >> 8 * (at & 3) & 255;
-    color = tone == 0 ? vec4(.025, .031, .044, .8) : tone == 1 ? vec4(.8, .84, .89, 1) : tone == 2 ? vec4(1) : vec4(1, .8, .3, 1);
+    color = tone == 4 ? vec4(.031, .039, .055, 1) : tone == 0 ? vec4(.025, .031, .044, .8) : tone == 1 ? vec4(.8, .84, .89, 1) : tone == 2 ? vec4(1) : vec4(1, .8, .3, 1);
 }

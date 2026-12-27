@@ -148,13 +148,15 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return renderer->fieldCommand(args[0].toString(), args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
-            if (args[0] == "goto") {
+            if (args[0] == "stop-flight") return renderer->cancelJourney();
+            if (args[0] == "goto" || args[0] == "fly-to") {
                 std::string remark;
                 const auto to = Place::read(args[1].toString().toStdString(), &remark);
-                const bool going = to && renderer->goTo(*to, &remark);
+                const bool going = to && renderer->goTo(*to, &remark, args[0] == "fly-to", args.size() > 2 && args[2] == "surface");
                 session.remark = QString::fromStdString(remark);
                 return going;
             }
+            if (args[0] == "hud") return renderer->setHud(args.at(1).toString());
             if (args[0] == "stats") return renderer->showStats(args[1].toBool(!renderer->statsShown()));
             if (args[0] == "exposure") {
                 const bool named = args[1].isString();

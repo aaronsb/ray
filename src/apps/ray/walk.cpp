@@ -30,12 +30,23 @@ std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place(
 
 std::optional<Spot> RayRenderer::spot() const { return m_land ? m_land->spot() : std::nullopt; }
 
-bool RayRenderer::goTo(const Place& to, std::string* remark) {
+bool RayRenderer::travelling() const { return m_land && m_land->journey.has_value(); }
+
+bool RayRenderer::cancelJourney() {
+    if (!travelling()) return false;
+    m_land->journey.reset();
+    walkFromHere();
+    if (m_walking) startWalker();
+    m_window->requestUpdate();
+    return true;
+}
+
+bool RayRenderer::goTo(const Place& to, std::string* remark, bool ease, bool surface) {
     if (!m_land) {
         if (remark) *remark = "This scene has no planet.";
         return false;
     }
-    if (!m_land->go(to, remark)) return false;
+    if (!m_land->go(to, remark, ease, surface)) return false;
     setOrbitSpeed(0);
     if (!m_walking) m_tracksPaused = true; // a path would pull the camera back
     m_window->requestUpdate();
@@ -46,6 +57,7 @@ bool RayRenderer::setWalking(bool on) {
     if (on == m_walking) return true;
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
+    cancelJourney();
     m_walking = on;
     m_walkInput = {}, m_walkSpeed = {}, m_roll = 0, m_walkWaits.reset();
     if (on) m_leant = 0;
@@ -235,6 +247,7 @@ void RayRenderer::advanceWalk(double seconds) {
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
+    cancelJourney();
     if (m_camera.frame()) {
         const float lent = m_leant;
         leanHead(0), m_camera.look(dAzimuth, dElevation), leanHead(lent);
@@ -255,6 +268,7 @@ void RayRenderer::setRoll(float left) {
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
+    cancelJourney();
     // A tap can end before the next frame.
     if (input.jump && !m_walkInput.jump) m_walker->jump();
     m_walkInput = input;

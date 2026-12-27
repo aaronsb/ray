@@ -2,7 +2,7 @@
 // alone, in the pass that presents the picture. Files are saved from the
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
-#include "stats_plate.h"
+#include "hud.h"
 #include <QTimer>
 #include <QVulkanFunctions>
 
@@ -30,42 +30,75 @@ struct RayRenderer::StatsPlate {
     VkPipeline pipeline = VK_NULL_HANDLE;
 };
 
+bool RayRenderer::setHud(const QString& mode) {
+    if (mode.isEmpty()) m_hudMode = (m_hudMode + 1) % 4;
+    else if (mode == "solid" || mode == "translucent") m_hudSolid = mode == "solid";
+    else if (mode == "off") m_hudMode = hud::Off;
+    else if (mode == "minimal") m_hudMode = hud::Minimal;
+    else if (mode == "full") m_hudMode = hud::Full;
+    else if (mode == "maximum") m_hudMode = hud::Maximum;
+    else return false;
+    updatePlate();
+    return true;
+}
+
 bool RayRenderer::showStats(bool on) {
     if (on != statsShown()) {
+        m_showFigures = on;
         if (on) {
-            m_statsPlate = std::make_shared<StatsPlate>();
             if (!m_stats) m_stats = std::make_shared<stats::Frames>();
             if (!m_statsForTerminal)
-                for (auto& marks : m_marks) marks.clear(); // of an earlier time
+                for (auto& marks : m_marks) marks.clear();
             if (m_timestampPools[0]) createMarkPools();
-            m_statsPlate->refresh.setInterval(250);
-            m_statsPlate->refresh.callOnTimeout([this] { refreshStats(); });
-            m_statsPlate->refresh.start();
-        } else {
-            if (m_statsPlate->pipeline) m_devFuncs->vkDeviceWaitIdle(m_window->device());
-            releaseStatsPlate();
-            m_statsPlate.reset();
-            if (!m_statsForTerminal) m_stats.reset(); // and nobody counts any more
-        }
-        if (m_devFuncs) m_window->requestUpdate();
+        } else if (!m_statsForTerminal) m_stats.reset();
+        updatePlate();
     }
     emit static_cast<RayWindow*>(m_window)->statsChanged(on);
     return true;
 }
 
+void RayRenderer::updatePlate() {
+    if (m_hudMode || m_showFigures) {
+        if (!m_statsPlate) {
+            m_statsPlate = std::make_shared<StatsPlate>();
+            m_statsPlate->refresh.callOnTimeout([this] { refreshStats(); });
+        }
+        m_statsPlate->refresh.start(m_hudMode ? 100 : 250);
+        m_statsPlate->rested = false;
+        refreshStats();
+    } else if (m_statsPlate) {
+        if (m_statsPlate->pipeline) m_devFuncs->vkDeviceWaitIdle(m_window->device());
+        releaseStatsPlate();
+        m_statsPlate.reset();
+    }
+    if (m_devFuncs) m_window->requestUpdate();
+}
+
 void RayRenderer::refreshStats() {
     if (!m_devFuncs || !m_window->isValid() || !m_totalFrames) return;
     auto& p = *m_statsPlate;
-    stats::Figures f;
     const bool rests = !m_lastFrameTime;
-    m_stats->recent(f, rests);
-    const auto newest = m_stats->newest();
-    if (rests && p.rested && p.newest == newest) return; // or the figures themselves would keep the picture busy
-    p.rested = rests, p.newest = newest;
-    describe(f);
-    p.process.read(f);
+    const auto eye = m_camera.position();
+    auto rows = hud::rows(hud::Mode(m_hudMode), place(), {eye.x(), eye.y(), eye.z()},
+                          travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room);
+    if (m_showFigures) {
+        const auto newest = m_stats->newest();
+        if (rests && p.rested && p.newest == newest) return;
+        p.rested = rests, p.newest = newest;
+        stats::Figures f;
+        m_stats->recent(f, rests);
+        describe(f);
+        p.process.read(f);
+        auto extra = stats::rows(f, p.passes);
+        if (!rows.empty() && !extra.empty()) extra.front().first = true;
+        rows.insert(rows.end(), extra.begin(), extra.end());
+    }
     const auto size = m_window->swapChainImageSize();
-    p.now = stats::plate(stats::rows(f, p.passes), size.width(), size.height(), m_window->devicePixelRatio());
+    auto next = stats::plate(std::move(rows), size.width(), size.height(), m_window->devicePixelRatio());
+    auto& pixels = next.page.pixels;
+    if (m_hudMode && m_hudSolid) std::replace(pixels.begin(), pixels.end(), stats::Plate::Empty, stats::Plate::Solid);
+    if (next.scale == p.now.scale && pixels == p.now.page.pixels) return;
+    p.now = std::move(next);
     ++p.version;
     if (rests) m_window->requestUpdate();
 }

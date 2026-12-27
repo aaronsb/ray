@@ -580,6 +580,8 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 
 // The scene file knows only the frame of the start.
 void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
+    journey.reset();
+    going.reset();
     if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
 void RayRenderer::LiveLand::sunFromStart() {
@@ -647,20 +649,45 @@ std::optional<Spot> RayRenderer::LiveLand::spot() const {
     return Spot{here->latitude, here->longitude, here->height, here->height - planet->surface(unit(camera()), 2)};
 }
 
-bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
+bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ease, bool surface) {
+    auto to = target;
     const auto no = [&](const char* reason) {
         if (remark) *remark = reason;
         return false;
     };
     if (!planet) return no("This scene has no planet.");
     if (to.body != body) return no("This planet is not the one in the address.");
+    if (ease && !movable()) return no("This scene has fixed local geometry. Use goto for nearby views.");
+    if (surface) {
+        const double ground = planet->surface(unit(to.world()), 2);
+        to.height = ground + (ground <= planet->seaLevel() + .01 ? 30. : 2.);
+    }
     const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
     if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
     const double ground = planet->height(unit(at), 2), deep = std::max(ground, planet->seaLevel()) - to.height;
     if (remark && deep > .05 && ground < planet->seaLevel()) *remark = "This address is " + Spot::length(deep) + " below the surface of the sea, so the view is from under it.";
     else if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
-    going = to;
+    if (ease) {
+        going.reset();
+        journey.emplace(*place(), to);
+    } else {
+        journey.reset();
+        going = to;
+    }
     return true;
+}
+
+void RayRenderer::LiveLand::fly(double seconds) {
+    auto p = journey->advance(seconds);
+    const bool landed = journey->progress() >= 1;
+    if (!landed && p.height < 15000)
+        p.height = std::max(p.height, planet->surface(unit(p.world()), 2) + 1.8);
+    // Normal movement keeps the tile cache alive. The jump path resets the
+    // frame and its shadow maps and belongs only to an instant relocation.
+    r.m_camera.stand(frame, p.world(), p.forward(), p.right());
+    r.markCameraMotion();
+    if (landed) r.cancelJourney();
+    else r.m_window->requestUpdate();
 }
 
 // The maps of light still show the old place, so they count for nothing until

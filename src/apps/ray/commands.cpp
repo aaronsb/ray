@@ -66,6 +66,19 @@ Argument scene() {
     a.choices = [] { return sceneNames(QDir(QStringLiteral(RAY_SCENE_DIR))); };
     return a;
 }
+QStringList hudModes() { return {"off", "minimal", "full", "maximum", "solid", "translucent"}; }
+Argument hudMode() {
+    Argument a = word("MODE");
+    a.choices = hudModes;
+    a.wrong = [](const QString& text) { return hudModes().contains(text) ? QString() : "Choose " + hudModes().join(", ") + "."; };
+    return a;
+}
+Argument landing() {
+    Argument a = word("LANDING");
+    a.choices = [] { return QStringList{"surface"}; };
+    a.wrong = [](const QString& text) { return text == "surface" ? QString() : QString("The only landing mode is surface."); };
+    return a;
+}
 Argument falling() {
     Argument a = word("THING");
     a.wrong = [](const QString& text) {
@@ -112,6 +125,10 @@ const std::vector<Command>& table() {
          {address()}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
          "An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. "
          "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk."},
+        {"fly-to", "view", "Fly to an address", "Follow a curved route on this planet. Escape stops here.",
+         {address(), optional(landing())}, "fly-to 1@43,-10,500,0,-12", {}, &planet,
+         "Append surface to end above the local ground or sea. The route uses camera time and keeps the command line available."},
+        {"stop-flight", "view", "Stop here", "Keep the current camera pose during a flight.", {}, "stop-flight", {}, &planet},
         {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
          {}, "copy-address", {{"F3", "copy address"}}, &planet},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the exposure adapts to the light.",
@@ -120,6 +137,9 @@ const std::vector<Command>& table() {
                   "Rises under trees and at night, and falls in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
          "While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now."},
+        {"hud", "view", "Camera HUD", "Cycle the camera readout and control hints.",
+         {optional(hudMode())}, "hud full", {{"F11", "cycle HUD"}}, nullptr,
+         "Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean."},
         {"stats", "view", "Show stats on the picture", "Show the running figures in the upper right corner of the picture, or take them away.",
          {optional(onOff())}, "stats on", {{"F2", "stats on the picture", 0}}, nullptr, "Without a value it switches over. Saved pictures never have them."},
         {"lens", "view", "Lens", "Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units.",
