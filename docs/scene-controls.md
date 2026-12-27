@@ -238,7 +238,9 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
 | `keys` | `["keys"]` | Print the active Ray shortcuts. |
-| `overlay LAYER on/off` | `["overlay","standpoint",true]` | Project Standpoint boundaries and night hatching on a mapped planet. |
+| `record NAME` | `["record","journey"]` | Start a named MP4 and camera log, inspect status or stop and finalize. |
+| `barrier TOKEN` | `["barrier","ready"]` | Echo a token after earlier viewer commands have returned. |
+| `overlay LAYER on/off` | `["overlay","standpoint",true]` | Choose navigation for pose and timecode or standpoint for surface regions. |
 | `whereami` | `["whereami"]` | Print the live camera frame, position, orientation, field of view and lens as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
