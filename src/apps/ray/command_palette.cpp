@@ -57,7 +57,7 @@ class Palette final : public QObject {
             const auto offers = o["offers"].toVariant().toStringList();
             if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
         }
-        for (const auto* field : {"refused","said","prompt"})
+        for (const auto* field : {"refused","said","prompt","diagnostic"})
             if (!o[field].toString().isEmpty()) past.appendPlainText(o[field].toString());
     }
     void submit(bool tab) {
