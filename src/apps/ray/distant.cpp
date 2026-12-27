@@ -102,6 +102,11 @@ void RayRenderer::releaseDistant() {
     m_distant->buffer = VK_NULL_HANDLE, m_distant->memory = VK_NULL_HANDLE;
 }
 
+const std::vector<parametric::Distant>& RayRenderer::guideBodies() const {
+    static const std::vector<parametric::Distant> empty;
+    return m_distant && m_camera.frame() ? m_distant->bodies : empty;
+}
+
 double RayRenderer::toDistant() const { return m_distant && m_camera.frame() ? distant::toNearest(m_distant->bodies, m_camera.world()) : 1e300; }
 
 float RayRenderer::nearestZoom() const {

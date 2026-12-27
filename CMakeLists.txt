@@ -65,6 +65,8 @@ set(SHADERS
     present_vertex.vert
     present_color.frag
     plate_color.frag
+    guide_vertex.vert
+    guide_color.frag
     traced_depth_vertex.vert
     traced_depth_color.frag
     blend_probe_color.frag

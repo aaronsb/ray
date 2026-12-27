@@ -38,6 +38,7 @@ class Viewer {
 
   private:
     Settings settings;
+    QString hudMode, hudBackground;
     QVulkanInstance instance;
     QPointer<RayWindow> shown;
     // Qt creates the logical device after the window is exposed. Keep the

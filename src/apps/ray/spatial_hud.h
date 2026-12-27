@@ -1,0 +1,199 @@
+#pragma once
+#include "distant.h"
+#include "picture_text.h"
+#include <cstdio>
+
+// Window-only ink. The provider supplies coordinates and paths. This pass
+// only knows the live lens, the local frame and the supplied geometry.
+namespace guides {
+using namespace land_math;
+using Ball = parametric::Distant;
+struct Item {
+    float x, y, a, b;
+    uint32_t color, low, high, scale;
+};
+static_assert(sizeof(Item) == 32);
+constexpr size_t limit = 4096;
+enum Ink : uint32_t { Faint, White, Accent, Path };
+struct Point { double x, y; };
+struct Canvas {
+    std::vector<Item> items;
+    int scale;
+    void stroke(Point p, Point q, Ink color) {
+        if (items.size() < limit) items.push_back({float(p.x), float(p.y), float(q.x), float(q.y), color, 0, 0, 0});
+    }
+    void text(Point p, const std::string& label, Ink color) {
+        float x = float(std::round(p.x)), y = float(std::round(p.y));
+        for (char c : label) {
+            uint64_t bits = 0;
+            for (int i = 0; i < picture_text::glyphRows; ++i)
+                bits |= uint64_t(picture_text::glyphRow(c, i)) << (5*i);
+            if (bits && items.size() < limit)
+                items.push_back({x,y,x+5*scale,y+9*scale,color,uint32_t(bits),uint32_t(bits>>32),uint32_t(scale)});
+            x += 6*scale;
+        }
+    }
+};
+inline std::string distance(double metres) {
+    char label[48];
+    const double by = metres >= 1e9 ? 1e9 : metres >= 1000 ? 1000 : metres < 1 ? .01 : 1;
+    const double n = metres/by;
+    std::snprintf(label, sizeof(label), "%.*f %s", n < 10 ? 2 : n < 100 ? 1 : 0, n,
+                  by == 1e9 ? "Gm" : by == 1000 ? "km" : by == 1 ? "m" : "cm");
+    return label;
+}
+struct View {
+    Vec eye, forward, top;
+    double w, h, focal, target;
+    bool surface;
+    double panelWidth = 0, panelHeight = 0;
+    Vec right() const { return cross(forward, top); }
+    double depth(const Vec& p) const { return dot(p, forward); }
+    Point project(const Vec& p) const {
+        const double magnify = focal/depth(p);
+        return {w*.5 + magnify*dot(p, right()), h*.5 - magnify*dot(p, top)};
+    }
+};
+inline Vec delta(Vec a, const Vec& b) {
+    for (int i = 0; i < 3; ++i) a[i] -= b[i];
+    return a;
+}
+// Use an actual ray against a sphere to avoid writing through the far side.
+inline bool behind(const Vec& ray, const Vec& center, double radius) {
+    const double sq = dot(ray,ray);
+    if (sq <= 0) return false;
+    const double t = std::clamp(dot(ray,center)/sq, 0., 1.);
+    if (t == 0) return false;
+    Vec d{};
+    for (int i = 0; i < 3; ++i) d[i] = center[i] - ray[i]*t;
+    return dot(d,d) < radius*radius;
+}
+inline void compass(Canvas& c, const View& v, const Ball* focus) {
+    const double s = c.scale;
+    Point center{v.w-53*s, v.h-55*s};
+    auto axis = [&](const Vec& dir, const char* name, Ink tone) {
+        const double dx = dot(dir,v.right()), dy = -dot(dir,v.top);
+        if (std::hypot(dx,dy) < .28) return;
+        const Ink color = dot(dir,v.forward) > .02 ? Faint : tone;
+        c.stroke(center, {center.x+26*s*dx,center.y+26*s*dy}, color);
+        c.text({center.x+s*(36*dx-3),center.y+s*(36*dy-4)},name,color);
+    };
+    std::string measure;
+    if (focus) {
+        const Vec ray = delta(focus->at,v.eye);
+        const double depth = v.depth(ray);
+        if (depth > focus->radius) measure = distance(v.w/v.focal*depth*focus->focus) + " across at " + focus->name.substr(0,16);
+        axis(focus->axis,"N",White);
+        if (focus->light) axis(focus->light->toward,"*",Accent);
+    } else if (v.surface && dot(v.eye,v.eye) > 0) {
+        const Vec up = unit(v.eye), side = cross({0,1,0},up);
+        if (dot(side,side) > 1e-16) {
+            const Vec east = unit(side);
+            axis(east,"E",White);
+            axis(cross(up,east),"N",Accent);
+        }
+        axis(up,"U",White);
+        const auto degrees = 360 / distant::pi * std::atan(.5*v.w/v.focal);
+        measure = std::to_string(std::lround(degrees)) + " deg across";
+    } else {
+        axis({1,0,0},"X",White);
+        axis({0,1,0},"Y",Accent);
+        axis({0,0,1},"Z",White);
+        if (v.target > 0) measure = distance(v.w/v.focal*v.target) + " across at target";
+    }
+    const auto x = center.x-(49+6*double(measure.size()))*s;
+    if (x > 8) c.text({x,v.h-23*s},measure,White);
+}
+
+// Draw only the local tracks the provider supplied. Clip at the eye and
+// viewport before emitting any fragments, even when flying through a path.
+inline void track(Canvas& c, const View& v, const Ball::Track& path, const Vec& center, double radius) {
+    std::optional<Point> prev;
+    constexpr int steps = 256;
+    for (int n = 0; n <= steps; ++n) {
+        const double angle = n*2*distant::pi/steps;
+        Vec p = delta(path.center,v.eye);
+        for (int i = 0; i < 3; ++i) p[i] += path.u[i]*std::cos(angle) + path.v[i]*std::sin(angle);
+        if (v.depth(p) <= 0 || (radius && behind(p,center,radius))) { prev.reset(); continue; }
+        const auto q = v.project(p);
+        if (prev) {
+            const double dx = q.x-prev->x, dy = q.y-prev->y;
+            double lo = 0, hi = 1;
+            const auto cut = [&](double x, double d, double extent) {
+                if (d == 0) return x >= 0 && x <= extent;
+                const double a = -x/d, b = (extent-x)/d;
+                lo = std::max(lo,std::min(a,b)), hi = std::min(hi,std::max(a,b));
+                return hi > lo;
+            };
+            if (cut(prev->x,dx,v.w) && cut(prev->y,dy,v.h))
+                c.stroke({prev->x+lo*dx,prev->y+lo*dy},{prev->x+hi*dx,prev->y+hi*dy},Path);
+        }
+        prev = q;
+    }
+}
+inline const Ball* reference(const std::vector<Ball>& bodies) {
+    for (const auto& b : bodies) if (b.focus > 0) return &b;
+    return nullptr;
+}
+inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies, bool detail) {
+    if (v.w < 240 || v.h < 180) return;
+    const Ball* focus = reference(bodies);
+    compass(c,v,focus);
+    if (!detail) return;
+    const Vec center = delta(focus ? focus->at : Vec{},v.eye);
+    const double radius = focus ? focus->radius : v.surface ? parametric::Planet::radius : 0;
+    int tracks = 0;
+    for (const auto& b : bodies) {
+        if (!b.track || tracks >= 12) continue;
+        // In a close-up a distant orbit can look like a stray straight line.
+        // Keep its context by requiring the corresponding object in frame.
+        const auto ray = delta(b.at,v.eye);
+        if (v.depth(ray) <= b.radius || (radius && behind(ray,center,radius))) continue;
+        const auto& u = b.track->u;
+        if (v.focal*std::sqrt(dot(u,u)) > v.w*v.depth(ray)) continue;
+        const auto p = v.project(ray);
+        if (p.x < 0 || p.x >= v.w || p.y < 0 || p.y >= v.h) continue;
+        track(c,v,*b.track,center,radius);
+        ++tracks;
+    }
+    struct Label { double left, right, y; };
+    std::vector<Label> taken;
+    const double s = c.scale;
+    auto mark = [&](const Ball& b) {
+        const auto ray = delta(b.at,v.eye);
+        const auto z = v.depth(ray);
+        if (z <= b.radius || (&b != focus && radius && behind(ray,center,radius))) return;
+        const auto p = v.project(ray);
+        if (p.x < 0 || p.x >= v.w || p.y < 0 || p.y >= v.h) return;
+        const auto pixels = v.focal*b.radius/std::sqrt(z*z-b.radius*b.radius);
+        if (&b != focus && !b.track && pixels < .6) return;
+        const auto r = std::max(8*s, pixels+5*s);
+        if (r > .49*v.h) return;
+        const auto label = b.name.substr(0,18);
+        if (v.w < 6*s*label.size()+6.) return;
+        const auto x = std::clamp(p.x-3*s*label.size(), 3., v.w-6*s*label.size()-3.);
+        const auto right = x + 6*s*label.size();
+        const auto free = [&](double y) {
+            if (y < 3 || y+12*s >= v.h || (right > v.w-108*s && y > v.h-112*s)) return false;
+            if (y > v.h-38*s && right > v.w-320*s) return false;
+            if (y < v.panelHeight && right > v.w-v.panelWidth) return false;
+            for (const auto& t : taken)
+                if (right+5*s > t.left && x < t.right+5*s && std::abs(y-t.y)<14*s) return false;
+            return true;
+        };
+        double y = p.y-r-15*s;
+        if (!free(y)) y = p.y+r+6*s;
+        if (!free(y)) return;
+        taken.push_back({x,right,y});
+        const auto color = &b == focus ? Accent : White;
+        for (int i : {-1,1}) for (int j : {-1,1}) {
+            const Point at{p.x+i*r,p.y+j*r};
+            c.stroke(at,{at.x-5*s*i,at.y},color);
+            c.stroke(at,{at.x,at.y-5*s*j},color);
+        }
+        c.text({x,y},label,color);
+    };
+    if (focus) mark(*focus);
+    for (const auto& b : bodies) if (&b != focus && taken.size()<12) mark(b);
+}
+} // namespace guides

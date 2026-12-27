@@ -1,6 +1,7 @@
 // Balls and lights beyond the planet: where they stand in the picture, how large
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
+#include "../src/apps/ray/spatial_hud.h"
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <cstdio>
@@ -104,6 +105,24 @@ static bool refused(const std::string& text, const std::string& folder, const st
 }
 
 int main(int count, char** argument) {
+    {
+        const guides::View view{{0,0,0},{0,0,-1},{0,1,0},800,600,500,10,false};
+        const auto p = view.project({1,2,-10});
+        check(p.x == 450 && p.y == 200, "the guides use the camera lens", p.x);
+        auto tipped = view;
+        tipped.top = {1,0,0};
+        const auto q = tipped.project({1,2,-10});
+        check(q.x == 300 && q.y == 250, "rolling turns the guides with the view", q.x);
+        check(guides::behind({0,0,-12},{0,0,-10},1) && !guides::behind({0,0,-8},{0,0,-10},1),
+              "a track in front remains visible", 0);
+        guides::Canvas c{{},1};
+        guides::track(c,view,{{0,0,-1},{3,0,0},{0,1,3}}, {}, 0);
+        check(!c.items.empty(), "a track across the near plane", 0);
+        for (auto& item : c.items)
+            check(item.x>=-.01 && item.x<=800.01 && item.a>=-.01 && item.a<=800.01 &&
+                  item.y>=-.01 && item.y<=600.01 && item.b>=-.01 && item.b<=600.01,
+                  "track stays in the viewport",item.x);
+    }
     constexpr double earth = parametric::Planet::radius, moon = 1737400;
     const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
     const LandFrame plain;
@@ -469,6 +488,8 @@ int main(int count, char** argument) {
         check(refused(planet + "(distant a (r 5))", base, "needs a place"), "a body needs a place", 0);
         check(refused(planet + "(distant a (at 7000000 0 0) (r 1000000))", base, "would touch the planet"), "a body in the planet is refused", 0);
         check(refused(planet + body + ")" + body + ")", base, "two distant a"), "two of a name", 0);
+        check(refused(planet + body + "(track (center 0 0 0) (u 1 0 0) (v 2 0 0)))", base, "independent"), "flat track", 0);
+        check(refused(planet + body + "(focus 0))", base, "out of its range"), "zero unit scale", 0);
         check(refused(planet + body + "(glow 1))", base, "not glow"), "an unknown word", 0);
         check(refused(planet + body + "(picture \"c.png\"))", base, "there is no picture"), "a missing picture", 0);
         check(refused(planet + body + "(rings (inner 100) (outer 200) (picture \"a.png\")))", base, "outside of the ball"), "rings inside the ball", 0);

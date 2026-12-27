@@ -12,14 +12,16 @@ inline std::string number(double value, int digits = 1) {
     return text;
 }
 inline std::vector<stats::Row> rows(Mode mode, const std::optional<Place>& at, const Place::Vec& eye,
-                                    const Journey* route, bool walking, bool room) {
+                                    const Journey* route, bool walking, bool room,
+                                    const std::vector<stats::Row>& location = {}) {
     std::vector<stats::Row> out;
     if (mode == Off) return out;
     if (route) {
         out.push_back({"Flight", number(route->progress()*100, 0) + "%"});
         out.push_back({"Stop here", "Esc", true});
     }
-    if (at) {
+    if (!location.empty()) out.insert(out.end(),location.begin(),location.end());
+    else if (at) {
         out.push_back({"Lat / lon", number(at->latitude, 3) + " " + number(at->longitude, 3)});
         out.push_back({"Height", number(at->height) + " m"});
         out.push_back({"Heading", number(at->heading) + " deg"});
