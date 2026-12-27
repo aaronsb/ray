@@ -312,7 +312,8 @@ private:
     bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
-    void startWalker();
+    bool m_waitToHover = false;
+    void startWalker(bool hover = false);
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it

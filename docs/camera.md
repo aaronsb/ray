@@ -14,7 +14,7 @@ ray stop-flight
 ray copy-address
 ```
 
-Press **Esc** during travel to take over in midair. Use `goto` with the address to jump directly. Append `surface` to a flight to replace the supplied height with an eye level 2 m above terrain or 30 m above sea. Flight stays on the current movable planet and preserves its lighting. A scene containing fixed local objects can refuse a flight.
+Press **Esc** during travel to take over in midair. Use `goto` with the address to jump directly. Append `surface` to a flight to replace the supplied height with an eye level 2 m above terrain or 30 m above water. Flight stays on the current movable planet and preserves its lighting. A scene containing fixed local objects can refuse a flight.
 
 ```mermaid
 flowchart LR

@@ -581,7 +581,7 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 // The scene file knows only the frame of the start.
 void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
     journey.reset();
-    going.reset();
+    if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
     if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
 void RayRenderer::LiveLand::sunFromStart() {
@@ -659,8 +659,10 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
     if (to.body != body) return no("This planet is not the one in the address.");
     if (ease && !movable()) return no("This scene has fixed local geometry. Use goto for nearby views.");
     if (surface) {
-        const double ground = planet->surface(unit(to.world()), 2);
-        to.height = ground + (ground <= planet->seaLevel() + .01 ? 30. : 2.);
+        if (!r.m_ground) return no("This view has no ground to land on.");
+        const auto up = unit(to.world());
+        const auto water = planet->water(up, 2, false);
+        to.height = water.wet() ? water.level + 30. : planet->height(up, 2) + 2.;
     }
     const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
     if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
@@ -668,7 +670,9 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
     if (remark && deep > .05 && ground < planet->seaLevel()) *remark = "This address is " + Spot::length(deep) + " below the surface of the sea, so the view is from under it.";
     else if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
     if (ease) {
-        going.reset();
+        if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
+        r.m_walkWaits.reset();
+        r.m_waitToHover = false;
         journey.emplace(*place(), to);
     } else {
         journey.reset();
@@ -680,8 +684,11 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
 void RayRenderer::LiveLand::fly(double seconds) {
     auto p = journey->advance(seconds);
     const bool landed = journey->progress() >= 1;
-    if (!landed && p.height < 15000)
-        p.height = std::max(p.height, planet->surface(unit(p.world()), 2) + 1.8);
+    if (!landed && r.m_ground && p.height < 15000) {
+        const auto up = unit(p.world());
+        const auto water = planet->water(up, 2, false);
+        p.height = std::max(p.height, (water.wet() ? water.level : planet->height(up, 2)) + 1.8);
+    }
     // Normal movement keeps the tile cache alive. The jump path resets the
     // frame and its shadow maps and belongs only to an instant relocation.
     r.m_camera.stand(frame, p.world(), p.forward(), p.right());
@@ -709,6 +716,8 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
     r.m_camera.stand(frame, eyeWorld, to.forward(), to.right());
+    r.m_walkWaits.reset();
+    r.m_waitToHover = false;
     r.walkFromHere();
     if (r.m_walking) r.startWalker();
     r.markCameraMotion();
@@ -1467,14 +1476,15 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // An export of several views keeps the frame of the first one, for its
     // cameras and for all it writes.
     const bool held = !first && r.m_bakeViews > 1;
-    const bool stale = again || QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
+    const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
+    const bool stale = handoff || again || QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
         // The scene moves together with its maps, unless it has things that
         // cannot turn with it.
         next = frame;
         static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-        if (movable() && !fixed && !held && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4))) next = Frame::above(eyeWorld);
         again = false;
         const auto around = next.toScene(eyeWorld);
         sun = next.fromScene(frame, sun);

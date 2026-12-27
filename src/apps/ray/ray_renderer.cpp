@@ -4259,6 +4259,7 @@ void RayWindow::mouseMoveEvent(QMouseEvent* event) {
         requestUpdate();
         return;
     }
+    m_renderer->cancelJourney();
     if (drag == Drag::Look)
         cam.look(-delta.x() * .0025f, delta.y() * .0025f); // as while walking
     if (drag == Drag::Orbit)
@@ -4274,6 +4275,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
     if (m_renderer) {
         float delta = event->angleDelta().y() / 120.0f;
         if (walking()) return m_renderer->changePace(delta);
+        m_renderer->cancelJourney();
         m_renderer->camera().zoom(delta, m_renderer->nearestZoom());
         m_renderer->markCameraMotion();
     }
@@ -4388,7 +4390,7 @@ void RayWindow::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void RayWindow::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Escape && m_renderer && m_renderer->cancelJourney()) return;
+    if (event->key() == Qt::Key_Escape && (event->isAutoRepeat() || (m_renderer && m_renderer->cancelJourney()))) return;
     if (walking() && walkKey(event, true)) return;
     if (event->key() == Qt::Key_Escape && walking()) { // also with Shift held to run
         if (!freePointer() && command) command({"walk", false});

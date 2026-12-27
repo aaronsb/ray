@@ -49,7 +49,7 @@ struct Journey {
         // Blend toward the tangent only when there is ground to cross.
         const double enter = ease(t/.38), leave = ease((1-t)/.38);
         const double weight = enter*leave*ease(distance/250.);
-        const double turn = start.heading + ease(t)*std::remainder(finish.heading-start.heading, 360.);
+        const double turn = p.heading + startOffset + ease(t)*std::remainder(endOffset-startOffset, 360.);
         const double bearing = p.heading + (1-enter)*startOffset + (1-leave)*endOffset;
         p.heading = std::fmod((distance > 50. ? bearing : turn) + 1080., 360.);
         const double pitch = start.pitch + ease(t)*(finish.pitch-start.pitch);

@@ -118,6 +118,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             if (args[0] == "walk")
                 return window.setWalking(args[1].toBool());
             if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run
+                if (!renderer->walking()) return false;
                 Walker::Input in;
                 in.forward = args[1].toDouble(), in.right = args[2].toDouble(), in.up = args[3].toDouble(), in.run = args[4].toBool();
                 renderer->setWalkInput(in);
@@ -179,7 +180,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return true;
             }
             if (args[0] == "orbit") {
-                if (args[1].toDouble()) window.setWalking(false);
+                if (args[1].toDouble()) renderer->cancelJourney(), window.setWalking(false);
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
             }
@@ -188,6 +189,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return true;
             }
             if (args[0] == "distance") {
+                renderer->cancelJourney();
                 renderer->camera().setDistance(args[1].toDouble());
                 renderer->markCameraMotion();
                 return true;
@@ -215,6 +217,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
             if (args[0] == "target") {
+                renderer->cancelJourney();
                 renderer->camera().setTarget(QVector3D(args[1].toDouble(), args[2].toDouble(), args[3].toDouble()));
                 renderer->markCameraMotion();
                 return true;

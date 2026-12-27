@@ -26,6 +26,8 @@ int main() {
     const auto opposite = Journey(Place{"1"}, Place{"1", 0, 180}).sample(.5);
     CHECK(std::isfinite(opposite.latitude) && std::isfinite(opposite.heading));
     CHECK(near(Journey(begin, begin).sample(.5).height, 2., .001));
+    const Journey polar(Place{"1", 89.9999, 0}, Place{"1", 89.9999, 180});
+    CHECK(land_math::dot(polar.sample(.49).forward(), polar.sample(.51).forward()) > .98);
     CHECK(hud::rows(hud::Off, begin, {}, &route, false, false).empty());
     const auto flying = hud::rows(hud::Minimal, begin, {}, &route, true, false);
     CHECK(flying.at(1).value == "Esc");
