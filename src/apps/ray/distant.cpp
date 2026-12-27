@@ -152,7 +152,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     if (view.empty() && !lights) return;
 
     d.shown = !view.empty();
-    if (m_hudMode) for (const auto& item : view) m_visibleGuides.push_back(item.index);
+    if (m_hudMode || m_walking) for (const auto& item : view) m_visibleGuides.push_back(item.index);
     distant::Head head;
     head.count[0] = uint32_t(view.size()), head.count[1] = lights ? distant::cells : 0, head.count[2] = d.firstLight;
     for (int j = 0; j < 3; ++j)

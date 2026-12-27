@@ -13,12 +13,25 @@ struct Item {
     uint32_t color, low, high, scale;
 };
 static_assert(sizeof(Item) == 32);
-constexpr size_t limit = 4096;
+constexpr size_t limit = 16384;
 enum Ink : uint32_t { Faint, White, Accent, Path };
 struct Point { double x, y; };
 struct Canvas {
     std::vector<Item> items;
     int scale;
+    struct Target { size_t index; Point center; double radius, left, right, y; };
+    std::vector<Target> targets{};
+    std::optional<size_t> selected{};
+    std::optional<size_t> hit(Point p) const {
+        for (const auto& t : targets)
+            if (p.x >= t.left-3*scale && p.x <= t.right+3*scale && p.y >= t.y-3*scale && p.y <= t.y+12*scale)
+                return t.index;
+        const Target* best = nullptr;
+        for (const auto& t : targets)
+            if (std::max(std::abs(p.x-t.center.x),std::abs(p.y-t.center.y)) <= t.radius &&
+                (!best || t.radius < best->radius)) best = &t;
+        return best ? std::optional<size_t>(best->index) : std::nullopt;
+    }
     void stroke(Point p, Point q, Ink color) {
         if (items.size() < limit) items.push_back({float(p.x), float(p.y), float(q.x), float(q.y), color, 0, 0, 0});
     }
@@ -108,7 +121,7 @@ inline void compass(Canvas& c, const View& v, const Ball* focus) {
 // Clip in homogeneous coordinates. Dividing first loses the visible end of
 // a segment that crosses the eye plane and can produce unbounded strokes.
 struct Projected { double x, y, w; };
-inline void segment(Canvas& c, const View& v, Projected a, Projected b) {
+inline void segment(Canvas& c, const View& v, Projected a, Projected b, Ink color = Path) {
     double lo = 0, hi = 1;
     const auto inside = [&](double start, double end) {
         if (start >= 0 && end >= 0) return true;
@@ -128,7 +141,7 @@ inline void segment(Canvas& c, const View& v, Projected a, Projected b) {
     const auto pixel = [&](Projected pt) {
         return Point{std::clamp(pt.x/pt.w,0.,v.w),std::clamp(pt.y/pt.w,0.,v.h)};
     };
-    c.stroke(pixel(p),pixel(q),Path);
+    c.stroke(pixel(p),pixel(q),color);
 }
 inline void track(Canvas& c, const View& v, const Ball::Track& path, const Vec& center, double radius) {
     const Vec origin = delta(path.center,v.eye);
@@ -154,18 +167,38 @@ inline double extent(const Ball::Track& t) {
     const double a = dot(t.u,t.u), b = dot(t.v,t.v);
     return std::sqrt(.5*(a+b+std::hypot(a-b,2*dot(t.u,t.v))));
 }
+// Test the same bounded list as the far pass. Perpendicular distance
+// avoids subtracting two squared astronomical ranges for a small moon.
+inline std::optional<size_t> pick(const Vec& eye, const Vec& ray, const std::vector<Ball>& bodies,
+                                  const std::vector<size_t>& visible, double ground) {
+    const auto first = [&](const Vec& center, double radius) {
+        const auto to = delta(center, eye);
+        const double t = dot(to,ray);
+        const auto off = cross(to,ray);
+        const double disc = radius*radius - dot(off,off);
+        return t > 0 && disc >= 0 ? t-std::sqrt(disc) : 1e300;
+    };
+    double nearest = ground ? first({},ground) : 1e300;
+    std::optional<size_t> result;
+    for (auto i : visible) {
+        const auto depth = first(bodies[i].at,bodies[i].radius);
+        if (depth < nearest) nearest = depth, result = i;
+    }
+    return result;
+}
 inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
                  const std::vector<size_t>& visible, bool detail) {
+    c.targets.clear();
     if (v.w < 240 || v.h < 180) return;
     const Ball* focus = reference(bodies);
     compass(c,v,focus);
-    if (!detail) return;
+    if (!detail && !c.selected) return;
     const Vec center = delta(focus ? focus->at : Vec{},v.eye);
     const double radius = focus ? focus->radius : v.surface ? parametric::Planet::radius : 0;
     int tracks = 0;
     for (const auto i : visible) {
         const auto& b = bodies[i];
-        if (!b.track || tracks >= 12) continue;
+        if (!detail || !b.track || tracks >= 12) continue;
         // In a close-up a distant orbit can look like a stray straight line.
         // Keep its context by requiring the corresponding object in frame.
         const auto ray = delta(b.at,v.eye);
@@ -205,7 +238,9 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
         if (!free(y)) y = p.y+r+6*s;
         if (!free(y)) return;
         taken.push_back({x,right,y});
-        const auto color = &b == focus ? Accent : White;
+        const auto index = size_t(&b-bodies.data());
+        c.targets.push_back({index,p,r,x,right,y});
+        const auto color = (c.selected ? c.selected == index : &b == focus) ? Accent : White;
         for (int i : {-1,1}) for (int j : {-1,1}) {
             const Point at{p.x+i*r,p.y+j*r};
             c.stroke(at,{at.x-5*s*i,at.y},color);
@@ -213,6 +248,10 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
         }
         c.text({x,y},label,color);
     };
+    if (!detail) {
+        for (const auto i : visible) if (c.selected == i) mark(bodies[i]);
+        return;
+    }
     for (const auto i : visible) if (&bodies[i] == focus) mark(*focus);
     for (const auto i : visible) if (&bodies[i] != focus && taken.size()<12) mark(bodies[i]);
 }

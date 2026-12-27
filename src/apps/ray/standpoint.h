@@ -1,0 +1,73 @@
+#pragma once
+#include "spatial_hud.h"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstring>
+
+// A geographic overlay, supplied alongside the scene. Project the unit
+// sphere through the same local basis and lens used to draw this frame.
+namespace guides {
+struct Standpoint {
+    std::vector<std::vector<Vec>> paths;
+    std::vector<Vec> lights;
+    bool read(const QString& path) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly) || file.size() > 8*1024*1024) return false;
+        const auto o = QJsonDocument::fromJson(file.readAll()).object();
+        for (const auto& star : o["lights"].toArray()) {
+            const auto v = star.toObject()["toward"].toArray();
+            if (v.size() == 3) lights.push_back({v[0].toDouble(),v[1].toDouble(),v[2].toDouble()});
+        }
+        for (const auto& line : o["paths"].toArray()) {
+            std::vector<Vec> points;
+            for (const auto& p : line.toArray()) {
+                const auto pair = p.toArray();
+                if (pair.size()!=2 || !pair[0].isDouble() || !pair[1].isDouble()) return false;
+                const double lon = pair[0].toDouble()*distant::pi/180, lat = pair[1].toDouble()*distant::pi/180;
+                points.push_back({std::cos(lat)*std::sin(lon),std::sin(lat),std::cos(lat)*std::cos(lon)});
+            }
+            if (points.size()>1) paths.push_back(std::move(points));
+        }
+        return !paths.empty();
+    }
+
+    void draw(Canvas& c, const View& view, int gap) const {
+        constexpr double radius = parametric::Planet::radius;
+        const auto right = view.right();
+        const auto& eye = view.eye;
+        // The tangent plane at each boundary point separates the visible
+        // hemisphere from the back. Clip straddling segments at the limb.
+        const auto project = [&](const Vec& n) {
+            const Vec d{radius*n[0]-eye[0], radius*n[1]-eye[1], radius*n[2]-eye[2]};
+            const double w = view.depth(d);
+            return Projected{view.w*.5*w+view.focal*dot(d,right),view.h*.5*w-view.focal*dot(d,view.top),w};
+        };
+        const auto bits = [](double x) { float f = float(x); uint32_t u; std::memcpy(&u,&f,sizeof(f)); return u; };
+        for (size_t i=0; i<lights.size() && i<8; ++i) {
+            const auto& sun = lights[i];
+            c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
+                float(-dot(eye,view.forward)/radius),float(view.focal),
+                uint32_t(4+i+16*gap),bits(dot(sun,right)),bits(-dot(sun,view.top)),bits(dot(sun,view.forward))});
+        }
+        const auto arc = [&](auto&& self, Vec a, Vec b, int depth) -> void {
+            if (c.items.size() >= limit) return;
+            double da = dot(a,eye)-radius, db = dot(b,eye)-radius;
+            if (depth < 8 && dot(a,b) < .99996) {
+                const auto m = unit(Vec{a[0]+b[0],a[1]+b[1],a[2]+b[2]});
+                self(self,a,m,depth+1);
+                self(self,m,b,depth+1);
+                return;
+            }
+            if (da < 0 && db < 0) return;
+            if (da < 0 || db < 0) {
+                for (int j=0;j<3;++j) (da<0 ? a : b)[j] = (da*b[j]-db*a[j])/(da-db);
+            }
+            segment(c,view,project(a),project(b),White);
+        };
+        for (const auto& path : paths)
+            for (size_t i=1;i<path.size();++i) arc(arc,path[i-1],path[i],0);
+    }
+};
+} // namespace guides

@@ -158,6 +158,26 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 session.remark = QString::fromStdString(remark);
                 return going;
             }
+            if (args[0] == "keys") {
+                session.remark = commands::keyLine(renderer->here()).trimmed();
+                return true;
+            }
+            if (args[0] == "overlay") {
+                if (args[1] != "standpoint") { session.remark = "Choose standpoint."; return false; }
+                if (!renderer->standpoint(args[2].toBool())) {
+                    session.remark = "This view has no mapped surface. Open a planet with ground.";
+                    return false;
+                }
+                return true;
+            }
+            if (args[0] == "whereami") {
+                session.remark = renderer->whereAmI();
+                return true;
+            }
+            if (args[0] == "highlight") {
+                renderer->highlight(args.at(1).toString());
+                return true;
+            }
             if (args[0] == "hud") {
                 const auto value = args.at(1).toString();
                 if (!renderer->setHud(value)) return false;
@@ -247,8 +267,11 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
             if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);
             if (!hudMode.isEmpty()) window.renderer()->setHud(hudMode);
+            if (settings.walk && window.renderer()->here().land) {
+                if (hudMode.isEmpty()) window.renderer()->setHud("full");
+                window.setWalking(true);
+            }
             session.ready();
-            if (settings.walk && window.renderer()->here().land) window.startWalking();
         });
         // The frame that arrives is still being recorded.
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);

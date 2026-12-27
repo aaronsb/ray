@@ -121,9 +121,14 @@ int main(int count, char** argument) {
         parametric::Distant visible;
         visible.at = {0,0,-10}, visible.radius = 1, visible.name = "companion";
         guides::draw(c,view,{visible},{},true);
+        check(!c.hit({400,300}), "hidden bodies cannot be picked",0);
+        check(guides::pick(view.eye,view.forward,{visible},{0},0) == 0 &&
+              !guides::pick(view.eye,view.top,{visible},{0},0) &&
+              !guides::pick({0,0,10},view.forward,{visible},{0},1), "disc, empty and occluded",0);
         const auto compassOnly = c.items.size();
         c.items.clear();
         guides::draw(c,view,{visible},{0},true);
+        check(c.hit({400,300}) == 0 && c.hit({400,234}) == 0 && !c.hit({30,30}), "bracket, label and background",0);
         check(c.items.size() > compassOnly, "only a rendered companion gets a label",0);
         c.items.clear();
         guides::track(c,view,{{0,0,-1},{3,0,0},{0,1,3}}, {}, 0);

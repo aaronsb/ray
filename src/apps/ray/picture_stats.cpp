@@ -3,9 +3,10 @@
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
 #include "hud.h"
-#include "spatial_hud.h"
+#include "standpoint.h"
 #include "show.h"
 #include <QTimer>
+#include <QJsonDocument>
 #include <QVulkanFunctions>
 
 struct RayRenderer::StatsPlate {
@@ -36,6 +37,88 @@ struct RayRenderer::StatsPlate {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
 };
+
+// One observation of the live lens. The legacy address omits roll and
+// cannot by itself distinguish two scaled scenes using the same carrier.
+QString RayRenderer::whereAmI() const {
+    using namespace land_math;
+    const auto size = m_window->swapChainImageSize();
+    const auto xyz = [](const QVector3D& a) { return Vec{a.x(),a.y(),a.z()}; };
+    const auto array = [](const Vec& a) { return QJsonArray{a[0],a[1],a[2]}; };
+    const bool world = m_camera.frame() != nullptr;
+    const auto eye = world ? m_camera.world() : xyz(m_camera.position());
+    const auto forward = world ? m_camera.worldForward() : xyz(m_camera.forward());
+    const auto up = world ? m_camera.worldUp() : xyz(m_camera.up());
+    const double film = m_camera.filmScale;
+    const auto fov = [](double span) { return 2*std::atan(.5*span)/place_math::degree; };
+    QJsonObject result{{"scene",m_scenePath}, {"pointer",static_cast<RayWindow*>(m_window)->looking() ? "look" : "picker"}, {"frame",world ? "world" : "scene"}, {"position",array(eye)},
+        {"forward",array(forward)}, {"up",array(up)}, {"target",array(world ? m_camera.worldTarget() : xyz(m_camera.target()))},
+        {"pixels",QJsonArray{size.width(),size.height()}}, {"verticalFovDeg",fov(film)},
+        {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
+        {"aperture",m_render.aperture}, {"focusDistance",m_render.focusDistance}, {"exposureStops",m_exposure},
+        {"navigation",travelling() ? "journey" : m_walking ? (m_flying ? "flight" : "walk") : "camera"}};
+    if (const auto at = place()) {
+        result["address"] = QString::fromStdString(at->text());
+        result["headingDeg"] = at->heading;
+        result["pitchDeg"] = at->pitch;
+        const auto level = at->right();
+        result["rollDeg"] = std::atan2(dot(up,level),dot(up,cross(level,forward)))/place_math::degree;
+    }
+    if (const auto* focus = guides::reference(guideBodies())) {
+        result["body"] = QString::fromStdString(focus->name);
+        result["bodyCenter"] = array(focus->at);
+        result["metresPerUnit"] = focus->focus;
+    }
+    return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+
+bool RayRenderer::standpoint(bool on) {
+    if (on) {
+        auto next = std::make_shared<guides::Standpoint>();
+        if (!m_ground || !m_camera.frame() || !next->read(m_scenePath + ".standpoint.json")) return false;
+        m_standpoint = std::move(next);
+        if (!m_hudMode) return setHud("minimal");
+    } else m_standpoint.reset();
+    m_window->requestUpdate();
+    return true;
+}
+
+void RayRenderer::highlight(const QString& name) {
+    const auto& bodies = guideBodies();
+    m_picked.reset();
+    if (!name.isEmpty())
+        for (size_t i = 0; i < bodies.size(); ++i)
+            if (bodies[i].name == name.toStdString()) { m_picked = i; break; }
+    if (m_statsPlate) refreshStats();
+    m_window->requestUpdate();
+}
+
+bool RayRenderer::pickGuide(QPointF at, bool select) {
+    if (!m_window->width() || !m_window->height()) return false;
+    const auto& bodies = guideBodies();
+    const auto size = m_window->swapChainImageSize();
+    std::optional<size_t> hit;
+    if (m_statsPlate && m_hudMode >= hud::Full)
+        hit = m_statsPlate->canvas.hit({at.x()*size.width()/m_window->width(),at.y()*size.height()/m_window->height()});
+    if (!hit && !bodies.empty()) {
+        const auto forward = m_camera.worldForward(), up = m_camera.worldUp();
+        auto ray = forward;
+        const auto right = land_math::cross(forward,up);
+        for (int i = 0; i < 3; ++i)
+            ray[i] += m_camera.filmScale/m_window->height() *
+                ((at.x()-m_window->width()*.5)*right[i] + (m_window->height()*.5-at.y())*up[i]);
+        const double length = std::sqrt(land_math::dot(ray,ray));
+        for (auto& x : ray) x /= length;
+        hit = guides::pick(m_camera.world(),ray,bodies,m_visibleGuides,m_ground ? parametric::Planet::radius : 0.);
+    }
+    if (select && hit && *hit < bodies.size()) selectGuide(QString::fromStdString(bodies[*hit].name));
+    return hit.has_value();
+}
+
+void RayRenderer::selectGuide(const QString& id) {
+    highlight(id);
+    qInfo("Ray pick %s", QJsonDocument(QJsonArray{id}).toJson(QJsonDocument::Compact).constData());
+}
 
 bool RayRenderer::setHud(const QString& mode) {
     if (mode.isEmpty()) m_hudMode = (m_hudMode + 1) % 4;
@@ -97,6 +180,27 @@ void RayRenderer::refreshStats() {
     }
     auto rows = hud::rows(hud::Mode(m_hudMode), m_ground ? place() : std::nullopt, {eye.x(), eye.y(), eye.z()},
                           travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room, location);
+    if (m_hudMode && m_walking) {
+        const auto* window = static_cast<RayWindow*>(m_window);
+        const auto& gesture = window->gesture();
+        const auto look = window->looking();
+        if (gesture.timer.isActive())
+            rows.push_back({look ? "To picker" : "To look", gesture.progress(), true});
+        else if (m_hudMode >= hud::Full && !travelling()) {
+            if (look) rows.push_back({"Free pointer","Esc"});
+            else if (!guideBodies().empty())
+                rows.push_back({"Pick",gesture.controls.name()+" click"});
+            rows.push_back({look ? "Picker" : "Mouse look", "Hold " + gesture.controls.name()});
+        }
+        if (m_picked && *m_picked < guideBodies().size()) {
+            const auto& body = guideBodies()[*m_picked];
+            rows.push_back({"Selected",body.name.substr(0,18),false,true});
+            const auto* focus = guides::reference(guideBodies());
+            const double metres = focus ? focus->focus : 1.;
+            rows.push_back({"Diameter",guides::distance(2*body.radius*metres)});
+            rows.push_back({"Range",guides::distance(distant::away(body.at,m_camera.world()).far*metres)});
+        }
+    }
     if (m_showFigures) {
         const auto newest = m_stats->newest();
         if (!m_hudMode && rests && p.rested && p.newest == newest) return;
@@ -121,6 +225,7 @@ void RayRenderer::refreshStats() {
 
 void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
     auto& p = *m_statsPlate;
+    p.canvas.targets.clear();
     const auto& page = p.now.page;
     const int scale = p.now.scale, margin = stats::Plate::margin * scale;
     if (page.pixels.empty() || page.width * scale + 2 * margin > int(width) || page.height * scale + 2 * margin > int(height)) return; // the window has just changed
@@ -138,7 +243,7 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         p.pipeline = graphicsPipeline(m_window->defaultRenderPass(), p.layout, "present_vertex", "plate_color", Draws::OverWindow);
     }
     const int slot = m_window->currentFrame();
-    if (m_hudMode >= hud::Full && width >= 320 && height >= 240) {
+    if ((m_hudMode >= hud::Full || (m_hudMode && m_standpoint)) && width >= 320 && height >= 240) {
         if (!p.guidesPipeline) {
             const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(StatsPlate::GuidePush)};
             VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -156,8 +261,11 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
                                 double(page.width*scale + 2*margin),double(page.height*scale + 2*margin)};
         auto& canvas = p.canvas;
         canvas.items.clear();
+        canvas.selected = m_picked;
         canvas.scale = std::clamp(scale,1,2);
-        guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
+        if (m_standpoint && view.surface)
+            m_standpoint->draw(canvas,view,std::clamp(int(std::round(7*m_window->devicePixelRatio())),4,64));
+        if (m_hudMode >= hud::Full) guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
         const auto offset = (slot+1)*StatsPlate::stride - guides::limit*sizeof(guides::Item);
         if (!canvas.items.empty()) {
             std::memcpy(p.map+offset,canvas.items.data(),canvas.items.size()*sizeof(guides::Item));

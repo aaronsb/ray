@@ -1,11 +1,13 @@
 #pragma once
 
 #include "commands.h"
+namespace guides { struct Standpoint; }
 #include "focus.h"
 #include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
+#include "pointer_controls.h"
 #include "spot.h"
 #include "gait.h"
 #include "walker.h"
@@ -251,6 +253,11 @@ public:
     bool showStats(bool on);
     bool statsShown() const { return m_showFigures; }
     bool setHud(const QString& mode);
+    QString whereAmI() const;
+    bool standpoint(bool on);
+    void highlight(const QString& name);
+    void selectGuide(const QString& id);
+    bool pickGuide(QPointF at, bool select);
     int hudLevel() const { return m_hudMode; }
 
     // First-person camera, see walk.cpp
@@ -529,6 +536,8 @@ private:
     // large number.
     const std::vector<parametric::Distant>& guideBodies() const;
     std::vector<size_t> m_visibleGuides;
+    std::optional<size_t> m_picked;
+    std::shared_ptr<guides::Standpoint> m_standpoint;
     double toDistant() const;
     void keepOutside(); // of those balls
     bool distantShown() const; // in the last picture
@@ -861,8 +870,9 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
-    bool startWalking();
-    bool freePointer();
+    RayWindow();
+    bool looking() const { return m_wantsPointer; }
+    const pointer::Gesture& gesture() const { return m_gesture; }
     bool steeredBy(int key) const; // while the picture has the pointer
     // Lets this widget around the window take the mouse and the keys for it.
     // Otherwise the desktop gives the keyboard to the window on a click, and
@@ -941,6 +951,8 @@ private:
     void centerPointer();
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
+    pointer::Gesture m_gesture;
+    QPointF m_pressAt;
     QSet<int> m_walkKeys;
     quint64 m_lastSpace = 0;
     bool m_holding = false, m_keyboard = false, m_wantsPointer = false;

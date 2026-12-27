@@ -1,6 +1,7 @@
 #version 460
 layout(location=0) flat in vec4 ends;
 layout(location=1) flat in uvec4 style;
+layout(location=2) flat in vec2 middle;
 layout(location=0) out vec4 color;
 bool ink(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= 5 || p.y >= 9) return false;
@@ -8,6 +9,22 @@ bool ink(ivec2 p) {
     return ((style[1 + bit/32] >> (bit%32)) & 1u) != 0;
 }
 void main() {
+    if (style.x >= 4u) {
+        // One hairline per period. The CPU supplies the center in radii
+        // and the star direction in camera axes (right, down, forward).
+        int star = int(style.x % 16u)-4, gap = int(style.x / 16u);
+        ivec2 at = ivec2(gl_FragCoord.xy);
+        int slope = (star%2 == 0 ? 1 : -1)*(1+star/2);
+        if (abs(at.x+slope*at.y+star) % gap != 0) discard;
+        vec3 ray = normalize(vec3(gl_FragCoord.xy-middle,ends.w));
+        vec3 off = cross(ends.xyz,ray);
+        float disc = 1.-dot(off,off);
+        if (disc < 0.) discard;
+        float t = dot(ray,ends.xyz)-sqrt(disc);
+        if (t <= 0. || dot(t*ray-ends.xyz,uintBitsToFloat(style.yzw)) >= 0.) discard;
+        color = vec4(.66,.82,.93,1.)*.22;
+        return;
+    }
     vec2 p = gl_FragCoord.xy - ends.xy;
     float body, shade;
     if (style.w != 0) {

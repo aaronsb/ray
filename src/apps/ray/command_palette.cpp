@@ -1,0 +1,152 @@
+#include "command_palette.h"
+#include "commands.h"
+#include "scene_session.h"
+#include <QApplication>
+#include <QDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QLineEdit>
+#include <QLocalSocket>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <algorithm>
+#include <QVBoxLayout>
+#include <QWindow>
+
+namespace {
+class Palette final : public QObject {
+    QWindow& view;
+    SceneSession& session;
+    QDialog panel;
+    QPlainTextEdit past;
+    QLineEdit line;
+    QLocalSocket socket;
+    QString endpoint = qEnvironmentVariable("SPLATIVERSE_CONTROL");
+    QJsonObject bindings{{"`",":compact"},{"~",":expand"}};
+    QStringList history;
+    int pos = 0;
+    bool large = false;
+
+    void show(bool expanded) {
+        if (panel.isVisible() && expanded == large) return panel.hide();
+        large = expanded;
+        const int h = line.sizeHint().height() + 30 + past.fontMetrics().lineSpacing()*3;
+        panel.resize(std::max(180,view.width()-32), std::min(view.height(),large ? std::max(h,view.height()/2) : h));
+        panel.move(view.mapToGlobal(QPoint(16,16)));
+        panel.show();
+        panel.raise();
+        panel.activateWindow();
+        line.setFocus();
+        if (!endpoint.isEmpty() && socket.state() == QLocalSocket::UnconnectedState)
+            socket.connectToServer(endpoint);
+    }
+    void hear() {
+        while (socket.canReadLine()) {
+            const auto o = QJsonDocument::fromJson(socket.readLine()).object();
+            if (o.contains("now")) {
+                const auto now = o["now"].toObject();
+                if (now["bindings"].isObject()) bindings = now["bindings"].toObject();
+                history = now["history"].toVariant().toStringList().mid(std::max(0, int(now["history"].toArray().size())-100));
+                pos = history.size();
+            }
+            if (o["changed"] == "bindings") bindings = o["to"].toObject();
+            if (o.contains("completed") && o["of"] == line.text()) {
+                line.setText(o["completed"].toString());
+                const auto offers = o["offers"].toVariant().toStringList();
+                if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
+            }
+            for (const auto* field : {"refused","said","prompt"})
+                if (!o[field].toString().isEmpty()) past.appendPlainText(o[field].toString());
+        }
+    }
+    void submit(bool tab) {
+        const auto text = line.text();
+        if (!tab && text.trimmed().isEmpty()) return;
+        if (!endpoint.isEmpty() && socket.state() != QLocalSocket::ConnectedState)
+            return past.appendPlainText("Session unavailable. Close and reopen to reconnect.");
+        if (!tab) {
+            past.appendPlainText("> " + text);
+            if (history.isEmpty() || history.last() != text) history << text;
+            if (history.size() > 100) history.removeFirst();
+            pos = history.size();
+            line.clear();
+        }
+        if (!endpoint.isEmpty()) {
+            socket.write((tab ? "\t" + text : text.trimmed()).toUtf8() + "\n");
+        } else if (tab) {
+            const auto [completed, names] = commands::complete(text.toStdString());
+            line.setText(QString::fromStdString(completed));
+            QStringList offers;
+            for (const auto& name : names) offers << QString::fromStdString(name);
+            if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
+        } else {
+            // Opening a scene may replace this window during dispatch.
+            QPointer<Palette> alive(this);
+            session.remark.clear();
+            const auto why = session.run(text);
+            if (!alive) return;
+            if (!why.isEmpty()) past.appendPlainText(why);
+            else if (!session.remark.isEmpty()) past.appendPlainText(session.remark);
+        }
+    }
+    bool eventFilter(QObject* on, QEvent* e) override {
+        if (e->type() != QEvent::KeyPress) return false;
+        // The renderer receives input through a window container. Its child
+        // window changes on scene loads. Only intercept the active viewer.
+        if (on != &line) {
+            if (QApplication::activeModalWidget()) return false;
+            auto* focus = QApplication::focusWindow();
+            while (focus && focus != &view) focus = focus->parent();
+            if (!focus) return false;
+        }
+        auto* key = static_cast<QKeyEvent*>(e);
+        const auto k = key->key();
+        auto chord = QKeySequence(key->keyCombination()).toString(QKeySequence::PortableText);
+        if ((k == Qt::Key_QuoteLeft || k == Qt::Key_AsciiTilde) && key->modifiers() == Qt::ShiftModifier)
+            chord = "~";
+        const auto action = bindings.value(chord).toString();
+        const bool palette = action == ":expand" || action == ":compact";
+        if (palette || (on != &line && !action.isEmpty() && socket.state() == QLocalSocket::ConnectedState)) {
+            if (!key->isAutoRepeat()) {
+                if (palette) show(action == ":expand");
+                else socket.write("@key " + chord.toUtf8() + "\n");
+            }
+            return true;
+        }
+        if (on != &line) return false;
+        if (k == Qt::Key_Tab) return submit(true), true;
+        if (k == Qt::Key_Up || k == Qt::Key_Down) {
+            pos = std::clamp(pos+(k == Qt::Key_Up ? -1 : 1),0,int(history.size()));
+            return line.setText(history.value(pos)), true;
+        }
+        return false;
+    }
+public:
+    Palette(QWindow& window, SceneSession& owner) : QObject(&owner), view(window), session(owner) {
+        panel.setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
+        panel.setWindowModality(Qt::WindowModal);
+        panel.setAttribute(Qt::WA_QuitOnClose,false);
+        panel.winId();
+        panel.windowHandle()->setTransientParent(&view);
+        panel.setStyleSheet("QDialog {background:#141e27} QPlainTextEdit,QLineEdit {background:#141e27;color:#dee8ee;border:0;font-family:monospace} QLineEdit {border-top:1px solid #d59953;padding:4px;color:#ffcb85}");
+        auto* layout = new QVBoxLayout(&panel);
+        layout->addWidget(&past,1);
+        layout->addWidget(&line);
+        past.setReadOnly(true);
+        past.setMaximumBlockCount(300);
+        past.setFocusPolicy(Qt::NoFocus);
+        line.setPlaceholderText(endpoint.isEmpty() ? "Ray command   ·   Tab completes   ·   Esc closes" :
+                                                    "Splativerse command   ·   Tab completes   ·   Esc closes");
+        connect(&line,&QLineEdit::returnPressed,this,[this] { submit(false); });
+        connect(&socket,&QLocalSocket::connected,this,[this] { socket.write("hello ray-palette\n"); });
+        connect(&socket,&QLocalSocket::readyRead,this,[this] { hear(); });
+        if (!endpoint.isEmpty()) socket.connectToServer(endpoint);
+        qApp->installEventFilter(this);
+    }
+};
+}
+
+void installPalette(QWindow& window, SceneSession& session) { new Palette(window,session); }
