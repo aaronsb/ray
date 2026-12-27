@@ -148,7 +148,7 @@ The third one has numbers. Before 22 December 2026 the splats of such a scene la
 | 1 million splats | 15.6 ms | 6.4 ms |
 | 3 million splats | 40.0 ms | 9.4 ms |
 
-Radeon RX 7900 XTX, PCI Express 4.0 with 16 lanes, 800 × 600, from [pull request 14](https://github.com/aaronsb/ray/pull/14), commit bbaafbb. What the direct way saves for tiles against a staging copy has not been measured.
+Radeon RX 7900 XTX, PCI Express 4.0 with 16 lanes, 800 × 600, from [pull request 14](https://github.com/splativerse/ray/pull/14), commit bbaafbb. What the direct way saves for tiles against a staging copy has not been measured.
 
 This way has limits of its own. Writing one long run is fast, so a tile is finished in system memory and then goes over in one piece. Reading back is very slow, so Ray only writes and keeps its own copy of what it still needs.
 

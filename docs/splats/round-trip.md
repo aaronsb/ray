@@ -115,7 +115,7 @@ The camera can pass through walls.
 
 Both views come from **one PLY**, with no live shapes. At 800 × 600 the
 24-view bake produced 1,612,979 surface Gaussians and 131,072 sky Gaussians
-in the [original downloadable example](https://github.com/aaronsb/ray/releases/tag/splat-basic-v1)
+in the [original downloadable example](https://github.com/splativerse/ray/releases/tag/splat-basic-v1)
 (173 MiB). Repeating the sweep with degree-three color gave the same count
 in a 412.5 MiB PLY. The sky covers directions the camera never faced. Native
 sweeps sample the procedural sky or nonblack background once, except in

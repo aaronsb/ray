@@ -25,8 +25,8 @@ export loses their shape. Both disagree with the live reflection.
 | Camera colors, degree one | Traced directions, degree three with extra samples |
 
 Open either image at full size to inspect the metal. The pictures show
-the PLY reloaded in Ray. The [public browser demo](https://aaronsb.github.io/ray/#splats)
-still uses the [original release](https://github.com/aaronsb/ray/releases/tag/splat-basic-v1).
+the PLY reloaded in Ray. The [public browser demo](https://splativerse.github.io/ray/#splats)
+still uses the [original release](https://github.com/splativerse/ray/releases/tag/splat-basic-v1).
 The new compressed capture was checked locally in the same viewer.
 
 ## What changed the error?

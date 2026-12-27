@@ -7,6 +7,28 @@ effects or the [feature matrix](feature-matrix.md) for limitations.
 [How Ray draws a frame](how-it-works.md) explains the engine with diagrams
 and times. This page is about the program around it and its buffers.
 
+## Engine and application
+
+Ray's Bouncy Castle (RBC) can load and trace an authored scene directly.
+The [library](library.md) exposes a view, text or file input and commands.
+`./play showcase/basic` opens analytic shapes, metal and glass alongside the tessellated Newell teapot.
+The same file works with `./build/ray --view --scene scenes/showcase/basic.scene`.
+Keep these paths usable without Splativerse, its graph, a body, a geographic origin or a network service for world data.
+
+[The engine boundary](https://github.com/splativerse/ray/issues/97) assigns world semantics to the application.
+In Splativerse, Bodies supplies planetary facts and coordinates. The application resolves named assets and asks modules for the contents of a region at the required scale.
+Ray handles local transforms, primitives, meshes, splats, materials, lights, visibility, tracing and resource budgets.
+A provider for a curved habitat could submit the same local geometry as a provider for a planetary surface.
+Neither requires a new engine primitive.
+
+The present viewer still has a built-in landscape path.
+The scene loader recognizes planet forms, `LiveLand` selects tiles, and the camera and shaders use landscape assumptions.
+Moving those responsibilities behind a general request for a box, detail level and estimated cost is ongoing work.
+There is no general streaming callback in the public library yet.
+
+When changing that boundary, check a standalone scene for primary hits, shadows, reflections and refraction alongside a landscape.
+Compare GPU time at the same resolution and settings. A scene with no world provider should do no graph traversal.
+
 ## From source to viewer
 
 | Stage | Code | Responsibility |
