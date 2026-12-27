@@ -728,6 +728,7 @@ private:
     bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
     void uploadLights(VkCommandBuffer cmd);
     static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
+    std::optional<double> m_surfaceGravity;
     std::array<float, 2> m_wind{};
     static double skyStart() {
         const double at = qEnvironmentVariable("RAY_SKY_START").toDouble();

@@ -40,7 +40,7 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
 }
 
 RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, const std::vector<uint32_t>& meshes, uint32_t covers)
-    : r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
+    : gravity(renderer.m_surfaceGravity.value_or(9.81)), r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
     if (ball) {
         QElapsedTimer spent;
         spent.start();
@@ -165,9 +165,9 @@ void RayRenderer::LiveLand::makeWaves() {
     // A scene without wind has some at sea all the same, 6 m/s as on an
     // ordinary day there. Chosen by eye.
     const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
-    if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, 9.81, sea->liquid, mostWaves);
+    if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, gravity, sea->liquid, mostWaves);
     // Hills around a lake keep about half of the wind away.
-    if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
+    if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
     wavesFrom = {};
 }
 

@@ -12,7 +12,7 @@ inline constexpr const char* sceneForms[] = {
     "far-lights",
     "floor", "gaussians", "include", "instance", "lake", "lamp", "land", "let", "light", "material", "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
     "planet seed landforms sea snow bare ice air ground weather cover substance",
-    "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance",
+    "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sun azimuth elevation direction toward color intensity radius ambient haze",
     "track", "var", "view", "viewpoint", "walk", "wind",
 };

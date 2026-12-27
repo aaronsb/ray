@@ -16,7 +16,7 @@ class Walker {
         float forward = 0, right = 0, up = 0; // -1 to 1. Up only counts while floating.
         bool run = false, jump = false;
     };
-    explicit Walker(float eyeHeight);
+    explicit Walker(float eyeHeight, float gravity = 9.8f);
     ~Walker();
 
     // World positions of a local mesh follow from its transform, which may

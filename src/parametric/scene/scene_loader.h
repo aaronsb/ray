@@ -94,6 +94,7 @@ struct SceneData {
         char key;
     };
     std::map<std::string, Viewpoint> viewpoints;
+    std::optional<double> surfaceGravity; // local downward acceleration in m/s^2 for walking, drops and waves
     float walkHeight = 1.6f; // eye height of the first-person camera
     float bounce = -1;       // of the ground, the share of its speed that a fall leaves over. Below 0 it is as soft as usual
     std::set<std::string> animated;
@@ -777,6 +778,10 @@ public:
             processDistant(expr);
         } else if (cmd == "far-lights") {
             processFarLights(expr);
+        } else if (cmd == "surface-gravity") {
+            PhysicsScene::arity(expr, 1);
+            if (data_.surfaceGravity) throw std::runtime_error("Duplicate surface-gravity");
+            data_.surfaceGravity = PhysicsScene::number(expr[1], 0.001, 100, "surface-gravity");
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;

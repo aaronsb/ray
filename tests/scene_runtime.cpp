@@ -1050,6 +1050,16 @@ int main(int argc, char** argv) {
             const parametric::Waves w(9, 0, fetch, 9.81, light.liquids.at("water"));
             CHECK(std::isfinite(w.alongRest + w.acrossRest) && std::all_of(w.list.begin(), w.list.end(), [](const auto& one) { return std::isfinite(one.slope); }));
         }
+        // The scene's acceleration sets the dispersion of every resolved wave.
+        for (const double gravity : {.001, 1.62, 100.}) {
+            const parametric::Waves w(6, 0, 5e5, gravity, water);
+            CHECK(!w.list.empty() && w.alongRest >= 0 && w.acrossRest >= 0);
+            for (const auto& wave : w.list) {
+                const double k = std::hypot(wave.kx, wave.kz);
+                const double squared = gravity * k + (water.tension / water.density) * k * k * k;
+                CHECK(std::abs(wave.speed * wave.speed / squared - 1) < 1e-6 && std::isfinite(wave.slope));
+            }
+        }
         // A sea of something other than water needs its material before the planet.
         const std::string methane = "(material methane (type liquid) (ior 1.27) (absorb 0.1 0.1 0.1)) ";
         parametric::SceneData titan;

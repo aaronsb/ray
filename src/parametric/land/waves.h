@@ -75,7 +75,11 @@ struct Waves {
             const double c = speedOf(k);
             return std::tanh(std::log(2.) / 4 + 4 * std::pow(c / cp, 2.5) + .13 * friction / cm * std::pow(cm / c, 2.5));
         };
-        const double first = std::log(.6 * kp), last = std::log(20 * km), end = std::log(2 * M_PI / .04); // waves of 4 cm and more get drawn
+        const double first = std::log(.6 * kp), last = std::log(20 * km);
+        // Weak gravity or high tension can put the whole spectrum above
+        // the 4 cm wavelength cutoff. Never integrate a band backwards.
+        if (first >= last) return;
+        const double end = std::min(last, std::log(2 * M_PI / .04));
         double all = 0;
         for (int i = 0; i < 2000; ++i) all += curvature(std::exp(first + (i + .5) * (last - first) / 2000)) * (last - first) / 2000;
         // Cox and Munk measured from 1 m/s on. Air that hardly moves raises no

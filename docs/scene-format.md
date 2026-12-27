@@ -284,6 +284,16 @@ refractions still search the scene. See [tracks.scene](../scenes/materials/track
 for a focus pull and [workspace controls](scene-controls.md#developer-controls)
 for adjusting a live lens.
 
+### Surface gravity
+
+```
+(surface-gravity 1.62)
+```
+
+This optional scene form supplies the local downward acceleration in m/s², from 0.001 to 100 inclusive. Use it once. Walking keeps the configured jump height and changes the time in the air. Dropped objects accelerate toward the ground. The sea and lakes use the same magnitude for wave dispersion. Gravity stays constant with height in this local approximation.
+
+Without the form, walking retains 9.8 m/s² and landscape objects and waves retain 9.81 m/s². Standalone rigid-body scenes use their existing `(physics (gravity x y z))` vector separately. A host can check for `surface-gravity` in `ray --forms` before supplying it.
+
 ### Walking height
 
 ```lisp

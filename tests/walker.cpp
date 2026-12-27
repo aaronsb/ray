@@ -486,11 +486,24 @@ int even(float h) {
 
 int form() {
     const double h = 0;
-    SceneData plain, sized;
+    SceneData plain, sized, low;
+    CHECK(!plain.surfaceGravity);
+    CHECK(SceneLoader::loadString("(surface-gravity 1.62)", low) && low.surfaceGravity == 1.62);
+    Walker slow(1.6f, float(*low.surfaceGravity));
+    slow.setFloor(0);
+    slow.start({0, 3, 0});
+    // The displayed eye eases toward the collision capsule. Check the
+    // landing time instead. A 1.4 m drop takes about 1.31 s at 1.62 m/s².
+    hold(slow, 1.25, {});
+    CHECK(!slow.grounded());
+    hold(slow, .15, {});
+    CHECK(slow.grounded());
     CHECK(SceneLoader::loadString("(background 0 0 0)", plain) && plain.walkHeight == 1.6f);
     CHECK(plain.bounce < 0 && SceneLoader::loadString("(bounce 0.8)", plain) && plain.bounce == .8f);
     CHECK(SceneLoader::loadString("(let tall 0.64)(walk (height $tall))", sized) && sized.walkHeight == .64f);
     for (const char* text : {"(walk)", "(walk 1.6)", "(walk (height 0))", "(walk (height 1))(walk (height 2))",
+                             "(surface-gravity)", "(surface-gravity 0)", "(surface-gravity -3)",
+                             "(surface-gravity 101)", "(surface-gravity 1)(surface-gravity 2)",
                              "(walk (speed 1))", "(bounce)", "(bounce 1.5)", "(bounce -1)"}) {
         SceneData bad;
         CHECK(!SceneLoader::loadString(text, bad));

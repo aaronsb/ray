@@ -59,6 +59,13 @@ int main() {
     const std::optional<Planet> planet(std::in_place, 1);
     const auto solids = std::make_shared<LandSolids>(land, planet);
 
+    {
+        const LandSolids low(land, planet, 1.62), flat(land, {}, 1.62);
+        const Vec at{Planet::radius, 0, 0};
+        check(low.gravity(at) == Vec{-1.62, 0, 0}, "a sphere directs surface gravity toward its centre");
+        check(flat.gravity(at) == Vec{0, -1.62, 0}, "flat ground directs it down");
+    }
+
     // A piece has the corners of the tile that is drawn up close, and the
     // trunks of its trees.
     const auto tile = Planet::under(Planet::start, 0);
