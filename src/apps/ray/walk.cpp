@@ -21,6 +21,7 @@ parametric::Vec3 eyeOf(const RayCamera& camera) {
 } // namespace
 
 void RayRenderer::turn(float degrees) {
+    cancelJourney();
     m_camera.turn(degrees);
     walkFromHere();
     markCameraMotion();
@@ -30,12 +31,36 @@ std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place(
 
 std::optional<Spot> RayRenderer::spot() const { return m_land ? m_land->spot() : std::nullopt; }
 
-bool RayRenderer::goTo(const Place& to, std::string* remark) {
+bool RayRenderer::travelling() const { return m_land && m_land->journey.has_value(); }
+
+bool RayRenderer::cancelJourney() {
+    if (!travelling()) return false;
+    m_land->journey.reset();
+    if (m_walking) {
+        m_walkInput = {}, m_walkSpeed = {}, m_roll = 0;
+        m_gait = {}, m_gaitAway = {}, m_leant = 0, m_spaceFor = 0;
+        m_aloft = m_launch = false;
+        m_walkWaits.reset();
+        const auto eye = m_camera.position();
+        // Let the local ground catch up before asking the walker for a floor.
+        if (m_camera.frame() && (std::hypot(eye.x(), eye.z()) > 50000 || eye.y() < -50000) &&
+            !qEnvironmentVariableIsSet("RAY_FIXED_FRAME") && m_bakeViews <= 1) {
+            m_walkWaits = m_camera.frame()->at;
+            m_waitToHover = true;
+            m_walkBusy = true;
+        } else startWalker(true);
+    }
+    walkFromHere();
+    m_window->requestUpdate();
+    return true;
+}
+
+bool RayRenderer::goTo(const Place& to, std::string* remark, bool ease, bool surface) {
     if (!m_land) {
         if (remark) *remark = "This scene has no planet.";
         return false;
     }
-    if (!m_land->go(to, remark)) return false;
+    if (!m_land->go(to, remark, ease, surface)) return false;
     setOrbitSpeed(0);
     if (!m_walking) m_tracksPaused = true; // a path would pull the camera back
     m_window->requestUpdate();
@@ -46,6 +71,7 @@ bool RayRenderer::setWalking(bool on) {
     if (on == m_walking) return true;
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
+    cancelJourney();
     m_walking = on;
     m_walkInput = {}, m_walkSpeed = {}, m_roll = 0, m_walkWaits.reset();
     if (on) m_leant = 0;
@@ -71,11 +97,16 @@ bool RayRenderer::setWalking(bool on) {
 }
 
 // Begin at the camera, with nothing left of an earlier walk or fall.
-void RayRenderer::startWalker() {
+void RayRenderer::startWalker(bool hover) {
     const auto eye = eyeOf(m_camera);
     if (m_falls) m_falls->leave(*m_walker);
     // Nobody can stand on a ground that is left out.
-    if (m_land) m_flying = m_walker->startAbove(eye, m_ground ? m_land->height(eye.x, eye.z) : -1e30f);
+    if (hover) {
+        m_walker->setFloor(-1e30f);
+        m_walker->fly(true);
+        m_walker->start(eye);
+        m_flying = true;
+    } else if (m_land) m_flying = m_walker->startAbove(eye, m_ground ? m_land->height(eye.x, eye.z) : -1e30f);
     else m_walker->start(eye);
     walkFromHere();
 }
@@ -152,6 +183,8 @@ bool RayRenderer::setSuperhero(bool on) {
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) {
+        m_walkWaits.reset();
+        m_waitToHover = false;
         m_gait = {}, m_gaitAway = {}, m_leant = 0, m_spaceFor = 0;
         m_walker->start(eyeOf(m_camera)), walkFromHere();
         // A view may lie half a planet away. The scene follows once the light
@@ -165,7 +198,8 @@ void RayRenderer::advanceWalk(double seconds) {
         m_walkBusy = true;
         if (m_camera.frame() && m_camera.frame()->at == *m_walkWaits) return;
         m_walkWaits.reset();
-        startWalker();
+        startWalker(m_waitToHover);
+        m_waitToHover = false;
     }
     const auto before = m_walker->eye();
     moveWalkerScenery();
@@ -235,6 +269,7 @@ void RayRenderer::advanceWalk(double seconds) {
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
+    cancelJourney();
     if (m_camera.frame()) {
         const float lent = m_leant;
         leanHead(0), m_camera.look(dAzimuth, dElevation), leanHead(lent);
@@ -263,6 +298,8 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
 
 bool RayRenderer::toggleFlight() {
     if (!m_walking || !m_land) return false;
+    cancelJourney();
+    if (m_walkWaits) return false;
     m_flying = !m_flying;
     if (!m_flying) m_camera.righten();
     m_walker->fly(m_flying);
@@ -391,6 +428,8 @@ bool RayWindow::walkKey(QKeyEvent* event, bool down) {
     const auto other = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
     if (down && key != Qt::Key_Control && other && !(m_holding && other == Qt::ControlModifier)) return false;
     if (event->isAutoRepeat()) return true;
+    if (!down && m_renderer->travelling()) return m_walkKeys.remove(key), true;
+    if (down) m_renderer->cancelJourney();
     if (down && key == Qt::Key_Space) {
         // Twice in a row starts and ends flight.
         const auto at = event->timestamp();

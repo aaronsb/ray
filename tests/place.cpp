@@ -1,5 +1,5 @@
 // Addresses of places on a planet.
-#include "../src/apps/ray/place.h"
+#include "../src/apps/ray/hud.h"
 #include <cstdio>
 
 using Vec = Place::Vec;
@@ -16,6 +16,24 @@ bool near(double a, double b, double by) { return std::abs(a - b) <= by; }
 } // namespace
 
 int main() {
+    const Place begin{"1", 0, 179, 2, 350, 0}, end{"1", 0, -179, 20, 10, -30};
+    Journey route(begin, end);
+    CHECK(route.sample(0) == begin && route.sample(1) == end);
+    CHECK(std::abs(route.sample(.5).longitude) > 179.999 && route.sample(.5).height > 10000);
+    CHECK(route.advance(10).height < 10 && route.elapsed == .1);
+    const auto paused = route.advance(.05);
+    CHECK(Journey(paused, end).sample(0) == paused);
+    const auto opposite = Journey(Place{"1"}, Place{"1", 0, 180}).sample(.5);
+    CHECK(std::isfinite(opposite.latitude) && std::isfinite(opposite.heading));
+    CHECK(near(Journey(begin, begin).sample(.5).height, 2., .001));
+    const Journey polar(Place{"1", 89.9999, 0}, Place{"1", 89.9999, 180});
+    CHECK(land_math::dot(polar.sample(.49).forward(), polar.sample(.51).forward()) > .98);
+    CHECK(hud::rows(hud::Off, begin, {}, &route, false, false).empty());
+    const auto flying = hud::rows(hud::Minimal, begin, {}, &route, true, false);
+    CHECK(flying.at(1).value == "Esc");
+    const auto room = hud::rows(hud::Maximum, {}, {1., 2., 3.}, nullptr, false, true);
+    CHECK(room.front().label == "X");
+    for (const auto& row : room) CHECK(row.value != "F3" && row.value != "F7");
     // The start of the planet, as seen by the first camera of planet.scene.
     const auto start = LandFrame::above(Planet::start);
     const auto look = QVector3D(200, -150, -1500).normalized();

@@ -678,9 +678,8 @@ void SceneSession::setupCommands() {
                         [this, path] { open(path); });
             }
         } else {
-            // A typed command comes first. One that lacks something, or does not
-            // work here, comes last with what is wrong, so that Enter takes a
-            // menu entry that fits.
+            // Let a matching menu or control take over from a command that
+            // needs more input or cannot run in the current scene.
             QListWidgetItem* unfinished = nullptr;
             const auto* typed = words.isEmpty() ? nullptr : commands::find(words[0]);
             if (typed && typed->example) {
@@ -729,6 +728,9 @@ void SceneSession::setupCommands() {
                         }
                     });
                 }
+            // Without such a match, show the exact command's explanation
+            // ahead of suggestions. Enter on "fly" must not become "fly-to".
+            const bool hasControl = list->count() != 0;
             for (const auto& name : commands::names()) {
                 const auto& c = *commands::find(name);
                 if (&c == typed) continue;
@@ -738,7 +740,7 @@ void SceneSession::setupCommands() {
                 auto* row = list->item(list->count() - 1);
                 if (row && row->data(Qt::UserRole).toString() == name && !c.arguments.empty()) row->setData(Qt::UserRole + 2, name + " ");
             }
-            if (unfinished) list->addItem(unfinished);
+            if (unfinished) list->insertItem(hasControl ? list->count() : 0, unfinished);
         }
         list->setCurrentRow(0);
         list->setFixedHeight(std::min(7, list->count()) * list->sizeHintForRow(0) + 4);

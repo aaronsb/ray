@@ -192,3 +192,5 @@ The program includes [Jolt Physics](LICENSES/JoltPhysics.txt), also under the MI
 
 See the [asset notes](scenes/assets/README.md) for the sources of the XYZ RGB
 Dragon and Martin Newell’s Utah teapot. The dragon has separate usage terms.
+
+[Camera flight and the optional HUD](docs/camera.md)

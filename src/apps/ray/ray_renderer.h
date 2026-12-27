@@ -199,7 +199,9 @@ public:
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
     // The remark says why not, or what to know about the place.
-    bool goTo(const Place& to, std::string* remark = nullptr);
+    bool goTo(const Place& to, std::string* remark = nullptr, bool ease = false, bool surface = false);
+    bool cancelJourney();
+    bool travelling() const;
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
@@ -246,7 +248,8 @@ public:
     void readStats(stats::Figures& to); // since the last time
     // The same on the picture, see picture_stats.cpp
     bool showStats(bool on);
-    bool statsShown() const { return bool(m_statsPlate); }
+    bool statsShown() const { return m_showFigures; }
+    bool setHud(const QString& mode);
 
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
@@ -309,7 +312,8 @@ private:
     bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
-    void startWalker();
+    bool m_waitToHover = false;
+    void startWalker(bool hover = false);
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
@@ -617,6 +621,9 @@ private:
     bool m_statsForTerminal = false;
     void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
+    bool m_showFigures = false, m_hudSolid = false;
+    int m_hudMode = 0;
+    void updatePlate();
     struct StatsPlate;
     std::shared_ptr<StatsPlate> m_statsPlate; // empty unless they are on the picture
     void refreshStats();
