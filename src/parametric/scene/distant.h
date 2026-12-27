@@ -32,6 +32,11 @@ struct Distant {
     std::optional<Rings> rings;
     struct Light { Vec toward; double strength; }; // the way to its star, of length 1, and the light against that of the scene's sun outside of the air
     std::optional<Light> light; // or that of the scene
+    // Optional drawing data supplied by the scene. An ellipse in the same
+    // coordinates as at. Focus gives physical metres per scene metre.
+    struct Track { Vec center, u, v; };
+    std::optional<Track> track;
+    double focus = 0;
     double reach() const { return rings ? rings->outer : radius; }
 
     // The way from its middle to the place where longitude and latitude are 0.

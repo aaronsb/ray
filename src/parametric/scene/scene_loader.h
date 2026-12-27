@@ -968,7 +968,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (light (toward x y z) (strength n)) and (rings (inner meters) (outer meters) (picture file))";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1001,6 +1001,26 @@ public:
             if (key == "at") d.at = numbers(p, 3, -1e16, 1e16);
             else if (key == "r") d.radius = numbers(p, 1, 1, 1e13)[0];
             else if (key == "axis") d.axis = wayOf(p);
+            else if (key == "focus") {
+                if (std::any_of(data_.distant.begin(), data_.distant.end(), [](const auto& b) { return b.focus > 0; }))
+                    refuse(p, "only one distant body may have focus");
+                d.focus = numbers(p, 1, 1e-12, 1e12)[0];
+            } else if (key == "track") {
+                auto& path = d.track.emplace();
+                std::set<std::string> fields;
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto part = read(p[j], fields, "track");
+                    const auto v = numbers(p[j], 3, -1e18, 1e18);
+                    if (part == "center") path.center = v;
+                    else if (part == "u") path.u = v;
+                    else if (part == "v") path.v = v;
+                    else refuse(p[j], "track takes center, u and v");
+                }
+                const auto& a = path.u;
+                const auto& b = path.v;
+                if (fields.size() != 3 || !(std::hypot(a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]) > 0))
+                    refuse(p, "track needs a center and two independent vectors u and v");
+            }
             else if (key == "turn") d.turn = numbers(p, 1, -1e6, 1e6)[0] * M_PI / 180;
             else if (key == "color") {
                 const auto c = numbers(p, 3, 0, 1);

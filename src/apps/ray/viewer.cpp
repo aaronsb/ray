@@ -104,7 +104,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         };
         session.spot = [&window] { return window.renderer() ? window.renderer()->spot() : std::nullopt; };
         window.command = [&session](const QJsonArray& args) { return session.press(args); };
-        session.dispatch = [&window, &session](const QJsonArray& args) {
+        session.dispatch = [this, &window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
@@ -158,7 +158,13 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 session.remark = QString::fromStdString(remark);
                 return going;
             }
-            if (args[0] == "hud") return renderer->setHud(args.at(1).toString());
+            if (args[0] == "hud") {
+                const auto value = args.at(1).toString();
+                if (!renderer->setHud(value)) return false;
+                if (value == "solid" || value == "translucent") hudBackground = value;
+                else hudMode = QStringList{"off","minimal","full","maximum"}.at(renderer->hudLevel());
+                return true;
+            }
             if (args[0] == "stats") return renderer->showStats(args[1].toBool(!renderer->statsShown()));
             if (args[0] == "exposure") {
                 const bool named = args[1].isString();
@@ -239,6 +245,8 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
+            if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);
+            if (!hudMode.isEmpty()) window.renderer()->setHud(hudMode);
             session.ready();
             if (settings.walk && window.renderer()->here().land) window.startWalking();
         });

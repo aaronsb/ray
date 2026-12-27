@@ -3,6 +3,8 @@
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
 #include "hud.h"
+#include "spatial_hud.h"
+#include "show.h"
 #include <QTimer>
 #include <QVulkanFunctions>
 
@@ -17,6 +19,11 @@ struct RayRenderer::StatsPlate {
 
     // A page for each frame that can be on its way.
     static constexpr VkDeviceSize pageBytes = stats::Plate::width * stats::Plate::highest;
+    static constexpr VkDeviceSize stride = ((pageBytes + 15) & ~VkDeviceSize(15)) + guides::limit*sizeof(guides::Item);
+    struct GuidePush { VkDeviceAddress source; float w, h; };
+    guides::Canvas canvas;
+    VkPipeline guidesPipeline = VK_NULL_HANDLE;
+    VkPipelineLayout guidesLayout = VK_NULL_HANDLE;
     struct Push {
         VkDeviceAddress page;
         int32_t corner[2], size[2], scale;
@@ -79,11 +86,20 @@ void RayRenderer::refreshStats() {
     auto& p = *m_statsPlate;
     const bool rests = !m_lastFrameTime;
     const auto eye = m_camera.position();
-    auto rows = hud::rows(hud::Mode(m_hudMode), place(), {eye.x(), eye.y(), eye.z()},
-                          travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room);
+    std::vector<stats::Row> location;
+    if (m_hudMode && !m_ground) {
+        if (const auto* focus = guides::reference(guideBodies())) {
+            const double distance = distant::away(focus->at,m_camera.world()).far;
+            location = {{"Focus",focus->name.substr(0,16)},
+                {"Diameter",guides::distance(2*focus->radius*focus->focus)},
+                {"Altitude",guides::distance((distance-focus->radius)*focus->focus)}};
+        }
+    }
+    auto rows = hud::rows(hud::Mode(m_hudMode), m_ground ? place() : std::nullopt, {eye.x(), eye.y(), eye.z()},
+                          travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room, location);
     if (m_showFigures) {
         const auto newest = m_stats->newest();
-        if (rests && p.rested && p.newest == newest) return;
+        if (!m_hudMode && rests && p.rested && p.newest == newest) return;
         p.rested = rests, p.newest = newest;
         stats::Figures f;
         m_stats->recent(f, rests);
@@ -110,7 +126,7 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
     if (page.pixels.empty() || page.width * scale + 2 * margin > int(width) || page.height * scale + 2 * margin > int(height)) return; // the window has just changed
     const VkDevice dev = m_window->device();
     if (!p.pipeline) {
-        createBuffer(StatsPlate::pageBytes * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        createBuffer(StatsPlate::stride * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, p.buffer, p.memory);
         m_devFuncs->vkMapMemory(dev, p.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&p.map));
         const VkBufferDeviceAddressInfo where{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, p.buffer};
@@ -122,12 +138,41 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         p.pipeline = graphicsPipeline(m_window->defaultRenderPass(), p.layout, "present_vertex", "plate_color", Draws::OverWindow);
     }
     const int slot = m_window->currentFrame();
+    if (m_hudMode >= hud::Full && width >= 320 && height >= 240) {
+        if (!p.guidesPipeline) {
+            const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(StatsPlate::GuidePush)};
+            VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            info.pushConstantRangeCount = 1, info.pPushConstantRanges = &range;
+            if (m_devFuncs->vkCreatePipelineLayout(dev,&info,nullptr,&p.guidesLayout) != VK_SUCCESS) qFatal("Cannot create guide layout");
+            p.guidesPipeline = graphicsPipeline(m_window->defaultRenderPass(),p.guidesLayout,"guide_vertex","guide_color",Draws::OverWindow);
+        }
+        const auto xyz = [](const QVector3D& a) { return guides::Vec{a.x(),a.y(),a.z()}; };
+        const bool world = m_camera.frame() != nullptr;
+        const guides::View view{world ? m_camera.world() : xyz(m_camera.position()),
+                                world ? m_camera.worldForward() : xyz(m_camera.forward()),
+                                world ? m_camera.worldUp() : xyz(m_camera.up()),
+                                double(width),double(height),double(height)/m_camera.filmScale,
+                                m_camera.distance(),world && m_ground,
+                                double(page.width*scale + 2*margin),double(page.height*scale + 2*margin)};
+        auto& canvas = p.canvas;
+        canvas.items.clear();
+        canvas.scale = std::clamp(scale,1,2);
+        guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
+        const auto offset = (slot+1)*StatsPlate::stride - guides::limit*sizeof(guides::Item);
+        if (!canvas.items.empty()) {
+            std::memcpy(p.map+offset,canvas.items.data(),canvas.items.size()*sizeof(guides::Item));
+            const StatsPlate::GuidePush pc{p.address+offset,float(width),float(height)};
+            m_devFuncs->vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,p.guidesPipeline);
+            m_devFuncs->vkCmdPushConstants(cmd,p.guidesLayout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(pc),&pc);
+            m_devFuncs->vkCmdDraw(cmd,6,uint32_t(canvas.items.size()),0,0);
+        }
+    }
     if (p.written[slot] != p.version) {
-        std::copy(page.pixels.begin(), page.pixels.end(), p.map + slot * StatsPlate::pageBytes);
+        std::copy(page.pixels.begin(), page.pixels.end(), p.map + slot * StatsPlate::stride);
         p.written[slot] = p.version;
     }
     const VkRect2D plate{{int32_t(width) - margin - page.width * scale, margin}, {uint32_t(page.width * scale), uint32_t(page.height * scale)}};
-    const StatsPlate::Push push{p.address + slot * StatsPlate::pageBytes, {plate.offset.x, plate.offset.y}, {page.width, page.height}, scale};
+    const StatsPlate::Push push{p.address + slot * StatsPlate::stride, {plate.offset.x, plate.offset.y}, {page.width, page.height}, scale};
     m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline);
     m_devFuncs->vkCmdSetScissor(cmd, 0, 1, &plate);
     m_devFuncs->vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
@@ -139,6 +184,11 @@ void RayRenderer::releaseStatsPlate() {
     if (!m_statsPlate || !m_statsPlate->pipeline) return;
     auto& p = *m_statsPlate;
     const VkDevice dev = m_window->device();
+    if (p.guidesPipeline) {
+        m_devFuncs->vkDestroyPipeline(dev,p.guidesPipeline,nullptr);
+        m_devFuncs->vkDestroyPipelineLayout(dev,p.guidesLayout,nullptr);
+        p.guidesPipeline = VK_NULL_HANDLE;
+    }
     m_devFuncs->vkDestroyPipeline(dev, p.pipeline, nullptr);
     m_devFuncs->vkDestroyPipelineLayout(dev, p.layout, nullptr);
     m_devFuncs->vkDestroyBuffer(dev, p.buffer, nullptr);
