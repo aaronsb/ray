@@ -127,11 +127,15 @@ int main(int count, char** argument) {
         check(c.items.size() > compassOnly, "only a rendered companion gets a label",0);
         c.items.clear();
         guides::track(c,view,{{0,0,-1},{3,0,0},{0,1,3}}, {}, 0);
-        check(!c.items.empty(), "a track across the near plane", 0);
+        check(c.items.size() > 60, "a track across the near plane", c.items.size());
         for (auto& item : c.items)
             check(item.x>=-.01 && item.x<=800.01 && item.a>=-.01 && item.a<=800.01 &&
                   item.y>=-.01 && item.y<=600.01 && item.b>=-.01 && item.b<=600.01,
                   "track stays in the viewport",item.x);
+        c.items.clear();
+        guides::segment(c,view,{-800,-300,-1},{400,300,1});
+        check(c.items.size() == 1 && std::abs(c.items.front().x) < .01 && c.items.front().a == 400,
+              "an edge entering from behind the eye is clipped at the left", c.items.size());
     }
     constexpr double earth = parametric::Planet::radius, moon = 1737400;
     const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};

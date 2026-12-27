@@ -105,29 +105,43 @@ inline void compass(Canvas& c, const View& v, const Ball* focus) {
     if (x > 8) c.text({x,v.h-23*s},measure,White);
 }
 
-// Draw only the local tracks the provider supplied. Clip at the eye and
-// viewport before emitting any fragments, even when flying through a path.
+// Clip in homogeneous coordinates. Dividing first loses the visible end of
+// a segment that crosses the eye plane and can produce unbounded strokes.
+struct Projected { double x, y, w; };
+inline void segment(Canvas& c, const View& v, Projected a, Projected b) {
+    double lo = 0, hi = 1;
+    const auto inside = [&](double start, double end) {
+        if (start >= 0 && end >= 0) return true;
+        if (start < 0 && end < 0) return false;
+        const double t = start / (start-end);
+        if (start < 0) lo = std::max(lo,t);
+        else hi = std::min(hi,t);
+        return lo < hi;
+    };
+    if (!inside(a.x,b.x) || !inside(v.w*a.w-a.x,v.w*b.w-b.x) ||
+        !inside(a.y,b.y) || !inside(v.h*a.w-a.y,v.h*b.w-b.y)) return;
+    const auto at = [&](double t) {
+        return Projected{a.x*(1-t)+b.x*t, a.y*(1-t)+b.y*t, a.w*(1-t)+b.w*t};
+    };
+    const auto p = at(lo), q = at(hi);
+    if (p.w <= 0 || q.w <= 0) return;
+    const auto pixel = [&](Projected pt) {
+        return Point{std::clamp(pt.x/pt.w,0.,v.w),std::clamp(pt.y/pt.w,0.,v.h)};
+    };
+    c.stroke(pixel(p),pixel(q),Path);
+}
 inline void track(Canvas& c, const View& v, const Ball::Track& path, const Vec& center, double radius) {
-    std::optional<Point> prev;
+    const Vec origin = delta(path.center,v.eye);
+    std::optional<Projected> prev;
     constexpr int steps = 256;
     for (int n = 0; n <= steps; ++n) {
         const double angle = n*2*distant::pi/steps;
-        Vec p = delta(path.center,v.eye);
+        Vec p = origin;
         for (int i = 0; i < 3; ++i) p[i] += path.u[i]*std::cos(angle) + path.v[i]*std::sin(angle);
-        if (v.depth(p) <= 0 || (radius && behind(p,center,radius))) { prev.reset(); continue; }
-        const auto q = v.project(p);
-        if (prev) {
-            const double dx = q.x-prev->x, dy = q.y-prev->y;
-            double lo = 0, hi = 1;
-            const auto cut = [&](double x, double d, double extent) {
-                if (d == 0) return x >= 0 && x <= extent;
-                const double a = -x/d, b = (extent-x)/d;
-                lo = std::max(lo,std::min(a,b)), hi = std::min(hi,std::max(a,b));
-                return hi > lo;
-            };
-            if (cut(prev->x,dx,v.w) && cut(prev->y,dy,v.h))
-                c.stroke({prev->x+lo*dx,prev->y+lo*dy},{prev->x+hi*dx,prev->y+hi*dy},Path);
-        }
+        if (radius && behind(p,center,radius)) { prev.reset(); continue; }
+        const double w = v.depth(p);
+        const Projected q{v.w*.5*w + v.focal*dot(p,v.right()), v.h*.5*w - v.focal*dot(p,v.top), w};
+        if (prev) segment(c,v,*prev,q);
         prev = q;
     }
 }
