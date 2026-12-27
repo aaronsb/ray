@@ -4148,6 +4148,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     // The alpha of the picture may tell which shader drew a block. A file is opaque.
     image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
+    image.setText("RecordedFrame", QString::number(m_totalFrames));
     if (m_recordedPlace) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     if (m_outdated) image.setText("Outdated", "A command has come since this frame.");
     // Whoever waits for the file must not find half of it.
@@ -4192,8 +4193,10 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
     if (!m_renderer || drag != Drag::None)
         return;
     if (walking()) {
-        if (!m_holding) m_wantsPointer = true, holdPointer(true);
-        m_lastMousePos = event->position();
+        m_gesture.cancel();
+        if (event->buttons() != m_gesture.controls.button) return;
+        m_pressAt = event->position();
+        if (!m_renderer->pickGuide(m_pressAt, !m_holding)) m_gesture.begin();
         return;
     }
     m_lastMousePos = event->position();
@@ -4209,6 +4212,10 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
+    // Only a short background click clears the pick. A hold changes modes.
+    if (!m_holding && m_renderer && m_gesture.timer.isActive() && event->button() == m_gesture.controls.button)
+        m_renderer->selectGuide({});
+    m_gesture.cancel();
     if (event->buttons() != Qt::NoButton)
         return;
     if (m_renderer && m_renderer->physics())
@@ -4224,6 +4231,7 @@ void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
 // exposed, QVulkanWindow asks for the next frame itself.
 bool RayWindow::event(QEvent* event) {
     if (event->type() == QEvent::UpdateRequest && !isVisible()) return true;
+    if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse) m_gesture.cancel();
     return QVulkanWindow::event(event);
 }
 
@@ -4390,10 +4398,12 @@ void RayWindow::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void RayWindow::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) m_gesture.cancel();
     if (event->key() == Qt::Key_Escape && (event->isAutoRepeat() || (m_renderer && m_renderer->cancelJourney()))) return;
     if (walking() && walkKey(event, true)) return;
     if (event->key() == Qt::Key_Escape && walking()) { // also with Shift held to run
-        if (!freePointer() && command) command({"walk", false});
+        m_wantsPointer = false;
+        holdPointer(false);
         return;
     }
     if (m_renderer && !event->isAutoRepeat() && m_renderer->fieldKey(event->keyCombination())) return;

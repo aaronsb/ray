@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QStyleHints>
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -312,6 +313,14 @@ void RayRenderer::changePace(float steps) {
 
 bool RayWindow::walking() const { return m_renderer && m_renderer->walking(); }
 
+RayWindow::RayWindow() {
+    QObject::connect(&m_gesture.timer, &QTimer::timeout, this, [this] {
+        if (!walking()) return; // losing focus already cancels the timer
+        m_wantsPointer = !m_wantsPointer;
+        holdPointer(m_wantsPointer);
+    });
+}
+
 bool RayWindow::setWalking(bool on) {
     if (!m_renderer || !m_renderer->setWalking(on)) return false;
     m_walkKeys.clear();
@@ -319,25 +328,8 @@ bool RayWindow::setWalking(bool on) {
     drag = Drag::None;
     // An embedded viewer may still be waiting for the keyboard. focusInEvent
     // holds the pointer then.
-    m_wantsPointer = on;
-    holdPointer(on && m_keyboard);
-    return true;
-}
-
-// As the first thing in a scene: the keys work, and the pointer stays free until
-// a click into the picture. Another window may be in use beside this one.
-bool RayWindow::startWalking() {
-    if (walking() || !setWalking(true)) return false;
-    m_wantsPointer = false;
-    holdPointer(false);
-    return true;
-}
-
-// Gives the pointer back and goes on walking. False if it was free already.
-bool RayWindow::freePointer() {
-    if (!walking() || !m_holding) return false;
-    m_wantsPointer = false;
-    holdPointer(false);
+    m_wantsPointer = on && m_gesture.controls.look;
+    holdPointer(m_wantsPointer && m_keyboard);
     return true;
 }
 
@@ -397,6 +389,7 @@ void RayWindow::hideCursor(bool hide) {
 // Hide the cursor and keep it in the middle. Where the desktop refuses to move
 // it, dragging turns.
 void RayWindow::holdPointer(bool on) {
+    m_gesture.cancel();
     m_holding = on;
     hideCursor(on);
     if (!on) return;
@@ -409,8 +402,11 @@ PointerHold::Point RayWindow::pointerCenter() const { return {float(width() / 2)
 void RayWindow::centerPointer() { QCursor::setPos(mapToGlobal(QPoint(width() / 2, height() / 2))); }
 
 void RayWindow::walkMouse(QMouseEvent* event) {
-    if (!m_holding) return;
     const auto at = event->position();
+    // Dragging to look on a desktop without cursor warping is not a hold.
+    if (m_gesture.timer.isActive() && (at - m_pressAt).manhattanLength() > QGuiApplication::styleHints()->startDragDistance())
+        m_gesture.cancel();
+    if (!m_holding) return;
     const auto moved = m_pointer.move({float(at.x()), float(at.y())}, pointerCenter());
     if (!m_pointer.usable()) {
         hideCursor(false);

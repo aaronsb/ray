@@ -30,7 +30,7 @@ inline std::vector<stats::Row> rows(Mode mode, const std::optional<Place>& at, c
     }
     if (mode >= Full) {
         out.push_back({"Change HUD", "F11", false, true});
-        if (!room) out.push_back({walking ? "Leave walk" : "Walk", "F7"});
+        if (!room && !walking) out.push_back({"Walk", "F7"});
         if (walking && !route) out.push_back({"Move", "W A S D"});
         if (at) out.push_back({"Copy address", "F3"});
     }

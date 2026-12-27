@@ -14,7 +14,7 @@ endif()
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native -DNDEBUG")
 set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O3 -march=native -g -DNDEBUG")
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 find_package(Vulkan REQUIRED)
 
 qt_standard_project_setup()
@@ -203,12 +203,13 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/stats_plate.cpp
     src/apps/ray/picture_stats.cpp
     src/apps/ray/viewer.cpp
+    src/apps/ray/command_palette.cpp
     src/apps/ray/view.cpp
 )
 add_dependencies(rbc shaders)
 target_include_directories(rbc PUBLIC ${CMAKE_SOURCE_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
 target_compile_definitions(rbc PRIVATE RAY_SHADER_DIR="${SHADER_BINARY_DIR}")
-target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE raycore ray_physics ray_fall ray_solids ray_land)
+target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE Qt6::Network raycore ray_physics ray_fall ray_solids ray_land)
 
 # The program reads its command line and uses more of the library than others can.
 qt_add_executable(ray src/apps/ray/main.cpp)

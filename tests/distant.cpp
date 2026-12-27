@@ -1,7 +1,7 @@
 // Balls and lights beyond the planet: where they stand in the picture, how large
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
-#include "../src/apps/ray/spatial_hud.h"
+#include "../src/apps/ray/standpoint.h"
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <cstdio>
@@ -121,10 +121,26 @@ int main(int count, char** argument) {
         parametric::Distant visible;
         visible.at = {0,0,-10}, visible.radius = 1, visible.name = "companion";
         guides::draw(c,view,{visible},{},true);
+        check(!c.hit({400,300}), "hidden bodies cannot be picked",0);
+        check(guides::pick(view.eye,view.forward,{visible},{0},0) == 0 &&
+              !guides::pick(view.eye,view.top,{visible},{0},0) &&
+              !guides::pick({0,0,10},view.forward,{visible},{0},1), "disc, empty and occluded",0);
         const auto compassOnly = c.items.size();
         c.items.clear();
         guides::draw(c,view,{visible},{0},true);
+        check(c.hit({400,300}) == 0 && c.hit({400,234}) == 0 && !c.hit({30,30}), "bracket, label and background",0);
         check(c.items.size() > compassOnly, "only a rendered companion gets a label",0);
+        c.items.resize(guides::limit);
+        guides::draw(c,view,{visible},{0},true);
+        check(!c.hit({400,300}), "no invisible target when the guide buffer fills",0);
+        c.items.clear();
+        auto close = view;
+        close.eye = {0,0,parametric::Planet::radius+10};
+        guides::Standpoint map;
+        const auto angle = .2*distant::pi/180;
+        map.paths.push_back({{-std::sin(angle),0,std::cos(angle)},{std::sin(angle),0,std::cos(angle)}});
+        map.draw(c,close,7);
+        check(!c.items.empty(), "visible arc with both endpoints beyond the horizon",0);
         c.items.clear();
         guides::track(c,view,{{0,0,-1},{3,0,0},{0,1,3}}, {}, 0);
         check(c.items.size() > 60, "a track across the near plane", c.items.size());

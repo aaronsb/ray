@@ -265,7 +265,7 @@ int main(int argc, char** argv) {
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));
-        CHECK((press("Esc", walking, {true}) == QJsonArray{"walk", false}) && press("Esc", plain) == QJsonArray{"quit"});
+        CHECK(press("Esc", walking, {true}).isEmpty() && press("Esc", plain) == QJsonArray{"quit"});
         CHECK((press("[", land, {0, true}) == QJsonArray{"exposure", -.5, true}) && (press("]", land, {15.8, false}) == QJsonArray{"exposure", 16, false}));
         CHECK((press("F10", land, {1.5, true}) == QJsonArray{"exposure", 1.5, false}) && press("F10", plain).isEmpty());
         CHECK((press("G", plain, {false}) == QJsonArray{"field-coverage", true}) && (press("G", bench, {true}) == QJsonArray{"splat-geometry", false}));
@@ -376,7 +376,7 @@ int main(int argc, char** argv) {
         CHECK(text(h, 30).find("H h?he ??.") != std::string::npos);
         for (const char c : text(h, 30)) CHECK(c == '\n' || (c >= ' ' && c <= '~'));
         h.walking = true;
-        CHECK(text(h, 30).rfind("walking  W A S D or arrows walk", 0) == 0 && text(h, 30).find("Esc stop walking") != std::string::npos && text(h, 30).find("Esc quit") == std::string::npos);
+        CHECK(text(h, 30).rfind("walking  Esc free pointer", 0) == 0 && text(h, 30).find("W A S D or arrows walk") != std::string::npos && text(h, 30).find("Esc free pointer") != std::string::npos && text(h, 30).find("Esc quit") == std::string::npos);
         CHECK(keyLine({}).contains("F4 shared shadows, ") && keyLine({}).count('\n') == 2);
     }
 

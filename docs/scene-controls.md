@@ -169,7 +169,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | --- | --- | --- | --- |
 | Home | Start view | `viewpoint` | With viewpoints, in a capture or in the projection room |
 | F7 | Walk | `walk` | Outside the projection room |
-| Esc | Stop walking | `walk` | While walking |
+| Esc | Free pointer | `walk` | While walking |
 | W A S D or arrows | Walk | `stride` | While walking |
 | Shift | Run | `stride` | While walking |
 | Space | Jump or rise | `stride` | While walking |
@@ -224,7 +224,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | Command | From a script | What it does |
 | --- | --- | --- |
 | `viewpoint NAME` | `["viewpoint","home"]` | Jump to a named viewpoint of the scene, or to home, where it started. |
-| `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. In flight Space rises, Ctrl sinks, and Q and E roll. A click gives the picture the pointer, and Esc frees it. Lamps and other tracks keep moving. Works only outside the projection room. |
+| `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. In flight Space rises, Ctrl sinks, and Q and E roll. Esc frees the pointer. Hold the pointer button over empty space to switch between picking and mouse look. Lamps and other tracks keep moving. Works only outside the projection room. |
 | `stride FORWARD RIGHT UP RUN` | `["stride",1,0,0,true]` | Go on walking or flying without a key: forward, right and up as shares of full speed, and whether to run. Works only while walking. FORWARD, RIGHT and UP are numbers from -1 to 1. RUN is on or off. |
 | `fly` | `["fly"]` | Start or end flight. Works only while walking on a land. |
 | `superhero on/off` | `["superhero",false]` | Land by touching the ground and take off with Space held down, on a land or a planet. It is on at the start. Walking has a light gait, starts and stops have some weight, and on foot Q and E lean around a corner. In flight they roll only while they are down, and near the ground the horizon levels itself. Without it only Space twice changes between flight and foot, and a roll stays. |
@@ -237,6 +237,10 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `stop-flight` | `["stop-flight"]` | Keep the current camera pose during a flight. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
+| `keys` | `["keys"]` | Print the active Ray shortcuts. |
+| `overlay LAYER on/off` | `["overlay","standpoint",true]` | Project Standpoint boundaries and night hatching on a mapped planet. |
+| `whereami` | `["whereami"]` | Print the live camera frame, position, orientation, field of view and lens as JSON. |
+| `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
 | `stats [on/off]` | `["stats",true]` | Show the running figures in the upper right corner of the picture, or take them away. Without a value it switches over. Saved pictures never have them. |
 | `lens FOCAL FOCUS APERTURE` | `["lens",35,6,0.05]` | Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units. An aperture of 0 keeps everything sharp. FOCAL is a number from 5 to 500. FOCUS is a number from 0.001 to 1000000. APERTURE is a number from 0 to 100. |
@@ -315,6 +319,20 @@ The title of a separate viewer window shows GPU time, lamps and splats, so
 you can see what each one costs. The control is not available in capture
 scenes, which already draw their own Gaussians.
 
+## Pointer preferences
+
+See [Inspecting a view](spatial-controls.md) for picking, the command palette and projected surface guides.
+
+Land views start with mouse look. Hold the left button away from a marked target for two seconds to switch modes. With the HUD visible, the corner bar fills as you hold. In picker mode the pointer moves independently and movement keys still work.
+
+Ray reads the optional global profile at `$SPLATIVERSE_SETTINGS/config.json`, normally `~/.config/splativerse/config.json`, when it creates a window. Each module reads its own section. The defaults are
+
+```json
+{"ray":{"pointer":{"start":"look","button":"left","holdMs":2000}}}
+```
+
+Choose `look` or `picker` for the initial mode. The same button handles selection and holding. Choose `left`, `right` or `middle` and a duration from 300 through 10000 milliseconds. Esc always frees the pointer.
+
 ## Walk through a scene
 
 Press **F7**, or use **View → Walk through the scene** or the checkbox in
@@ -336,8 +354,10 @@ This is superhero mode, which is on at the start. Touch the ground in flight, an
 | Space, held down | On foot on a land, take off and rise |
 | Q, E | On foot, lean around a corner to the left and right. In flight, roll |
 | Wheel | Change the walking speed |
-| Esc | Free the pointer and go on. A click into the picture gives it back |
-| F7, or Esc with a free pointer | Return to the camera path, or to orbiting from where you stand |
+| Esc | Stop a journey first. Otherwise free the pointer without leaving the walk |
+| Left click in picker mode | Select a bracket or name in the maximum HUD. Click the background to clear it |
+| Hold left over the background | Switch between mouse look and picker. Release early to cancel |
+| F7 | Return to the camera path, or to orbiting from where you stand |
 
 The cursor is hidden and held in the window until you leave or switch to
 another window. If your desktop does not let Ray move the cursor, hold a
