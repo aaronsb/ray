@@ -112,7 +112,9 @@ vec3 distantRay(int k, vec3 dir, vec3 across, vec3 down) {
 // pixels, `off2` is how far its middle is from this pixel, squared and in
 // pixels, and `solid` the angle of the pixel.
 void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, float solid, float sunWide, INOUT(vec3) light, INOUT(float) left) {
-    float pixel = sqrt(solid), radius = 1./(b.far*pixel), round_ = distantRound(radius), share = distantShare(off2);
+    float pixel = sqrt(solid), radius = 1./(b.far*pixel), round_ = distantRound(radius);
+    // A nearby ring may surround the camera while its planet is behind it.
+    float share = dot(b.toward,dir) > 0. ? distantShare(off2) : 0.;
     // The same star is so much wider where its light is stronger.
     sunWide = sunWide*sqrt(b.strength);
     vec3 sun = b.sun, eye = -b.far*b.toward, any = vec3(0.,0.,0.);

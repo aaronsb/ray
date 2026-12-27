@@ -151,6 +151,10 @@ int main(int count, char** argument) {
         check(bound && bound->reach >= 4, "ring remains visible looking away from its center",0);
         check(!distant::seen(ring, {{8,.25,0},x,.001,.3,false}, plain, {0,1,0}),
               "keep rejecting a distant ring behind the camera",0);
+        ring.rings->outer = 130.;
+        ring.color = {1,1,1};
+        const auto away = take({ring}, {{0,120,0}, y, x}, y, plain);
+        check(away.whole() == 0, "the planet behind a surrounding ring casts no point ahead",away.whole());
     }
 
     // ---- Places in doubles
