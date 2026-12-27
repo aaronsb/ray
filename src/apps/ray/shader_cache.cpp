@@ -57,7 +57,8 @@ void ShaderCache::open(QVulkanDeviceFunctions* vk, VkDevice device) {
 // Sessions can terminate the process without running Qt teardown. Persist
 // the visible scene immediately, outside the first frame's critical path.
 void ShaderCache::checkpoint(QVulkanDeviceFunctions* vk, VkDevice device) {
-    if (!handle || writer.valid()) return;
+    if (!handle || saving()) return;
+    if (writer.valid()) writer.get();
     writer = std::async(std::launch::async, [this,vk,device] { save(vk,device); });
 }
 

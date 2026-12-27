@@ -405,11 +405,14 @@ private:
         size_t taken = 0;
         uint32_t inFlight = 0;
         unsigned background = 0;
+        bool compiled = false; // handles remain live after the worker resources go
+        bool checkpointed = false; // only once per scene/device, even after eviction
         std::map<uint32_t, VkPipeline> pass;
         std::vector<VkPipeline> shapes;
     } m_bodyShaders;
     void startBodyShaders(bool urgent);
     BodyShaders::State bodyShaders(); // takes over what is made
+    void joinBodyWorkers();
     void endBodyShaders(bool keepPlan = false);
     bool bodiesShow() const;
     void lookAgain();

@@ -50,8 +50,24 @@ them has returned. It retains the recipe to rebuild on demand.
 
 Ray takes a snapshot when the first visible batch finishes. This allows a
 session that terminates Ray on exit to benefit from the next launch. A
-normal teardown joins the writer. Late optional pipelines can miss the
-snapshot. A terminated writer may leave the previous valid cache in place.
+normal teardown joins the writer. Moving-body compilation waits until the
+first write finishes. Once all six pipelines succeed, Ray joins the workers,
+releases the compiler modules and checkpoints the expanded cache once.
+Evicting and rebuilding the same pipelines does not schedule another write.
+Exiting before a write completes can leave the previous valid cache in place.
+
+With the scheduling ceiling set to 4096 MiB, the live meadow test threw and
+removed a ball, then a box. Both the Radeon RX 7900 XTX and GeForce RTX
+4060 Ti ran two foreground workers and zero background workers. Each built
+and released the six pipelines twice, even as the camera stood still.
+
+| Device | Visible cache bytes | After moving bodies |
+| --- | ---: | ---: |
+| Radeon | 1,799,232 | 2,532,744 |
+| GeForce | 43,821,801 | 47,628,125 |
+
+The ceiling exercises scheduling policy on larger cards. Actual behaviour
+under physical memory exhaustion remains untested.
 
 Files live in the user's generic cache directory under `ray/pipelines-*.bin`.
 The format from [draft 113](https://github.com/splativerse/ray/pull/113)

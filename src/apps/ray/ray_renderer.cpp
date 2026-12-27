@@ -311,16 +311,33 @@ void RayRenderer::manageBodyShaders() {
     const uint32_t slot = 1u << m_window->currentFrame();
     b.inFlight &= ~slot; // Qt has waited for this slot's fence.
     if (m_totalFrames % 30 == 0) b.background = shaderBudget().background;
-    if (b.background || b.inFlight || m_falls->count() || m_falls->waits() || b.workers.empty()) return;
-    if (!std::all_of(b.plan.begin(),b.plan.end(),[](const auto& job) { return job->done.load(); })) return;
+    if (!b.workers.empty()) {
+        if (!std::all_of(b.plan.begin(),b.plan.end(),[](const auto& job) { return job->done.load(); })) {
+            lookAgain(); // a still scene may have stopped asking for frames
+            return;
+        }
+        joinBodyWorkers();
+        b.compiled = true;
+        if (!b.checkpointed && std::all_of(b.plan.begin(),b.plan.end(),[](const auto& job) { return job->made != VK_NULL_HANDLE; })) {
+            m_cacheFile.checkpoint(m_devFuncs,m_window->device());
+            b.checkpointed = true;
+        }
+    }
+    if (b.background || !b.compiled || m_falls->count() || m_falls->waits()) return;
+    if (b.inFlight) return lookAgain();
     // Keep the recipe for a later throw. Never discard an active or pending pass.
     endBodyShaders(true);
+    if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+        printf("Shaders: released %zu idle body pipelines\n",b.plan.size()), fflush(stdout);
 }
 
 void RayRenderer::startBodyShaders(bool urgent) {
     auto& b = m_bodyShaders;
-    if (b.plan.empty() || (!urgent && !b.background) || m_cacheFile.saving()) return;
+    if (b.plan.empty() || b.compiled || (!urgent && !b.background)) return;
+    if (m_cacheFile.saving()) return lookAgain();
     if (b.modules.empty()) {
+        if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+            printf("Shaders: building %zu body pipelines %s\n",b.plan.size(),urgent ? "on demand" : "in background"), fflush(stdout);
         for (auto& job : b.plan) {
             auto& module = b.modules[job->pass];
             // With lakes, the camera needs both water and moving meshes in the same ray.
@@ -362,21 +379,29 @@ RayRenderer::BodyShaders::State RayRenderer::bodyShaders() {
 }
 
 // Waits for no more than the pieces that a thread has begun.
-void RayRenderer::endBodyShaders(bool keepPlan) {
+void RayRenderer::joinBodyWorkers() {
     auto& b = m_bodyShaders;
     b.stop = true;
     for (auto& w : b.workers) w.join();
+    b.workers.clear();
+    for (auto& job : b.plan) job->make = {};
+    for (const auto& [pass, module] : b.modules) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
+    b.modules.clear();
+    b.stop = false;
+}
+
+void RayRenderer::endBodyShaders(bool keepPlan) {
+    auto& b = m_bodyShaders;
+    joinBodyWorkers();
     for (auto& job : b.plan) {
         if (job->made) m_devFuncs->vkDestroyPipeline(m_window->device(), job->made, nullptr);
         job->made = VK_NULL_HANDLE;
         job->taken = false;
         job->done = false;
-        job->make = {};
     }
-    for (const auto& [pass, module] : b.modules) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
-    if (!keepPlan) b.plan.clear();
-    b.workers.clear(), b.pass.clear(), b.shapes.clear(), b.modules.clear();
-    b.next = 0, b.taken = 0, b.stop = false, b.state = BodyShaders::Making, b.inFlight = 0;
+    if (!keepPlan) b.plan.clear(), b.checkpointed = false;
+    b.pass.clear(), b.shapes.clear();
+    b.next = 0, b.taken = 0, b.compiled = false, b.state = BodyShaders::Making, b.inFlight = 0;
 }
 
 bool RayRenderer::bodiesShow() const { return m_falls && m_falls->count() && m_bodyShaders.state == BodyShaders::Ready; }
@@ -474,6 +499,7 @@ void RayRenderer::initSwapChainResources() {
 }
 
 void RayRenderer::releaseSwapChainResources() {
+    m_bodyShaders.inFlight = 0; // Qt has drained the old swap chain.
     releaseSplatPassImages();
     m_smooth.reset();
     releaseLakePicture();
