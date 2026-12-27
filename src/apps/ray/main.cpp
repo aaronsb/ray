@@ -10,6 +10,7 @@
 
 #include "viewer.h"
 #include "command_palette.h"
+#include "viewer_link.h"
 #include "../../parametric/scene/scene_forms.h"
 #include "scene_files.h"
 #include "console.h"
@@ -230,7 +231,9 @@ int main(int argc, char* argv[]) {
         return 2;
     if (outer) {
         outer->show();
-        installPalette(*outer->windowHandle(),session);
+        auto* connection = new ViewerLink(viewer,session);
+        installViewerMenu(viewer,*connection);
+        installPalette(*outer->windowHandle(),session,*connection);
     }
     if (!direct)
         session.show();

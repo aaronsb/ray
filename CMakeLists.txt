@@ -204,6 +204,8 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/picture_stats.cpp
     src/apps/ray/viewer.cpp
     src/apps/ray/command_palette.cpp
+    src/apps/ray/viewer_link.cpp
+    src/apps/ray/viewer_menu.cpp
     src/apps/ray/view.cpp
 )
 add_dependencies(rbc shaders)
@@ -214,7 +216,7 @@ target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE Qt6::Network raycore ray_p
 # The program reads its command line and uses more of the library than others can.
 qt_add_executable(ray src/apps/ray/main.cpp)
 target_include_directories(ray PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
-target_link_libraries(ray PRIVATE rbc raycore ray_physics ray_land)
+target_link_libraries(ray PRIVATE Qt6::Network rbc raycore ray_physics ray_land)
 add_custom_command(TARGET ray POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_BINARY_DIR} $<TARGET_FILE_DIR:ray>/shaders)
 

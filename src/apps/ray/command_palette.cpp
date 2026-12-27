@@ -1,5 +1,6 @@
 #include "command_palette.h"
 #include "commands.h"
+#include "viewer_link.h"
 #include "scene_session.h"
 #include <QApplication>
 #include <QDialog>
@@ -23,8 +24,8 @@ class Palette final : public QObject {
     QDialog panel;
     QPlainTextEdit past;
     QLineEdit line;
-    QLocalSocket socket;
-    QString endpoint = qEnvironmentVariable("SPLATIVERSE_CONTROL");
+    QLocalSocket& socket;
+    const QString endpoint;
     QJsonObject bindings{{"`",":compact"},{"~",":expand"}};
     QStringList history;
     int pos = 0;
@@ -43,24 +44,21 @@ class Palette final : public QObject {
         if (!endpoint.isEmpty() && socket.state() == QLocalSocket::UnconnectedState)
             socket.connectToServer(endpoint);
     }
-    void hear() {
-        while (socket.canReadLine()) {
-            const auto o = QJsonDocument::fromJson(socket.readLine()).object();
-            if (o.contains("now")) {
-                const auto now = o["now"].toObject();
-                if (now["bindings"].isObject()) bindings = now["bindings"].toObject();
-                history = now["history"].toVariant().toStringList().mid(std::max(0, int(now["history"].toArray().size())-100));
-                pos = history.size();
-            }
-            if (o["changed"] == "bindings") bindings = o["to"].toObject();
-            if (o.contains("completed") && o["of"] == line.text()) {
-                line.setText(o["completed"].toString());
-                const auto offers = o["offers"].toVariant().toStringList();
-                if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
-            }
-            for (const auto* field : {"refused","said","prompt"})
-                if (!o[field].toString().isEmpty()) past.appendPlainText(o[field].toString());
+    void hear(const QJsonObject& o) {
+        if (o.contains("now")) {
+            const auto now = o["now"].toObject();
+            if (now["bindings"].isObject()) bindings = now["bindings"].toObject();
+            history = now["history"].toVariant().toStringList().mid(std::max(0, int(now["history"].toArray().size())-100));
+            pos = history.size();
         }
+        if (o["changed"] == "bindings") bindings = o["to"].toObject();
+        if (o.contains("completed") && o["of"] == line.text()) {
+            line.setText(o["completed"].toString());
+            const auto offers = o["offers"].toVariant().toStringList();
+            if (!offers.isEmpty()) past.appendPlainText(offers.join("  "));
+        }
+        for (const auto* field : {"refused","said","prompt"})
+            if (!o[field].toString().isEmpty()) past.appendPlainText(o[field].toString());
     }
     void submit(bool tab) {
         // A pasted newline must never turn a completion into a second command.
@@ -126,7 +124,10 @@ class Palette final : public QObject {
         return false;
     }
 public:
-    Palette(QWindow& window, SceneSession& owner) : QObject(&owner), view(window), session(owner) {
+    Palette(QWindow& window, SceneSession& owner, ViewerLink& link)
+        : QObject(&link), view(window), session(owner), socket(link.socket), endpoint(link.endpoint) {
+        connect(&link,&ViewerLink::received,this,&Palette::hear);
+        connect(&panel,&QDialog::rejected,this,[this] { if (socket.state() == QLocalSocket::ConnectedState) socket.write("\x1b\n"); });
         panel.setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
         panel.setWindowModality(Qt::WindowModal);
         panel.setAttribute(Qt::WA_QuitOnClose,false);
@@ -142,12 +143,9 @@ public:
         line.setPlaceholderText(endpoint.isEmpty() ? "Ray command   ·   Tab completes   ·   Esc closes" :
                                                     "Splativerse command   ·   Tab completes   ·   Esc closes");
         connect(&line,&QLineEdit::returnPressed,this,[this] { submit(false); });
-        connect(&socket,&QLocalSocket::connected,this,[this] { socket.write("hello ray-palette\n"); });
-        connect(&socket,&QLocalSocket::readyRead,this,[this] { hear(); });
-        if (!endpoint.isEmpty()) socket.connectToServer(endpoint);
         qApp->installEventFilter(this);
     }
 };
 }
 
-void installPalette(QWindow& window, SceneSession& session) { new Palette(window,session); }
+void installPalette(QWindow& window, SceneSession& session, ViewerLink& viewer) { new Palette(window,session,viewer); }

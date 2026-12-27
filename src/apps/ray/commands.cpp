@@ -138,7 +138,7 @@ const std::vector<Command>& table() {
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
          "While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now."},
         {"keys", "view", "Keys", "Print the active Ray shortcuts.", {}, "keys"},
-        {"overlay", "view", "Surface overlay", "Project Standpoint boundaries and night hatching on a mapped planet.",
+        {"overlay", "view", "Surface overlay", "Project Standpoint colors, boundaries and night hatching on a mapped planet.",
          {word("LAYER"),onOff()}, "overlay standpoint on"},
         {"whereami", "view", "Camera pose", "Print the live camera frame, position, orientation, field of view and lens as JSON.",
          {}, "whereami"},

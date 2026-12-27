@@ -1,4 +1,10 @@
 #version 460
+#extension GL_EXT_buffer_reference : require
+layout(buffer_reference, std430) readonly buffer Regions { uint palette[256]; uint indices[]; };
+layout(push_constant) uniform Map {
+    layout(offset=16) Regions regions;
+    mat3 world;
+};
 layout(location=0) flat in vec4 ends;
 layout(location=1) flat in uvec4 style;
 layout(location=2) flat in vec2 middle;
@@ -13,15 +19,31 @@ void main() {
         // One hairline per period. The CPU supplies the center in radii
         // and the star direction in camera axes (right, down, forward).
         int star = int(style.x % 16u)-4, gap = int(style.x / 16u);
+        bool climate = star == 8;
         ivec2 at = ivec2(gl_FragCoord.xy);
         int slope = (star%2 == 0 ? 1 : -1)*(1+star/2);
-        if (abs(at.x+slope*at.y+star) % gap != 0) discard;
+        if (!climate && abs(at.x+slope*at.y+star) % gap != 0) discard;
         vec3 ray = normalize(vec3(gl_FragCoord.xy-middle,ends.w));
         vec3 off = cross(ends.xyz,ray);
         float disc = 1.-dot(off,off);
         if (disc < 0.) discard;
         float t = dot(ray,ends.xyz)-sqrt(disc);
-        if (t <= 0. || dot(t*ray-ends.xyz,uintBitsToFloat(style.yzw)) >= 0.) discard;
+        if (t <= 0.) discard;
+        vec3 normal = t*ray-ends.xyz;
+        if (climate) {
+            vec3 n = world*normal;
+            float lon = dot(n.xz,n.xz) < 1e-12 ? 0. : atan(n.x,n.z);
+            ivec2 cell = clamp(ivec2(degrees(vec2(lon,asin(clamp(n.y,-1.,1.))))*2.+vec2(360,180)),
+                               ivec2(0),ivec2(719,359));
+            int k = cell.y*720+cell.x;
+            uint index = (regions.indices[k/4] >> (8*(k%4))) & 255u;
+            vec3 tint = unpackUnorm4x8(regions.palette[index]).rgb;
+            // A translucent wash and a finer counter-hatch leave terrain visible.
+            float alpha = (at.x-2*at.y) % (gap+3) == 0 ? .46 : .16;
+            color = vec4(tint,1.)*alpha;
+            return;
+        }
+        if (dot(normal,uintBitsToFloat(style.yzw)) >= 0.) discard;
         color = vec4(.66,.82,.93,1.)*.22;
         return;
     }

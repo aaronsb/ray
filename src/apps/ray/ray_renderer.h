@@ -253,10 +253,13 @@ public:
     bool showStats(bool on);
     bool statsShown() const { return m_showFigures; }
     bool setHud(const QString& mode);
+    QJsonObject cameraReport() const;
     QString whereAmI() const;
     bool standpoint(bool on);
     void highlight(const QString& name);
     void selectGuide(const QString& id);
+    QString guideAt(QPointF at) const;
+    bool hasOverlay() const { return bool(m_standpoint); }
     bool pickGuide(QPointF at, bool select);
     int hudLevel() const { return m_hudMode; }
 
@@ -871,6 +874,7 @@ public:
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
     RayWindow();
+    void resumeLook() { m_wantsPointer = true; if (isActive()) holdPointer(true); }
     bool looking() const { return m_wantsPointer; }
     const pointer::Gesture& gesture() const { return m_gesture; }
     bool steeredBy(int key) const; // while the picture has the pointer

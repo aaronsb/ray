@@ -1,5 +1,6 @@
 #pragma once
 #include "spatial_hud.h"
+#include <QColor>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,10 +13,31 @@ namespace guides {
 struct Standpoint {
     std::vector<std::vector<Vec>> paths;
     std::vector<Vec> lights;
+    // One palette and a byte per half-degree cell, south to north.
+    static constexpr size_t width = 720, height = 360, bytes = 256*4 + width*height;
+    QByteArray regions;
+    void readRegions(const QJsonObject& o) {
+        const auto palette = o["palette"].toArray();
+        if (o["width"].toInt() != int(width) || o["height"].toInt() != int(height) ||
+            palette.isEmpty() || palette.size() > 256) return;
+        const auto cells = QByteArray::fromBase64(o["indices"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+        if (cells.size() != qsizetype(width*height)) return;
+        for (unsigned char cell : cells) if (cell >= palette.size()) return;
+        QByteArray colors(256*4,0);
+        for (int i=0; i<palette.size(); ++i) {
+            const QColor color(palette[i].toString());
+            if (!color.isValid()) return;
+            colors[4*i] = char(color.red());
+            colors[4*i+1] = char(color.green());
+            colors[4*i+2] = char(color.blue());
+        }
+        regions = colors + cells;
+    }
     bool read(const QString& path) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly) || file.size() > 8*1024*1024) return false;
         const auto o = QJsonDocument::fromJson(file.readAll()).object();
+        readRegions(o["regions"].toObject());
         for (const auto& star : o["lights"].toArray()) {
             const auto v = star.toObject()["toward"].toArray();
             if (v.size() == 3) lights.push_back({v[0].toDouble(),v[1].toDouble(),v[2].toDouble()});
@@ -30,7 +52,7 @@ struct Standpoint {
             }
             if (points.size()>1) paths.push_back(std::move(points));
         }
-        return !paths.empty();
+        return !paths.empty() || !regions.isEmpty();
     }
 
     void draw(Canvas& c, const View& view, int gap) const {
@@ -45,6 +67,9 @@ struct Standpoint {
             return Projected{view.w*.5*w+view.focal*dot(d,right),view.h*.5*w-view.focal*dot(d,view.top),w};
         };
         const auto bits = [](double x) { float f = float(x); uint32_t u; std::memcpy(&u,&f,sizeof(f)); return u; };
+        if (!regions.isEmpty())
+            c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
+                float(-dot(eye,view.forward)/radius),float(view.focal),uint32_t(12+16*gap),0,0,0});
         for (size_t i=0; i<lights.size() && i<8; ++i) {
             const auto& sun = lights[i];
             c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
