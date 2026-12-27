@@ -1,0 +1,74 @@
+# Early shader preparation experiment
+
+[Acceptance and open measurements](https://github.com/splativerse/splativerse/issues/22)
+
+This candidate starts reading the compiled SPIR-V files on a worker after
+argument parsing. Those reads warm the OS cache and compute a fingerprint.
+Once Vulkan selects a device, a second task can look up the corresponding
+pipeline cache while Ray prepares the scene. The first pipeline batch waits
+for the result. Ray continues to use the driver's own shader cache.
+
+```mermaid
+flowchart LR
+    A[Start Ray] --> B[Read and fingerprint SPIR-V]
+    A --> C[Select device]
+    C --> D[Prepare scene]
+    C --> E[Look up per-device cache]
+    B --> E
+    D --> F[Create visible pipelines]
+    E --> F
+    F --> G[Render]
+    F --> H[Save pipeline cache on a worker]
+    H --> I{Room for optional work?}
+    I -->|Yes| J[Prepare moving bodies when settled]
+    I -->|No| K[Compile on demand]
+```
+
+## Admission and release
+
+Use the device-local budget and usage reported by Vulkan. Keep the larger
+of 1 GiB or one quarter of the reported budget free of speculative work.
+Optional work needs another 1 GiB of margin. These are scheduling thresholds.
+The driver owns its internal allocations. Ray makes no reservation in VRAM.
+
+| Reported budget with spare room | Foreground compute workers, up to | Optional workers, up to |
+| --- | ---: | ---: |
+| Unknown or at the reserve | 1 | 0 |
+| Up to 4 GiB | 2 | 0 |
+| Over 4 through 8 GiB | 4 | 1 |
+| Over 8 through 16 GiB | 6 | 2 |
+| Over 16 GiB | 8 | 2 |
+
+CPU concurrency caps both columns. A renderer samples the foreground limit
+on creation. It checks optional capacity every 30 frames. In this first
+experiment the optional set is the moving bodies pass on terrain. A started
+batch may finish. If the budget closes, Ray drops those pipelines and
+modules once no body is present or pending and every frame slot that used
+them has returned. It retains the recipe to rebuild on demand.
+
+## Cache and diagnostics
+
+Ray takes a snapshot when the first visible batch finishes. This allows a
+session that terminates Ray on exit to benefit from the next launch. A
+normal teardown joins the writer. Late optional pipelines can miss the
+snapshot. A terminated writer may leave the previous valid cache in place.
+
+Files live in the user's generic cache directory under `ray/pipelines-*.bin`.
+The format from [draft 113](https://github.com/splativerse/ray/pull/113)
+checks the full key and payload checksum. The key includes GPU vendor,
+device, driver, Vulkan cache UUID, compiled shader names and bytes, and
+a versioned digest of pipeline source files listed in CMake. Extend that
+list or bump the contract version when moving pipeline definitions.
+Writers lock, merge a competing update and commit atomically. An unreadable
+file causes a cold start. Saving skips payloads over 256 MiB.
+
+- Set `RAY_LOG_SHADERS=1` for standalone reports. In a session use
+  `log console on shaders` or `log file startup debug shaders` before `go`.
+- Set `RAY_SHADER_BUDGET_MIB=4096` to lower the scheduling ceiling. The
+  physical device and its other allocations remain unchanged.
+- Set `RAY_PIPELINE_CACHE=0` to bypass Ray's cache and fingerprint pass.
+  Worker limits still apply. Use the main build as the unmodified baseline.
+
+A restored byte count means Vulkan accepted an initial cache. Measure
+first interactive frame and frame cost independently. Compare fresh and
+warm driver caches separately before enabling the experiment on main.

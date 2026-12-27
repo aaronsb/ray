@@ -83,7 +83,7 @@ struct RayRenderer::SmoothPass {
         const VkSpecializationMapEntry entry{20, 0, sizeof(show)};
         const VkSpecializationInfo spec{1, &entry, sizeof(show), &show};
         ci.stage.pSpecializationInfo = &spec;
-        check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
+        check(vk->vkCreateComputePipelines(device, r.m_cacheFile.handle, 1, &ci, nullptr, &pipeline));
         vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
     }
     ~SmoothPass() {

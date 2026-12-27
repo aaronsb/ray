@@ -1,6 +1,9 @@
 #pragma once
 
 #include "commands.h"
+#include "shader_cache.h"
+#include "shader_budget.h"
+#include <QSemaphore>
 namespace guides { struct Standpoint; }
 #include "focus.h"
 #include "frame_log.h"
@@ -295,6 +298,10 @@ public:
 
 private:
     QVulkanWindow* m_window;
+    ShaderCache m_cacheFile;
+    std::unique_ptr<QSemaphore> m_compilers;
+    ShaderBudget shaderBudget() const;
+    void manageBodyShaders();
     QVulkanDeviceFunctions* m_devFuncs = nullptr;
     std::unique_ptr<parametric::SceneData> m_scene;
     QString m_scenePath;  // Scene file path (empty = use default)
@@ -396,12 +403,14 @@ private:
         std::map<uint32_t, VkShaderModule> modules; // by pass
         State state = Making;
         size_t taken = 0;
+        uint32_t inFlight = 0;
+        unsigned background = 0;
         std::map<uint32_t, VkPipeline> pass;
         std::vector<VkPipeline> shapes;
     } m_bodyShaders;
     void startBodyShaders(bool urgent);
     BodyShaders::State bodyShaders(); // takes over what is made
-    void endBodyShaders();
+    void endBodyShaders(bool keepPlan = false);
     bool bodiesShow() const;
     void lookAgain();
     QElapsedTimer m_makingSince;
