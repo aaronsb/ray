@@ -272,6 +272,8 @@ public:
     void setRoll(float left); // -1 to 1, for as long as it stays
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
+    std::optional<RayCamera::Vec> orbitPivot() const;
+    void circleTarget(const RayCamera::Vec& pivot, float left, float down);
     void changePace(float steps);
     bool toggleFlight();
     bool setSuperhero(bool on);
@@ -965,6 +967,7 @@ private:
     PointerHold m_pointer;
     pointer::Gesture m_gesture;
     QPointF m_pressAt;
+    std::optional<RayCamera::Vec> m_dragPivot;
     QSet<int> m_walkKeys;
     quint64 m_lastSpace = 0;
     bool m_holding = false, m_keyboard = false, m_wantsPointer = false;

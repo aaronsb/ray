@@ -58,6 +58,22 @@ Vec levelledIn(double heading, double down) { return {std::cos(down) * std::sin(
 } // namespace
 
 int main() {
+#ifndef OTHER_RIG
+    {
+        const Vec pivot{1.2e9, 4e7, -2e8};
+        RayCamera camera;
+        camera.stand(LandFrame::above({0,1,0}),sum(pivot,1.,{20.,10.,1000.}),{0,0,-1},{1,0,0});
+        for (int i=0; i<360; ++i) {
+            camera.orbitAround(pivot,0.,degree);
+            if (i == 90) camera.follow(LandFrame::above({1,0,0}));
+            const auto offset = sum(camera.world(),-1.,pivot);
+            check(std::abs(length(offset)-std::sqrt(1000500.)) < 1e-4 &&
+                  std::abs(dot(offset,camera.worldForward()) + 1000.) < 1e-4 &&
+                  std::abs(dot(offset,camera.worldUp())-10.) < 1e-4, "orbit preserves range and framing");
+        }
+        check(length(sum(camera.world(),-1.,sum(pivot,1.,{20.,10.,1000.}))) < 1e-4, "orbit returns to its start");
+    }
+#endif
     // The scene follows the eye. Neither the direction nor the top of the
     // picture may notice, also in views that lean.
     double worst[2]{};

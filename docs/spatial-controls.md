@@ -7,6 +7,12 @@ Its diameter describes the object. Range measures from the eye. Neither
 changes where you stand. A short click on empty sky clears your pick.
 Holding there switches pointer mode while preserving the pick.
 
+In mouse look, hold the right button and drag to orbit the selected body.
+Without a selection Ray uses the body under the crosshair, the scene’s
+reference body or, in flight above terrain, the local planet. The target
+stays at the same point in the view. Release to look around again. In an
+ordinary geometry scene the pivot is the camera target.
+
 ![The first moon picked among the giant's orbit tracks](media/guide-selection.png)
 
 With the HUD visible, press Esc to release mouse look. Right-click in
