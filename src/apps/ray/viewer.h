@@ -1,5 +1,6 @@
 #pragma once
 #include "ray_renderer.h"
+#include "movie.h"
 #include "scene_session.h"
 #include <QPointer>
 #include <QVulkanInstance>
@@ -38,6 +39,8 @@ class Viewer {
 
   private:
     Settings settings;
+    Movie movie;
+    bool navigation = false;
     QString hudMode, hudBackground;
     QVulkanInstance instance;
     QPointer<RayWindow> shown;

@@ -205,6 +205,7 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/viewer.cpp
     src/apps/ray/command_palette.cpp
     src/apps/ray/viewer_link.cpp
+    src/apps/ray/movie.cpp
     src/apps/ray/viewer_menu.cpp
     src/apps/ray/view.cpp
 )

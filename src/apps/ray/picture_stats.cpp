@@ -84,6 +84,44 @@ QJsonObject RayRenderer::cameraReport() const {
     return result;
 }
 
+void RayRenderer::navigationOverlay(bool on) {
+    if (on) m_navigationClock.start();
+    else m_navigationClock.invalidate();
+    if (on && !m_hudMode) setHud("minimal");
+    m_window->requestUpdate();
+}
+
+// Both the live overlay and the movie use the same lens report as whereami.
+static void drawNavigation(guides::Canvas& canvas, const QJsonObject& pose, qint64 ms, int width, int height) {
+    const auto n = [](double value,int places){ return QString::number(value,'f',places); };
+    const auto pad = [](qint64 value, int places){ return QString::number(value).rightJustified(places,'0'); };
+    const auto time = pad(ms/3600000,2)+":"+pad(ms/60000%60,2)+":"+pad(ms/1000%60,2)+"."+pad(ms%1000,3);
+    auto code = pose["address"].toString();
+    if (code.isEmpty()) {
+        QStringList xyz;
+        for (const auto& p : pose["position"].toArray()) xyz << QString::number(p.toDouble(),'g',7);
+        code = "XYZ " + xyz.join(" ");
+    }
+    const auto label = time + "  " + pose["navigation"].toString() + "  FOV " + n(pose["horizontalFovDeg"].toDouble(),1)
+        + (pose.contains("rollDeg") ? "  ROLL " + n(pose["rollDeg"].toDouble(),1) : QString());
+    // Stable type size through changes of sign, altitude and focal length.
+    const int s = canvas.scale = std::clamp((width-24)/(6*50),1,3);
+    const int columns = std::min(50,(width-24)/(6*s));
+    QStringList rows;
+    for (QString line : {label,code}) {
+        while (line.size()>columns) {
+            const auto comma = line.lastIndexOf(',',columns-1);
+            const auto cut = comma>columns/3 ? comma+1 : columns;
+            rows << line.left(cut);
+            line.remove(0,cut);
+        }
+        rows << line;
+    }
+    double y = height-12.-11*s*rows.size();
+    for (int i=0; i<rows.size(); ++i,y+=11*s)
+        canvas.text({12.,y},rows[i].toStdString(),i ? guides::White : guides::Accent);
+}
+
 QString RayRenderer::whereAmI() const {
     return QString::fromUtf8(QJsonDocument(cameraReport()).toJson(QJsonDocument::Compact));
 }
@@ -264,7 +302,7 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         p.pipeline = graphicsPipeline(m_window->defaultRenderPass(), p.layout, "present_vertex", "plate_color", Draws::OverWindow);
     }
     const int slot = m_window->currentFrame();
-    if ((m_hudMode >= hud::Full || (m_hudMode && m_standpoint)) && width >= 320 && height >= 240) {
+    if ((m_hudMode >= hud::Full || (m_hudMode && (m_standpoint || m_navigationClock.isValid()))) && width >= 320 && height >= 240) {
         if (!p.guidesPipeline) {
             const VkPushConstantRange range{StatsPlate::guideStages, 0, sizeof(StatsPlate::GuidePush)};
             VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -287,6 +325,10 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         if (m_standpoint && view.surface)
             m_standpoint->draw(canvas,view,std::clamp(int(std::round(7*m_window->devicePixelRatio())),4,64));
         if (m_hudMode >= hud::Full) guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
+        if (m_hudMode && m_navigationClock.isValid()) {
+            const auto stamp = movieTime ? movieTime() : -1;
+            drawNavigation(canvas,cameraReport(),stamp < 0 ? m_navigationClock.elapsed() : stamp,int(width),int(height));
+        }
         const auto offset = (slot+1)*StatsPlate::stride - guides::limit*sizeof(guides::Item);
         if (!canvas.items.empty()) {
             std::memcpy(p.map+offset,canvas.items.data(),canvas.items.size()*sizeof(guides::Item));

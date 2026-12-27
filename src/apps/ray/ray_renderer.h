@@ -253,6 +253,8 @@ public:
     bool showStats(bool on);
     bool statsShown() const { return m_showFigures; }
     bool setHud(const QString& mode);
+    std::function<qint64()> movieTime;
+    void navigationOverlay(bool on);
     QJsonObject cameraReport() const;
     QString whereAmI() const;
     bool standpoint(bool on);
@@ -638,6 +640,7 @@ private:
     void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
     bool m_showFigures = false, m_hudSolid = false;
+    QElapsedTimer m_navigationClock;
     int m_hudMode = 0;
     void updatePlate();
     struct StatsPlate;

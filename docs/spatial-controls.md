@@ -69,3 +69,29 @@ desktop theme, so changing a window preference preserves scene identity.
 The overlay uses a reference sphere and a snapshot of up to eight lights.
 It ignores local relief, buildings, clouds and eclipses. A space portrait
 or a studio scene has no mapped ground. The command reports that limitation.
+
+## Navigation overlay and movie capture
+
+`overlay navigation on` shows the address or local XYZ, navigation mode,
+horizontal field of view and timecode. A surface view includes roll.
+The clock starts at activation and follows the playback timeline during
+recording. `overlay navigation off` removes it. `hud off` hides all the
+guides, including this one.
+
+With a visible view, use `record NAME`, `record status` and `record stop`.
+Choose a short name with letters, digits, underscores or hyphens. Ray
+writes a UTC-stamped H.264 MP4 and a JSONL camera log in
+`SPLATIVERSE_OUTPUT`, defaulting to `output` in its working directory.
+Use the `ray` prefix in a shared session. See the [command file
+guide](https://github.com/splativerse/splativerse/blob/main/programs/README.md)
+for automatic cleanup and offline review.
+
+FFmpeg probes VA-API and NVENC before falling back to libx264. The
+viewer reads back the composited Vulkan window, including the visible
+HUD. Encoding and camera log writes run on a worker thread. Resizing
+preserves the starting output size. The worker holds at most one pending
+sample and repeats earlier frames to cover missed time slots at 25 fps.
+In the log, `timeMs` is movie time and `sourceTimeMs` identifies the captured
+sample. The live camera report accompanies the readback. It cannot verify
+what a compositor presented. Keep the window visible and wait for the
+saved paths before shutting down.

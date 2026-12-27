@@ -6,6 +6,7 @@
 #include <QWidget>
 
 Viewer::Viewer(Settings given) : settings(std::move(given)) {
+    movie.window = [this] { return window(); };
     instance.setApiVersion(QVersionNumber(1, 2)); // Match shader target
     if (instance.supportedExtensions().contains("VK_EXT_swapchain_colorspace"))
         instance.setExtensions({"VK_EXT_swapchain_colorspace"});
@@ -108,6 +109,11 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "record") return movie.command(args[1].toString(),session.remark);
+            if (args[0] == "barrier") {
+                session.remark = "Ray barrier " + args[1].toString() + (renderer->travelling() ? " busy" : "");
+                return true;
+            }
             if (args[0] == "cancel-export") {
                 renderer->cancelExport();
                 renderer->expectChange();
@@ -164,7 +170,12 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return true;
             }
             if (args[0] == "overlay") {
-                if (args[1] != "standpoint") { session.remark = "Choose standpoint."; return false; }
+                if (args[1] == "navigation") {
+                    navigation = args[2].toBool();
+                    renderer->navigationOverlay(navigation);
+                    return true;
+                }
+                if (args[1] != "standpoint") { session.remark = "Choose navigation or standpoint."; return false; }
                 if (!renderer->standpoint(args[2].toBool())) {
                     session.remark = "This view has no mapped surface. Open a planet with ground.";
                     return false;
@@ -266,6 +277,8 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
+            window.renderer()->movieTime = [this]{ return movie.timecode(); };
+            if (navigation) window.renderer()->navigationOverlay(true);
             if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);
             if (!hudMode.isEmpty()) window.renderer()->setHud(hudMode);
             if (settings.walk && window.renderer()->here().land) {
