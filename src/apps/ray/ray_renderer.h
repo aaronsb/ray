@@ -537,7 +537,11 @@ private:
     std::shared_ptr<DistantSky> m_distant;
     void takeDistant(parametric::SceneData& scene);
     std::vector<QString> distantPictures() const;
-    void createDistantBuffer(std::vector<uint32_t> pictures);
+    struct DistantMap {
+        uint32_t color = 0, relief = 0;
+        float range = 0;
+    };
+    void createDistantBuffer(std::vector<DistantMap> pictures);
     VkBuffer distantBuffer() const;
     void releaseDistant();
     // How far the camera is from the nearest ball beyond the planet, or a very

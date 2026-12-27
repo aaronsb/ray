@@ -400,6 +400,19 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
 
+A distant surface can also supply relief. A PNG with the text key
+`radiusHeightRange` uses RGB for colour and straight alpha for a linear
+height field. The value is the height span divided by the sphere radius,
+greater than zero and at most one. Alpha 0 and 255 represent the low and
+high ends. Only height differences affect shading. An untagged surface
+keeps spherical lighting. Ring pictures always use alpha for opacity.
+
+Ray filters the scalar map separately from colour, computes slopes along
+the local east and north directions and lights them with the body's star.
+The sphere still sets coverage, the horizon, ring shadows and collision
+bounds. Unresolved points use the mean colour. If the scalar image exceeds
+the texture budget, the colour image still works.
+
 The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
 
 `far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:

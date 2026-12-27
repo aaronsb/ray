@@ -12,8 +12,14 @@ layout(std430, binding=35) readonly buffer DistantThings {
 };
 const int distantRows = 1024; // from the inner edge of the rings to the outer one
 
-vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along) {
-    if (b.picture == 0u) return vec3(1.);
+float distantHeight(uint index, vec2 uv, vec2 a, vec2 c, float edge) {
+    uv.y = clamp(uv.y,edge,1.-edge);
+    return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(index)],pictureSampler)),uv,a,c).r;
+}
+
+vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence) {
+    float light = incidence < 0. ? 1. : incidence;
+    if (b.picture == 0u) return vec3(light);
     vec3 east = cross(b.pole,b.zero);
     float x = dot(n,b.zero), y = dot(n,east), up = clamp(dot(n,b.pole),-1.,1.), wide = max(1.e-6,x*x+y*y);
     vec3 byLongitude = (x*east-y*b.zero)/wide/(2.*PI), byLatitude = (b.pole-up*n)/sqrt(wide)/PI;
@@ -22,7 +28,18 @@ vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along) {
     // One pole must not take color from the other, which follows it in the image.
     float edge = min(.5,.5*max(abs(a.y),abs(c.y))+.5/float(textureSize(nonuniformEXT(sampler2D(pictures[nonuniformEXT(b.picture)],pictureSampler)),0).y));
     at.y = clamp(at.y,edge,1.-edge);
-    return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(b.picture)],pictureSampler)),at,a,c).rgb;
+    // Keep the geometric normal for coverage, terminator and ring shadows.
+    // Differentiate the filtered height in orthogonal local arc lengths.
+    if (b.relief != 0u && incidence > 0. && wide > 1.e-5) {
+        float span = max(.006, max(length(across),length(along)));
+        float r = sqrt(wide);
+        vec2 dx = vec2(span/(2.*PI*r),0.), dy = vec2(0.,span/PI);
+        float du = distantHeight(b.relief,at+dx,a,c,edge)-distantHeight(b.relief,at-dx,a,c,edge);
+        float dv = distantHeight(b.relief,at-dy,a,c,edge)-distantHeight(b.relief,at+dy,a,c,edge);
+        vec3 slope = (du*(x*east-y*b.zero)+dv*(b.pole-up*n))*(b.heightRange/(2.*span*r));
+        light = max(0.,dot(normalize(n-slope),b.sun))*smoothstep(0.,.08,incidence);
+    }
+    return light*textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(b.picture)],pictureSampler)),at,a,c).rgb;
 }
 
 vec4 distantSum(uint strip, float x) {

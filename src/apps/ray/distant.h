@@ -18,7 +18,8 @@ struct Body {
     float toward[3], far, pole[3], inner, zero[3], outer, flat[3], thin, color[3];
     uint32_t picture = 0, strip = 0;
     float reach = 0;
-    uint32_t spare[2]{};
+    uint32_t relief = 0;
+    float heightRange = 0;
     float sun[3]{}, strength = 1;
 };
 static_assert(sizeof(Body) == 112);
