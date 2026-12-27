@@ -183,6 +183,7 @@ bool RayRenderer::setSuperhero(bool on) {
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) {
+        m_walkWaits.reset();
         m_waitToHover = false;
         m_gait = {}, m_gaitAway = {}, m_leant = 0, m_spaceFor = 0;
         m_walker->start(eyeOf(m_camera)), walkFromHere();
@@ -289,7 +290,6 @@ void RayRenderer::setRoll(float left) {
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
-    if (input.forward || input.right || input.up || input.jump) cancelJourney();
     // A tap can end before the next frame.
     if (input.jump && !m_walkInput.jump) m_walker->jump();
     m_walkInput = input;
@@ -299,6 +299,7 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
 bool RayRenderer::toggleFlight() {
     if (!m_walking || !m_land) return false;
     cancelJourney();
+    if (m_walkWaits) return false;
     m_flying = !m_flying;
     if (!m_flying) m_camera.righten();
     m_walker->fly(m_flying);
@@ -427,6 +428,7 @@ bool RayWindow::walkKey(QKeyEvent* event, bool down) {
     const auto other = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
     if (down && key != Qt::Key_Control && other && !(m_holding && other == Qt::ControlModifier)) return false;
     if (event->isAutoRepeat()) return true;
+    if (!down && m_renderer->travelling()) return m_walkKeys.remove(key), true;
     if (down) m_renderer->cancelJourney();
     if (down && key == Qt::Key_Space) {
         // Twice in a row starts and ends flight.

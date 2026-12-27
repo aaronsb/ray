@@ -121,6 +121,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 if (!renderer->walking()) return false;
                 Walker::Input in;
                 in.forward = args[1].toDouble(), in.right = args[2].toDouble(), in.up = args[3].toDouble(), in.run = args[4].toBool();
+                if (in.forward || in.right || in.up) renderer->cancelJourney();
                 renderer->setWalkInput(in);
                 return renderer->walking();
             }
