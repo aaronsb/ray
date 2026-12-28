@@ -586,7 +586,7 @@ int main(int count, char** argument) {
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
-        std::set<std::string> listed;
+        std::set<std::string> listed, materialFields;
         bool bareTerrain = false, coverZero = false, fullSea = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
@@ -595,6 +595,10 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "material") {
+                    materialFields.insert(part);
+                    continue;
+                }
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
@@ -629,6 +633,28 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        for (const auto field : {"liquid", "density", "tension", "ior"})
+            check(materialFields.count(field), std::string("missing material field ") + field, 0);
+        {
+            parametric::SceneData sea;
+            const auto text = "(material sample (type liquid) (density 450) (tension 0.02) (ior 1.27))"
+                              " (surface-gravity 1.6) (planet (seed 5) (sea 1 sample)) (obj-mesh covers \"covers.obj\")";
+            const bool read = parametric::SceneLoader::loadString(text, sea, base);
+            check(read && sea.surfaceGravity && sea.liquids.count(sea.planetSpec.seaOf), "a registered liquid surface", 0);
+            if (read && sea.surfaceGravity && sea.liquids.count(sea.planetSpec.seaOf)) {
+                const auto& fluid = sea.liquids.at(sea.planetSpec.seaOf);
+                const auto material = sea.materials.find(sea.planetSpec.seaOf);
+                check(fluid.density == 450 && fluid.tension == .02f &&
+                      sea.materials.materials().at(material).ior == 1.27f, "optical and wave inputs", 0);
+                const parametric::Waves waves(6, 0, 5e5, *sea.surfaceGravity, fluid);
+                check(!waves.list.empty(), "resolved waves", 0);
+                for (const auto& wave : waves.list) {
+                    const auto k = std::hypot(wave.kx, wave.kz);
+                    const auto dispersion = 1.6 * k + (.02 / 450.) * k * k * k;
+                    check(std::abs(wave.speed * wave.speed / dispersion - 1) < 1e-6, "liquid dispersion", k);
+                }
+            }
+        }
         check(fullSea, "ray --forms advertises continuous sea coverage", 0);
         check(coverZero, "ray --forms advertises explicit zero cloud cover", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");

@@ -69,6 +69,22 @@ beneath a frozen surface and cannot establish the presence of liquid.
 
 The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. Wind tilts the reflection of the sky, clouds and sun. Waves smaller than a pixel spread the reflected light into glitter. A frozen sea keeps its solid color. The walker can walk on either surface.
 
+For an open sea, the `material liquid density tension ior` capability
+lets the caller declare a [liquid](scene-format.md#lakes) before the
+planet and use its name as the final word of `sea`. For example,
+
+```
+(material fluid (type liquid) (density 450) (tension 0.02) (ior 1.27))
+(surface-gravity 1.6)
+(planet (seed 5) (sea 1 fluid))
+```
+
+The terrain report includes `gravityMps2`. An active open sea also
+reports `densityKgM3`, `tensionNPerM` and `refractiveIndex`. Density and
+surface tension govern wave dispersion at the applied gravity. The index
+sets the Fresnel reflectance. The sea still uses the depth-based background
+color above. Frozen surfaces have no active liquid optics or waves.
+
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
 
 ## What it costs

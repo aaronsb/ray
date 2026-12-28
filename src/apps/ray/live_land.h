@@ -84,6 +84,7 @@ struct RayRenderer::LiveLand {
     const double gravity; // surface acceleration shared by liquid waves and solid objects
     double widest = 0;
     void makeWaves();
+    QJsonObject terrainSettings() const;
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
     Vec wavesFrom{};         // their phases count from here, near the camera
