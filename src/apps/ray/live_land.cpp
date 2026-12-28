@@ -1,7 +1,6 @@
 #include "live_land.h"
 #include "land_solids.h"
 #include "forest_density.h"
-#include "fragments.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -221,10 +220,41 @@ void RayRenderer::LiveLand::buildFragments() {
         const auto batch = fragments::build(*planet, home, *fragmentPatch, material);
         if (!batch.accepted) continue;
         const auto key = keyOf(Ground, {int(home[0]), 0, home[1], home[2]});
-        fragmentTiles.emplace(key, FragmentTile{uint32_t(r.m_meshInstances.size()), batch.accepted});
+        const uint64_t bit = uint64_t(1) << fragmentTiles.size();
+        for (int l = 1; l < Planet::levels; ++l)
+            fragmentDescendants[keyOf(Ground, {int(home[0]), l, home[1] >> l, home[2] >> l})] |= bit;
+        auto& tile = fragmentTiles[key];
+        tile.bit = bit;
         fragmentsAccepted += batch.accepted;
-        r.m_meshInstances.push_back({"", {}, UINT32_MAX, r.appendLocalMesh(batch.mesh), false});
+        for (const auto& [octave, group] : batch.groups) {
+            tile.groups.push_back({group.projection, uint32_t(r.m_meshInstances.size()), group.count});
+            r.m_meshInstances.push_back({"", {}, UINT32_MAX, r.appendLocalMesh(group.mesh), false});
+            ++fragmentGroups;
+        }
     }
+}
+
+void RayRenderer::LiveLand::chooseFragments() {
+    wantedTiles = fragmentsWanted = 0;
+    const float pixel = view().pixel;
+    for (auto& [key, tile] : fragmentTiles)
+        for (auto& group : tile.groups) {
+            group.wanted = group.projection.resolves(eyeWorld, pixel, group.wanted);
+            if (!group.wanted) continue;
+            wantedTiles |= tile.bit;
+            fragmentsWanted += group.count;
+        }
+}
+
+bool RayRenderer::LiveLand::refineForFragments(const Node& n) {
+    // A piece on a decimated triangle can float or disappear under a ridge.
+    // Keep its original support. Allow up to 128 extra child slots within
+    // the existing terrain pool, below the 136-slot coast reserve.
+    if (!wantedTiles || n.kind != Ground || !n.tile.level || fragmentSplits >= 32) return false;
+    const auto entry = fragmentDescendants.find(n.key);
+    if (entry == fragmentDescendants.end() || !(wantedTiles & entry->second)) return false;
+    ++fragmentSplits;
+    return true;
 }
 
 WaveClock RayRenderer::LiveLand::seaClock() const {
@@ -635,7 +665,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
     const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
     n.away = outside.length();
     n.aside = std::hypot(outside[0], outside[2]);
-    if (splits(n)) {
+    if (splits(n) || refineForFragments(n)) {
         Node* child[4]{};
         bool all = true;
         // Where the buffer has no room for one of the four, this one stays, and
@@ -715,9 +745,10 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
             const auto& n = node(*t);
             const auto transform = placed(n, frame);
             r.m_meshInstances[groundBase(n)].xform = transform;
-            if (const auto* batch = fragmentsOn(n)) r.m_meshInstances[batch->instance].xform = transform;
+            if (const auto* batch = fragmentsOn(n))
+                for (const auto& group : batch->groups) r.m_meshInstances[group.instance].xform = transform;
         }
-        r.moveInstances(cmd, firstGround, groundSlots + uint32_t(fragmentTiles.size()));
+        r.moveInstances(cmd, firstGround, groundSlots + fragmentGroups);
         moveSky(cmd);
         for (auto* t : store->of(TileStore::Trees))
             if (t && t->used + 2 >= now) plantAll(cmd, node(*t));
@@ -897,9 +928,18 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     // Rays meet the ground and whole trees, but no Gaussians.
     std::vector<uint64_t> before[kinds][2], after[2];
     const auto list = [&](int k, std::vector<uint64_t>* to) {
-        for (auto* n : shown[k]) to[k == Forest && n->tile.level].push_back(n->stamp);
+        for (auto* n : shown[k]) {
+            to[k == Forest && n->tile.level].push_back(n->stamp);
+            // Groups can cross a pixel threshold while terrain stays put.
+            // Include active instances in the same change test as the tile.
+            if (k == Ground && !fragmentTiles.empty())
+                if (const auto* batch = fragmentsOn(*n))
+                    for (const auto& group : batch->groups)
+                        if (group.wanted) to[0].push_back((uint64_t(1) << 63) | group.instance);
+        }
     };
     for (int k = 0; k < kinds; ++k) list(k, before[k]);
+    if (!fragmentTiles.empty()) chooseFragments();
     // Qt has waited for the last frame that had the place of this one.
     store->begin(now, now - std::min<uint64_t>(now, uint64_t(r.m_window->concurrentFrameCount())));
     store->pin(!maps.empty() || !nearWork.empty()); // which read tiles
@@ -920,6 +960,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->send([&](TileStore::Tile& t) { place(cmd, node(t)), ++placedNow; }, [&] { return !first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000); }); // more while the first view fills in
         r.m_frameLog.step("choose");
         store->walk();
+        fragmentSplits = 0;
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
             if (k == Forest && !vegetated()) continue;
@@ -1084,8 +1125,8 @@ void RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
     rec.tile = n.bits();
     r.moveInstances(cmd, groundBase(n), 1);
     if (const auto* batch = fragmentsOn(n)) {
-        r.m_meshInstances[batch->instance].xform = rec.xform;
-        r.moveInstances(cmd, batch->instance, 1);
+        for (const auto& group : batch->groups) r.m_meshInstances[group.instance].xform = rec.xform;
+        r.moveInstances(cmd, batch->groups.front().instance, uint32_t(batch->groups.size()));
     }
     rebuilt.push_back(&n);
 }

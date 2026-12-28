@@ -3,6 +3,7 @@
 #include "cartesian_flight.h"
 #include "cloud_map.h"
 #include "ground_split.h"
+#include "fragments.h"
 #include "land_frame.h"
 #include "sea_sample.h"
 #include "journey.h"
@@ -15,6 +16,7 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 // A landscape that grows around the camera. Tiles of ground, whole plants
@@ -148,7 +150,15 @@ struct RayRenderer::LiveLand {
     uint32_t skyBase(const Node& n) const { return firstSky + uint32_t(n.slot) * skyEach; }
     const Frame& frameOf(const Node& n) const { return aloft(n.kind) ? sky : frame; }
     uint32_t groundBase(const Node& n) const { return firstGround + uint32_t(n.slot); }
-    struct FragmentTile { uint32_t instance, count; };
+    struct FragmentGroup {
+        fragments::Projection projection;
+        uint32_t instance, count;
+        bool wanted = false;
+    };
+    struct FragmentTile {
+        uint64_t bit;
+        std::vector<FragmentGroup> groups;
+    };
     const FragmentTile* fragmentsOn(const Node& n) const {
         if (fragmentTiles.empty() || n.tile.level) return nullptr;
         const auto it = fragmentTiles.find(keyOf(Ground, n.tile));
@@ -182,7 +192,14 @@ struct RayRenderer::LiveLand {
   private:
     std::shared_ptr<const parametric::FragmentPatch> fragmentPatch;
     std::map<uint64_t, FragmentTile> fragmentTiles;
-    uint32_t fragmentsAccepted = 0;
+    // Each occupied L0 tile owns one bit. Ancestors know all their
+    // descendants, so visiting a node never scans individual fragments.
+    std::unordered_map<uint64_t, uint64_t> fragmentDescendants;
+    uint64_t wantedTiles = 0;
+    uint32_t fragmentsAccepted = 0, fragmentsWanted = 0, fragmentGroups = 0;
+    int fragmentSplits = 0;
+    void chooseFragments();
+    bool refineForFragments(const Node& n);
     void buildFragments();
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;

@@ -511,13 +511,25 @@ channel in [0, 1]. The limits are 8 MiB, 4,096 pieces, 64 distinct float RGB
 triples, 64 occupied level-zero tiles and 800 pieces per tile. A malformed or
 over-budget resource rejects the scene.
 
-Each occupied tile contributes at most one mesh to the local ray tree, with
-up to 32 triangles per piece. Pieces follow their support tile when the frame
-moves. They disappear as a group when the tile coarsens, so ascent can show a
-visible transition. There is no distant representation, fine-grain shading,
-collision or motion for the pieces yet. The camera sample's `terrain.fragments`
-reports the patch ID, support, supplied count, accepted count, count submitted
-with active tiles before visibility tests, and the number of nonempty tiles.
+Ray groups each tile’s pieces into powers of two by longest axis, with up to
+32 triangles per piece. It measures the largest piece in each group at the
+distance to the nearest point in the group’s bounding box. A group enters
+the local ray tree at 0.7 pixels and leaves below 0.5 pixels. A longer lens
+or a taller image keeps smaller features visible at a given distance.
+
+While a group is visible, the terrain selector asks for its original support
+triangles even when the surrounding hills coarsen. Pieces and ground share
+the same transform across frame changes. Each terrain traversal allows 32
+extra splits within the existing tile pool. A group with unavailable support
+waits. This can still cause a visible transition under pressure. There is no
+distant proxy, fine-grain shading, collision or motion for these pieces yet.
+
+The camera sample’s `terrain.fragments` reports ID, support, tile and group
+counts, `extraSplits`, `supplied` and `accepted`. The accepted pieces divide
+into `resolved` (full geometry submitted before visibility tests), `proxy`
+(currently zero), `subpixel` (below the group threshold) and `unavailable`
+(requested but lacking active support). `submitted` counts resolved and
+proxy pieces together.
 
 ### Bare ground
 

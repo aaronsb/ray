@@ -126,15 +126,39 @@ void append(parametric::Mesh& mesh, const FragmentPatch::Item& item, QVector3D f
 }
 } // namespace
 
+bool Projection::resolves(const Planet::Vec& eye, double pixel, bool held) const {
+    if (!(pixel > 0)) return false;
+    double distance2 = 0;
+    for (int k = 0; k < 3; ++k) {
+        const double delta = eye[k] - std::clamp(eye[k], lo[k], hi[k]);
+        distance2 += delta * delta;
+    }
+    // Hysteresis around a subpixel footprint. Reversing near a threshold
+    // should not keep rebuilding the tree or flashing groups in and out.
+    const double reach = spanM / (pixel * (held ? .5 : .7));
+    return distance2 <= reach * reach;
+}
+
 Batch build(const Planet& planet, const FragmentPatch::Home& home, const FragmentPatch& patch, const MaterialFor& material) {
     Batch batch;
     const auto tile = planet.surface({int(home[0]), 0, home[1], home[2]});
     for (const auto& item : patch.tiles.at(home))
         if (const auto foot = contact(planet, tile, item, patch.frozen)) {
-            append(batch.mesh, item, *foot, material(item.albedo));
+            const auto span = *std::max_element(item.axes.begin(), item.axes.end());
+            auto& group = batch.groups[std::ilogb(span)];
+            append(group.mesh, item, *foot, material(item.albedo));
+            group.projection.spanM = std::max(group.projection.spanM, span);
+            ++group.count;
             ++batch.accepted;
         }
-    batch.mesh.computeNormals();
+    for (auto& [octave, group] : batch.groups) {
+        group.mesh.computeNormals();
+        Vec3 lo, hi;
+        group.mesh.computeBounds(lo, hi);
+        const auto& o = tile.origin;
+        group.projection.lo = {o[0]+lo.x, o[1]+lo.y, o[2]+lo.z};
+        group.projection.hi = {o[0]+hi.x, o[1]+hi.y, o[2]+hi.z};
+    }
     return batch;
 }
 } // namespace fragments

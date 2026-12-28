@@ -9,8 +9,20 @@ namespace fragments {
 // Coordinates relative to the same L0 tile origin as the rendered support.
 // Combining a tile's pieces lets each have its own dimensions and material
 // without creating an acceleration structure per pebble.
-struct Batch {
+// World-space bounds in double precision stay fixed across scene rebases.
+// Compare the largest piece to a pixel at the nearest part of the group.
+struct Projection {
+    parametric::Planet::Vec lo, hi;
+    double spanM = 0;
+    bool resolves(const parametric::Planet::Vec& eye, double pixel, bool held) const;
+};
+struct Group {
     parametric::Mesh mesh;
+    Projection projection;
+    uint32_t count = 0;
+};
+struct Batch {
+    std::map<int, Group> groups; // one per octave of the longest axis
     uint32_t accepted = 0;
 };
 using MaterialFor = std::function<uint32_t(const parametric::FragmentPatch::Color&)>;

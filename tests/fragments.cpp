@@ -124,24 +124,48 @@ int main() {
     // puts its longer axis along +Y. Both contacts are at the tile corner.
     const auto verify = [&](const Planet& planet, const FragmentPatch& input, float w, float d, float h, float burial) {
         const auto batch = fragments::build(planet, home, input, material);
-        if (batch.accepted != 1 || !closedConvex(batch.mesh)) return false;
-        for (const auto& tri : batch.mesh.triangles)
+        if (batch.accepted != 1 || batch.groups.size() != 1) return false;
+        const auto& mesh = batch.groups.begin()->second.mesh;
+        if (!closedConvex(mesh)) return false;
+        for (const auto& tri : mesh.triangles)
             if (tri.materialId != 7) return false;
-        for (const auto& v : batch.mesh.vertices)
+        for (const auto& v : mesh.vertices)
             if (!(std::abs(v.normal.length() - 1) < .0001)) return false;
         Vec3 lo, hi;
-        batch.mesh.computeBounds(lo, hi);
+        mesh.computeBounds(lo, hi);
         const auto foot = planet.surface({int(home[0]), 0, home[1], home[2]}).at(0, 0);
         return std::abs(hi.x - lo.x - d) < .0001 && std::abs(hi.y - lo.y - w) < .0001 &&
                std::abs(hi.z - lo.z - h) < .0001 && std::abs(lo.z + burial - foot[2]) < .0001;
     };
     CHECK(verify(a, *patch, 1.2f, .6f, .4f, .12f));
     CHECK(verify(b, *flakes, .08f, .05f, .03f, .005f));
-    const auto first = shape(fragments::build(a, home, *patch, material).mesh);
+    const auto first = shape(fragments::build(a, home, *patch, material).groups.at(0).mesh);
     auto other = *patch;
     other.tiles.at(home).front().id = "other";
     auto changed = fragments::build(a, home, other, material);
-    CHECK(closedConvex(changed.mesh) && first != shape(changed.mesh));
-    CHECK(first == shape(fragments::build(a, home, *patch, material).mesh));
+    const auto& changedMesh = changed.groups.at(0).mesh;
+    CHECK(closedConvex(changedMesh) && first != shape(changedMesh));
+    CHECK(first == shape(fragments::build(a, home, *patch, material).groups.at(0).mesh));
+
+    // The support point is in double world metres even at the nominal
+    // planetary radius. Both sizes start visible. At the old tile cutoff
+    // only the larger one remains, and a longer lens resolves both again.
+    auto mixed = *patch;
+    auto piece = flakes->tiles.at(home).front();
+    piece.id = "chip";
+    mixed.tiles[home].push_back(piece);
+    const auto batch = fragments::build(a, home, mixed, material);
+    CHECK(batch.accepted == 2 && batch.groups.size() == 2);
+    const auto& large = batch.groups.at(0).projection;
+    const auto& small = batch.groups.at(-4).projection;
+    const double pixel = .8 / 600;
+    const auto above = [&](double metres) { return Planet::Vec{0, 0, large.hi[2] + metres}; };
+    CHECK(small.resolves(above(2), pixel, false));
+    CHECK(!small.resolves(above(206), pixel, true));
+    CHECK(small.resolves(above(206), pixel / 4, false));
+    CHECK(large.resolves(above(206), pixel, false) && large.resolves(above(800), pixel, true));
+    CHECK(!large.resolves(above(1500), pixel, false) && large.resolves(above(1500), pixel, true));
+    CHECK(!large.resolves(above(2000), pixel, true));
+    CHECK(shape(batch.groups.at(0).mesh) == first);
     return 0;
 }
