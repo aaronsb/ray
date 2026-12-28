@@ -28,6 +28,14 @@ int main() {
     CHECK(near(Journey(begin, begin).sample(.5).height, 2., .001));
     const Journey polar(Place{"1", 89.9999, 0}, Place{"1", 89.9999, 180});
     CHECK(land_math::dot(polar.sample(.49).forward(), polar.sample(.51).forward()) > .98);
+    const Journey descent(Place{"1", 22, -133.61, 5000000, 10, -72},
+                          Place{"1", 22, -132, 412, 100, -10});
+    for (int i=0; i<=100; ++i) {
+        const auto at = descent.sample(i*.01);
+        // The central sightline must keep intersecting the reference sphere.
+        CHECK(at.pitch < 0 && (Planet::radius+at.height)*std::cos(at.pitch*place_math::degree) < Planet::radius);
+    }
+    CHECK(near(route.sample(.5).pitch, -24., .001));
     CHECK(hud::rows(hud::Off, begin, {}, &route, false, false).empty());
     const auto flying = hud::rows(hud::Minimal, begin, {}, &route, true, false);
     CHECK(flying.at(1).value == "Esc");

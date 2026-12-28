@@ -53,7 +53,13 @@ struct Journey {
         const double bearing = p.heading + (1-enter)*startOffset + (1-leave)*endOffset;
         p.heading = std::fmod((distance > 50. ? bearing : turn) + 1080., 360.);
         const double pitch = start.pitch + ease(t)*(finish.pitch-start.pitch);
-        p.pitch = pitch + weight*(-24.-pitch);
+        // The visible limb drops below the local horizontal in orbit.
+        // Look into the disc while travelling, preserving both endpoint
+        // attitudes and the usual low-altitude and vertical approaches.
+        constexpr double radius = parametric::Planet::radius;
+        const double dip = std::acos(radius / (radius + std::max(0., p.height))) / place_math::degree;
+        const double cruise = -std::clamp(dip + 12., 24., 89.);
+        p.pitch = pitch + weight*(cruise-pitch);
         return p;
     }
 

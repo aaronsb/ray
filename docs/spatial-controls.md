@@ -164,3 +164,9 @@ scale, reference radius in metres and simulated gravity in m/s². This
 reads the procedural surface once per command with no image readback.
 For a scene without spherical ground, `terrain.none` explains why the
 sample is unavailable.
+
+On a curved flight across a surface the cruise pitch follows the visible
+horizon. In orbit the horizon is well below the local horizontal. Ray aims
+12 degrees into the disc with a depression of 24 to 89 degrees, blending
+back to the requested attitude at each end. A straight vertical trip keeps
+the original pitch interpolation.
