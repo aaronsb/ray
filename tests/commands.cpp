@@ -162,11 +162,27 @@ int main(int argc, char** argv) {
     QString reason;
     parametric::LightList loaded;
     CHECK(EpochLighting::read(epoch,loaded,reason));
+    const auto withSky = [&](QJsonArray args) {
+        args << -1e12 << 0 << 0 << -1 << 0 << 1 << 0 << 1 << 0 << 0;
+        CHECK(refusal(args).isEmpty());
+        const auto result = EpochLighting::read(args,loaded,reason);
+        CHECK(result && result->sky && result->sky->base == -1e12);
+        CHECK(result->sky->transform({1,0,0}) == (EpochSky::Vec{0,0,-1}));
+        args[args.size()-3] = -1;
+        CHECK(!EpochLighting::read(args,loaded,reason)); // reflection
+        args[args.size()-3] = .5;
+        CHECK(!EpochLighting::read(args,loaded,reason)); // non-unit
+        args.removeLast();
+        CHECK(!refusal(args).isEmpty() && !EpochLighting::read(args,loaded,reason));
+        return 0;
+    };
+    CHECK(withSky(epoch) == 0);
     CHECK(!EpochLighting::read(pair,loaded,reason));
     loaded.directional.emplace().shadow = true;
     CHECK(!EpochLighting::read(epoch,loaded,reason));
     const auto lights = EpochLighting::read(pair,loaded,reason);
-    CHECK(lights && lights->extra && lights->extra->shadow && lights->extra->enabled());
+    CHECK(withSky(pair) == 0);
+    CHECK(lights && !lights->sky && lights->extra && lights->extra->shadow && lights->extra->enabled());
     CHECK(lights->extra->toward[0] == 1. && lights->extra->local.r == .3f);
     for (const auto& [i,bad] : std::map<int,double>{{7,0},{14,-2},{17,1e-100},{20,1e-100}}) {
         auto args = pair;

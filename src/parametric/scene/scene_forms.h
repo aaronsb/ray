@@ -12,7 +12,7 @@ inline constexpr const char* sceneForms[] = {
     "directional toward color intensity shadow epoch-lights",
     "distant at r axis turn color light picture rings track focus epoch-focus",
     "emitter", "epoch",
-    "far-lights",
+    "far-lights epoch-axes",
     "floor", "gaussians", "include planet/bare.inc", "instance", "lake", "lamp", "land", "let", "light",
     "local-solid box",
     "material liquid density tension ior",

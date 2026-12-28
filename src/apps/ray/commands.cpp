@@ -49,6 +49,9 @@ std::vector<Argument> epochArguments(bool pair) {
         number("INTENSITY",0,1e6),number("AMBIENT",0,1e6),number("RADIUS",0,90)};
     if (pair) args.insert(args.end(), {number("X2"), number("Y2"), number("Z2"),
         number("R2",0,1), number("G2",0,1), number("B2",0,1), number("INTENSITY2",0,1000)});
+    args.push_back({"SKY_BASE",Type::Number,-1e12,1e12,true});
+    for (const char* axis : {"XX","XY","XZ","YX","YY","YZ","ZX","ZY","ZZ"})
+        args.push_back({axis,Type::Number,-1.000001,1.000001,true});
     return args;
 }
 Argument whole(const char* name, double least, double most) { return {name, Type::Whole, least, most}; }
@@ -167,9 +170,9 @@ const std::vector<Command>& table() {
          {word("TOKEN")}, "restore-view TOKEN"},
         {"epoch-sun", "view", "Preview primary light", "Preview a world-space sun and anchored waves at an explicit epoch.",
          epochArguments(false),
-         "epoch-sun 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27"},
+         "epoch-sun 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27", {}, nullptr, "Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame.", true},
         {"epoch-lights", "view", "Preview two lights", "Preview both world-space directional lights together at an explicit epoch.",
-         epochArguments(true), "epoch-lights 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27 1 0 0 1 0.8 0.6 0.5"},
+         epochArguments(true), "epoch-lights 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27 1 0 0 1 0.8 0.6 0.5", {}, nullptr, "Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame.", true},
         {"epoch-focus", "view", "Follow a rotating focus", "Preview the orientation and light of the loaded distant focus with the camera attached.",
          {number("REQUEST",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),number("TO",-1e12,1e12),
           word("ID",1),number("CX",-1e16,1e16),number("CY",-1e16,1e16),number("CZ",-1e16,1e16),

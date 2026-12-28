@@ -625,6 +625,7 @@ private:
     void takeDistant(parametric::SceneData& scene);
     const std::vector<parametric::Distant>& distantBodies() const;
     void reportDistant(QJsonObject& sample) const;
+    bool orientSky(const std::optional<EpochSky>& sky);
     void createDistantBuffer(std::vector<distant::Surface> pictures);
     VkBuffer distantBuffer() const;
     void releaseDistant();

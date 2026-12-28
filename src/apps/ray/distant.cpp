@@ -13,6 +13,8 @@
 struct RayRenderer::DistantSky {
     std::vector<parametric::Distant> bodies;
     parametric::FarLights lights;
+    std::optional<EpochSky> sky;
+    bool skySubmitted = false;
     std::vector<distant::Surface> pictures;
     std::vector<uint32_t> strips; // of each body
     uint32_t firstLight = 0;                // row in distantData
@@ -110,7 +112,23 @@ void RayRenderer::restoreFocusGain(VkCommandBuffer cmd) {
         qInfo("Retained focus exposure gain %.9g",double(previous->gain));
 }
 
+bool RayRenderer::orientSky(const std::optional<EpochSky>& sky) {
+    if (!sky) return !m_distant || !m_distant->sky;
+    if (!m_distant || m_distant->lights.lights.empty() || !m_epochSeconds ||
+        sky->base != m_sceneEpochSeconds.value_or(*m_epochSeconds)) return false;
+    m_distant->sky = sky;
+    m_distant->skySubmitted = false;
+    return true;
+}
+
 void RayRenderer::reportDistant(QJsonObject& sample) const {
+    if (m_distant && m_distant->sky && m_epochSeconds) {
+        QJsonArray axes;
+        for (const auto& axis : m_distant->sky->columns)
+            for (double v : axis) axes.append(v);
+        sample["farLights"] = QJsonObject{{"epochSeconds",*m_epochSeconds},{"sceneEpochSeconds",m_distant->sky->base},
+            {"loadedFromWorld",axes},{"submitted",m_distant->skySubmitted}};
+    }
     if (!m_distant || m_distant->bodies.empty()) return;
     auto report = distant::report(m_distant->bodies, m_distant->pictures);
     if (!m_ground && report.contains("focusId")) report["focusSubmitted"] = m_distant->focusSubmitted;
@@ -215,7 +233,7 @@ bool RayRenderer::distantShown() const { return m_distant && m_distant->shown; }
 
 void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
     m_visibleGuides.clear();
-    if (m_distant) m_distant->shown = m_distant->focusSubmitted = false;
+    if (m_distant) m_distant->shown = m_distant->focusSubmitted = m_distant->skySubmitted = false;
     if (!m_distant || !m_distant->buffer || !m_passPipelines.count(36) || !m_levelPass || !m_camera.frame()) return;
     // With an open lens the words that tell of the sky belong to the lens, and a view of the insides shows no light.
     if (showing() != Show::Picture || m_render.aperture > 0 || pc.sliceCount != 1) return;
@@ -247,8 +265,13 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     if (m_hudMode || m_walking) for (const auto& item : view) m_visibleGuides.push_back(item.index);
     distant::Head head;
     head.count[0] = uint32_t(view.size()), head.count[1] = lights ? distant::cells : 0, head.count[2] = d.firstLight;
-    for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 3; ++k) head.axes[j][k] = float(scene.axis[j][size_t(k)]);
+    // Only the directional catalogue uses these axes. Distant bodies
+    // already arrive in world coordinates and keep their separate bindings.
+    for (int j = 0; j < 3; ++j) {
+        const auto axis = d.sky ? d.sky->transform(scene.axis[j]) : scene.axis[j];
+        for (int k = 0; k < 3; ++k) head.axes[j][k] = float(axis[size_t(k)]);
+    }
+    if (d.sky) d.skySubmitted = true;
     for (size_t i = 0; i < view.size(); ++i) {
         head.body[i] = view[i].body;
         if (d.bodies[view[i].index].focus > 0) d.focusSubmitted = true;

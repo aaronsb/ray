@@ -243,8 +243,9 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
         return;
     }
 
-    advance(); // also read by the anchored sea packet on this frame
     const auto& lighting = std::get<EpochLighting>(m_pendingEpoch->update);
+    if (!orientSky(lighting.sky)) return finishEpoch(false);
+    advance(); // also read by the anchored sea packet on this frame
     if (lighting.matches(m_lights)) return;
     m_lights.sun = lighting.sun;
     m_lights.directional = lighting.extra;

@@ -2,13 +2,40 @@
 #include "../../parametric/lights/lights.h"
 #include <QJsonArray>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <iterator>
+
+// A direction in current world coordinates resolves into the static angular
+// catalogue loaded with the scene. Never accumulate deltas across ticks.
+struct EpochSky {
+    using Vec = std::array<double,3>;
+    double base = 0;
+    std::array<Vec,3> columns{};
+    Vec transform(const Vec& v) const {
+        Vec out{};
+        for (int i=0;i<3;++i)
+            for (int j=0;j<3;++j) out[i] += columns[j][i] * v[j];
+        return out;
+    }
+    bool valid() const {
+        const auto& x = columns[0];
+        const auto& y = columns[1];
+        const auto& z = columns[2];
+        auto dot = [](const Vec& a, const Vec& b) {return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
+        for (int i=0;i<3;++i)
+            for (int j=0;j<=i;++j)
+                if (!(std::abs(dot(columns[i],columns[j]) - (i==j ? 1. : 0.)) <= 1e-6)) return false;
+        return std::isfinite(base) && dot(z,{x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]}) > 0;
+    }
+};
 
 // Only the existing directional slots may change. World axes are authoritative,
 // so moving the render origin between request and submission is harmless.
 struct EpochLighting {
     parametric::SunLight sun;
     std::optional<parametric::GroundDirectional> extra;
+    std::optional<EpochSky> sky;
 
     // The shared command table checks count, types, finite values and ranges
     // before dispatch. Validate both directions before publishing either.
@@ -27,7 +54,18 @@ struct EpochLighting {
             for (int i = 0; i < 3; ++i) toward[i] = a[first+i].toDouble() / length;
             return true;
         };
-        EpochLighting result{loaded.sun, loaded.directional};
+        EpochLighting result{loaded.sun, loaded.directional, {}};
+        const int offset = pair ? 21 : 14;
+        if (a.size() != offset) {
+            if (a.size() != offset+10) return refuse("Expected a complete sky frame.");
+            EpochSky frame;
+            frame.base = a[offset].toDouble();
+            int k = offset+1;
+            for (auto& axis : frame.columns)
+                for (auto& v : axis) v = a[k++].toDouble();
+            if (!frame.valid()) return refuse("Sky axes must be a right-handed orthonormal frame.");
+            result.sky = frame;
+        }
         auto& sun = result.sun;
         if (!direction(5, sun.toward)) return refuse("The solar direction must be a unit vector.");
         sun.r = a[8].toDouble();
