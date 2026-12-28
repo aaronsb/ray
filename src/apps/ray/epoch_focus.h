@@ -1,0 +1,88 @@
+#pragma once
+
+#include "ray_camera.h"
+#include "../../parametric/scene/distant.h"
+#include <QJsonArray>
+
+// The scene supplies one rigid reference sphere. Change only its orientation.
+// The focus scale describes physical metres per scene unit and cancels out
+// in this rotation. Avoid round trips through local floats or map angles.
+struct EpochFocus {
+    using Sphere = parametric::Distant;
+    using Vec = Sphere::Vec;
+    size_t index;
+    Vec axis;
+    double turn;
+
+    // commands::refusal has checked types, bounds and arity.
+    static std::optional<EpochFocus> read(const QJsonArray& a, const std::vector<Sphere>& bodies, QString& reason) {
+        const auto refuse = [&](const char* why) {
+            reason = QString::fromLatin1(why);
+            return std::nullopt;
+        };
+        const auto focus = std::find_if(bodies.begin(), bodies.end(), [](const Sphere& b) { return b.focus > 0; });
+        if (focus == bodies.end() || QString::fromStdString(focus->name) != a[5].toString())
+            return refuse("The loaded focus does not match.");
+        const Vec center{a[6].toDouble(),a[7].toDouble(),a[8].toDouble()};
+        if (focus->at != center || focus->radius != a[9].toDouble() || focus->focus != a[10].toDouble())
+            return refuse("A change of center, radius or scale requires a reload.");
+        const Vec pole{a[11].toDouble(),a[12].toDouble(),a[13].toDouble()};
+        if (!(std::abs(std::sqrt(land_math::dot(pole,pole)) - 1.) <= 1e-8))
+            return refuse("The focus axis must be a unit vector.");
+        return EpochFocus{size_t(focus-bodies.begin()), land_math::unit(pole), a[14].toDouble()*M_PI/180};
+    }
+
+    // The same meridian used by the shader, including the inverted pole.
+    // Project it back onto the equator before constructing the rotation.
+    static std::array<Vec,3> basis(const Sphere& sphere) {
+        using namespace land_math;
+        const Vec east = unit(cross(sphere.axis, sphere.zero()));
+        return {east, sphere.axis, cross(east, sphere.axis)};
+    }
+
+    void orient(Sphere& body) const { body.axis = axis; body.turn = turn; }
+
+    std::optional<RayCamera> follow(const RayCamera& camera, const std::vector<Sphere>& bodies, QString& reason) const {
+        const auto refuse = [&](const char* why) {
+            reason = QString::fromLatin1(why);
+            return std::nullopt;
+        };
+        if (!camera.frame() || index >= bodies.size() || !(camera.distance() > 0))
+            return refuse("No world camera for the focus.");
+        using namespace land_math;
+        const auto& source = bodies[index];
+        Sphere next;
+        orient(next);
+        const auto from = basis(source), to = basis(next);
+        const auto rotate = [&](const Vec& v) {
+            Vec out{};
+            for (int k=0; k<3; ++k) {
+                const double projection = dot(from[k], v);
+                for (int i=0; i<3; ++i) out[i] += to[k][i]*projection;
+            }
+            return out;
+        };
+        const auto offset = [](Vec a, const Vec& b) {
+            for (int i=0; i<3; ++i) a[i] -= b[i];
+            return a;
+        };
+        Vec eye = rotate(offset(camera.world(),source.at));
+        for (int i=0; i<3; ++i) eye[i] += source.at[i];
+        const Vec forward = rotate(camera.worldForward()), up = rotate(camera.worldUp());
+        if (!(dot(eye,eye) >= 1 && std::abs(dot(forward,forward)-1) < 1e-6 &&
+              std::abs(dot(up,up)-1) < 1e-6 && std::abs(dot(forward,up)) < 1e-6))
+            return refuse("The transformed camera is invalid.");
+        for (const auto& b : bodies) {
+            const auto delta = offset(eye,b.at);
+            const auto limit = b.radius*1.001;
+            if (dot(delta,delta) < limit*limit)
+                return refuse("The camera would enter a distant sphere.");
+        }
+        RayCamera result = camera;
+        result.stand(*camera.frame(),eye,forward,cross(forward,up),true);
+        for (const auto& point : {eye,result.worldTarget()})
+            for (const auto value : point)
+                if (!(std::abs(value) <= 1e18)) return refuse("The transformed camera is out of range.");
+        return result;
+    }
+};

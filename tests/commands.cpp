@@ -184,6 +184,14 @@ int main(int argc, char** argv) {
     pair[20] = 0;
     const auto off = EpochLighting::read(pair,loaded,reason);
     CHECK(off && !off->matches(loaded) && !off->extra->enabled() && off->extra->shadow);
+    const QJsonArray focus{"epoch-focus",1,1,0,60,"globe",0,0,1e16,500,1000,0,1,0,90};
+    CHECK(refusal(focus).isEmpty());
+    for (const auto& [i,bad] : std::map<int,QJsonValue>{{1,1.5},{2,0},{3,1e12+1},{4,-1e12-1},
+            {5,""},{6,-1e17},{8,1e17},{9,0},{10,0},{11,3},{14,1e6+1}}) {
+        auto args = focus;
+        args[i] = bad;
+        CHECK(!refusal(args).isEmpty());
+    }
     auto shortEpoch = epoch;
     shortEpoch.removeLast();
     CHECK(!refusal(shortEpoch).isEmpty());
@@ -399,7 +407,7 @@ int main(int argc, char** argv) {
         }
         for (int width : {40, 80, 100})
             for (const auto& text : {everything(width), help("help", width), help("help exposure", width)})
-                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")) || line == "  " + usage(get("epoch-sun")) || line == "  " + usage(get("epoch-lights")));
+                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")) || line == "  " + usage(get("epoch-sun")) || line == "  " + usage(get("epoch-lights")) || line == "  " + usage(get("epoch-focus")));
     }
 
     // The block of keys

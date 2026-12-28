@@ -241,7 +241,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
     if (m_epochSeconds) result["epochSeconds"] = *m_epochSeconds;
     if (m_sceneEpochSeconds) {
         result["sceneEpochSeconds"] = *m_sceneEpochSeconds;
-        result["epochScope"] = m_lights.directional ? "directional-light-preview" : "primary-light-preview";
+        result["epochScope"] = !m_ground ? "focus-rotation-preview" : m_lights.directional ? "directional-light-preview" : "primary-light-preview";
     }
     if (rendered) {
         result["timeSeconds"] = v.seconds;

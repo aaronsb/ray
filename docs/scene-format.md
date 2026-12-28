@@ -660,7 +660,7 @@ The sphere still sets coverage, the horizon, ring shadows and collision
 bounds. Unresolved points use the mean colour. If the scalar image exceeds
 the texture budget, the colour image still works.
 
-The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
+The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. Their centres stay fixed. An attached camera can [follow a rotating focus](scene-controls.md#preview-a-rotating-focus) in a groundless scene. Distant bodies cast no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
 
 `far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:
 

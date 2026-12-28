@@ -2,6 +2,7 @@
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
 #include "../src/apps/ray/distant_report.h"
+#include "../src/apps/ray/epoch_focus.h"
 #include "../src/apps/ray/air_tables.h"
 #include "../src/apps/ray/standpoint.h"
 #include "../src/apps/ray/spectral_profile.h"
@@ -113,7 +114,66 @@ static bool refused(const std::string& text, const std::string& folder, const st
     return ok;
 }
 
+static void followFocus() {
+    std::vector<Distant> sky(2);
+    auto& focus = sky.back();
+    focus.name = "globe";
+    focus.at = {41111240,56522753,77323369};
+    focus.radius = 3420201;
+    focus.focus = 16.978795434486;
+    focus.rings = Distant::Rings{5e6,6e6,"strip.png"};
+    focus.light = Distant::Light{{1,0,0},.25};
+    const QJsonArray command{"epoch-focus",1,21,0,60,"globe",41111240,56522753,77323369,
+                             3420201,16.978795434486,0,1,0,90};
+    QString reason;
+    for (int index : {5,6,7,8,9,10,12}) {
+        auto bad = command;
+        if (index == 5) bad[index] = "other";
+        else bad[index] = command[index].toDouble()+1;
+        check(!EpochFocus::read(bad,sky,reason) && !reason.isEmpty(), "wrong focus frame", index);
+    }
+    RayCamera camera;
+    const Vec start{41111240,56522753,87323369};
+    camera.filmScale = .8f;
+    camera.setDistance(1e7);
+    camera.stand(LandFrame::above(start),start,{0,0,-1},{1,0,0});
+    const auto request = EpochFocus::read(command,sky,reason);
+    check(request && request->index == 1,"the explicit focus may be last",0);
+    if (!request) return;
+    const Vec east{51111240,56522753,77323369};
+    sky.front().at = east;
+    sky.front().radius = 500;
+    check(!request->follow(camera,sky,reason) && focus.turn == 0 && camera.world() == start,
+          "reject moving into another body before changing either camera or focus",0);
+    sky.front().at = {1e10,0,0};
+    const auto attached = request->follow(camera,sky,reason);
+    check(bool(attached),"quarter turn",0);
+    if (!attached) return;
+    request->orient(focus);
+    const auto close = [](Vec a, Vec b, double tolerance) {
+        return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]) < tolerance;
+    };
+    check(close(attached->world(),east,1e-6) && close(attached->worldTarget(),focus.at,1e-6) &&
+          close(attached->worldForward(),{-1,0,0},1e-12) && close(attached->worldUp(),{0,1,0},1e-12) &&
+          attached->rolled() && attached->filmScale==camera.filmScale && attached->distance()==camera.distance(),
+          "rotate the offset and basis, preserve lens",0);
+    check(focus.rings && focus.rings->outer == 6e6 && focus.light->strength == .25 && sky.front().turn == 0,
+          "keep radial strip, lights and siblings",0);
+    EpochFocus flip{1,{0,-1,0},0};
+    const auto inverted = flip.follow(*attached,sky,reason);
+    check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&
+          close(inverted->worldForward(),{0,0,1},1e-12), "inverted pole",0);
+    if (!inverted) return;
+    flip.orient(focus);
+    EpochFocus restore{1,{0,1,0},0};
+    const auto restored = restore.follow(*inverted,sky,reason);
+    check(restored && close(restored->world(),start,1e-6) &&
+          close(restored->worldForward(),camera.worldForward(),1e-12) &&
+          close(restored->worldUp(),camera.worldUp(),1e-12), "reverse both changes",0);
+}
+
 int main(int count, char** argument) {
+    followFocus();
     {
         // The focus may follow the reporting limit. The picture bytes include
         // alpha but exclude scanline padding, metadata and the file name.
@@ -681,7 +741,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool spectra = false;
+        bool spectra = false, rotation = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -692,6 +752,10 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "epoch-focus") {
+                    rotation = true;
+                    continue; // live command, not a scene form
+                }
                 if (name == "viewpoint" && part == "launch") continue; // viewer option, covered by launch_viewpoint.py
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
                 if (name == "local-solid") {
@@ -779,6 +843,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
+        check(rotation, "distant focus preview",0);
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
         check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow","epoch-lights"},
               "directional capabilities", 0);

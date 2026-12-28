@@ -17,6 +17,7 @@ struct RayRenderer::DistantSky {
     uint32_t firstLight = 0;                // row in distantData
     VkBuffer buffer{};
     VkDeviceMemory memory{};
+    bool focusSubmitted = false;
     bool shown = false;     // balls, in the last picture
     std::vector<char> sent; // of the head of the buffer, which changes with the view
 };
@@ -33,9 +34,15 @@ const std::vector<parametric::Distant>& RayRenderer::distantBodies() const {
     return m_distant ? m_distant->bodies : empty;
 }
 
+void RayRenderer::orientFocus(const EpochFocus& focus) {
+    focus.orient(m_distant->bodies[focus.index]);
+}
+
 void RayRenderer::reportDistant(QJsonObject& sample) const {
-    if (m_distant && !m_distant->bodies.empty())
-        sample["distant"] = distant::report(m_distant->bodies, m_distant->pictures);
+    if (!m_distant || m_distant->bodies.empty()) return;
+    auto report = distant::report(m_distant->bodies, m_distant->pictures);
+    if (!m_ground && report.contains("focusId")) report["focusSubmitted"] = m_distant->focusSubmitted;
+    sample["distant"] = report;
 }
 
 // The strip of a ring lies from left to right. More lines are taken together.
@@ -130,7 +137,7 @@ bool RayRenderer::distantShown() const { return m_distant && m_distant->shown; }
 
 void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
     m_visibleGuides.clear();
-    if (m_distant) m_distant->shown = false;
+    if (m_distant) m_distant->shown = m_distant->focusSubmitted = false;
     if (!m_distant || !m_distant->buffer || !m_passPipelines.count(36) || !m_levelPass || !m_camera.frame()) return;
     // With an open lens the words that tell of the sky belong to the lens, and a view of the insides shows no light.
     if (showing() != Show::Picture || m_render.aperture > 0 || pc.sliceCount != 1) return;
@@ -164,7 +171,10 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     head.count[0] = uint32_t(view.size()), head.count[1] = lights ? distant::cells : 0, head.count[2] = d.firstLight;
     for (int j = 0; j < 3; ++j)
         for (int k = 0; k < 3; ++k) head.axes[j][k] = float(scene.axis[j][size_t(k)]);
-    for (size_t i = 0; i < view.size(); ++i) head.body[i] = view[i].body;
+    for (size_t i = 0; i < view.size(); ++i) {
+        head.body[i] = view[i].body;
+        if (d.bodies[view[i].index].focus > 0) d.focusSubmitted = true;
+    }
     const auto* bytes = reinterpret_cast<const char*>(&head);
     std::vector<char> now(bytes, bytes + offsetof(distant::Head, body) + view.size() * sizeof(distant::Body));
     if (now != d.sent) {

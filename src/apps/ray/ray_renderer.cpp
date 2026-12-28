@@ -959,8 +959,9 @@ void RayRenderer::startNextFrame() {
         }
     }
 
-    const bool preview = m_epochSun && !m_epochFence;
-    if (preview) applyEpoch(m_window->currentCommandBuffer());
+    const bool preview = m_pendingEpoch && !m_epochFence;
+    const bool followFocus = preview && std::holds_alternative<EpochFocus>(m_pendingEpoch->update);
+    if (preview && !followFocus) applyEpoch(m_window->currentCommandBuffer());
     adoptSplats();
     if (m_land) {
         if (!m_landStarted) m_landStarted = showLevels(true) || !m_ground;
@@ -1016,6 +1017,8 @@ void RayRenderer::startNextFrame() {
     if (m_motion.pending()) samplePointer(interval);
     if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
     else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
+    // Compose with this frame's sampled controls before following the focus.
+    if (followFocus && m_pendingEpoch) applyEpoch(m_window->currentCommandBuffer());
     const auto around = m_camera.target();
     const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
     if (orbit != m_reportedOrbit) {
@@ -1111,7 +1114,7 @@ void RayRenderer::startNextFrame() {
         m_submitted = submitted;
     else
         m_submitted.reset();
-    if (preview && m_epochSun) fenceEpoch();
+    if (preview && m_pendingEpoch) fenceEpoch();
     if (m_timeFirstSubmit && m_submitted) {
         m_timeFirstSubmit = false;
         shaderTiming::event("submitted", 0);

@@ -49,6 +49,8 @@ namespace distant { struct Surface; }
 #include "../../parametric/materials/material.h"
 #include "../../parametric/lights/lights.h"
 #include "epoch_lights.h"
+#include "epoch_focus.h"
+#include <variant>
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
 #include "ray_camera.h"
@@ -347,14 +349,16 @@ private:
     void applyView(VkCommandBuffer cmd);
     qint64 m_sceneSerial;
     std::optional<double> m_epochSeconds, m_sceneEpochSeconds; // the latter only during preview
-    struct EpochSun {
+    struct PendingEpoch {
         qint64 id;
         double seconds;
-        EpochLighting lighting;
+        std::variant<EpochLighting, EpochFocus> update;
         QDeadlineTimer deadline;
         QJsonObject view;
     };
-    std::optional<EpochSun> m_epochSun;
+    std::optional<PendingEpoch> m_pendingEpoch;
+    bool focusReady(QString& reason) const;
+    void orientFocus(const EpochFocus& focus);
     VkFence m_epochFence = VK_NULL_HANDLE;
     QTimer m_epochPoll;
     void applyEpoch(VkCommandBuffer cmd);
