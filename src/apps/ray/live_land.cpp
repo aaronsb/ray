@@ -46,6 +46,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (ball) {
         QElapsedTimer spent;
         spent.start();
+        if (ball->gas) gas.emplace(*ball->gas);
         planet.emplace(planetOf(*ball));
         const Vec home = planet->home();
         body = ball->name();

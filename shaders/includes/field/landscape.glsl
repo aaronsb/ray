@@ -13,6 +13,9 @@ layout(std430, binding=30) buffer Canopy {
     float airThick, airSkyShare;
     uint groundless, airReserved;
     vec4 referenceSun;
+    vec4 gasScatter; // per metre at the datum, w is scale height in metres or 0 for legacy air
+    vec4 gasAbsorb;  // per metre at the datum
+    vec4 referenceDay; // sky calibration for explicit gas
     vec4 groundThermal; // base and normal absorbed flux, W/m². Last two components reserved.
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };

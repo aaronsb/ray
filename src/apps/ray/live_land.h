@@ -1,4 +1,5 @@
 #pragma once
+#include "air_tables.h"
 #include "cartesian_flight.h"
 #include "cloud_map.h"
 #include "ground_split.h"
@@ -147,6 +148,7 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::optional<parametric::PlanetSpec::Thermal> thermal;
+    std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well
     std::optional<Weather> weather;

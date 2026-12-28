@@ -128,9 +128,7 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
 
 // The air between a place and what it sees, roughly as for the camera.
 vec3 airBetween(vec3 color, vec3 from, vec3 dir, float far) {
-    vec3 end = from+far*dir;
-    vec3 way = airWay(airHeight(from),airHeight(end),airRadius*dir.y+dot(end,dir),far,airRadius);
-    vec3 stays = exp(-airThick*(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z));
+    vec3 stays = airTransmission(from,dir,far);
     return color*stays+airSky(normalize(vec3(dir.x,max(dir.y,.02),dir.z)))*(1.-stays);
 }
 

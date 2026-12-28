@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "snow.h"
+#include "gas.h"
 
 namespace parametric {
 
@@ -98,6 +99,7 @@ struct PlanetSpec {
     std::optional<SeaWind> seaWind;
     struct Thermal { float base, normal; }; // absorbed W/m², constant and additional at normal incidence
     std::optional<Thermal> thermal;
+    std::optional<GasColumn> gas;
     std::string name() const {
         std::string out = std::to_string(seed);
         if (heightMap) return out + "-map-" + heightMap->id;

@@ -175,7 +175,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
 float RayRenderer::startSun() const {
     float x, sine, z;
     m_lights.sun.getDirection(x, sine, z);
-    return sine < .02f || m_lights.sun.ofPlanet || m_air < 1 ? .5f : sine;
+    return sine < .02f || m_lights.sun.ofPlanet || m_air < 1 || (m_land && m_land->gas) ? .5f : sine;
 }
 
 void RayRenderer::WorldTree::createCanopy() {
@@ -246,17 +246,33 @@ void RayRenderer::WorldTree::createCanopy() {
     // After the clouds, the light in the air along each block of pixels, the
     // tables of the air, a map of the sky, the shadows of hills, and the shade
     // of clouds along lines from the eye, as in field/air.glsl.
-    const AirTables air(r.m_lights.haze(), r.m_air);
-    head.atmosphere.density = float(r.m_air);
-    head.atmosphere.groundless = !r.m_ground;
-    if (r.m_air < 1) {
-        // The scene states sunlight below Earth air, even in a vacuum.
-        // Reuse the actual sky table that will be uploaded below.
-        const AirTables earth(r.m_lights.haze());
+    // A scene states sunlight below the legacy Earth atmosphere. Keep
+    // this reference independent of the selected column's optical depth.
+    const AirTables earth(r.m_lights.haze());
+    std::optional<AirTables> thin;
+    if (r.m_air < 1) thin.emplace(r.m_lights.haze(), r.m_air);
+    const auto& air = r.m_land && r.m_land->gas ? *r.m_land->gas : thin ? *thin : earth;
+    auto& medium = head.atmosphere;
+    medium.density = float(r.m_air);
+    medium.groundless = !r.m_ground;
+    if (air.gas || thin) {
         const double sine = r.startSun();
         const auto ground = earth.sunlight(sine, 0);
-        for (size_t k = 0; k < 3; ++k) head.atmosphere.referenceSun[k] = float(std::max(1e-3, ground[k]));
-        head.atmosphere.skyShare = float(air.sky(sine) / earth.sky(sine));
+        for (int k = 0; k < 3; ++k) {
+            medium.referenceSun[k] = float(std::max(1e-3, ground[k]));
+            medium.referenceDay[k] = float(earth.sky(sine, k) + 1.e-8);
+        }
+        medium.skyShare = float(air.sky(sine) / earth.sky(sine));
+    }
+    if (const auto& gas = air.gas) {
+        for (int k = 0; k < 3; ++k) {
+            medium.gasScatter[k] = float(gas->scatter[k] / gas->height);
+            medium.gasAbsorb[k] = float(gas->absorb[k] / gas->height);
+        }
+        medium.gasScatter[3] = float(gas->height);
+        // Exposure and ambient hints only. Direct optics use the coefficients.
+        const double peak = *std::max_element(gas->scatter.begin(), gas->scatter.end());
+        medium.density = float(std::min(1., peak / (.0000331 * 8000)));
     }
     constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
     nearStart = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16 + farBytes; // after the local and distant cloud shadows

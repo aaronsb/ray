@@ -398,6 +398,51 @@ That still works with `bare`, though the loader reads all the plant files.
 
 `(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
 
+### Clear gas columns
+
+If `ray --forms` lists `gas` under `planet`, a scene can supply the optical
+depths of a cloudless atmosphere directly. For example, in a scene
+under `scenes/planet` use
+
+```lisp
+(include "bare.inc")
+(planet (seed 1) (bare 0.25 0.22 0.19) (cover 0)
+        (gas (height 5684.93) (scatter 0.219955 0.408884 1.02774)
+             (absorb 0 0 0)))
+(sun (toward 0 0 1) (intensity 3.6) (haze 0.000025))
+```
+
+`height` is the exponential scale height H in metres from 1,000 to
+20,000. Each triple gives dimensionless vertical optical depths for
+640, 550 and 440 nm, in that order. Each depth must be nonnegative.
+Scattering plus absorption may reach 8 per band. Specify both triples,
+including explicit zeros. A gas column replaces `air`, requires ground
+and `(cover 0)`, and includes no default ozone or suspended particles.
+For an unsupported profile a caller can explicitly select a legacy
+preview. Omit the numeric column to keep the existing Earth model.
+
+At the datum each coefficient per metre is its optical depth divided
+by H. It decreases by a factor of e with each H above the datum. The
+stated depth is integrated to infinity. The renderer uses a 100 km top,
+so the applied fraction is `1 − exp(−100000 / H)`. The radius remains
+6,371 km. Scattering uses the Rayleigh phase function. Absorption
+removes light without generating a scattered source. Camera rays and
+reflected rays share the same transmission calculation.
+
+Scene sunlight retains the legacy thin-air convention. Set the
+reference color and intensity for the sun under Earth air at 30°
+elevation. The `haze` setting still calibrates that reference and enables
+landscape features such as exposure. It adds no aerosol to the numeric
+column. For visual comparisons hold exposure fixed. Sky ambient light,
+multiple scattering and the three wavelength bands remain approximations.
+
+Camera and site reports include `terrain.gas` with the applied inputs,
+`wavelengthNm`, `referenceRadiusM`, `topM`, `columnFraction` and
+`zenithTransmission` at the datum. With the primary enabled a site
+report adds `surfaceHeightM`, `primaryCosine` and `primaryTransmission`
+for the centre sample. These transmissions come from the same lookup
+table as the rendered light and exclude terrain shadows.
+
 ### Thermal emission from dry ground
 
 When `ray --forms` lists `thermal` on the `planet` line, Ray accepts

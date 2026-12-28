@@ -34,6 +34,27 @@ float ozoneAlong(float low, float high, float c, float k) {
     sum += (ub-um)*(ozoneAt(m)+4.f*ozoneAt(low+u*(c+k*u))+ozoneAt(b));
     return sum/6.f;
 }
+// One exponential gas layer. Restrict integration to the same top as
+// the CPU tables and keep density constant below the reference surface.
+float gasUp(float low, float high, float c, float radius, float size, float top) {
+    high = min(top,high);
+    if (high <= low) return 0.f;
+    float k = max(1.e-12f,(1.f-c*c)/(2.f*(radius+low))), base = 0.f;
+    if (low < 0.f) {
+        base = airReach(min(0.f,high)-low,c,k);
+        if (high <= 0.f) return base;
+        c += 2.f*k*base;
+        low = 0.f;
+    }
+    return base+airLayer(size,low,high-low,c,k);
+}
+float gasWay(float a, float b, float past, float far, float radius, float size, float top) {
+    if (past <= 0.f) return gasUp(b,a,min(1.f,-past/(radius+b)),radius,size,top);
+    if (past >= far) return gasUp(a,b,min(1.f,(past-far)/(radius+a)),radius,size,top);
+    float more = b*(2.f*radius+b)-past*past, low = more/(sqrt(max(0.f,radius*radius+more))+radius);
+    return gasUp(low,a,0.f,radius,size,top)+gasUp(low,b,0.f,radius,size,top);
+}
+
 // From the lowest place of a way up to one of its ends. c is the slope there.
 vec3 airUp(float low, float high, float c, float radius) {
     float k = max(1.e-12f,(1.f-c*c)/(2.f*(radius+low))), rise = max(0.f,high-low);

@@ -79,11 +79,14 @@ float airMu(vec3 p, vec3 sun) { return (airRadius*sun.y+dot(p,sun))/(airRadius+m
 // The scene gives the light of the sun as it reaches the ground. On a planet
 // that is where the scene started, or it would never get dark. High places
 // get more of it, and get it whiter.
-vec3 airGround(vec3 sun) { return airThick != 1. ? referenceSun.rgb : max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
+vec3 airGround(vec3 sun) { return gasScatter.w > 0. || airThick != 1. ? referenceSun.rgb : max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
 // Light of the sky at the ground, also after sunset. A little stays at night.
 vec3 airDay(float mu) { return airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,0.)*float(airBounce-1))+1.e-8; }
 // The same against the day at the start.
-vec3 airDayShare(float mu) { return airSkyShare*airDay(mu)/airDay(standColor[4].w); }
+vec3 airDayShare(float mu) {
+    if (gasScatter.w > 0.) return airDay(mu)/referenceDay.rgb;
+    return airSkyShare*airDay(mu)/airDay(standColor[4].w);
+}
 vec3 airGain(vec3 p, vec3 sun) { return airSun(airHeight(p),airMu(p,sun))/airGround(sun); }
 
 // Distances of the steps for the map of the sky: dense near the camera. From
@@ -249,10 +252,20 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, float lit, inout vec3 left
     float c = dot(dir,sun), t = .5*(a+b), g = .8;
     vec3 p = pc.camPos+t*dir;
     float h = airHeight(p), mu = airMu(p,sun);
-    vec3 layer = airLayers(h);
-    if (layer.x < 1.e-6 && layer.z <= 0.) return vec3(0.);
-    float haze = canopyPlace.w*layer.y;
-    vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
+    vec3 blue, lost;
+    float haze = 0.;
+    if (gasScatter.w > 0.) {
+        if (h >= airTop) return vec3(0.);
+        float density = exp(-max(0.,h)/gasScatter.w);
+        blue = gasScatter.rgb*density;
+        lost = blue+gasAbsorb.rgb*density+1.e-12;
+    } else {
+        vec3 layer = airLayers(h);
+        if (layer.x < 1.e-6 && layer.z <= 0.) return vec3(0.);
+        haze = canopyPlace.w*layer.y;
+        blue = airBlue*layer.x;
+        lost = blue+haze+airOzone*layer.z+1.e-12;
+    }
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
     vec3 through = exp(-lost*(b-a));
@@ -353,7 +366,10 @@ void adaptEye() {
     float now = standColor[0].w > 0. ? standColor[0].w : 1.;
     float height = max(airHeight(pc.camPos),0.), night = 0.;
     float thin = height; // where the air of the Earth is as thin
-    if (airThick < 1.) thin = min(height-8000.*log(max(airThick,1.e-30)),1.e6+height);
+    if (airThick < 1.) {
+        float scaleHeight = gasScatter.w > 0. ? gasScatter.w : 8000.;
+        thin = min(height-scaleHeight*log(max(airThick,1.e-30)),1.e6+height);
+    }
     if (airThick == 0.) thin = 1.e6+height;
     if (standColor[4].w > 0.) { // on a planet
         vec3 sun, any;
@@ -393,13 +409,15 @@ void adaptEye() {
     standColor[0].w = exposureStep(now,want,float(pc.sliceIndex)*1.e-6);
 }
 
-// Two slices in one cell, each as its green and two shares of 12 bits.
+// Two slices per cell. Numeric columns may scatter no green at all, so
+// store total intensity and two 12-bit fractions for those profiles.
 vec2 airPack(vec3 c) {
     vec2 share = round(4095.*c.rb/max(1.e-20,c.r+c.g+c.b));
-    return vec2(c.g,4096.*share.x+share.y);
+    return vec2(gasScatter.w > 0. ? c.r+c.g+c.b : c.g,4096.*share.x+share.y);
 }
 vec3 airUnpack(vec2 v) {
     float red = floor(v.y/4096.), blue = v.y-4096.*red;
+    if (gasScatter.w > 0.) return v.x*vec3(red,max(0.,4095.-red-blue),blue)/4095.;
     return v.x*vec3(red,1.,blue)/vec3(max(1.,4095.-red-blue),1.,max(1.,4095.-red-blue));
 }
 
@@ -462,7 +480,7 @@ vec3 airLight(vec3 dir, float far) {
     if (fromHigh()) {
         // From high up all air lies far off in a thin layer, which the blocks
         // miss. Little else is in view there, so each pixel follows its ray.
-        const float layer = 70000.;
+        float layer = gasScatter.w > 0. ? airTop : 70000.;
         float level = airRadius*dir.y+dot(pc.camPos,dir), over = high*(2.*airRadius+high);
         float groundInside = groundDiscriminant(dir,level,over);
         float inside = groundInside+layer*(2.*airRadius+layer);
@@ -506,10 +524,20 @@ vec3 airLight(vec3 dir, float far) {
     }
     return light;
 }
+// The same extinction applies to the direct ray and reflected paths.
+vec3 airTransmission(vec3 from, vec3 dir, float far) {
+    vec3 end = from+far*dir;
+    float a = airHeight(from), b = airHeight(end), past = airRadius*dir.y+dot(end,dir);
+    if (gasScatter.w > 0.) {
+        float way = gasWay(a,b,past,far,airRadius,gasScatter.w,airTop);
+        return exp(-(gasScatter.rgb+gasAbsorb.rgb)*way);
+    }
+    vec3 way = airWay(a,b,past,far,airRadius);
+    return exp(-airThick*(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z));
+}
 // What the air between the camera and a surface does to its color.
 vec3 throughAir(vec3 color, vec3 dir, float far) {
-    vec3 end = pc.camPos+far*dir, way = airWay(airHeight(pc.camPos),airHeight(end),airRadius*dir.y+dot(end,dir),far,airRadius);
-    return color*exp(-airThick*(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z))+airLight(dir,far);
+    return color*airTransmission(pc.camPos,dir,far)+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().

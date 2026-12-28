@@ -67,6 +67,7 @@ namespace {
 using std::exp;
 using std::sqrt;
 #include "../../../shaders/includes/ground_thermal.glsl"
+QJsonArray bands(const AirTables::Vec& v) { return {v[0],v[1],v[2]}; }
 QJsonArray thermalBands(float kelvin) {
     return {thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen), thermalRadiance(kelvin,thermalBlue)};
 }
@@ -101,6 +102,13 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     const bool enabled = r.m_lights.sun.intensity >= .001f;
     out["primaryTowardWorld"] = direction;
     out["primaryEnabled"] = enabled;
+    if (gas) {
+        const auto& column = *gas->gas;
+        out["gas"] = QJsonObject{{"heightM",column.height},{"scatter",bands(column.scatter)},{"absorb",bands(column.absorb)},
+            {"wavelengthNm",QJsonArray{640,550,440}},{"topM",AirTables::top},{"referenceRadiusM",AirTables::radius},
+            {"columnFraction",-std::expm1(-AirTables::top / column.height)},
+            {"zenithTransmission",bands(gas->sunlight(1,0))}};
+    }
     if (thermal) {
         const float normalK = thermalKelvin(thermal->base + thermal->normal);
         out["thermal"] = QJsonObject{{"baseWm2",thermal->base},{"normalWm2",thermal->normal},
@@ -274,7 +282,7 @@ QString RayRenderer::siteSample() const {
         const place_math::Axes axes(*here);
         const auto& planet = *m_land->planet;
         constexpr double radius = 100., cell = 2.;
-        const auto toward = m_land->thermal ? m_land->primaryToward() : Planet::Vec{};
+        const auto toward = m_land->primaryToward();
         const auto sample = [&](double east, double north) {
             const auto angle = std::hypot(east,north) / Planet::radius;
             Planet::Vec point{};
@@ -296,7 +304,17 @@ QString RayRenderer::siteSample() const {
         terrain["radiusM"] = radius;
         terrain["cellM"] = cell;
         terrain["referenceRadiusM"] = Planet::radius;
-        terrain["center"] = sample(0,0);
+        const auto center = sample(0,0);
+        terrain["center"] = center;
+        if (m_land->gas && terrain["primaryEnabled"].toBool()) {
+            auto profile = terrain["gas"].toObject();
+            const double h = std::max(0.,center["groundM"].toDouble() + center["depthM"].toDouble());
+            const double mu = std::clamp(land_math::dot(axes.up,toward),-1.,1.);
+            profile["surfaceHeightM"] = h;
+            profile["primaryCosine"] = mu;
+            profile["primaryTransmission"] = bands(m_land->gas->sunlight(mu,h));
+            terrain["gas"] = profile;
+        }
         terrain["east"] = sample(radius,0);
         terrain["west"] = sample(-radius,0);
         terrain["north"] = sample(0,radius);

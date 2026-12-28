@@ -592,7 +592,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields;
-        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -613,6 +613,7 @@ int main(int count, char** argument) {
                     continue;
                 }
                 if (name == "planet" && part == "thermal") thermalForm = true;
+                if (name == "planet" && part == "gas") gasForm = true;
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
@@ -647,6 +648,53 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(gasForm, "ray --forms advertises numeric gas", 0);
+        {
+            using namespace parametric;
+            const std::string globe = "(obj-mesh covers \"covers.obj\") (planet (seed 1) ";
+            const std::string gas = "(gas (height 5684.93) (scatter .22 .35 0) (absorb 0 .05 1))";
+            SceneData clear;
+            const bool loaded = SceneLoader::loadString(globe + gas + "(cover 0))", clear, base);
+            check(loaded && clear.planetSpec.gas && clear.planetSpec.gas->height == 5684.93,
+                  "gas and cloud cover resolve together", 0);
+            if (clear.planetSpec.gas) {
+                const AirTables column(*clear.planetSpec.gas);
+                const auto through = column.sunlight(1,0);
+                check(column.scattering(0)[2] == 0 && column.extinction(0)[2] > 0, "pure absorption has no source", 0);
+                check(std::abs(through[0]-std::exp(-.22)) < .001 && std::abs(through[1]-std::exp(-.40)) < .001 &&
+                      std::abs(through[2]-std::exp(-1.)) < .001, "zenith transmission includes absorption once", through[1]);
+                check(column.sunlight(-1,0)[0] == 0 && column.sunlight(.2,0)[0] < through[0],
+                      "a longer path attenuates the primary", 0);
+            }
+            for (const auto bad : {gas, "(air 1) (cover 0)" + gas, "(ground off) (cover 0)" + gas, "(cover .5)" + gas,
+                                   "(cover 0)" + gas + gas, "(cover 0) (thermal 0 0)" + gas,
+                                   std::string("(cover 0) (gas (height 8000) (scatter 0 0 0))")}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(globe + bad + ")", rejected, base), "incompatible gas accepted", 0);
+            }
+            for (const auto bad : {"(height 999)", "(height 20001)", "(height 1000) (height 2000)",
+                                   "(height 1200) (dust 0)"}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(globe + "(cover 0) (gas " + bad + " (scatter 1 1 1) (absorb 0 0 0)))", rejected, base),
+                      "invalid gas height or unsupported component accepted", 0);
+            }
+            for (const auto bad : {"1 0", "-1 0 0", "0 0 8", "nan 0 0"}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(globe + "(cover 0) (gas (height 8000) (scatter " + bad + ") (absorb 0 0 1)))", rejected, base),
+                      "invalid gas optical depth accepted", 0);
+            }
+            for (double h : {1000., 20000.}) {
+                const AirTables test(GasColumn{h,{8,0,0},{0,8,0}});
+                const auto through = test.sunlight(1,0);
+                const double expected = std::exp(-8 * (1 - std::exp(-AirTables::top/h)));
+                check(std::abs(through[0]/expected - 1) < .035 && through[0] == through[1] && through[2] == 1,
+                      "bounded optical depths preserve vacuum and finite-top extinction",through[0]);
+                bool finite = true;
+                for (const auto& row : test.cells)
+                    for (int band = 0; band < 3; ++band) finite &= std::isfinite(row[band]) && row[band] >= 0;
+                check(finite, "multiple scatter stays finite at the envelope", h);
+            }
+        }
         check(thermalForm, "ray --forms advertises ground emission", 0);
         {
             using namespace thermal;

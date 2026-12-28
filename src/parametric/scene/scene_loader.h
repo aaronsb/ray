@@ -356,6 +356,8 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
+            if (data.planetSpec.gas && (loader.planetKeys_.count("air") || !data.ground || data.cloudCover != 0))
+                throw std::runtime_error("gas needs ground and (cover 0) and replaces the air field");
             if (data.planetSpec.thermal && (!data.ground || data.air != 0 || data.planetSpec.sea != 0 || !data.planetSpec.lakes.empty()))
                 throw std::runtime_error("thermal needs dry ground in a vacuum (ground on, air 0, sea 0, no lakes)");
             if (!data.planet && data.planetSpec.seaWind) throw std::runtime_error("sea-wind needs a planet");
@@ -894,7 +896,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "sea") {
@@ -962,6 +964,24 @@ public:
                     if (!p[k + 1].isNumber() || !(p[k + 1].asNumber() >= 0 && p[k + 1].asNumber() <= 1)) refuse(p, what);
                     color[k] = float(p[k + 1].asNumber());
                 }
+            } else if (key == "gas") {
+                auto& gas = spec.gas.emplace();
+                std::set<std::string> seen;
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto part = named(p[j], "gas takes height, scatter and absorb");
+                    if (!seen.insert(part).second) refuse(p[j], "duplicate gas " + part);
+                    if (part == "height") {
+                        gas.height = number(p[j], "gas height", GasColumn::minHeight, GasColumn::maxHeight, false);
+                    } else if (part == "scatter" || part == "absorb") {
+                        PhysicsScene::arity(p[j], 3);
+                        auto& depth = part == "scatter" ? gas.scatter : gas.absorb;
+                        for (int k = 0; k < 3; ++k)
+                            depth[k] = PhysicsScene::number(p[j][k + 1], 0, GasColumn::maxDepth, "gas " + part);
+                    } else refuse(p[j], "unknown gas property " + part);
+                }
+                if (seen.size() != 3) refuse(p, "gas needs height, scatter and absorb");
+                for (int k = 0; k < 3; ++k)
+                    if (gas.depth(k) > GasColumn::maxDepth) refuse(p, "combined gas depth exceeds 8");
             } else if (key == "thermal") {
                 PhysicsScene::arity(p, 2);
                 spec.thermal = PlanetSpec::Thermal{
@@ -980,7 +1000,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air and ground, not " + key);
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");
