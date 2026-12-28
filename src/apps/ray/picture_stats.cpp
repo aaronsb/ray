@@ -93,6 +93,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (planet) {
         out["referenceRadiusM"] = planet->referenceRadius();
+        out["radiusExplicit"] = radiusExplicit;
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();

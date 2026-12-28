@@ -148,6 +148,7 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::optional<parametric::PlanetSpec::Thermal> thermal;
+    bool radiusExplicit = false;
     std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well

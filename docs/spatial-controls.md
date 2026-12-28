@@ -187,6 +187,9 @@ sample is unavailable.
 
 On a curved flight across a surface the cruise pitch follows the visible
 horizon. In orbit the horizon is well below the local horizontal. Ray aims
-12 degrees into the disc with a depression of 24 to 89 degrees, blending
-back to the requested attitude at each end. A straight vertical trip keeps
-the original pitch interpolation.
+up to 12 degrees inside the disc on an orbital approach, with a minimum
+cruise depression of 24 degrees. If both endpoint sightlines hit the body,
+the route interpolates the offset from straight down as a fraction of its
+apparent angular radius. This keeps the centre of the view on a small moon
+while its disc grows during descent. A vertical trip skips the cruise turn.
+The requested attitudes at departure and arrival are preserved.

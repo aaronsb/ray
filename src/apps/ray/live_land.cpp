@@ -48,6 +48,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         spent.start();
         if (ball->gas) gas.emplace(*ball->gas);
         planet.emplace(planetOf(*ball));
+        radiusExplicit = ball->radiusM.has_value();
         const Vec home = planet->home();
         body = ball->name();
         frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());

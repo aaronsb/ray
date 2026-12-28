@@ -35,6 +35,15 @@ int main() {
         // The central sightline must keep intersecting the reference sphere.
         CHECK(at.pitch < 0 && (Planet::radius+at.height)*std::cos(at.pitch*place_math::degree) < Planet::radius);
     }
+    const Place orbit{"moon", 22, 17, 5000000, 10, -89.21};
+    const Place site{"moon", 1.5, -12.09, 3012, 100, -10};
+    for (const auto& flight : {Journey(orbit, site, 260118), Journey(site, orbit, 260118)}) {
+        for (int i = 0; i <= 200; ++i) {
+            const auto at = flight.sample(i / 200.);
+            CHECK(at.pitch < 0 && (flight.radius + at.height) *
+                  std::cos(at.pitch * place_math::degree) < flight.radius);
+        }
+    }
     CHECK(near(route.sample(.5).pitch, -24., .001));
     CHECK(hud::rows(hud::Off, begin, {}, &route, false, false).empty());
     const auto flying = hud::rows(hud::Minimal, begin, {}, &route, true, false);

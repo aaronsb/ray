@@ -53,12 +53,19 @@ struct Journey {
         const double turn = p.heading + startOffset + ease(t)*std::remainder(endOffset-startOffset, 360.);
         const double bearing = p.heading + (1-enter)*startOffset + (1-leave)*endOffset;
         p.heading = std::fmod((distance > 50. ? bearing : turn) + 1080., 360.);
-        const double pitch = start.pitch + ease(t)*(finish.pitch-start.pitch);
-        // The visible limb drops below the local horizontal in orbit.
-        // Look into the disc while travelling, preserving both endpoint
-        // attitudes and the usual low-altitude and vertical approaches.
-        const double dip = std::acos(radius / (radius + std::max(0., p.height))) / place_math::degree;
-        const double cruise = -std::clamp(dip + 12., 24., 89.);
+        // When both sightlines hit the body, interpolate their offsets
+        // from nadir as fractions of the visible disc. Blending absolute
+        // pitches can send the camera above the limb on a small moon.
+        const auto disc = [this](double height) {
+            return std::asin(radius / (radius + std::max(0., height))) / place_math::degree;
+        };
+        const auto blend = [t](double a, double b) { return a + ease(t)*(b-a); };
+        const double span = disc(p.height);
+        const double a = (90. + start.pitch) / disc(start.height);
+        const double b = (90. + finish.pitch) / disc(finish.height);
+        const double pitch = a >= 0 && a < 1 && b >= 0 && b < 1
+            ? -90. + span*blend(a,b) : blend(start.pitch,finish.pitch);
+        const double cruise = -std::clamp(90. - span + 12., 24., 90. - std::min(1., .25*span));
         p.pitch = pitch + weight*(cruise-pitch);
         return p;
     }
