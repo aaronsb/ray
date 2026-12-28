@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 // The solid surfaces around a place, for bodies that move there. A land returns
@@ -26,8 +27,21 @@ class Solids {
     };
     // A local free surface at a body's centre. The collision mesh must
     // provide the actual bed. The normal points out of the liquid.
-    struct Fluid { Vec surface, normal; double density; }; // metres, unit vector, kg/m³
+    struct Wave {
+        double height; // metres from the mean surface
+        Vec slope; // dimensionless gradient in world axes
+        double sigma; // footprint standard deviation, metres
+        std::string clock;
+        double seconds;
+    };
+    struct Fluid {
+        Vec surface, normal; // metres, unit vector
+        double density; // kg/m³
+        std::optional<Wave> wave{};
+    };
     virtual std::optional<Fluid> fluid(const Vec&) const { return {}; }
+    // Optional footprint-aware interface. The default still uses the mean plane.
+    virtual std::optional<Fluid> fluid(const Vec& at, double) const { return fluid(at); }
     virtual ~Solids() = default;
     // The pieces within reach of a place. Details much smaller than `size` may
     // be missing from them.
@@ -69,6 +83,8 @@ class Fall {
     // Goes on by some time and returns whether anything has moved.
     bool advance(double seconds);
     bool running() const; // or else all is at rest
+    void wakeSurface(); // the external free surface has changed
+    const std::optional<Solids::Fluid>& fluid(size_t number) const; // at the last physics step
 
     struct Body {
         Kind kind;

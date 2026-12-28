@@ -91,6 +91,19 @@ struct LandSolids::Impl {
     std::mutex lock;
     std::map<uint64_t, Entry> tiles;
     uint64_t now = 0;
+    // Only the physics thread samples liquid. Cache a bounded set of wet
+    // cells to avoid resampling terrain on every substep of a bobbing hull.
+    std::map<std::array<int64_t,3>,bool> ocean;
+    bool openSea(const Vec& surface) {
+        if (source->planet->fullSea()) return true;
+        std::array<int64_t,3> cell;
+        for (int j = 0; j < 3; ++j) cell[j] = std::llround(4*surface[j]);
+        const auto found = ocean.find(cell);
+        if (found != ocean.end()) return found->second;
+        const auto water = source->planet->water({.25*cell[0],.25*cell[1],.25*cell[2]},2,false);
+        if (ocean.size() >= Fall::capacity*4) ocean.clear();
+        return ocean[cell] = water.wet() && water.level == source->planet->seaLevel();
+    }
 };
 
 LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, double gravity,
@@ -100,13 +113,31 @@ LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, do
     impl->source = std::make_shared<Source>(Source{land, planet, seaDensity});
 }
 
-std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at) const {
+std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at, double sigma) const {
     const auto& source = *impl->source;
     if (!source.density) return {};
     const double radius = length(at), surface = source.planet->referenceRadius() + source.planet->seaLevel();
-    if (!(radius > 0) || radius > surface + 1.) return {}; // all current hulls fit within 1 m
+    if (!(radius > 0) || !std::isfinite(radius)) return {};
     const Vec up{at[0]/radius, at[1]/radius, at[2]/radius};
-    return Fluid{{surface*up[0],surface*up[1],surface*up[2]}, up, *source.density};
+    Fluid mean{{surface*up[0],surface*up[1],surface*up[2]}, up, *source.density};
+    if (waves) {
+        auto sample = waves(up,sigma,radius-surface);
+        if (sample && std::isfinite(sample->height) && impl->openSea(mean.surface)) {
+            Vec normal;
+            for (int j = 0; j < 3; ++j) normal[j] = up[j]-sample->slope[j];
+            const double n = length(normal);
+            if (n > 0 && std::isfinite(n)) {
+                for (int j = 0; j < 3; ++j) {
+                    mean.normal[j] = normal[j]/n;
+                    mean.surface[j] += sample->height*up[j];
+                }
+                mean.wave = std::move(sample);
+                return mean;
+            }
+        }
+    }
+    if (radius > surface + 1.) return {}; // all current hulls fit within 1 m
+    return mean;
 }
 LandSolids::~LandSolids() = default;
 

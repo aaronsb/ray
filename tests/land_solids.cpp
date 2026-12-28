@@ -1,6 +1,7 @@
 // What falls on a planet: that it meets the ground and the trunks which the
 // picture shows, wherever it is.
 #include "../src/apps/ray/land_solids.h"
+#include "../src/apps/ray/sea_sample.h"
 #include "../src/apps/ray/launch.h"
 #include "../src/apps/ray/walker_ground.h"
 #include "../src/apps/ray/workers.h"
@@ -389,6 +390,62 @@ int main() {
         check(!LandSolids(land, dry, 9.81, 1000.).fluid(at), "a dry world has no liquid");
         const auto ice = wet->iced(Planet::Small{1,1,1});
         check(!LandSolids(land, ice, 9.81, 1000.).fluid(at), "ice has no free liquid surface");
+        // Compare the same hull in calm water, a long crest and short ripples.
+        SeaPacket packet;
+        packet.frame = LandFrame::above(at);
+        packet.clock = {WaveClock::Epoch,-12.5};
+        auto ocean = std::make_shared<LandSolids>(land,wet,9.81,1000.);
+        ocean->waves = [&](const Vec& up, double sigma, double) -> std::optional<Solids::Wave> {
+            auto mode = packet.resolved(up,sigma);
+            if (!mode) return {};
+            return Solids::Wave{mode->height,mode->slope,sigma,packet.clock.name(),packet.clock.seconds};
+        };
+        const auto flat = ocean->fluid(at,.125);
+        check(flat && !flat->wave, "missing packet leaves the mean plane");
+        packet.words.assign(SeaPacket::wordCount,0);
+        packet.words[SeaPacket::seaAt+11] = wet->seaLevel();
+        const auto calm = ocean->fluid(at,.125);
+        check(calm && calm->wave && calm->wave->height == 0 && calm->wave->slope == Vec{},
+              "a calm sea gives explicit zeros");
+        Fall drift(ocean);
+        drift.wait = true;
+        drift.drop(Kind::Ball,raised(at,2));
+        run(drift,20);
+        const double equilibrium = size(drift.body(0).at);
+        check(drift.body(0).rests, "a steady free surface lets a balanced hull sleep");
+        auto* w = packet.words.data()+SeaPacket::seaModesAt;
+        packet.words[SeaPacket::seaAt+18] = 1;
+        w[0] = .5f; w[2] = .06f;
+        const auto tilted = ocean->fluid(at,.125);
+        check(tilted && tilted->wave && size(tilted->wave->slope) > .059 &&
+              std::abs(size(tilted->normal)-1) < 1e-8 &&
+              std::abs(land_math::dot(tilted->normal,packet.frame.axis[0])+.0598) < .001,
+              "a nonzero slope tilts the local immersion plane");
+        w[3] = float(M_PI_2);
+        LandSolids frozen(land,ice,9.81,1000.);
+        frozen.waves = ocean->waves;
+        check(!frozen.fluid(at,.125), "an offered wave field cannot thaw ice");
+        drift.wakeSurface();
+        run(drift,20);
+        const auto& applied = drift.fluid(0);
+        const double crest = .12*std::exp(-.5*.0625*.0625);
+        check(applied && applied->wave && std::abs(applied->wave->sigma-.125)<1e-5 &&
+              std::abs(applied->wave->height-crest) < .001 && applied->wave->seconds == -12.5 &&
+              std::abs(size(applied->surface)-Planet::radius-wet->seaLevel()-crest)<.001,
+              "a hull sees the packet's signed clock, filtered crest and position");
+        const double rise = size(drift.body(0).at)-equilibrium;
+        check(std::abs(rise-crest)<.012, "a resolved long wave lifts the sleeping hull");
+        w[0] = 80.f; w[2] = .3f;
+        const auto shortWave = ocean->fluid(at,.125), point = ocean->fluid(at);
+        check(shortWave && shortWave->wave && std::abs(shortWave->wave->height) < 1e-12 &&
+              point && point->wave && std::abs(point->wave->height) > .003,
+              "centimetre waves remain visible to a point and cancel across the hull");
+        drift.wakeSurface();
+        run(drift,20);
+        const double settled = size(drift.body(0).at)-equilibrium;
+        printf("Rise of floating hull, long wave %.6f m, short wave %.6f m\n",rise,settled);
+        check(std::abs(settled)<.012, "short waves leave the floating hull near mean equilibrium");
+
         for (double density : {1000., 200., 70.}) {
             const double gravity = density == 200. ? 1.6 : 9.81;
             Fall floating(std::make_shared<LandSolids>(land, wet, gravity, density));

@@ -170,6 +170,8 @@ struct Fall::Impl {
         Kind kind;
         JPH::Body* body = nullptr;
         std::optional<float> submerged;
+        std::optional<Solids::Fluid> fluid;
+        double sigma = 0;
         bool supported = false;
         JPH::Vec3 residual = JPH::Vec3::sZero();
         JPH::RVec3 before;  // one step ago
@@ -365,7 +367,8 @@ struct Fall::Impl {
     void displace(Item& i, double kg) {
         i.submerged.reset();
         i.residual = JPH::Vec3::sZero();
-        const auto liquid = solids->fluid(place(i));
+        i.fluid = solids->fluid(place(i), i.sigma);
+        const auto& liquid = i.fluid;
         if (!liquid || !(liquid->density > 0) || !std::isfinite(liquid->density)) return;
         // Use the same convex shape and mass as contacts. Jolt accepts a
         // density ratio. Its buoyancy acts at the displaced volume's centre.
@@ -512,6 +515,10 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     s.mEnhancedInternalEdgeRemoval = true;
     s.mUserData = number + 1;
     i.body = f.bodies().CreateBody(s);
+    i.fluid.reset();
+    // Match the per-axis variance of a disk with the radius of a sphere
+    // enclosing the same volume. This approximation ignores orientation.
+    i.sigma = .5 * std::cbrt(i.body->GetShape()->GetVolume() * (3. / (4. * M_PI)));
     i.before = i.body->GetPosition(), i.turned = i.body->GetRotation();
     i.kept = narrow(velocity), i.spin = narrow(spin);
     i.hangs = true, i.due = 0;
@@ -520,6 +527,17 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
 }
 
 bool Fall::running() const { return !impl->hanging.empty() || impl->world.GetNumActiveBodies(JPH::EBodyType::RigidBody); }
+
+const std::optional<Solids::Fluid>& Fall::fluid(size_t number) const {
+    return impl->items.at(number).fluid;
+}
+
+void Fall::wakeSurface() {
+    for (auto& i : impl->items)
+        if (!i.hangs && !i.body->IsActive() && i.fluid && i.fluid->wave &&
+            i.submerged && *i.submerged > 0 && *i.submerged < 1)
+            impl->bodies().ActivateBody(i.body->GetID());
+}
 
 bool Fall::advance(double seconds) {
     if (!running()) return impl->spare = 0, false;

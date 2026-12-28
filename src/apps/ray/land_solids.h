@@ -22,11 +22,15 @@ class LandSolids : public Solids {
     // A flat land is bent like the Earth, as in the picture.
     LandSolids(const parametric::Land& land, const std::optional<parametric::Planet>& planet, double gravity = 9.81,
                std::optional<double> seaDensity = {});
+    // Called synchronously on the simulation thread, with radial up, Gaussian
+    // sigma and signed hull height above mean level (metres).
+    std::function<std::optional<Wave>(const Vec&, double, double)> waves;
     ~LandSolids() override;
     void near(const Vec& at, double reach, double size, std::vector<Key>& out) const override;
     std::shared_ptr<const Piece> piece(Key key, bool wait, double far) const override;
     Vec gravity(const Vec& at) const override;
-    std::optional<Fluid> fluid(const Vec& at) const override;
+    std::optional<Fluid> fluid(const Vec& at) const override { return fluid(at,0); }
+    std::optional<Fluid> fluid(const Vec& at, double sigma) const override;
 
   private:
     const double pull;

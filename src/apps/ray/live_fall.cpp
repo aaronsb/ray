@@ -117,9 +117,21 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         // The walker keeps its own surface collision cache. Only moving
         // objects need the submerged terrain of an open sea.
         std::shared_ptr<const LandSolids> ground;
-        if (land.sea && land.planet && !land.planet->frozenSea())
-            ground = std::make_shared<LandSolids>(land.land, land.planet, land.gravity, land.sea->liquid.density);
-        else {
+        if (land.sea && land.planet && !land.planet->frozenSea()) {
+            auto wet = std::make_shared<LandSolids>(land.land, land.planet, land.gravity, land.sea->liquid.density);
+            wet->waves = [this](const Vec& up, double sigma, double above) -> std::optional<Solids::Wave> {
+                const auto& land = *r.m_land;
+                // Sum of absolute amplitudes <= sqrt(2N) * RMS. All current
+                // collision hulls fit inside the remaining metre.
+                if (std::abs(above) > 1. + std::sqrt(2.*land.seaWaves.list.size())*land.seaStats.heightRmsM)
+                    return {};
+                const auto& packet = land.packet;
+                const auto wave = packet.resolved(up,sigma);
+                if (!wave) return {};
+                return Solids::Wave{wave->height,wave->slope,sigma,packet.clock.name(),packet.clock.seconds};
+            };
+            ground = std::move(wet);
+        } else {
             if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
             ground = solids;
         }
@@ -157,7 +169,24 @@ QJsonObject RayRenderer::LiveFall::observations() const {
     QJsonArray samples;
     for (size_t k = 0; k < count(); ++k) {
         const auto b = fall->body(k);
-        samples.append(QJsonObject{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]},
+        const auto& fluid = fall->fluid(k);
+        QJsonObject waves{{"status",fluid ? "mean" : "absent"}};
+        if (fluid) {
+            const auto xyz = [](const Vec& v) { return QJsonArray{v[0],v[1],v[2]}; };
+            waves["atWorld"] = xyz(fluid->surface);
+            waves["normalWorld"] = xyz(fluid->normal);
+            waves["densityKgM3"] = fluid->density;
+            if (const auto& wave = fluid->wave) {
+                waves["status"] = "available";
+                waves["method"] = "resolved-sea-modes/1";
+                waves["clock"] = QString::fromStdString(wave->clock);
+                waves["seconds"] = wave->seconds;
+                waves["heightM"] = wave->height;
+                waves["slopeWorld"] = xyz(wave->slope);
+                waves["sigmaM"] = wave->sigma;
+            }
+        }
+        samples.append(QJsonObject{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]}, {"waves",waves},
             {"ageSeconds",b.age}, {"rests",b.rests}, {"massKg",b.massKg}, {"volumeM3",b.volumeM3},
             {"submergedFraction", b.submerged ? QJsonValue(*b.submerged) : QJsonValue(QJsonValue::Null)}});
     }
@@ -206,6 +235,14 @@ void RayRenderer::LiveFall::advance(double seconds) {
     }
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
+    // A paused packet should allow the hull to sleep. A frame can
+    // contain several physics steps, all observing the last submitted sea.
+    if (count() && !r.m_land->packet.words.empty() && !r.m_land->seaWaves.list.empty()) {
+        const auto clock = r.m_land->packet.clock;
+        if (!appliedClock || appliedClock->source != clock.source || appliedClock->seconds != clock.seconds)
+            fall->wakeSurface();
+        appliedClock = clock;
+    }
     if (!running()) return;
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);

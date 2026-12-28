@@ -101,8 +101,9 @@ For slope amplitude s, horizontal wave vector k and local phase θ, each
 mode contributes s sin(θ)/|k| metres. Its gradient is s cos(θ) k/|k|.
 The slopes use the same tangent rotation as the shader. This is the
 unfiltered wave field. Individual pixels can resolve fewer modes, and
-unresolved slope variance supplies no phase. Neither the collision plane
-nor the survey's `groundM` and `depthM` move with these waves.
+unresolved slope variance supplies no phase. The walker and the survey's
+`groundM` and `depthM` still use mean level. Floating hulls use the
+[filtered field below](#floating-and-sinking-objects).
 
 Calm water can give measured zeros. `unresolved` means no usable packet or
 only unresolved variance. Other statuses include `absent` for a world
@@ -299,12 +300,33 @@ seabed as the collision floor. The fluid has the density of the active
 liquid material. The walker keeps its previous supporting surface. On
 a frozen sea, objects collide with the ice.
 
-At each active physics step a local tangent plane through the mean sea
-level cuts the collision hull. Jolt applies buoyancy at the centre of
-displacement using the local gravity and the ratio of fluid density to
-hull density. The drag model assumes still fluid. Visible ripples,
-currents, breaking waves and separate lakes do not drive this model.
-A closed convex hull approximates the teapot, including its interior.
+At each active physics step the local free surface cuts the collision
+hull. Jolt applies buoyancy at the centre of displaced volume using local
+gravity and the ratio of fluid density to hull density. The drag model
+assumes still fluid. A closed convex hull approximates the teapot,
+including its interior.
+
+For a hull with collision volume V, Ray approximates the footprint by a
+disk of radius R = (3V / 4π)^(1/3). A Gaussian with σ = R/2 matches this
+disk's variance along either horizontal axis. Ray multiplies each resolved
+mode's height and gradient by exp(−|k|²σ²/2). A swell lifts and tilts
+the local immersion plane. Ripples much shorter than the hull contribute
+very little. For the 0.25 m radius ball on a stationary crest of height
+0.12 m at |k| = 0.5 rad/m, the expected rise is 0.11977 m.
+
+Each frame's physics steps hold the most recently submitted sea packet.
+It can precede the next displayed sample by a frame. The packet's clock
+determines phase. A paused epoch holds that phase while the hull settles.
+Changing phases can wake a floating body. This is a local hydrostatic
+approximation. It supplies no current, wave velocity, breaking wave,
+wake, moving shoreline or displacement of the visible mesh.
+
+Only open sea drives this correction. A 2 m terrain filter checks the
+sea mask at quarter-metre grid points near the hull centre, with up to
+512 cached results. On a continuous sea that check is unnecessary.
+Separate lakes have no wave coupling. The existing mean-level solver
+still applies wherever it previously had a liquid surface, including
+when no packet or usable phase is available.
 
 `bodies` reports the submerged percentage when available. A
 `site-sample` query on spherical terrain also returns `terrain.dynamics`
@@ -314,3 +336,22 @@ simulation seconds and submerged fraction from its latest physics step.
 A null fraction means there was no applicable surface measurement.
 An explicit zero means the sampled hull was clear of the liquid. The
 simulation advances independently of a paused orbital epoch.
+
+The `waves` object on each entry in `terrain.dynamics.bodies` describes
+the plane actually used by the last physics step. `absent` means no
+sampled fluid, `mean` means the unmodified plane, and `available` means a
+resolved packet, including explicit calm water. The last two supply
+`densityKgM3`, `atWorld` (a point on that plane in metres), and
+`normalWorld` (the outward unit normal). These XYZ vectors share the
+body-centred world axes of a spherical terrain camera. `atWorld` lies
+on the radial line through the hull centre. It is independent of the
+camera's moving rendering origin.
+
+To apply the same observation in another local solver, subtract its
+world origin from `atWorld`, then rotate this point and `normalWorld`
+into local axes. The submerged half-space satisfies
+`dot(point - atWorld, normalWorld) < 0` in any one frame. For a resolved
+sample, `heightM` and `slopeWorld` already include the Gaussian filter
+of width `sigmaM`. Use these to check the plane, without applying an
+additional displacement. `clock` and `seconds` identify the phase time.
+This single plane describes that hull and instant only.
