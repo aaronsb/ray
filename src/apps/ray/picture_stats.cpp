@@ -231,7 +231,7 @@ QByteArray RayRenderer::observerReport() const {
     const auto live = cameraReport();
     if (live["scene"].toString().isEmpty()) return {};
     QJsonObject pose;
-    for (auto k : {"sample","scene","frame","position","forward","up","focalLengthMm","address","navigation",
+    for (auto k : {"sample","scene","frame","epochSeconds","position","forward","up","focalLengthMm","address","navigation",
                    "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];
     return QJsonDocument(pose).toJson(QJsonDocument::Compact);
