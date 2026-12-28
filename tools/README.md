@@ -56,3 +56,18 @@ Open the file in a browser. Pick a water point and turn the wind. The yellow lin
 Use `--toward 65` for wind blowing toward compass bearing 65° and `--speed 9` for 9 m/s. These are the defaults. Both the tool and live sea support explicit calm. Ray defaults to 6 m/s when no sea or scene wind is supplied. Use `--build DIR` for a different build directory. For a negative planet seed, put the address last after `--`.
 
 The [sampler](liquid/fetch.cpp) uses Ray’s terrain and [wave spectrum](../src/parametric/land/waves.h). It samples a 10.24 km square at 32 m spacing and shows its central region. Narrow channels can disappear at this resolution. Built-in planets with a sea work. Addresses omit scene lakes, ice cover, liquid properties and wind. The map assumes open water at or below sea level, the default liquid and Earth gravity. This is an offline diagnostic and leaves the renderer unchanged.
+
+The extended sampler invocation also compares two points in its JSON output.
+
+```sh
+./build/wind_fetch '1-plates-sea0.11@27.6936909,-86.8752053,194.65,58.95,-11.30' 9 9.81 1000 0.0728 65
+```
+
+`contrast.sheltered` and `contrast.open` share the initial `probe` format.
+They lie 10% and 90% along the continuous wet line through the probe parallel
+to the wind, within the central 60% of the grid. All three samples use the
+same terrain, fetch calculation and wave spectrum. Both direct and weighted
+fetch must span at least four cells and increase by a factor of two or more
+between the points. A clipped ray or insufficient contrast produces
+`status: "unavailable"` and a reason. Shelter here means a shorter upwind
+reach at the same wind speed.

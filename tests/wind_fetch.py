@@ -62,6 +62,9 @@ class Fetch(unittest.TestCase):
         self.assertEqual({key: after[key] for key in before}, before)
         self.assertNotIn("seaFraction", before)
         self.assertEqual(after["seaFraction"], 1)
+        self.assertNotIn("contrast", before)
+        self.assertEqual(after["contrast"]["status"], "unavailable")
+        self.assertIn("edge", after["contrast"]["reason"])
         point = after["probe"]
         self.assertTrue(point["valid"] and point["edge"] and point["directEdge"])
         self.assertEqual((point["eastM"], point["northM"]), (0, 900))
@@ -100,10 +103,21 @@ class Fetch(unittest.TestCase):
         self.assertEqual(point["directFetchM"], 496)
         self.assertAlmostEqual(point["fetchM"], 572.20433929)
         self.assertGreater(point["heightRmsM"], 0)
+        self.assertEqual(data["contrast"]["status"], "available")
+        short, long = (data["contrast"][name] for name in ("sheltered", "open"))
+        for p in (short, long):
+            self.assertTrue(p["valid"])
+            self.assertFalse(p["edge"] or p["directEdge"])
+            self.assertGreater(p["heightRmsM"], 0)
+            self.assertAlmostEqual(math.degrees(math.atan2(p["eastM"] - point["eastM"],
+                                                          p["northM"] - point["northM"])) % 180, 65)
+        for key in ("fetchM", "directFetchM"):
+            self.assertGreaterEqual(long[key], 2 * short[key])
 
     def test_dry_grid(self):
         dry = sample("1-plates-sea0.03@0,0,100,0,0", 9, 1, 600, .02, 0)
         self.assertEqual(dry["probe"], {"valid": False})
+        self.assertEqual(dry["contrast"]["status"], "unavailable")
 
     def test_replay_applied_tension(self):
         minimum = sample(ocean, 9, 9.81, 1000, .0001, 65)

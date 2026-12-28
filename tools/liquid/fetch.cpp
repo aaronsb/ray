@@ -75,12 +75,23 @@ struct Study {
     }
 };
 
+// All saved probes use the renderer's fetch path and the same sampled terrain.
+static QJsonObject measure(const QByteArray& map, int toward, const Study& study, double eastM, double northM) {
+    const auto fetch = FetchGrid::measure(toward, eastM, northM,
+        [&](int col, int row) { return map.at(row * side + col) == 0; });
+    if (!fetch.valid) return {{"valid", false}};
+    const auto stats = study.sample(fetch.fetchM);
+    return {{"valid", true}, {"eastM", eastM}, {"northM", northM},
+            {"directFetchM", fetch.directFetchM}, {"directEdge", fetch.directEdge},
+            {"fetchM", fetch.fetchM}, {"edge", fetch.edge},
+            {"totalSlopeVariance", stats[1]}, {"longWaveSlopeVariance", stats[2]}, {"heightRmsM", stats[3]}};
+}
+
 // Choose the same point across wind scenarios, without assuming the camera is over water.
 // Distances in the grid are tangent-plane displacements from the copied address.
 static QJsonObject probe(const QByteArray& map, double heading, int toward, const Study& study) {
-    const auto liquid = [&](int col, int row) { return map.at(row * side + col) == 0; };
     const auto water = [&](double x, double y) {
-        return liquid(int(std::lround(x)), int(std::lround(y)));
+        return map.at(std::lround(y) * side + std::lround(x)) == 0;
     };
     double x = 0, y = 0;
     bool found = false;
@@ -106,14 +117,42 @@ static QJsonObject probe(const QByteArray& map, double heading, int toward, cons
         if (!found) return {{"valid", false}};
     }
 
-    const double eastM = (x - origin) * step, northM = (origin - y) * step;
-    const auto fetch = FetchGrid::measure(toward, eastM, northM, liquid);
-    if (!fetch.valid) return {{"valid", false}};
-    const auto stats = study.sample(fetch.fetchM);
-    return {{"valid", true}, {"eastM", eastM}, {"northM", northM},
-            {"directFetchM", fetch.directFetchM}, {"directEdge", fetch.directEdge},
-            {"fetchM", fetch.fetchM}, {"edge", fetch.edge},
-            {"totalSlopeVariance", stats[1]}, {"longWaveSlopeVariance", stats[2]}, {"heightRmsM", stats[3]}};
+    return measure(map, toward, study, (x - origin) * step, (origin - y) * step);
+}
+
+// Sample a wet transect in the visible portion of the map. Geometry alone
+// selects the locations so changing speed or material keeps both fixed.
+static QJsonObject contrast(const QByteArray& map, int toward, const Study& study, const QJsonObject& start) {
+    auto unavailable = [](const char* reason) {
+        return QJsonObject{{"status", "unavailable"}, {"reason", reason}};
+    };
+    if (!start["valid"].toBool()) return unavailable("No initial water probe.");
+    const double east = start["eastM"].toDouble(), north = start["northM"].toDouble();
+    const double dx = .5 * step * std::sin(toward * place_math::degree);
+    const double dy = .5 * step * std::cos(toward * place_math::degree);
+    const auto wet = [&](int i) {
+        const double col = origin + (east + i * dx) / step;
+        const double row = origin - (north + i * dy) / step;
+        return col >= .2 * side && col <= .8 * side && row >= .2 * side && row <= .8 * side
+            && map.at(std::lround(row) * side + std::lround(col)) == 0;
+    };
+    if (!wet(0)) return unavailable("The probe is outside the central water region.");
+    int up = 0, down = 0;
+    while (wet(up - 1)) --up;
+    while (wet(down + 1)) ++down;
+    const int inset = int(std::lround(.1 * (down - up)));
+    const auto at = [&](int i) { return measure(map, toward, study, east + i * dx, north + i * dy); };
+    const auto sheltered = at(up + inset), open = at(down - inset);
+    for (const auto* point : {&sheltered, &open}) {
+        if (!(*point)["valid"].toBool()) return unavailable("A transect sample fell on dry ground.");
+        if ((*point)["edge"].toBool()) return unavailable("An upwind ray reached the grid edge before land.");
+    }
+    for (const auto* field : {"directFetchM", "fetchM"}) {
+        const double shortM = sheltered[field].toDouble();
+        if (shortM < 4 * step || open[field].toDouble() < 2 * shortM)
+            return unavailable("Insufficient resolved fetch contrast on this transect.");
+    }
+    return {{"status", "available"}, {"sheltered", sheltered}, {"open", open}};
 }
 
 static double number(const char* arg, double lo, double hi, const char* error) {
@@ -227,7 +266,9 @@ int main(int argc, char** argv) try {
         data["toward"] = toward;
         data["model"] = QJsonObject{{"gravityMps2", study.gravity}, {"densityKgM3", study.liquid.density},
                                      {"tensionNPerM", study.liquid.tension}};
-        data["probe"] = probe(map, place->heading, toward, study);
+        const auto initial = probe(map, place->heading, toward, study);
+        data["probe"] = initial;
+        data["contrast"] = contrast(map, toward, study, initial);
     }
     std::cout << QJsonDocument(data).toJson(QJsonDocument::Compact).constData() << '\n';
 } catch (const std::exception& error) {
