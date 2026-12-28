@@ -219,3 +219,39 @@ The 99th percentile difference in 16 × 16 block averages was 1 on a
 0–255 scale. These are single-run figures. Cold startup still exceeds
 the 5–10 second target. The first submission uses Ray's clock. Measure
 framebuffer availability separately in the application startup journey.
+
+### Standalone geometry and PLY export
+
+A view without land, a world tree or room projection uses the existing
+`ray.spv` with specialization 22. The driver can discard terrain and tree
+passes and a second copy of the camera tracer used only to measure
+directional appearance for PLY export. The primary path still traces
+geometry, materials, local lights and reflections. This changes no
+descriptors or per-frame dispatches.
+
+A live `export-ply` queues pass 13 once on the usual pipeline workers.
+The next bake can reuse the pass, including after cancellation. A failed
+module load or compilation refuses the export and leaves it retryable.
+A direct `--splat-out` launch starts with the original combined shader.
+Use `RAY_ONE_SHADER=1` for a combined reference view and
+`RAY_LOG_SHADER_TIMING=1` to distinguish `standalone`, `appearance` and
+`full` in the timing log.
+
+A matched run against df7d4c6f used the Radeon RX 7900 XTX with RADV,
+private Xwayland, separate empty Ray and driver caches, then one restart
+per build with those caches retained. Each process ran
+`--view --scene scenes/showcase/cornell.scene --frames 100 --screenshot OUTPUT.png`
+at 800 × 600. Frame times below use the final 60 GPU samples.
+
+| View | Cold driver compile | Cold submission | Warm submission | Cold GPU median / p95 | Warm GPU median / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Combined | 23.465 s | 23.696 s | 0.070 s | 2.95 / 3.15 ms | 2.75 / 3.15 ms |
+| Standalone | 12.290 s | 12.549 s | 0.071 s | 2.85 / 3.39 ms | 2.81 / 3.06 ms |
+
+Submission excludes compositor presentation. The cold result still exceeds
+the 5–10 s target. Mean absolute RGB difference was 0.012 on a 0–255 scale,
+similar to consecutive runs on the same build. In a separate live export
+with validation enabled the first appearance pass took 12.306 s to compile.
+The two files contained the same 28,368 Gaussian centres in different
+orders. Fitted appearance coefficients varied, with mean absolute differences
+of 0.00863 for the constant term and 0.000889 for the other harmonics.

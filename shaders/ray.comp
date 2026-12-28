@@ -91,6 +91,13 @@ layout(constant_id = 11) const bool hasLand = false; // not just many meshes
 layout(constant_id = 12) const bool shapesMove = false;
 #define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
 #endif
+// Standalone views have no world tree or terrain. Pass 13 gets a
+// separate specialization on the first request to export appearance.
+#if defined(PLAIN_TERRAIN) || defined(MIXED_TERRAIN) || defined(LAKES) || defined(BODY_PASS)
+const bool standaloneView = false;
+#else
+layout(constant_id = 22) const bool standaloneView = false;
+#endif
 #define shapeCount (bare ? 0u : pc.numCSGRoots)
 #define floorOn (matteOnly ? 0u : pc.floorEnabled)
 #define lampCount (matteOnly ? 0u : pc.numEmissiveLights)
@@ -2455,14 +2462,14 @@ void sampleLight(uint i) {
 #endif
 void main() {
 #ifndef ROOM_FIELD
-    if (thisPass == 33u) {
+    if (!standaloneView && thisPass == 33u) {
         ivec2 block = ivec2(gl_GlobalInvocationID.xy);
         if (block.x < blocksAcross() && block.y*blockSide() < int(pc.height)) blockMeets[block.y*blocksAcross()+block.x] = uint(nearsShapes(block));
         return;
     }
     // Only the shader made for this pass has its code, so no other gets larger.
     if (onlyPass == 36u) { distantSky(); return; }
-    if (thisPass == 38u) {
+    if (!standaloneView && thisPass == 38u) {
         // On bare, unoccupied ground the positive camera depths are all
         // terrain. Before any distant pictures, sky or overlays are added,
         // sample its absorbed flux at three wavelengths in display order.
@@ -2485,13 +2492,15 @@ void main() {
 #endif
     if (thisPass == 1u || thisPass == 2u || thisPass == 13u || thisPass == 21u || thisPass == 23u) seenMeshes = meshMask = heldMeshes;
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 35u) { sumShafts(); return; }
-    if (thisPass == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 27u || thisPass == 28u) { sizeLevels(gl_LocalInvocationIndex,thisPass == 28u); return; }
+    if (!standaloneView) {
+        if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+        if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+        if (thisPass == 35u) { sumShafts(); return; }
+        if (thisPass == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+        if (thisPass == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+        if (thisPass == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+        if (thisPass == 27u || thisPass == 28u) { sizeLevels(gl_LocalInvocationIndex,thisPass == 28u); return; }
+    }
     if (thisPass == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 1u || thisPass == 21u || thisPass == 23u) { updateSurface(); return; }
@@ -2503,7 +2512,7 @@ void main() {
 #if !defined(MIXED_TERRAIN) || defined(TERRAIN_PASS)
     // Trace export rays in a separate mixed pipeline. Keeping this call in
     // dynamic support inlines the entire camera trace beside all field work.
-    if (thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (!standaloneView && thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 #endif
 
     if (thisPass == 12u) {

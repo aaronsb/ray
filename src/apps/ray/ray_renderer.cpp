@@ -664,6 +664,7 @@ void RayRenderer::releaseScene(RayRenderer* next) {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
         for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         m_passPipelines.clear();
+        m_exportPass = {};
         for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         if (m_lakeLooks) m_devFuncs->vkDestroyPipeline(dev, m_lakeLooks, nullptr);
         m_lakeLooks = VK_NULL_HANDLE;
@@ -883,6 +884,7 @@ bool RayRenderer::queueSplatExport(const QString& path, int views, int frames) {
     if (m_capturePending || !m_lensBuffer || !path.endsWith(".ply", Qt::CaseInsensitive) ||
         (m_splats && QFileInfo(path) == QFileInfo(QString::fromStdString(m_splats->path.string()))))
         return false;
+    if (!m_exportPass.request()) return false;
     m_exportPath = path;
     ++m_exportSerial;
     m_bakeViews = views;
@@ -1886,6 +1888,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 bodies;
         uint32_t show;
         VkBool32 lakeLooks;
+        VkBool32 standaloneView = false;
     };
     const auto& nodes = m_csgScene.nodes();
     DisplaySettings settings{
@@ -1968,7 +1971,36 @@ void RayRenderer::createComputePipeline() {
     const auto plain = terrain ? TerrainModules::Plain : TerrainModules::None;
     const auto modules = terrain && shares ? TerrainModules::Mixed : plain;
     if (m_field.room) makePipeline({"room"}, shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
-    else makePipeline({lakes ? "lake-full" : "full"}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole, modules);
+    else if (!together && !m_land && !m_worldTree && !m_window->property("splatExport").toBool()) {
+        // A normal view never measures directional splat appearance. Compile
+        // that second camera trace only for an actual export. Direct PLY
+        // launches already need both, so keep their single combined pipeline.
+        auto view = settings;
+        view.standaloneView = true;
+        auto inputs = entries;
+        inputs.push_back({22, offsetof(DisplaySettings, standaloneView), sizeof(VkBool32)});
+        makePipeline({"standalone"}, shaderModule, m_pipelineLayout, std::move(inputs), &view, sizeof(view), whole);
+        m_exportPass.defer([this,shaderPath,settings,entries] {
+            // Retain the recipe, not the Vulkan module. A cancelled bake
+            // may be immediately followed by another while the job finishes.
+            const auto module = createShaderModule(shaderPath, true);
+            if (!module) {
+                qWarning("Cannot load the shader for standalone export");
+                return false;
+            }
+            m_makingFrom.push_back(module);
+            auto appearance = settings;
+            appearance.onlyPass = 13;
+            m_makingSince.restart();
+            makePipeline({"appearance",13}, module, m_pipelineLayout, entries, &appearance, sizeof(appearance),
+                         [this](VkPipeline p) {
+                if (p) m_passPipelines[13] = p;
+                else qWarning("Cannot create standalone export pipeline");
+                m_exportPass.finish(p != VK_NULL_HANDLE);
+            });
+            return true;
+        });
+    } else makePipeline({lakes ? "lake-full" : "full"}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole, modules);
     if (m_distant) {
         DisplaySettings own = settings;
         own.onlyPass = 36;
@@ -4146,6 +4178,9 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     const VkDeviceSize verifySize = m_verifySheets && (m_sheetBands || (!m_physics && m_reversePipeline)) ? 3*48 : 0;
     const VkDeviceSize hitsOffset = imageBytes + (dumpPath.isEmpty() ? 0 : m_field.bytes() + verifySize);
     if (ply && (!m_lensBuffer || !m_window->property("splatExport").toBool())) return false;
+    // The ordinary standalone pipeline deliberately omits appearance.
+    // Never dispatch it as a fallback when the export shader failed.
+    if (ply && !m_exportPass.ready()) return false;
     const bool hasSky = m_lights.sun.intensity >= .001f || m_background.r || m_background.g || m_background.b;
     const uint32_t skyCount = ply && m_bakeViews > 1 && !m_bakeView && !m_splats && !m_field.room && hasSky
         ? std::min(131072u, width*height) : 0;

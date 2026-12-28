@@ -5,6 +5,7 @@
 #include "spectral_profile.h"
 #include "shader_timing.h"
 #include "shader_budget.h"
+#include "export_pass.h"
 #include <QSemaphore>
 namespace guides { struct Standpoint; }
 namespace distant { struct Surface; }
@@ -432,7 +433,8 @@ private:
 
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
-    std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
+    std::map<uint32_t, VkPipeline> m_passPipelines;
+    ExportPass m_exportPass;
     std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     // A driver that has not seen these shaders may take minutes to compile them.
