@@ -76,6 +76,32 @@ void replay(int hz, int rate, bool ease, bool orbit, double clock) {
                 orbit ? "orbit/flight" : "look/walk", hz, rate, ease, clock, angle, radius, at.x, at.z);
 }
 
+void reframeFlight() {
+    Walker baseline(1.6f), changed(1.6f);
+    for (auto* w : {&baseline, &changed}) {
+        w->fly(true);
+        w->start({0,1e7f,0});
+        w->clear = true;
+        w->ease = .35f;
+    }
+    const Walker::FlightAxes original{ways.side,ways.over,ways.ahead};
+    // Cyclic permutation (x,y,z) -> (z,x,y), with all three axes changing.
+    const Walker::FlightAxes rebased{{0,1,0},{0,0,1},{-1,0,0}};
+    const Walker::Ways turned{{},rebased.forward,rebased.right,rebased.up};
+    for (int i=0; i<60; ++i) {
+        if (i==8) changed.reframeFlight(original,rebased);
+        if (i==25) changed.reframeFlight(rebased,original);
+        const bool rotated = i>=8 && i<25;
+        Walker::Input keys;
+        if (i<16) keys = {1,.5f,-.25f,true};
+        baseline.step(.02,keys,ways);
+        changed.step(.02,keys,rotated ? turned : ways);
+        auto a=baseline.went(), b=changed.went();
+        const auto expected = rotated ? Vec{a.z,a.x,a.y} : Vec{a.x,a.y,a.z};
+        check(distance(expected,{b.x,b.y,b.z}) < 1e-6,"flight frame changed acceleration or braking");
+    }
+}
+
 void farTap() {
     Walker w(1.6f);
     w.fly(true);
@@ -98,6 +124,7 @@ void farTap() {
 }
 int main() {
     farTap();
+    reframeFlight();
     for (int hz : {30,60,144}) for (int rate : {125,1000})
         for (bool ease : {false,true}) for (bool orbit : {false,true})
             for (double clock : {0.,60.,600.,3600.}) replay(hz,rate,ease,orbit,clock);

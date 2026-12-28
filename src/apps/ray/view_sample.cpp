@@ -256,6 +256,15 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
         if (!camera) return finishEpoch(false);
         advance();
         orientFocus(*focus);
+        if (m_walking) {
+            // The host may choose entirely new scene axes at this epoch.
+            // Follow the eye with the velocity too, even after key release.
+            const auto axes = [](const RayCamera& c) {
+                const auto v = [](QVector3D a) { return parametric::Vec3{a.x(),a.y(),a.z()}; };
+                return Walker::FlightAxes{v(c.right()), v(c.up()), v(c.forward())};
+            };
+            m_walker->reframeFlight(axes(m_camera), axes(*camera));
+        }
         m_camera = *camera;
         m_land->cartesian = true;
         if (m_walking) {

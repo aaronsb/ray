@@ -562,6 +562,14 @@ void Walker::shift(const Vec3& eye) {
     w.shownY = to.y();
     w.remember();
 }
+void Walker::reframeFlight(const FlightAxes& before, const FlightAxes& after) {
+    auto& w = *impl;
+    if (!w.flies || w.going.isZero()) return;
+    const auto v = [](const Vec3& p) { return btVector3(p.x,p.y,p.z); };
+    w.going = v(after.right) * w.going.dot(v(before.right))
+            + v(after.up) * w.going.dot(v(before.up))
+            + v(after.forward) * w.going.dot(v(before.forward));
+}
 void Walker::fly(bool on) {
     if (impl->flies == on) return;
     impl->flies = on;

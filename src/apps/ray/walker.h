@@ -60,6 +60,10 @@ class Walker {
     parametric::Vec3 went() const;
     // The same place under another name, when the scene moves.
     void shift(const parametric::Vec3& eye);
+    // Carry the eased direction through a change of frame. The camera
+    // axes in each scene are orthonormal, including while braking.
+    struct FlightAxes { parametric::Vec3 right, up, forward; };
+    void reframeFlight(const FlightAxes& before, const FlightAxes& after);
     // Fly instead of walk, also with ground below.
     void fly(bool on);
     bool grounded() const;
