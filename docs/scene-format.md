@@ -563,6 +563,41 @@ Ray reports `submitted` as the sum of `trees`, `small` and
 offscreen placements. `distant` reports support for stands beyond level two.
 A terrain address alone does not identify the patch.
 
+### Streamed surface placements
+
+A launcher can supply one local worker executable through
+`SPLATIVERSE_REGION_WORKER`. The scene can name **data only**. With
+`planet scatter-stream`, the scatter file may contain a relative
+`stream` path to a sibling provider resource. The palette is loaded
+once. Authored placements retain ownership of their occupied regions.
+With `scatter-solid-stream` a bare scene can also choose `support` set
+to `ground` or `frozen-sea`. The latter requires continuous frozen water.
+Older static scenes and standalone geometry need no worker.
+
+Ray passes the resource as an argument to the trusted worker. Each line
+requests an owned cube-face region at the finest level. The three-part
+`home` is the face and two indices. Each of 64 row-major sample cells
+supplies a unit direction, elevation, sea datum, grade and fraction of
+five wet probes. A ring of 36 measurements surrounds a detailed planted
+region. The provider resolves its own rules and returns a bounded list
+of IDs, chart positions, model references, scales and turns, plus a
+two-channel material grid. The adapter documents the
+[record layout](https://github.com/splativerse/bodies/blob/main/looks/README.md#inspecting-a-streamed-surface).
+All mesh contacts use the level-zero surface, including exclusions for
+water and authored clearings. The immutable source is scoped to a scene.
+
+At most four processes serve background tile builders. Identical
+outstanding requests share work. Each process has a queue of 32 and a
+five-second deadline per exchange. One transport retry is allowed.
+Ray retains up to 64 detailed and 256 coarse replies, and separately
+caches 128 terrain measurements. Detailed GPU residency and the
+lifetime of each reply differ. A warm mesh may need a new request
+for entity inspection. `terrain.surfaceStream` describes the camera
+region. `terrain.scatter` measures the submitted frame across regions.
+`RAY_LOG_FRAMES=1` records `field-splats` after choosing projected detail
+and before GPU culling. Initial grouping counts alone do not measure
+how many Gaussians reached the display.
+
 ### Local material on a solid surface
 
 Add `(surface-mix "ground.json")` to a planet with ground enabled.

@@ -1,0 +1,53 @@
+#pragma once
+#include "../../parametric/land/planet.h"
+#include "region_worker.h"
+#include <condition_variable>
+#include <QJsonArray>
+#include <mutex>
+#include <map>
+
+// One cache per immutable scene resource. A change of host or generation
+// revision creates another source, so late jobs cannot enter a new scene.
+class RegionCache final : public parametric::Planet::SurfaceSource {
+    using Planet = parametric::Planet;
+    using Page = Planet::SurfaceRegion;
+    using Tile = Planet::Tile;
+    using Key = std::array<int64_t,4>; // face, x, z, coarse
+    struct Entry {
+        std::shared_ptr<const Page> page;
+        uint64_t stamp=0, generation=0;
+        QString digest;
+        struct Facts {
+            struct Record { uint32_t id, parent; uint8_t label; std::array<float,4> values{}; };
+            QString revision;
+            QJsonArray labels, measurements;
+            QByteArray names;
+            std::vector<Record> records;
+            void decode(const QJsonObject&,const Page&);
+            QJsonObject nearest(const Page&,const std::array<double,2>&) const;
+        } facts;
+        int secondary=0,limited=0;
+        int supplied=0;
+        bool loading=true;
+    };
+    std::vector<std::unique_ptr<RegionWorker>> workers;
+    mutable std::mutex lock;
+    std::condition_variable published;
+    std::map<Key,std::shared_ptr<Entry>> cache;
+    uint64_t stamp=0, generated=0, evicted=0, failures=0, pending=0;
+    QString error;
+    bool paused=false;
+    uint64_t retries=0;
+    Tile observer{};
+    // Ground measurements only. No placements or trees in this cache.
+    std::map<Key,std::pair<QJsonArray,uint64_t>> measurements;
+    QJsonArray samplesFor(const Planet&,const Tile&,const Planet::Ground*);
+    void resolve(const Planet&, const Tile&, bool, RegionWorker&, Entry&);
+public:
+    explicit RegionCache(const QString& resource);
+    std::shared_ptr<const Page> region(const Planet&,const Tile&,bool fetch,bool coarse) override;
+    void cancel();
+    void resume();
+    bool focus(const Tile&);
+    QJsonObject status(const Tile&,const std::array<double,2>&,bool solid) const;
+};

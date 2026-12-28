@@ -1,0 +1,297 @@
+#include "region_cache.h"
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <algorithm>
+#include <cmath>
+#include <thread>
+
+namespace {
+constexpr size_t limits[] = {64,256};
+QJsonArray address(const parametric::Planet::Tile& t) { return {t.face,int(t.x),int(t.z)}; }
+}
+
+// Keep only measurements for accepted records. The provider owns the
+// labels and units. A secondary can name a parent outside this region.
+void RegionCache::Entry::Facts::decode(const QJsonObject& data,const Page& page) {
+    revision=data["revision"].toString();
+    labels=data["labels"].toArray();
+    measurements=data["measurements"].toArray();
+    if (data["version"].toInt()!=1 || revision.isEmpty() || labels.size()>256 || measurements.size()>4)
+        throw std::runtime_error("Invalid surface metadata");
+    const auto bytes=QByteArray::fromBase64(data["rows"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    QDataStream wire(bytes);
+    wire.setByteOrder(QDataStream::LittleEndian);
+    wire.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    std::vector<int> accepted(page.items.size(),-1);
+    for (size_t i=0;i<page.resolved.size();++i) accepted[page.resolved[i].sourceIndex]=int(i);
+    records.resize(page.resolved.size());
+    names.append(char(0));
+    auto save=[&](const std::string& name) {
+        const auto offset=uint32_t(names.size());
+        names.append(name.data(),qsizetype(name.size()));
+        names.append(char(0));
+        return offset;
+    };
+    std::vector<uint32_t> offsets(page.items.size());
+    auto idFor=[&](size_t i) {
+        if (!offsets[i]) offsets[i]=save(page.items[i].id);
+        return offsets[i];
+    };
+    for (size_t i=0;i<page.items.size();++i) {
+        Record row{};
+        quint16 parent;
+        wire >> row.label >> parent;
+        if (row.label>=labels.size() || !labels[row.label].isObject())
+            throw std::runtime_error("Missing surface label");
+        if (parent==65534) {
+            quint8 length;
+            wire >> length;
+            std::string id(length,' ');
+            if (!length || length>128 || wire.readRawData(id.data(),length)!=length)
+                throw std::runtime_error("Invalid external parent");
+            if (accepted[i]>=0) row.parent=save(id);
+        } else if (parent!=65535) {
+            if (parent>=page.items.size()) throw std::runtime_error("Missing surface parent");
+            if (accepted[i]>=0) row.parent=idFor(parent);
+        }
+        for (int n=0;n<measurements.size();++n) {
+            wire >> row.values[n];
+            if (!std::isfinite(row.values[n])) throw std::runtime_error("Invalid surface measurement");
+        }
+        if (accepted[i]<0) continue;
+        row.id=idFor(i);
+        records[accepted[i]]=row;
+    }
+    if (!wire.atEnd() || wire.status()!=QDataStream::Ok) throw std::runtime_error("Invalid surface facts");
+}
+
+QJsonObject RegionCache::Entry::Facts::nearest(const Page& page,const std::array<double,2>& at) const {
+    size_t best=0;
+    double least=std::numeric_limits<double>::infinity();
+    for (size_t i=0;i<records.size();++i) {
+        const auto& p=page.resolved[i];
+        const double x=p.x-at[0], z=p.z-at[1], d=x*x+z*z;
+        if (d<least) best=i,least=d;
+    }
+    const auto& r=records[best];
+    const auto& p=page.resolved[best];
+    auto properties=labels[r.label].toObject();
+    for (int i=0;i<measurements.size();++i) properties[measurements[i].toString()]=r.values[i];
+    QJsonObject out{{"id",QString::fromUtf8(names.constData()+r.id)},{"revision",revision},
+                    {"nominalXZ",QJsonArray{p.x,p.z}},{"groundM",p.height},{"turnDeg",p.turn},
+                    {"properties",properties}};
+    if (r.parent) out["parentId"]=QString::fromUtf8(names.constData()+r.parent);
+    return out;
+}
+
+RegionCache::RegionCache(const QString& resource) {
+    const auto count=std::clamp(std::thread::hardware_concurrency()/4,1u,4u);
+    for (unsigned i=0;i<count;++i) workers.emplace_back(std::make_unique<RegionWorker>(resource));
+}
+
+QJsonArray RegionCache::samplesFor(const Planet& planet,const Tile& t,const Planet::Ground* current) {
+    const Key key{t.face,t.x,t.z,0};
+    {
+        std::lock_guard guard(lock);
+        if (auto it=measurements.find(key);it!=measurements.end()) {
+            it->second.second=++stamp;
+            return it->second.first;
+        }
+    }
+    Planet::Ground adjacent;
+    if (!current) adjacent=planet.ground(t,true);
+    const auto& ground=current ? *current : adjacent;
+    const auto samples=ground.surfaceSamples();
+    const auto sea=planet.seaLevel();
+    QJsonArray cells;
+    for (int i=0;i<64;++i) {
+        const int x=4+8*(i%8), z=4+8*(i/8);
+        const auto& p=ground.point[z*65+x];
+        const double a=ground.origin[0]+p[0], b=ground.origin[1]+p[1], c=ground.origin[2]+p[2];
+        const double r=std::hypot(a,b,c);
+        int wet=0;
+        for (int k : {0,-4,4,-4*65,4*65}) wet += ground.height[z*65+x+k] <= sea;
+        cells.append(QJsonArray{a/r,b/r,c/r,samples[i].height,sea,samples[i].grade,wet/5.});
+    }
+    std::lock_guard guard(lock);
+    measurements[key]={cells,++stamp};
+    if (measurements.size()>128)
+        measurements.erase(std::min_element(measurements.begin(),measurements.end(),
+            [](const auto& a,const auto& b){return a.second.second<b.second.second;}));
+    return cells;
+}
+
+void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionWorker& worker,Entry& entry) {
+    const auto ground=planet.scatter()->frozenStream ? planet.surface(t,true) : planet.ground(t,true);
+    QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
+                        {"cells",samplesFor(planet,t,&ground)},{"woodyOnly",coarse}};
+    if (!coarse && !planet.scatter()->bareStream) {
+        QJsonArray halo;
+        for (int j=-1;j<=8;++j) for (int i=-1;i<=8;++i) {
+            if (i>=0 && i<8 && j>=0 && j<8) continue;
+            int sample;
+            const auto owner=t.sampleOwner(i,j,sample);
+            halo.append(samplesFor(planet,owner,nullptr).at(sample));
+        }
+        request["halo"]=halo;
+    }
+    if (!coarse) request["facts"]=true;
+    auto reply=worker.request(request);
+    if (reply.isEmpty()) {
+        // One retry on a different lane for a lost process or transport
+        // timeout. Provider errors and invalid records are never retried.
+        {
+            std::lock_guard guard(lock);
+            if (paused) return;
+            ++retries;
+        }
+        reply=workers[(t.x+3*t.z+1)%workers.size()]->request(request);
+        if (reply.isEmpty()) throw std::runtime_error("Surface worker unavailable");
+    }
+    if (reply.contains("error")) throw std::runtime_error(reply["error"].toString().toStdString());
+    if (reply["home"].toArray()!=address(t)) throw std::runtime_error("Missing or mismatched surface reply");
+    const auto grid=QByteArray::fromBase64(reply["rg8"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    auto page=std::make_shared<Page>();
+    if (grid.size()!=qsizetype(page->rg8.size())) throw std::runtime_error("Invalid surface grid");
+    std::copy(grid.begin(),grid.end(),page->rg8.begin());
+    const auto models=reply["models"].toArray();
+    if (models.size()>256) throw std::runtime_error("Oversize model list");
+    for (const auto value : models) {
+        const auto pair=value.toArray();
+        if (pair.size()!=2 || pair[0].toString().size()>64)
+            throw std::runtime_error("Invalid model reference");
+    }
+    const auto bytes=QByteArray::fromBase64(reply["records"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    QDataStream wire(bytes);
+    wire.setByteOrder(QDataStream::LittleEndian);
+    wire.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    quint32 count;
+    wire >> count;
+    if (count>32768) throw std::runtime_error("Oversize surface reply");
+    page->items.reserve(count);
+    for (unsigned i=0;i<count;++i) {
+        quint8 length,index,secondary;
+        float x,z,scale,turn;
+        wire >> length;
+        if (!length || length>128) throw std::runtime_error("Invalid placement ID");
+        std::string id(length,' ');
+        if (wire.readRawData(id.data(),length)!=length) throw std::runtime_error("Missing placement ID");
+        wire >> index >> secondary >> x >> z >> scale >> turn;
+        if (wire.status()!=QDataStream::Ok || index>=models.size() || secondary>1)
+            throw std::runtime_error("Invalid placement");
+        const auto model=models[index].toArray();
+        if (model.size()!=2) throw std::runtime_error("Invalid model reference");
+        page->items.push_back({std::move(id),model[0].toString().toStdString(),model[1].toInt(-1),x,z,scale,turn,bool(secondary)});
+    }
+    if (wire.status()!=QDataStream::Ok || !wire.atEnd() || !planet.prepareSurfaceRegion(*page,ground))
+        throw std::runtime_error("Invalid surface records");
+    if (reply.contains("facts")) entry.facts.decode(reply["facts"].toObject(),*page);
+    entry.supplied=int(count);
+    entry.limited=reply["limited"].toInt();
+    for (const auto& item:page->items) entry.secondary+=item.secondary;
+    entry.digest=QString::fromLatin1(QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes,
+                                                             QCryptographicHash::Sha256).toHex());
+    // Only the compact, supported subset is needed by tile builders.
+    std::vector<Page::Item>().swap(page->items);
+    entry.page=std::move(page);
+}
+
+std::shared_ptr<const RegionCache::Page> RegionCache::region(const Planet& planet,const Tile& tile,bool fetch,bool coarse) {
+    const Key key{tile.face,tile.x,tile.z,coarse};
+    std::unique_lock guard(lock);
+    if (auto found=cache.find(key);found!=cache.end()) {
+        auto e=found->second;
+        if (e->loading && !fetch) return {};
+        if (e->loading) published.wait(guard,[&]{return !e->loading;});
+        e->stamp=++stamp;
+        return e->page;
+    }
+    if (!fetch || paused) return {};
+    auto entry=std::make_shared<Entry>();
+    cache.emplace(key,entry);
+    auto& worker=*workers[(tile.x+3*tile.z)%workers.size()];
+    ++pending;
+    guard.unlock();
+    QString failure;
+    try {
+        resolve(planet,tile,coarse,worker,*entry);
+    } catch (const std::exception& e) {
+        failure=QString::fromUtf8(e.what()).left(200);
+    }
+    guard.lock();
+    --pending;
+    entry->loading=false;
+    if (!entry->page) {
+        if (!paused) {
+            ++failures;
+            error=failure;
+        }
+        cache.erase(key);
+    } else {
+        entry->stamp=++stamp;
+        entry->generation=++generated;
+        auto oldest=cache.end();
+        size_t held=0;
+        for (auto i=cache.begin();i!=cache.end();++i) {
+            if (i->first[3]!=coarse || i->second->loading) continue;
+            ++held;
+            // Prefetch and lower-priority ground jobs can finish after
+            // landing. Never let those completions evict the landing area.
+            if (i->first[0]==observer.face && std::abs(i->first[1]-observer.x)<=1
+                && std::abs(i->first[2]-observer.z)<=1) continue;
+            if (oldest==cache.end() || i->second->stamp<oldest->second->stamp) oldest=i;
+        }
+        if (held>limits[coarse]) {
+            cache.erase(oldest);
+            ++evicted;
+        }
+    }
+    guard.unlock();
+    published.notify_all();
+    return entry->page;
+}
+
+void RegionCache::cancel() {
+    { std::lock_guard guard(lock); paused=true; }
+    for (auto& w:workers) w->cancel();
+}
+
+void RegionCache::resume() {
+    for (auto& w:workers) w->resume();
+    std::lock_guard guard(lock);
+    paused=false;
+}
+
+bool RegionCache::focus(const Tile& tile) {
+    std::lock_guard guard(lock);
+    observer=tile;
+    return cache.count({tile.face,tile.x,tile.z,0}) != 0;
+}
+
+QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid) const {
+    std::lock_guard guard(lock);
+    QJsonObject out{{"home",address(tile)},{"generated",qint64(generated)},{"released",qint64(evicted)},
+                    {"resident",int(cache.size()-pending)},{"pending",qint64(pending)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
+    if (!error.isEmpty()) out["error"]=error;
+    const auto it=cache.find({tile.face,tile.x,tile.z,0});
+    if (it!=cache.end() && !it->second->loading) {
+        const auto& e=*it->second;
+        out["generation"]=qint64(e.generation);
+        out["digest"]=e.digest;
+        out["firstId"]=QString::fromStdString(e.page->firstId);
+        if (!e.facts.records.empty()) out["nearest"]=e.facts.nearest(*e.page,at);
+        out["secondarySupplied"]=e.secondary;
+        out["secondaryAccepted"]=e.page->secondaryAccepted;
+        out["limited"]=e.limited;
+        const int index=2*(8*std::clamp(int(at[1]/16),0,7)+std::clamp(int(at[0]/16),0,7));
+        const double red=e.page->rg8[index]/255.;
+        const int green=e.page->rg8[index+1];
+        if (solid) out["fines"]=QJsonObject{{"share",red},{"diameterM",green*.0001}};
+        else out["surfaceMix"]=QJsonObject{{"fines",red},{"mat",green/255.}};
+        out["supplied"]=e.supplied;
+        out["accepted"]=int(e.page->resolved.size());
+    }
+    return out;
+}

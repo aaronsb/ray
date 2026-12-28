@@ -12,6 +12,7 @@
 #include "splat_levels.h"
 #include "tile_pages.h"
 #include "tile_store.h"
+#include "region_cache.h"
 #include "../../parametric/land/high_clouds.h"
 #include <QTimer>
 #include <future>
@@ -47,6 +48,7 @@ struct RayRenderer::LiveLand {
     struct Node : TileStore::Tile {
         Kind kind;
         Planet::Tile tile;
+        std::optional<Planet::Tile> fieldHome; // L1 page representing the small meshes of one L0 tile
         bool coast = false;               // of ground: a part lies under the sea and a part does not
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
@@ -61,6 +63,7 @@ struct RayRenderer::LiveLand {
         QVector3D own;                    // the same center from the origin
         PageLayout layout;                // of its Gaussians
         bool stale = false;               // its trees stand where they were before the scene moved
+        uint64_t residency = 0; // immutable for the life of the tile
         uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
@@ -179,6 +182,9 @@ struct RayRenderer::LiveLand {
     std::optional<parametric::PlanetSpec::Thermal> thermal;
     bool radiusExplicit = false;
     std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
+    std::shared_ptr<RegionCache> regions;
+    std::future<void> recoverRegion;
+    uint64_t retiredRegions = 0;
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well
     std::optional<Weather> weather;
@@ -253,6 +259,8 @@ struct RayRenderer::LiveLand {
     void plantSmall(VkCommandBuffer cmd, Node& n);
     void plantAll(VkCommandBuffer cmd, Node& n);
     void wantGrass();
+    void wantFields(std::vector<std::pair<Node*, Node*>>& fields);
+    std::map<uint64_t, std::pair<Tile, uint64_t>> recentFields; // visited homes and their last close frame
     bool lacking() const;
     void plant(VkCommandBuffer cmd, uint32_t base, const Node& n, uint32_t from, uint32_t count);
     parametric::Transform placed(const Node& n, const Plant& p, const Frame& in) const;

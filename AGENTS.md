@@ -60,6 +60,12 @@ including contact, coarse sketches and local tracing. Exercise mixed and
 custom-only palettes with `scatter` and `distant`. Keep provider identity
 and growth rules outside the renderer.
 
+For streamed placements use the normal launcher. Scenes may identify data
+only. The launcher selects the worker. Run `region_worker`, `tile_store`,
+`scatter` and `distant` for boundary changes. Compare region generation and
+renderer residency separately on `./splat journey regions`. Keep static
+scatter, nonliving surfaces and standalone geometry working independently.
+
 For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
 Keep authoring coordinates anchored through shader loading and rebasing.
 Report the liquid packet actually sampled by the fixed step. A clock

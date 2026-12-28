@@ -1727,7 +1727,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal);
 #endif
 #endif
-        else if (manyInstances && hitMesh && bounce == 0 && canopyPlace.w > 0. && (meshInstances[hitInstance].flags & 16u) != 0u)
+        // Solid scatter shares the instancing slots but keeps its mesh material.
+        else if (manyInstances && hitMesh && bounce == 0 && canopyPlace.w > 0. && fineSupport < 3u &&
+                 (meshInstances[hitInstance].flags & 16u) != 0u)
             baseColor = mat.through > 0. ? leafColor(hitPoint,baseColor,hitInstance,hitFace,t,normal) : barkColor(hitPoint,baseColor,hitInstance,t,normal);
 #endif
         if (bounce==0 && thisPass!=13u && (meshInstances[hitInstance].flags & 1u)!=0u) {

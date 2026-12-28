@@ -56,6 +56,7 @@ class TileStore {
     // read a place any more.
     void clear();
     // Gives a kind another number of places. True if all tiles had to go for it.
+    uint32_t units(Pool p) const { return setup[p].units; }
     bool resize(Pool p, uint32_t units);
 
     // ---- A frame, in this order
@@ -79,8 +80,11 @@ class TileStore {
     // The walk asks for it. False if it has done so already.
     bool want(Tile& t, const Tile* parent);
     void show(Tile& t) { t.shown = true; }
+    bool showing(const Tile& t) const { return t.round == round && t.shown; }
     // Its small plants show too.
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
+    // Release a cold leaf between walks, respecting in-flight readers.
+    bool retire(uint64_t key);
     void mow(Tile& t); // and now they do not
     // Tells the table what the walk asked for, and starts what is missing.
     void ask();
@@ -91,7 +95,12 @@ class TileStore {
         orders.clear();
         table->plan(64, 0, orders, 512, 1u << Grass);
         for (const auto& [t, urgency] : grass) // another tile may have got the place
-            if (t->small >= 0 && table->state(t->grass) != Residency::State::Video) t->small = -1, put(*t);
+            if (t->small >= 0 && table->state(t->grass) != Residency::State::Video) {
+                // The slot may wait for a frame after the tile itself retires.
+                owners[Grass][size_t(t->small)] = nullptr;
+                t->small = -1;
+                put(*t);
+            }
         follow(put);
         grass.clear();
     }

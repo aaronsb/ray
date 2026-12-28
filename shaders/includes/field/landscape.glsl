@@ -19,7 +19,7 @@ layout(std430, binding=30) buffer Canopy {
     vec4 gasAbsorb;  // per metre at the datum
     vec4 referenceDay; // sky calibration for explicit gas
     vec2 groundThermal; // base and normal absorbed flux, W/m²
-    uint explicitCover, fineSupport; // 0 absent, 1 land, 2 frozen sea
+    uint explicitCover, fineSupport; // fines: 0 absent, 1/2 authored land/ice, 3/4 streamed land/ice
     vec4 mixEast, mixNorth, mixFraction, mixOrigin; // w: half width, side, vec4 offset, unused
     vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, low leaf area, then the clouds, then the air
@@ -701,6 +701,42 @@ vec2 waterContact(Ray ray) {
 }
 #endif
 
+// Streamed L0 vertices encode RG8 and an edge weight in a negative V.
+// Interpolate these directly, independent of the colour noise below.
+vec3 regionSample(float v) {
+    uint bits = floatBitsToUint(v);
+    return vec3(bits & 255u, (bits >> 8u) & 255u, (bits >> 16u) & 127u) / vec3(255.,255.,127.);
+}
+
+void applyGrain(vec4 detail, mat3 turn, float coverage, inout vec3 n, inout vec3 color) {
+    vec3 slope = detail.xyz*turn;
+    n = normalize(n-.20*coverage*(slope-dot(slope,n)*n));
+    color *= 1.+.85*coverage*detail.w;
+}
+
+// A stream has no patch origin. Blend adjacent powers of two so the two
+// grain bands remain periodic in the same world frame as the terrain.
+// The field gives share in R and diameter in tenths of a millimetre in G.
+vec4 regionGrain(vec3 at, float pixel, float diameter) {
+    float octave = log2(diameter);
+    float spacing = exp2(floor(octave)), f = fract(octave);
+    float gain = inversesqrt((1.-f)*(1.-f)+f*f);
+    vec4 detail = vec4(0.);
+    for (int k=0; k<2; ++k) {
+        float weight = 1.-smoothstep(.22,.82,pixel/diameter);
+        if (weight > 0.) {
+            vec4 a = worldNoise(at,spacing,331u+uint(k));
+            vec4 b = worldNoise(at,spacing*2.,331u+uint(k));
+            vec4 field = mix(a,b,f);
+            field.w -= .5;
+            detail += field*(gain*weight*(k == 0 ? 1. : .55));
+        }
+        diameter *= 8.;
+        spacing *= 8.;
+    }
+    return detail;
+}
+
 // The color of a piece of land. Corners carry the mean color around them and
 // the size of a cell. Noise shifts the weights in between, so that borders look
 // natural, and adds patches from the size of a tuft to that of a field, as far
@@ -711,7 +747,9 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     vec2 far = cornerWeights(instance,face,p);
     vec3 w = vec3(1.-far.x-far.y,far), color = vec3(0.);
     vec4 corner[3] = vec4[](meshVerts[tri.v0].nyzUV,meshVerts[tri.v1].nyzUV,meshVerts[tri.v2].nyzUV);
-    float cell = corner[0].w, all = 0., pixel = away*cam.prevCamPos.w/float(pc.height)/max(.15,abs(dot(n,normalize(p-pc.camPos))));
+    bool streamed = corner[0].w < 0.;
+    float cell = streamed ? 2.*airRadius/6371000. : corner[0].w;
+    float all = 0., pixel = away*cam.prevCamPos.w/float(pc.height)/max(.15,abs(dot(n,normalize(p-pc.camPos))));
     // Tiles lie at whole meters of their world and along its axes.
     mat3 turn = mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz); // takes a direction of the scene to the world
     vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
@@ -729,6 +767,16 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     color /= max(1.e-6,all);
     // A sea is even. live_land.cpp marks its corners.
     bool sea = max(corner[0].z,max(corner[1].z,corner[2].z)) < .5;
+    vec3 region = vec3(0.);
+    if (streamed && first && away < 48.) {
+        region = clamp(w.x*regionSample(corner[0].w) + w.y*regionSample(corner[1].w) +
+                       w.z*regionSample(corner[2].w), 0., 1.);
+        float diameter = .0255*region.y;
+        if (fineSupport == (sea ? 4u : 3u) && region.x*region.z > 0. && pixel < 8.*diameter) {
+            float coverage = sqrt(region.x)*region.z*(1.-smoothstep(32.,48.,away));
+            applyGrain(regionGrain(at,pixel,diameter),turn,coverage,n,color);
+        }
+    }
     if (first && fineSupport == (sea ? 2u : 1u) && away < 48.) {
         // Project onto a local square, but vary material in 3D on slopes.
         // Integer tile origins keep grain phase fixed across rebases.
@@ -763,9 +811,8 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
                 }
                 size_ *= 8.;
             }
-            vec3 slope = (detail.xyz*basis)*turn;
-            n = normalize(n-.20*coverage*(slope-dot(slope,n)*n));
-            color *= 1.+.85*coverage*detail.w;
+            detail.xyz = detail.xyz*basis;
+            applyGrain(detail,turn,coverage,n,color);
         }
     }
     if (sea) {
@@ -799,14 +846,24 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     // material changes the colour. Bare earth may use that same brown.
     float legacySoil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
     float soilDetail = 0.;
-    if (first && mixNorth.w > 0. && pixel < .05 && away < 48.) {
-        vec3 center = round(mixOrigin.xyz+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w));
-        vec3 delta = center+local-mixFraction.xyz;
-        vec2 pos = vec2(dot(delta,mixEast.xyz),dot(delta,mixNorth.xyz))/mixEast.w;
-        float edge = max(abs(pos.x),abs(pos.y));
-        if (edge < 1. && dot(delta,delta) < max(1e4,16.*mixEast.w*mixEast.w)) {
-            soilDetail = (1.-smoothstep(.9,1.,edge))*(1.-smoothstep(.012,.05,pixel))*(1.-smoothstep(24.,48.,away));
-            soilSurface(at,turn*up,pixel,soilDetail,surfaceFractions(.5+.5*pos),color,rise);
+    if (first && pixel < .05 && away < 48.) {
+        float amount = fineSupport < 3u ? region.z : 0.;
+        vec2 fractions = region.xy;
+        // An authored patch takes precedence and feathers into streamed soil.
+        if (mixNorth.w > 0.) {
+            vec3 center = round(mixOrigin.xyz+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w));
+            vec3 delta = center+local-mixFraction.xyz;
+            vec2 pos = vec2(dot(delta,mixEast.xyz),dot(delta,mixNorth.xyz))/mixEast.w;
+            float edge = max(abs(pos.x),abs(pos.y));
+            if (edge < 1. && dot(delta,delta) < max(1e4,16.*mixEast.w*mixEast.w)) {
+                float patchWeight = 1.-smoothstep(.9,1.,edge);
+                amount = mix(amount,1.,patchWeight);
+                fractions = mix(fractions,surfaceFractions(.5+.5*pos),patchWeight/max(amount,1.e-6));
+            }
+        }
+        if (amount > 0.) {
+            soilDetail = amount*(1.-smoothstep(.012,.05,pixel))*(1.-smoothstep(24.,48.,away));
+            soilSurface(at,turn*up,pixel,soilDetail,fractions,color,rise);
         }
     }
     // Resolved grain on all solid ground, in the same wrapped world
@@ -827,7 +884,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         n = normalize(n-(rise-dot(rise,n)*n));
     }
     // Moss and fallen leaves on the soil of a forest.
-    float soil = legacySoil*(1.-soilDetail);
+    float soil = fineSupport < 3u ? legacySoil*(1.-soilDetail) : 0.;
     // A supplied patch replaces the procedural forest cover. Reuse
     // projected crown area from the shadow map builder at walking range.
     if (explicitCover != 0u) {

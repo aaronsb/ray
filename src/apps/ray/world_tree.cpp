@@ -191,7 +191,12 @@ void RayRenderer::WorldTree::createCanopy() {
         const auto flux = *r.m_land->thermal;
         head.ground = {flux.base, flux.normal};
     }
-    if (r.m_land && r.m_land->planet && r.m_land->planet->scatter()) head.ground.explicitCover = 1;
+    if (r.m_land && r.m_land->planet) {
+        if (const auto* patch = r.m_land->planet->scatter()) {
+            if (patch->bareStream) head.ground.fineSupport = patch->frozenStream ? 4 : 3;
+            else head.ground.explicitCover = 1;
+        }
+    }
     const auto* patch = r.m_land ? r.m_land->surfaceFragments() : nullptr;
     if (patch && patch->fines && patch->fines->share > 0) {
         const auto f = fragments::fineFrame(*r.m_land->planet, *patch->fines);

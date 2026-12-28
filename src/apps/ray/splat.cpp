@@ -878,7 +878,7 @@ struct RayRenderer::LevelPass {
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
 
         lastLevel.resize(r.m_meshInstances.size() + far.size(), 255);
-        uint32_t switched = 0;
+        uint32_t switched = 0, fieldSplats = 0;
         for (const auto &v : visible) {
             const auto &levels = v.asset->levels;
             size_t level = pickFor(v, used);
@@ -891,6 +891,7 @@ struct RayRenderer::LevelPass {
                 switched += level != last;
             }
             lastLevel[v.id] = uint8_t(level);
+            if (v.asset->fieldArea > 0) fieldSplats += levels[level].count;
             v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
                 out[drawn++] = {v.instance, first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
@@ -898,6 +899,7 @@ struct RayRenderer::LevelPass {
             });
         }
         if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu fresh %.2f closest %.0f room %.0f ms %.2f of %.2f switched %u\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, fresh, closest, room, r.m_gpuFrameMs, refresh, switched);
+        r.m_frameLog.count("field-splats", fieldSplats);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;

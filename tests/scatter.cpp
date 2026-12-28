@@ -1,5 +1,6 @@
 #include "land/planet.h"
 #include "scene/scene_loader.h"
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -187,6 +188,159 @@ int main() {
         const auto submerged = planetOf(mixed.planetSpec);
         const auto filtered = submerged.scatter();
         CHECK(filtered->accepted == 0 && filtered->prototypeCount == 1 && filtered->palette()[1].name == "aspen");
+        // A declared stream is only a local resource. Without an installed
+        // source, neither loading the file nor sampling terrain contacts it.
+        std::ofstream(base + "surface.json") << "opaque";
+        const auto stream = [&](QJsonValue name, QJsonValue support = QJsonValue::Undefined,
+                                QJsonValue prototypes = QJsonValue::Undefined) {
+            const QJsonObject object{{"version",1}, {"id","region"}, {"instances",QJsonArray{}}, {"smallPolicy","layered"},
+                                     {"prototypes",prototypes.isUndefined() ? QJsonValue(declarations) : prototypes},
+                                     {"stream",name}, {"support",support}};
+            std::ofstream(path) << QJsonDocument(object).toJson().toStdString();
+            try { readScatter(path); } catch (const std::runtime_error&) { return false; }
+            return true;
+        };
+        CHECK(!stream(true) && !stream("") && !stream("missing.json") && !stream("../surface.json"));
+        CHECK(!stream(QString::fromStdString(base + "surface.json")) && !stream("dir/../surface.json"));
+        CHECK(QFile::link(QString::fromStdString(base + "surface.json"), QString::fromStdString(base + "link.json")));
+        CHECK(!stream("link.json") && stream("surface.json"));
+        SceneData streamed;
+        auto library = custom;
+        const auto& stock = Land::models(false, false);
+        for (const auto& m : stock) library += "(obj-mesh " + m.name + std::to_string(m.variant) + R"( "covers.obj"))";
+        CHECK(SceneLoader::loadString(scene + library, streamed, base, &error));
+        const auto offline = planetOf(streamed.planetSpec);
+        CHECK(offline.scatter()->stream == base + "surface.json");
+        CHECK(offline.scatter()->palette().size() == 1 + stock.size() && offline.scatter()->supplied == 0);
+        const auto tile = Planet::under(up, 0);
+        auto ground = offline.ground(tile, true);
+        CHECK(offline.plants(ground, true).empty());
+        const auto samples = ground.surfaceSamples();
+        CHECK(samples[1].height == ground.height[4 * (Planet::cells + 1) + 12]);
+        CHECK(std::isfinite(samples[1].grade) && samples[1].grade >= 0);
+        using Region = Planet::SurfaceRegion;
+        Region gradient;
+        gradient.rg8[0] = 255;
+        gradient.rg8[3] = 255;
+        gradient.rg8[127] = 255;
+        CHECK(gradient.sample(0,0) == gradient.sample(8,8));
+        CHECK(gradient.sample(128,128)[1] == 1 && gradient.sample(8,8)[0] == 1);
+        CHECK(gradient.sample(16,8)[0] == .5 && gradient.sample(16,8)[1] == .5);
+        CHECK(gradient.sample(16,16)[0] == .25 && gradient.sample(16,16)[1] == .25);
+        struct Source final : Planet::SurfaceSource {
+            Planet::Tile tile;
+            std::shared_ptr<const Region> snapshot;
+            int requests = 0, coarse = 0;
+            bool ready = false;
+            std::shared_ptr<const Region> region(const Planet&, const Planet::Tile& home, bool fetch, bool woodyOnly) override {
+                if (fetch) ++requests;
+                if (woodyOnly) ++coarse;
+                if (!(home == tile)) return {};
+                if (fetch) ready = true;
+                return ready ? snapshot : nullptr;
+            }
+        };
+        const auto provider = std::make_shared<Source>();
+        provider->tile = tile;
+        const auto live = offline.withSurfaceSource(provider);
+        const auto [x, z] = Planet::within(up, tile);
+        auto sample = std::make_shared<Region>();
+        sample->items.push_back({"one","aspen",1,x,z,.8,11});
+        sample->rg8.fill(255);
+        for (int j = 0; j < Land::mostSmall + 5; ++j)
+            sample->items.push_back({std::to_string(j),"reed-A_2",1,x,z,.8,11});
+        CHECK(live.prepareSurfaceRegion(*sample, ground));
+        CHECK(sample->resolved.size() == Land::mostSmall + 1 && sample->resolved.front().model != 0);
+        provider->snapshot = sample;
+        CHECK(live.plants(ground).empty() && provider->requests == 0);
+        const auto first = live.plants(ground, true);
+        CHECK(first.size() == sample->resolved.size() && first.front().model == sample->resolved.front().model);
+        CHECK(live.plants(ground).size() == first.size() && provider->requests == 1);
+        CHECK(!live.forest(ground).empty());
+        auto previous = first.size();
+        for (int level : {1, 2, 3}) {
+            const auto coarser = live.ground(Planet::under(up, level), true);
+            const auto roots = live.plants(coarser, true);
+            CHECK(roots.size() < previous);
+            if (level < 3) CHECK(!roots.empty() && roots.front().model == first.front().model);
+            else CHECK(roots.empty());
+            previous = roots.size();
+        }
+        CHECK(provider->requests == 5 && provider->coarse == 20);
+        const auto before = ground.color;
+        CHECK(live.tintSurface(ground) == sample);
+        CHECK(ground.color != before && ground.color.front() == before.front() && ground.color.back() == before.back());
+        const auto& normal = sample->items.front();
+        Region invalidRegion;
+        invalidRegion.items = {normal,normal};
+        CHECK(!live.prepareSurfaceRegion(invalidRegion, ground));
+        invalidRegion.items = {normal};
+        invalidRegion.items.front().x = 128;
+        CHECK(!live.prepareSurfaceRegion(invalidRegion, ground));
+        invalidRegion.items = {normal};
+        invalidRegion.items.front().model = "absent";
+        CHECK(!live.prepareSurfaceRegion(invalidRegion, ground));
+        streamed.planetSpec.lakes.push_back({0, 0, 100, 10, 100, "water"});
+        const auto flooded = planetOf(streamed.planetSpec);
+        Region underwater;
+        underwater.items = {normal};
+        CHECK(flooded.prepareSurfaceRegion(underwater, flooded.ground(tile, true)) && underwater.resolved.empty());
+        const auto fence = std::make_shared<Clearing>(std::vector<Clearing::Box>{{-20,-20,20,20}},
+            up, Planet::Vec{1,0,0}, Planet::Vec{0,1,0}, Planet::Vec{0,0,1});
+        Region excluded;
+        excluded.items = {normal};
+        CHECK(live.cleared(fence).prepareSurfaceRegion(excluded,ground));
+        CHECK(excluded.resolved.empty() && excluded.firstId.empty());
+        CHECK(live.cleared(fence).plants(ground).empty());
+        CHECK(live.cleared(fence).cleared(nullptr).plants(ground).size() == first.size());
+        // Explicit support has only declared meshes. The same contact path
+        // places them on a dry triangle or on the visible frozen surface.
+        const QJsonArray shards{QJsonObject{{"model","shard"}, {"variant",0}, {"heightM",1},
+                                            {"trunkRadiusM",0}, {"flexible",false}}};
+        CHECK(!stream(QJsonValue::Undefined, "ground", shards));
+        CHECK(!stream("surface.json", "unknown", shards) && !stream("surface.json", "ground", QJsonValue::Null));
+        CHECK(!stream("surface.json", "ground", QJsonArray{large}));
+        const auto objects = scene + meshes + R"((obj-mesh shard0 "covers.obj"))";
+        const std::string dry = objects + "(planet (bare .3 .2 .1))";
+        const std::string icy = dry + "(planet (sea 1) (ice .7 .8 .9))";
+        std::ofstream(base + "pieces.json") << R"({"version":1,"id":"chips","support":"ground","instances":[]})";
+        CHECK(stream("surface.json", "ground", shards));
+        SceneData invalidBare, wrongSea, fragments;
+        CHECK(!SceneLoader::loadString(objects, invalidBare, base, &error));
+        CHECK(!SceneLoader::loadString(icy, wrongSea, base, &error));
+        CHECK(!SceneLoader::loadString(dry + R"((planet (fragments "pieces.json")))", fragments, base, &error));
+        CHECK(stream("surface.json", "frozen-sea", shards));
+        SceneData liquid, partial;
+        CHECK(!SceneLoader::loadString(dry + "(planet (sea 1))", liquid, base, &error));
+        CHECK(!SceneLoader::loadString(dry + "(planet (sea .5) (ice .7 .8 .9))", partial, base, &error));
+        for (bool frozen : {false, true}) {
+            CHECK(stream("surface.json", frozen ? "frozen-sea" : "ground", shards));
+            SceneData solid;
+            CHECK(SceneLoader::loadString(frozen ? icy : dry, solid, base, &error));
+            const auto body = planetOf(solid.planetSpec).withSurfaceSource(provider);
+            CHECK(body.scatter()->bareStream && body.scatter()->frozenStream == frozen);
+            CHECK(body.scatter()->palette().size() == 1 && body.scatter()->palette()[0].name == "shard");
+            auto support = body.surface(tile, true);
+            const auto native = support.color;
+            auto page = std::make_shared<Region>();
+            page->rg8[0] = 190;
+            page->rg8[1] = 15; // 1.5 mm grains
+            page->items.push_back({"stone","shard",0,x,z,1,0});
+            CHECK(body.prepareSurfaceRegion(*page, support) && page->resolved.size() == 1);
+            provider->snapshot = page;
+            CHECK(body.tintSurface(support, true) == page && support.color == native);
+            const auto stones = body.plants(support);
+            CHECK(stones.size() == 1 && stones[0].model == 0);
+            const auto hit = support.contact(x,z);
+            for (int i = 0; i < 3; ++i) CHECK(std::abs(stones[0].at[i] - hit.point[i]) < .001);
+            if (frozen) {
+                CHECK(hit.height == body.seaLevel());
+                const auto seabed = body.ground(tile, true);
+                CHECK(body.plants(seabed).empty());
+                Region submerged = *page;
+                CHECK(body.prepareSurfaceRegion(submerged, seabed) && submerged.resolved.empty());
+            }
+        }
         save({grass, tree});
     }
     for (const auto& m : Land::models()) meshes += "(obj-mesh " + std::string(m.name) + std::to_string(m.variant) + R"( "covers.obj"))";

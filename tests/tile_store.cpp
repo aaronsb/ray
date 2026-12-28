@@ -137,7 +137,86 @@ static void anchors() {
     play(true), play(false);
 }
 
+// Retiring a leaf unlinks both owners. Map readers can keep its CPU data
+// alive, and a frame can still hold its slots after that data is gone.
+static void retirement(bool trade) {
+    struct Leaf : TileStore::Tile { std::shared_ptr<int> life = std::make_shared<int>(); };
+    TileStore::Setup s;
+    s[TileStore::Trees] = {2};
+    s[TileStore::Grass] = {1};
+    TileStore store(s, [](TileStore::Tile& t) { t.needs = 1, t.bytes = 100; }, 0);
+    if (trade) store.trade(2);
+    const auto add = [&](uint64_t key) -> Leaf& {
+        auto t = std::make_unique<Leaf>();
+        t->pool = TileStore::Trees;
+        return static_cast<Leaf&>(store.add(key, std::move(t)));
+    };
+    auto& leaf = add(1);
+    auto& root = add(2);
+    root.always = root.top = true;
+    std::weak_ptr<int> reader = leaf.life;
+    const auto put = [](TileStore::Tile&) {};
+    const auto send = [&] { store.send(put, [] { return false; }); };
+    const auto ask = [&](Leaf& t) {
+        store.walk();
+        store.want(root, nullptr);
+        store.want(t, &root);
+        store.ask();
+    };
+    store.begin(1, 0);
+    ask(leaf);
+    check(!store.retire(1), "retired a queued job");
+    store.work(2);
+    send();
+    store.wantGrass(leaf, 1);
+    store.askGrass(put);
+    const int slot = leaf.slot;
+    check(slot >= 0 && leaf.small == 0, "missing initial tree or grass slot");
+
+    store.begin(2, 0);
+    send();
+    ask(leaf);
+    store.wantGrass(leaf, 1);
+    if (trade) store.wantGrass(root, 10);
+    store.askGrass(put);
+    check((leaf.small < 0) == trade, "grass trade did not wait for the old frame");
+    store.begin(3, 0);
+    check(!store.retire(1), "retired a recently shown tile");
+    send();
+    store.walk();
+    store.ask();
+
+    store.begin(4, 1);
+    store.pin(true);
+    check(!store.retire(2), "retired a permanent root");
+    check(store.retire(1) && !store.retire(1) && !store.find(1), "retired leaf still indexed");
+    check(store.held() == 100 && !store.of(TileStore::Trees)[slot] && !store.of(TileStore::Grass)[0],
+          "retired leaf still counted or owns a slot");
+    send();
+    store.work(0); // drain discarded tiles deterministically without worker threads
+    check(!reader.expired(), "lost data while a map reader held it");
+    store.pin(false);
+    send();
+    store.work(0);
+    check(reader.expired(), "retired data survived the last reader");
+
+    auto& replacement = add(1);
+    ask(replacement);
+    store.work(1);
+    send();
+    check(replacement.made && replacement.slot < 0, "reused a slot while a frame still held it");
+    store.begin(5, 4);
+    send();
+    ask(replacement);
+    store.wantGrass(replacement, 1);
+    store.askGrass(put);
+    check(replacement.slot == slot && replacement.small == 0 && store.of(TileStore::Grass)[0] == &replacement,
+          "replacement did not recover both slots");
+}
+
 int main() {
+    retirement(false);
+    retirement(true);
     anchors();
     World w;
     const Vec home = unit(w.planet.home()), side = unit(cross(home, {0, 1, 0}));

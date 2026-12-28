@@ -367,7 +367,14 @@ public:
                     throw std::runtime_error("frozen-sea fragments need ice and a positive sea share");
             }
             if (spec.scatter) {
-                if (spec.bare || !data.ground) throw std::runtime_error("scatter needs planted ground");
+                if (spec.scatter->bareStream) {
+                    if (!spec.bare || !data.ground || spec.fragments)
+                        throw std::runtime_error("solid scatter needs bare ground without explicit fragments");
+                    if (spec.scatter->frozenStream) {
+                        if (!spec.ice || spec.sea != 1)
+                            throw std::runtime_error("frozen-sea scatter needs a fully frozen sea");
+                    } else if (spec.sea == 1) throw std::runtime_error("ground scatter needs exposed ground");
+                } else if (spec.bare || !data.ground) throw std::runtime_error("scatter needs planted ground");
                 const auto& palette = spec.scatter->palette();
                 for (size_t i = 0; i < palette.size(); ++i) {
                     const auto& model = palette[i];

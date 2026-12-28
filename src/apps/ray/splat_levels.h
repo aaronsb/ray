@@ -257,6 +257,7 @@ struct LevelAsset {
     // Keep the size used for picking detail separate from the extent of the
     // soft edges. A sheet may cover the view with every center outside it.
     float cloudRadius = 0;
+    float fieldArea = 0; // summed mesh area in a small-only surface page
     void boundCloud(const SplatLevels& built, const QVector3D& middle) {
         cloudRadius = radius;
         if (built.levels.empty()) return;

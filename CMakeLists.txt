@@ -226,6 +226,8 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/region_worker.cpp
+    src/apps/ray/region_cache.cpp
     src/apps/ray/live_fall.cpp
     src/apps/ray/residency.cpp
     src/apps/ray/tile_store.cpp
@@ -560,6 +562,9 @@ if(BUILD_TESTING)
     add_test(NAME shafts COMMAND shafts_test)
     add_executable(sun_disc_test tests/sun_disc.cpp)
     add_test(NAME sun_disc COMMAND sun_disc_test)
+    add_executable(region_worker_test tests/region_worker.cpp src/apps/ray/region_worker.cpp)
+    target_link_libraries(region_worker_test PRIVATE Qt6::Core Threads::Threads)
+    add_test(NAME region_worker COMMAND region_worker_test)
     add_executable(scatter_test tests/scatter.cpp)
     target_link_libraries(scatter_test PRIVATE ray_scene Qt6::Core)
     add_test(NAME scatter COMMAND scatter_test)

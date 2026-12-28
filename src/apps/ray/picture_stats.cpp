@@ -132,6 +132,20 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
+        if (regions) {
+            const auto home=Planet::under(radial ? *radial : camera(),0);
+            const auto* source=planet->scatter();
+            auto info=regions->status(home,Planet::within(radial ? *radial : camera(),home),source->bareStream);
+            info["support"]=source->frozenStream ? "frozen-sea" : source->bareStream ? "ground" : "rooted";
+            if (store) {
+                auto* resident=store->find(keyOf(Forest,home));
+                info["renderRetired"]=qint64(retiredRegions);
+                if (resident) info["renderGeneration"]=qint64(node(*resident).residency);
+                info["renderResident"]=resident && resident->ready;
+                info["smallResident"]=resident && resident->ready && resident->small>=0;
+            }
+            out["surfaceStream"]=info;
+        }
         if (surfaceMix) {
             out["surfaceMix"] = QJsonObject{{"id", QString::fromStdString(surfaceMix->id)},
                                             {"side", int(surfaceMix->side)}, {"widthM", surfaceMix->widthM},
@@ -166,11 +180,16 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
                 if (n->small >= 0) small += int(n->plants.size() - n->trees);
                 if (!n->splats.levels.empty()) sketched += n->sketched, fields += n->fieldPieces;
             }
-            out["scatter"] = QJsonObject{{"prototypeCount", int(patch->prototypeCount)}, {"fieldGaussians", fields}, {"steadyTipLean", tipLean}, {"secondarySupplied", int(patch->secondarySupplied)},
+            auto detail = QJsonObject{{"prototypeCount", int(patch->prototypeCount)}, {"fieldGaussians", fields}, {"steadyTipLean", tipLean}, {"secondarySupplied", int(patch->secondarySupplied)},
                                          {"secondaryAccepted", int(patch->secondaryAccepted)}, {"id", QString::fromStdString(patch->id)}, {"supplied", int(patch->supplied)},
                                          {"accepted", int(patch->accepted)}, {"capacityDropped", int(patch->capacityDropped)},
                                          {"submitted", trees + small + sketched},
                                          {"trees", trees}, {"small", small}, {"sketched", sketched}, {"distant", patch->meadow}};
+            if (regions) {
+                for (const auto* key:{"accepted","supplied","secondarySupplied","secondaryAccepted","capacityDropped"})
+                    detail.remove(key);
+            }
+            out["scatter"]=detail;
         }
         if (solidFacets)
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};

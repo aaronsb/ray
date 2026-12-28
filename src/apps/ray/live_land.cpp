@@ -63,6 +63,10 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
+        if (const auto* scene=planet->scatter(); scene && !scene->stream.empty()) {
+            regions=std::make_shared<RegionCache>(QString::fromStdString(scene->stream));
+            planet.emplace(planet->withSurfaceSource(regions));
+        }
         // A patch may span just a handful of tiles. Prune empty forest
         // branches before requesting their terrain, mesh slots or pages.
         if (const auto* patch = planet->scatter())
@@ -285,6 +289,8 @@ void RayRenderer::LiveLand::makeWaves() {
 }
 
 RayRenderer::LiveLand::~LiveLand() {
+    if (regions) regions->cancel();
+    if (recoverRegion.valid()) recoverRegion.wait();
     waitForMaps();
 }
 
@@ -302,7 +308,11 @@ void RayRenderer::LiveLand::releaseBuffers() {
     idle.reset();
     waitForMaps();
     maps.clear(), nearWork.clear();
+    if (regions) regions->cancel();
+    if (recoverRegion.valid()) recoverRegion.wait();
     store->clear();
+    recentFields.clear();
+    if (regions) regions->resume();
     for (auto& s : shown) s.clear();
     rebuilt.clear();
     now = mappedAt = nearAt = 0, cloudReach = 0;
@@ -438,9 +448,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
     std::vector<std::array<float, 3>> color; // a cell of the flat land has that of its cover
     std::optional<Land::Ground> square;
     std::optional<Planet::Ground> piece;
+    std::shared_ptr<const Planet::SurfaceRegion> material;
     const double west = flat(t).west(), north = flat(t).north(); // of the flat land
     if (planet) {
-        piece = planet->surface(t, trees);
+        // A field page copies the original transforms. Its shadow density
+        // needs the same terrain footprint, without a new placement query.
+        piece = planet->surface(n.fieldHome.value_or(t), trees);
+        if (regions && n.kind == Ground && !t.level) material = planet->tintSurface(*piece, true);
         n.origin = piece->origin;
         for (const auto& p : piece->point) point.push_back(narrow(p));
         for (const auto& u : piece->normal) normal.push_back(narrow(u));
@@ -474,10 +488,11 @@ void RayRenderer::LiveLand::make(Node& n) const {
             const auto& u = normal[k];
             const auto p = deep > 0 ? point[k] + deep * down(k) : point[k];
             // The mean color of the cells around, as groundColor reads it.
-            float sum[3]{}, count = 0;
+            float sum[3]{}, count = 0, snow = 0;
             for (int b = std::max(0, j - 1); b < std::min(j + 1, Land::cells); ++b)
                 for (int a = std::max(0, i - 1); a < std::min(i + 1, Land::cells); ++a, ++count) {
                     const size_t cell = size_t(b) * Land::cells + a;
+                    snow += cover[cell] == Land::Snow;
                     for (int c = 0; c < 3; ++c) sum[c] += color.empty() ? Land::coverColors[cover[cell]][c] : color[cell][c];
                 }
             // Never the bits of a number that is none. As a number it is .5 to
@@ -487,7 +502,25 @@ void RayRenderer::LiveLand::make(Node& n) const {
             for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
             float bits;
             memcpy(&bits, &packed, 4);
-            n.vertices.push_back({p.x(), p.y(), p.z(), u.x(), u.y(), u.z(), bits, float(spacing)});
+            float cell = float(spacing);
+            if (material) {
+                // L0 spacing follows from the radius. Store the two raw
+                // channels and an edge weight in the mantissa of a negative
+                // finite V, decoded by groundColor. Skirts have zero weight.
+                const auto [r, g] = material->sample(2*i, 2*j);
+                // Mineral grain is world anchored and its diameter and phase
+                // continue across regions, including the four-way junction
+                // at latitude and longitude zero. Never cut a bare strip there.
+                const double edge = planet->scatter()->bareStream ? 1. :
+                    std::min({i, j, Land::cells - i, Land::cells - j, 2}) * .5;
+                const double support = planet->scatter()->frozenStream ? 1. :
+                    piece->height[k] <= planet->seaLevel() ? 0. : 1. - snow / count;
+                const auto weight = uint32_t(std::lround(127 * edge * support));
+                const uint32_t detail = 0xbf800000u | (weight << 16) |
+                    (uint32_t(std::lround(255 * g)) << 8) | uint32_t(std::lround(255 * r));
+                memcpy(&cell, &detail, 4);
+            }
+            n.vertices.push_back({p.x(), p.y(), p.z(), u.x(), u.y(), u.z(), bits, cell});
         };
         for (int j = 0; j < side; ++j)
             for (int i = 0; i < side; ++i) add(i, j, 0);
@@ -505,10 +538,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
         return;
     }
     n.hi[1] += planet && planet->scatter() ? parametric::ScatterPatch::maxHeightM : 50;
-    if (t.level > topStand && planet) return;
+    if ((t.level > topStand && planet) || (regions && t.level > 2)) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
-    if (planet && trees)
-        for (const auto& p : planet->plants(*piece)) {
+    if (planet && trees && !n.fieldHome)
+        for (const auto& p : planet->plants(*piece,true)) {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
@@ -525,7 +558,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             }
             n.plants.push_back({p.model, narrow(p.at), turnTo(x, up, z), p.scale});
         }
-    else if (trees) {
+    else if (!planet && trees) {
         std::vector<Tile> small{t};
         for (int level = t.level; level; --level) {
             std::vector<Tile> next;
@@ -552,7 +585,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     // hierarchy. Preserve each material, projected area and second moment.
     using Cell = std::array<int, 3>;
     std::map<uint32_t, std::map<Cell, std::vector<SplatLevels::Piece>>> fields;
-    const float fieldWidth = std::ldexp(2.f, 2 * t.level); // 8, 32, 128... metres
+    const float fieldWidth = n.fieldHome ? 16.f : std::ldexp(2.f, 2 * t.level); // 8, 32, 128... metres
     // Each tree as a few Gaussians merged from its model.
     for (const auto& tree : n.plants) {
         float m[9];
@@ -582,11 +615,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
     n.fieldPieces = 0;
     for (const auto& [material, bins] : fields)
         for (const auto& [cell, group] : bins) {
-            add(SplatLevels::merge(group.data(), group.size()), material);
+            const auto merged = SplatLevels::merge(group.data(), group.size());
+            if (n.fieldHome) n.asset.fieldArea += float(merged.area);
+            add(merged, material);
             ++n.fieldPieces;
         }
     n.sketched = uint32_t(n.plants.size());
-    n.plants = {};
+    std::vector<Plant>().swap(n.plants); // the page owns only the reduced representation
     if (!trees)
         for (const auto& g : planet ? planet->forest(*piece) : land.forest(*square)) {
             SplatLevels::Piece p;
@@ -612,7 +647,7 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         fresh->pool = kind == Ground ? TileStore::Ground : kind == Forest && !tile.level ? TileStore::Trees : kind == Sky && tile.level == Weather::cloudLevel ? TileStore::Clouds : TileStore::Pages;
         fresh->top = fresh->always = !parent;
         if (parent) fresh->height = (parent->lo[1] + parent->hi[1]) / 2;
-        fresh->stamp = ++stamps;
+        fresh->residency = fresh->stamp = ++stamps;
         found = &store->add(key, std::move(fresh));
     }
     Node& n = node(*found);
@@ -659,6 +694,12 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
                                               planet ? planet->metresPerNominal() : 1.);
     const float near = magnified(n);
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
+    if (regions) {
+        const float scale = std::min(1.f, float(planet->metresPerNominal()));
+        if (t.level == 1) return n.away < std::min(reach,220.f)*scale*near;
+        if (t.level == 2) return n.away < 600.f*scale*closer(n)*near;
+        return n.away < 3.25f*size*scale*closer(n)*near;
+    }
     if (t.level == 1) return n.away < reach * near;
     return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
 }
@@ -692,7 +733,7 @@ std::pair<int, bool> RayRenderer::LiveLand::groundAsked() const {
 }
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind) const {
-    if (kind == Forest && planet && planet->scatter() && !occupiedForest.count(keyOf(kind, tile))) return true;
+    if (kind == Forest && planet && planet->scatter() && !regions && !occupiedForest.count(keyOf(kind, tile))) return true;
     // Towers and their anvils show from much further away than mountains.
     return planet && ground_split::hidden(tile, from, kind == High ? Weather::highest : 9000,
                                           planet->referenceRadius(), planet->fromHeightMap() ? -9000 : -500);
@@ -723,6 +764,80 @@ void RayRenderer::LiveLand::visit(Node& n) {
     }
     shown[n.kind].push_back(&n);
     store->show(n);
+}
+
+// Keep a bounded history of footprints, not another instance cache. A
+// visited L0 tile already contains its supported, budgeted and oriented
+// meshes. Reuse them to make a small-only Gaussian page on a worker.
+// The canopy of the visible ancestor continues to own the large meshes.
+void RayRenderer::LiveLand::wantFields(std::vector<std::pair<Node*, Node*>>& fields) {
+    constexpr size_t history = 128;
+    // Face coordinates use at most 16 bits of each 27-bit key component.
+    constexpr uint64_t fieldPage = (uint64_t(1) << 26) | (uint64_t(1) << 54); // distinct key, L1 residency class
+    for (auto* n : shown[Forest]) {
+        const auto& t = n->tile;
+        if (t.level || n->plants.size() <= n->trees || planet->scatter()->tiles.count({t.face, t.x, t.z})) continue;
+        recentFields[n->key] = {t, now};
+    }
+    while (recentFields.size() > history) {
+        const auto oldest = std::min_element(recentFields.begin(), recentFields.end(),
+            [](const auto& a, const auto& b) { return a.second.second < b.second.second; });
+        recentFields.erase(oldest);
+    }
+    if (now == 1) return;
+    // At a corner perspective can magnify projected area by sec(angle)^3.
+    const float pixel = view().pixel, corner = std::hypot(1.f, focus.corner);
+    const float pixelArea = pixel * pixel / (corner * corner * corner);
+    int budget = 2;
+    for (const auto& [key, record] : recentFields) {
+        const auto& home = record.first;
+        Node* parent = nullptr;
+        for (int level = 0; level <= parametric::ScatterPatch::fieldLevel; ++level) {
+            const Tile t{home.face, level, home.x >> level, home.z >> level};
+            if (auto* found = store->find(keyOf(Forest, t)); found && store->showing(*found)) {
+                parent = &node(*found);
+                break;
+            }
+        }
+        if (!parent || parent->fieldPieces) continue;
+        // Prepare before the handoff, without drawing both representations.
+        const bool fine = !parent->tile.level;
+        if (fine && parent->small >= 0 && parent->away < .5f * std::min(reach, 220.f) * std::min(1., planet->metresPerNominal())) continue;
+        auto* page = store->find(key | fieldPage);
+        if (!page) {
+            auto* source = store->find(key);
+            if (!budget || !source || !source->made || store->left(TileStore::Pages) < 16) continue;
+            const auto& leaf = node(*source);
+            if (leaf.plants.size() <= leaf.trees) continue;
+            auto fresh = std::make_unique<Node>();
+            fresh->kind = Forest;
+            fresh->tile = {home.face, 1, home.x >> 1, home.z >> 1};
+            fresh->fieldHome = home;
+            fresh->height = (leaf.lo[1] + leaf.hi[1]) / 2;
+            fresh->pool = TileStore::Pages;
+            fresh->residency = fresh->stamp = ++stamps;
+            fresh->plants.assign(leaf.plants.begin() + leaf.trees, leaf.plants.end());
+            page = &store->add(key | fieldPage, std::move(fresh));
+            --budget;
+        }
+        auto& field = node(*page);
+        if (field.made) {
+            const auto delta = middle(field) - eye;
+            field.away = field.aside = std::max(0.f, delta.length() - field.radius());
+            // Even facing the camera, the entire page contributes less
+            // than a quarter pixel. Keep a little hysteresis on retreat.
+            const float threshold = field.seen + 1 == now ? .18f : .25f;
+            if (field.asset.fieldArea < threshold * pixelArea * field.away * field.away) continue;
+        }
+        store->want(field, parent);
+        if (!field.ready) {
+            rank(field);
+            field.order = field.urgency.load(std::memory_order_relaxed);
+        } else if (!field.pages.empty()) {
+            fields.emplace_back(&field, fine ? parent : nullptr);
+            store->show(field);
+        }
+    }
 }
 
 void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
@@ -982,11 +1097,36 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     // Qt has waited for the last frame that had the place of this one.
     store->begin(now, now - std::min<uint64_t>(now, uint64_t(r.m_window->concurrentFrameCount())));
     store->pin(!maps.empty() || !nearWork.empty()); // which read tiles
+    if (regions) {
+        const auto home = Planet::under(eyeWorld,0);
+        // A warm render leaf can outlive its inspection data. Restore one
+        // page on demand without waiting or rebuilding the existing meshes.
+        if (!regions->focus(home) && now % 16 == 0 &&
+            (!recoverRegion.valid() || recoverRegion.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+            const auto* tile = store->find(keyOf(Forest,home));
+            if (tile && tile->ready)
+                recoverRegion = std::async(std::launch::async,[this,home]{ planet->surfaceRegion(home,true); });
+        }
+    }
+    // Bound detailed surface retention even on a host with abundant RAM.
+    // Allow turns and short backtracking to reuse fully built leaves.
+    if (regions && now % 32 == 0) {
+        std::vector<uint64_t> cold;
+        store->each([&](TileStore::Tile& t) {
+            const auto& n = node(t);
+            if (n.kind != Forest || n.tile.level || !n.made || n.used + 120 > now) return;
+            const double far = 12 * n.tile.size() * planet->metresPerNominal();
+            const Vec d{eyeWorld[0]-n.origin[0], eyeWorld[1]-n.origin[1], eyeWorld[2]-n.origin[2]};
+            if (dot(d,d) > far*far) cold.push_back(t.key);
+        });
+        for (auto key : cold) retiredRegions += store->retire(key);
+    }
     QElapsedTimer begun;
     begun.start();
     const bool picture = first && r.m_capturePending;
     if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
+    std::vector<std::pair<Node*, Node*>> fields;
     int placedNow = 0;
     static const auto treesLate = uint64_t(std::max(0, qEnvironmentVariableIntValue("RAY_TREES_LATE")));
     if (pending || first) othersCame = now;
@@ -1010,6 +1150,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 if (root.ready) visit(root);
             }
         }
+        if (regions && !planet->scatter()->bareStream) wantFields(fields);
         store->ask();
         // Everything is there before the first picture.
         pending = 0;
@@ -1049,6 +1190,10 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             if (t.small >= 0) plantSmall(cmd, node(t));
             node(t).stamp = ++stamps;
         });
+        // A fine tile can also be waiting for a grass slot. Decide only
+        // after those slots are assigned so we never draw both forms.
+        for (const auto& [field, leaf] : fields)
+            if (!leaf || leaf->small < 0) shown[Forest].push_back(field);
         for (auto* n : shown[Forest])
             if (n->stale) plantAll(cmd, *n);
     }
@@ -1110,6 +1255,28 @@ bool RayRenderer::LiveLand::lacking() const { return store->left(TileStore::Grou
 
 // Grass and ferns only show close by.
 void RayRenderer::LiveLand::wantGrass() {
+    if (regions) {
+        // Request only the winners. By default residency keeps every
+        // requested slot, even when a closer leaf has just become ready.
+        const auto home = keyOf(Forest, Planet::under(eyeWorld, 0));
+        const float margin = float(.08 * Tile{}.size() * planet->metresPerNominal());
+        std::vector<std::pair<float, Node*>> candidates;
+        for (auto* n : shown[Forest]) {
+            if (n->tile.level || n->plants.size() <= n->trees) continue;
+            const float distance = n->away - (n->small >= 0 ? margin : 0.f);
+            candidates.emplace_back(n->key == home ? -2 * margin : distance, n);
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            return a.first == b.first ? a.second->key < b.second->key : a.first < b.first;
+        });
+        const size_t slotCount = smallCapacity / smallEach;
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            auto& n = *candidates[i].second;
+            if (i < slotCount) store->wantGrass(n, float(slotCount - i));
+            else if (n.small >= 0) store->mow(n), n.stamp = ++stamps;
+        }
+        return;
+    }
     float turn = 1e6f; // they get their slots in the order of the walk, so the same view has the same ones
     for (auto* n : shown[Forest]) {
         --turn;
@@ -1289,8 +1456,15 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
     if (!to) return;
     waitForMaps();
     // Nearly all of it fits, unless the scene brings a great many Gaussians of its own.
-    if (store->resize(TileStore::Pages, std::min(tilePages, count / PageLayout::size)))
+    const auto pages = std::min(tilePages, count / PageLayout::size);
+    if (pages != store->units(TileStore::Pages)) {
+        if (regions) regions->cancel();
+        if (recoverRegion.valid()) recoverRegion.wait();
+        store->resize(TileStore::Pages,pages);
+        recentFields.clear();
+        if (regions) regions->resume();
         for (auto& s : shown) s.clear();
+    }
     store->each([this](TileStore::Tile& t) { if (!t.pages.empty()) fill(node(t)); });
 }
 

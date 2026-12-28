@@ -1,6 +1,7 @@
 #include "../land/scatter.h"
 #include "../land/fragments.h"
 #include "../land/planet.h"
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -42,7 +43,20 @@ QJsonObject readPatch(const std::string& path, const std::string& kind) {
     return QJsonDocument::fromJson(bytes).object();
 }
 
-void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations, const QJsonArray& instances) {
+// The resource is opaque. Resolving it never starts a provider or opens a
+// connection. Names must stay inside the directory containing this scatter.
+std::string streamPath(const std::string& path, const QString& name) {
+    if (name.isEmpty() || !QDir::isRelativePath(name) || name.contains('\\') || name.contains(':') ||
+        name.contains(QChar::Null) || QDir::cleanPath(name) != name || name.startsWith("../"))
+        throw std::runtime_error("stream needs a safe relative file name");
+    const auto root = QFileInfo(QString::fromStdString(path)).canonicalPath();
+    const QFileInfo file(QDir(root), name);
+    if (root.isEmpty() || !file.isFile() || file.canonicalFilePath() != file.absoluteFilePath())
+        throw std::runtime_error("stream needs a local regular file without symlinks");
+    return file.absoluteFilePath().toStdString();
+}
+
+void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations) {
     if (!patch.layered || declarations.isEmpty() || declarations.size() > 64)
         throw std::runtime_error("prototypes requires layered scatter and an array of 1 to 64 models");
     const auto& stock = Land::models();
@@ -66,6 +80,15 @@ void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations, const Q
     }
     patch.prototypeCount = uint32_t(patch.models.size());
     patch.meadow = true;
+}
+
+void appendStock(ScatterPatch& patch, const QJsonArray& instances) {
+    if (!patch.stream.empty()) {
+        // Later regions can reference any of the base meshes.
+        const auto& stock = Land::models(false, false);
+        patch.models.insert(patch.models.end(), stock.begin(), stock.end());
+        return;
+    }
     // Keep stock indices independent of instance order and avoid demanding
     // unrelated OBJ files from scenes supplying their own geometry.
     std::set<std::pair<std::string, int>> used;
@@ -73,7 +96,7 @@ void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations, const Q
         const auto entry = value.toObject();
         used.emplace(entry["model"].toString().toStdString(), entry["variant"].toInt(-1));
     }
-    for (const auto& model : stock)
+    for (const auto& model : Land::models())
         if (used.count({model.name, model.variant})) patch.models.push_back(model);
 }
 
@@ -124,7 +147,9 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     if (sample && !layered && object["smallPolicy"].toString() != "sample")
         throw std::runtime_error("smallPolicy must be sample or layered when present");
     const bool custom = object.contains("prototypes");
-    if (object.size() != 3 + sample + custom || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool streaming = object.contains("stream");
+    const bool support = object.contains("support");
+    if (object.size() != 3 + sample + custom + streaming + support || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
     if (instances.size() > maxItems) throw std::runtime_error("more than 32768 instances");
@@ -133,8 +158,18 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     patch->sampleSmall = sample;
     patch->layered = layered;
     std::set<std::string> ids;
-    if (custom) readPrototypes(*patch, object["prototypes"].toArray(), instances);
-    const auto& models = custom ? patch->models : Land::models(layered);
+    if (streaming) patch->stream = streamPath(path, object["stream"].toString());
+    if (custom) readPrototypes(*patch, object["prototypes"].toArray());
+    if (support) {
+        const auto kind = object["support"].toString();
+        if (!streaming || !custom || (kind != "ground" && kind != "frozen-sea"))
+            throw std::runtime_error("support needs a prototype stream and either ground or frozen-sea");
+        for (const auto& model : patch->models)
+            if (!model.small()) throw std::runtime_error("bare scatter prototypes need zero trunkRadiusM");
+        patch->bareStream = true;
+        patch->frozenStream = kind == "frozen-sea";
+    } else if (streaming || custom) appendStock(*patch, instances);
+    const auto& models = patch->models.empty() ? Land::models(layered) : patch->models;
     for (const auto value : instances) {
         const auto entry = value.toObject();
         const auto id = idOf(entry);

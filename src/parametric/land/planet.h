@@ -25,7 +25,8 @@ inline bool cutOther(const V& a, const V& b, const V& c, const V& d, const V& up
 // alone. It follows the rules of Land for plants and stands, but large bands of
 // noise decide where mountains rise, and their valleys branch as if rain had
 // made them.
-// All members are const and share nothing, so any thread may ask.
+// Queries may run concurrently. An optional region source shares immutable
+// snapshots and synchronizes its own cache.
 //
 // Planet coordinates are meters from the center of the ball. y is the axis,
 // north is +y. A float is only good to half a meter out there, so every tile
@@ -58,6 +59,9 @@ class Planet {
         // The tile beyond the side with the lowest x, highest x, lowest z or
         // highest z, also on another face, which has its own x and z.
         Tile neighbor(int side) const;
+        // Owner and local sample number in the 8x8 surface lattice,
+        // including the one-cell border on the adjacent cube face.
+        Tile sampleOwner(int i, int j, int& sample) const;
         // The middle of the tile at height 0, in whole meters.
         Vec origin(double datum = radius) const;
         bool operator==(const Tile& o) const { return face == o.face && level == o.level && x == o.x && z == o.z; }
@@ -97,9 +101,51 @@ class Planet {
             std::array<int, 3> corners;
         };
         Contact contact(double x, double z) const;
+        // Heights above the datum and tangent grades (rise/run) at the
+        // centres of an 8 by 8 grid, x increasing first, then z.
+        struct Sample { double height, grade; };
+        std::array<Sample, 64> surfaceSamples() const;
         Vec at(double x, double z) const;
         double heightAt(double x, double z) const;
     };
+
+    // A canonical L0 region, with nominal x and z in [0,128) from
+    // the tile corner. RG8 holds fine and mat fractions on planted ground.
+    // On solid support it holds grain share and diameter in 0.1 mm units.
+    struct SurfaceRegion {
+        struct Item {
+            std::string id, model;
+            int variant;
+            double x, z, scale, turn;
+            bool secondary = false;
+        };
+        std::vector<Item> items;
+        std::array<uint8_t, 128> rg8{};
+        // Bilinear normalized channels at nominal metres from the corner.
+        std::array<double, 2> sample(double x, double z) const;
+        struct Placement {
+            uint32_t model, rank;
+            double x, z;
+            float scale, turn, height;
+            uint32_t sourceIndex = 0;
+        };
+        std::vector<Placement> resolved;
+        std::string firstId;
+        int secondaryAccepted=0;
+    };
+    class SurfaceSource {
+      public:
+        virtual ~SurfaceSource() = default;
+        // Called concurrently. Never wait for new data when fetch is false.
+        // On a miss, resolve the reply once against ground(home, true)
+        // with prepareSurfaceRegion before publishing an immutable snapshot.
+        virtual std::shared_ptr<const SurfaceRegion> region(const Planet&, const Tile& home, bool fetch, bool woodyOnly) = 0;
+    };
+    Planet withSurfaceSource(std::shared_ptr<SurfaceSource> provider) const;
+    std::shared_ptr<const SurfaceRegion> surfaceRegion(const Tile& home, bool fetch = false, bool woodyOnly = false) const;
+    bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const;
+    // Return the same snapshot so ground colour and fine detail agree.
+    std::shared_ptr<const SurfaceRegion> tintSurface(Ground& ground, bool fetch = false) const;
 
     // Up is the direction from the center of the ball. The turn, in degrees,
     // is around it, from the x of the face: see axes().
@@ -182,10 +228,10 @@ class Planet {
     // The trees of a tile of level 0 to 2, at most Land::mostTrees for each of
     // level 0, then the small plants if it is one of level 0. All levels give
     // the same trees, standing on the ground given.
-    std::vector<Plant> plants(const Ground& ground) const;
+    std::vector<Plant> plants(const Ground& ground, bool fetch = false) const;
     // Gaussians as in Land: three for a tree up to level 2, then one for the
     // trees of a cell. The shape is along the axes of the planet.
-    std::vector<Land::Gaussian> forest(const Ground& ground) const;
+    std::vector<Land::Gaussian> forest(const Ground& ground, bool fetch = false) const;
 
   private:
     double datum = radius;
@@ -193,6 +239,7 @@ class Planet {
     double level = none, fraction = 0;
     std::shared_ptr<const Landforms> forms;
     std::shared_ptr<const ScatterPatch> sourcePatch, patch;
+    std::shared_ptr<SurfaceSource> surfaceSource;
     void placeScatter(const std::shared_ptr<const ScatterPatch>& supplied);
     std::shared_ptr<const Snow> snow;
     std::optional<Small> bare, ice;
@@ -206,7 +253,7 @@ class Planet {
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
-    std::vector<Tree> trees(const Tile& tile) const;
+    std::vector<Tree> trees(const Tile& tile, bool fetch) const;
 };
 
 // Plates whose continents leave this share of the ball under water, with coasts

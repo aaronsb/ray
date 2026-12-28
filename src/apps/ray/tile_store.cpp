@@ -245,6 +245,21 @@ void TileStore::tellGrass() {
         if (auto& at = grass[k].first->grass = wants[k].at) named[at.index()] = grass[k].first;
 }
 
+bool TileStore::retire(uint64_t key) {
+    const auto it = tiles.find(key);
+    if (it == tiles.end()) return false;
+    auto& t = *it->second;
+    if (t.busy || t.always || !t.made || t.used + 1 >= now || !table->invalidate(t.at)) return false;
+    const auto i = t.at.index();
+    named[i] = nullptr;
+    const auto& p = places[i];
+    if (p.slot >= 0) owners[p.pool][size_t(p.slot)] = nullptr;
+    mow(t);
+    discard(std::move(it->second));
+    tiles.erase(it);
+    return true;
+}
+
 void TileStore::mow(Tile& t) {
     if (!t.grass) return;
     const uint32_t i = t.grass.index();

@@ -5,6 +5,8 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <string_view>
+#include <unordered_set>
 
 namespace parametric {
 using namespace rules;
@@ -1066,6 +1068,24 @@ Planet::Tile Planet::Tile::neighbor(int to) const {
     return *this;
 }
 
+Planet::Tile Planet::Tile::sampleOwner(int i, int j, int& sample) const {
+    const int64_t m = 8*count();
+    int64_t a = 8*x+i, b = 8*z+j;
+    const bool offX = a<0 || a>=m, offZ = b<0 || b>=m;
+    Tile owner{face,level,std::clamp<int64_t>(a,0,m-1),std::clamp<int64_t>(b,0,m-1)};
+    // At a cube vertex there are only three owners. The ignored fourth
+    // corner has a finite measurement from the nearest real sample.
+    if (offX != offZ) {
+        owner.level -= 3; // neighbor uses the lattice count only
+        owner = owner.neighbor(offX ? (a<0 ? 0 : 1) : (b<0 ? 2 : 3));
+        owner.level = level;
+    }
+    sample = int((owner.z%8)*8 + owner.x%8);
+    owner.x /= 8;
+    owner.z /= 8;
+    return owner;
+}
+
 Planet::Vec Planet::Tile::origin(double datum) const {
     const Vec p = direction(face, west() + size() / 2, north() + size() / 2) * datum;
     return {std::nearbyint(p[0]), std::nearbyint(p[1]), std::nearbyint(p[2])};
@@ -1123,6 +1143,21 @@ Planet::Ground::Contact Planet::Ground::contact(double x, double z) const {
     if (cutOther(point[a], point[b], point[c], point[d], small3(unit(origin))))
         return s + t <= 1 ? sample(a, b, c, s, t) : sample(d, b, c, 1 - t, 1 - s);
     return s >= t ? sample(a, b, d, s - t, t) : sample(a, c, d, t - s, s);
+}
+
+std::array<Planet::Ground::Sample, 64> Planet::Ground::surfaceSamples() const {
+    std::array<Sample, 64> samples;
+    // The centres are exactly grid vertices. Use their terrain normals so
+    // grade takes account of physical cell spacing on each cube face.
+    for (int j = 0; j < 8; ++j)
+        for (int i = 0; i < 8; ++i) {
+            const int k = ((j * 8 + 4) * row + i * 8 + 4);
+            const auto up = unit(origin + wide(point[k])), n = wide(normal[k]);
+            const double cosine = std::abs(dot(n, up));
+            const auto tangent = cross(n, up);
+            samples[j * 8 + i] = {height[k], std::sqrt(dot(tangent, tangent)) / std::max(cosine, 1.e-6)};
+        }
+    return samples;
 }
 
 Planet::Vec Planet::Ground::at(double x, double z) const {
@@ -1543,9 +1578,9 @@ std::array<Planet::Small, 3> Planet::axes(int face, const Plant& plant) {
 namespace {
 // Stable priority independent of input order, camera and tile load order.
 // Mix FNV-1a over the UTF-8 ID so sequential suffixes spread across ranks.
-uint64_t scatterRank(const ScatterPatch::Item& item) {
+uint64_t scatterRank(const std::string& id) {
     uint64_t h = 14695981039346656037ULL;
-    for (const unsigned char c : item.id) h = (h ^ c) * 1099511628211ULL;
+    for (const unsigned char c : id) h = (h ^ c) * 1099511628211ULL;
     return mixed(h);
 }
 
@@ -1559,7 +1594,7 @@ uint32_t limitSmall(std::vector<ScatterPatch::Item>& items, const std::vector<La
     const auto keep = [](auto begin, auto end, int count) {
         if (end - begin <= count) return end;
         std::nth_element(begin, begin + count, end, [](const auto& a, const auto& b) {
-            const auto x = scatterRank(a), y = scatterRank(b);
+            const auto x = scatterRank(a.id), y = scatterRank(b.id);
             return x == y ? a.id < b.id : x < y;
         });
         return begin + count;
@@ -1586,6 +1621,9 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     if (!filter) *accepted = *supplied;
     else {
         accepted->id = supplied->id;
+        accepted->stream = supplied->stream;
+        accepted->bareStream = supplied->bareStream;
+        accepted->frozenStream = supplied->frozenStream;
         accepted->supplied = supplied->supplied;
         accepted->sampleSmall = supplied->sampleSmall;
         accepted->layered = supplied->layered;
@@ -1594,7 +1632,17 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
         accepted->models = supplied->models;
         accepted->secondarySupplied = supplied->secondarySupplied;
     }
-    if (filter && !fullSea()) {
+    if (filter && supplied->frozenStream && fullSea() && frozenSea()) {
+        // Authored positions and streamed positions use the same ice datum.
+        for (const auto& [home, items] : supplied->tiles) {
+            const auto around = clear({int(home[0]), 0, home[1], home[2]});
+            for (const auto& item : items) {
+                if (around && around->holds(clearing->place(item.up * (datum + level)))) continue;
+                accepted->tiles[home].push_back(item);
+                ++accepted->accepted;
+            }
+        }
+    } else if (filter && !fullSea()) {
         for (const auto& [home, items] : supplied->tiles) {
             const Tile tile{int(home[0]), 0, home[1], home[2]};
             const auto around = clear(tile);
@@ -1624,17 +1672,129 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     patch = std::move(accepted);
 }
 
+Planet Planet::withSurfaceSource(std::shared_ptr<SurfaceSource> provider) const {
+    Planet out = *this;
+    out.surfaceSource = std::move(provider);
+    return out;
+}
+
+std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& home, bool fetch, bool woodyOnly) const {
+    if (!surfaceSource || !patch || patch->stream.empty() || home.level != 0) return {};
+    if (fullSea() && !(patch->frozenStream && frozenSea())) return {};
+    // Even a fully submerged or cleared authored tile owns its footprint.
+    if (sourcePatch->tiles.count({home.face, home.x, home.z})) return {};
+    return surfaceSource->region(*this, home, fetch, woodyOnly);
+}
+
+bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const {
+    region.resolved.clear();
+    region.firstId.clear();
+    region.secondaryAccepted=0;
+    if (!patch || patch->stream.empty() || ground.tile.level || region.items.size() > 32768) return false;
+    const auto& models = patch->palette();
+    std::unordered_set<std::string_view> ids;
+    ids.reserve(region.items.size());
+    // Resolve against the L0 contact once, before thinning. Changing the
+    // displayed level must not change eligibility or consume extra slots.
+    struct Candidate { SurfaceRegion::Placement root; std::string_view id; };
+    std::array<std::vector<Candidate>, 3> groups;
+    const auto cleared = clear(ground.tile);
+    for (const auto& item : region.items) {
+        if (item.id.empty() || item.id.size() > 128 || !ids.insert(item.id).second ||
+            !(item.x >= 0 && item.x < 128 && item.z >= 0 && item.z < 128 &&
+              item.scale >= .01 && item.scale <= 2 && item.turn >= -360 && item.turn <= 360)) return false;
+        const auto m = std::find_if(models.begin(), models.end(), [&](const auto& model) {
+            return model.variant == item.variant && model.name == item.model;
+        });
+        if (m == models.end() || m->height * item.scale > ScatterPatch::maxHeightM ||
+            (item.secondary && (!patch->layered || !m->small()))) return false;
+        const auto hit = ground.contact(item.x, item.z);
+        if (patch->frozenStream ? !(fullSea() && frozenSea() && hit.height == level) : hit.height <= level) continue;
+        if (!lakes.empty()) {
+            const int lake = lakeAt(unit(ground.origin + hit.point));
+            if (lake >= 0 && hit.height <= lakes[lake].level) continue;
+        }
+        if (cleared && cleared->holds(clearing->place(direction(ground.tile.face, ground.tile.west()+item.x,
+                                                           ground.tile.north()+item.z) * (datum + hit.height)))) continue;
+        const size_t group = !m->small() ? 0 : item.secondary ? 2 : 1;
+        groups[group].push_back({{uint32_t(m - models.begin()), uint32_t(scatterRank(item.id)), item.x, item.z,
+                                  float(item.scale), float(item.turn), float(hit.height),
+                                  uint32_t(&item-region.items.data())}, item.id});
+    }
+    constexpr size_t limits[]{Land::mostTrees, Land::mostSmall, (ScatterPatch::layerFactor - 1) * Land::mostSmall};
+    for (size_t i = 0; i < groups.size(); ++i) {
+        auto& group = groups[i];
+        std::sort(group.begin(), group.end(), [](const auto& a, const auto& b) {
+            return a.root.rank == b.root.rank ? a.id < b.id : a.root.rank < b.root.rank;
+        });
+        for (size_t j = 0; j < std::min(group.size(), limits[i]); ++j) {
+            if (region.resolved.empty()) region.firstId=group[j].id;
+            if (i==2) ++region.secondaryAccepted;
+            region.resolved.push_back(group[j].root);
+        }
+    }
+    return true;
+}
+
+std::array<double, 2> Planet::SurfaceRegion::sample(double x, double z) const {
+    const double u = clip(x / 16 - .5, 0, 7), v = clip(z / 16 - .5, 0, 7);
+    const int i = std::min(int(u), 6), j = std::min(int(v), 6);
+    const auto channel = [&](int c) {
+        const auto at = [&](int a, int b) { return rg8[2 * (8 * b + a) + c] / 255.; };
+        return mix(mix(at(i, j), at(i+1, j), u-i), mix(at(i, j+1), at(i+1, j+1), u-i), v-j);
+    };
+    return {channel(0), channel(1)};
+}
+
+std::shared_ptr<const Planet::SurfaceRegion> Planet::tintSurface(Ground& ground, bool fetch) const {
+    const auto region = surfaceRegion(ground.tile, fetch);
+    if (!region || patch->bareStream) return region;
+    // Feather into native cover before a tile boundary, including edges
+    // shared with a coarser tile. A missing neighbor needs no extra fetch.
+    for (int j = 1; j < cells - 1; ++j)
+        for (int i = 1; i < cells - 1; ++i) {
+            const int k = j * cells + i;
+            if (ground.cover[k] == Land::Snow || ground.height[j * row + i] <= level) continue;
+            const double f = std::min({i, j, cells - 1 - i, cells - 1 - j, 8}) / 8.;
+            const double amount = .65 * f * f * (3 - 2 * f);
+            const auto [fines, mat] = region->sample(2*i+1, 2*j+1);
+            auto& color = ground.color[k];
+            for (int c = 0; c < 3; ++c) {
+                // Mean albedos of the materials used by soilSurface.
+                constexpr Vec mineral{.239, .186, .133}, soil{.185, .125, .0715}, turf{.118, .126, .0395};
+                const double base = mix(mineral[c], soil[c], .3 + .7 * fines);
+                color[c] = float(mix(color[c], mix(base, turf[c], mat), amount));
+            }
+        }
+    return region;
+}
+
 // Procedural trees come from tiles of level 0 and from ground with cells
 // of 8 nominal meters, so that levels 0 to 2 find the same ones.
-std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
+std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch) const {
     constexpr double c = 8, size = 128;
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;
     if (patch) {
         std::vector<Tree> out;
+        if (tile.level > 2 && patch->tiles.empty()) return out;
         for (int z = 0; z < span; ++z)
             for (int x = 0; x < span; ++x) {
                 const auto home = patch->tiles.find({tile.face, tile.x * span + x, tile.z * span + z});
-                if (home == patch->tiles.end()) continue;
+                if (home == patch->tiles.end()) {
+                    if (!surfaceSource || tile.level > 2) continue;
+                    const Tile child{tile.face, 0, tile.x * span + x, tile.z * span + z};
+                    const auto region = surfaceRegion(child, fetch && tile.level < 2, tile.level != 0);
+                    if (!region) continue;
+                    const auto around = clear(child);
+                    for (const auto& root : region->resolved) {
+                        // Stable nested 1/4 and 1/16 samples at L1 and L2.
+                        if (tile.level && patch->palette()[root.model].small() && (root.rank & (span * span - 1))) continue;
+                        const double u = child.west() + root.x, v = child.north() + root.z;
+                        if (around && around->holds(clearing->place(direction(tile.face, u, v) * (datum + root.height)))) continue;
+                        out.push_back({root.model, u, v, root.scale, root.turn});
+                    }
+                    continue;
+                }
                 for (const auto& item : home->second) {
                     if (tile.level && !patch->layered && patch->palette()[item.model].small()) break;
                     out.push_back({item.model, item.x, item.z, item.scale, item.turn});
@@ -1697,17 +1857,18 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     return out;
 }
 
-std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
+std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch) const {
     const Tile& tile = ground.tile;
     std::vector<Plant> out;
-    if (fullSea() || tile.level > (patch && patch->meadow ? ScatterPatch::fieldLevel : 2)) return out;
+    if (fullSea() && !(patch && patch->frozenStream && frozenSea())) return out;
+    if (tile.level > (patch && patch->meadow ? ScatterPatch::fieldLevel : 2)) return out;
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const auto add = [&](uint32_t model, double x, double z, double scale, double turn) {
         Vec p;
         double embed = .1;
         if (patch) {
             const auto hit = ground.contact(x - west, z - north);
-            if (level != none && hit.height <= level) return;
+            if (patch->frozenStream ? hit.height != level : level != none && hit.height <= level) return;
             p = hit.point;
             // Small meshes already extend below the root. A second trunk
             // allowance here cuts off much of a short blade.
@@ -1716,7 +1877,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
         const Vec up = unit(p + ground.origin);
         out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
     };
-    for (const auto& t : trees(tile)) add(t.model, t.x, t.z, t.scale, t.turn);
+    for (const auto& t : trees(tile, fetch)) add(t.model, t.x, t.z, t.scale, t.turn);
     if (tile.level || patch) return out;
     const auto around = clear(tile);
     const Patches patches(seed, tile, 0);
@@ -1735,7 +1896,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     return out;
 }
 
-std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
+std::vector<Land::Gaussian> Planet::forest(const Ground& ground, bool fetch) const {
     const Tile& tile = ground.tile;
     std::vector<Land::Gaussian> out;
     if (fullSea() || (patch && tile.level > 2)) return out;
@@ -1749,7 +1910,7 @@ std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
     const double c = tile.cell(), west = tile.west(), north = tile.north();
     if (tile.level <= 2) {
         const auto& models = patch ? patch->palette() : Land::models();
-        for (const auto& t : trees(tile)) {
+        for (const auto& t : trees(tile, fetch)) {
             const auto& m = models[t.model];
             if (m.leaves <= 0) continue;
             const double high = m.height * t.scale, crown = m.crown * t.scale;

@@ -36,17 +36,21 @@ struct ScatterPatch {
     };
     using Home = std::array<int64_t, 3>;
     std::string id;
+    std::string stream; // absolute path of the optional opaque resource
+    // Explicit support selects a prototype-only palette on bare ground.
+    bool bareStream = false, frozenStream = false;
     uint32_t supplied = 0, accepted = 0, capacityDropped = 0;
     // A bounded, independently sampled layer of additional small instances.
     static constexpr uint32_t layerFactor = 4;
     uint32_t secondarySupplied = 0, secondaryAccepted = 0;
     bool sampleSmall = false, layered = false, meadow = false;
     // Item indices address this scene's prototypes followed by referenced
-    // stock models. Legacy patches keep their original shared catalogue.
+    // stock models. Planted streams include the full base catalogue.
+    // Legacy patches keep their original shared catalogue.
     uint32_t prototypeCount = 0;
     std::vector<Land::Model> models;
     const std::vector<Land::Model>& palette() const {
-        return prototypeCount ? models : Land::models(layered, meadow);
+        return models.empty() ? Land::models(layered, meadow) : models;
     }
     std::map<Home, std::vector<Item>> tiles;
 };

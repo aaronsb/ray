@@ -810,7 +810,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false;
+        bool spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterStream = false, solidStream = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -882,10 +882,13 @@ int main(int count, char** argument) {
                 }
                 if (name == "planet" && (part == "fragment-v1" || part == "fragment-fines")) part = "fragments";
                 if (name == "planet" && part == "scatter-prototypes") scatterPrototypes = true;
+                if (name == "planet" && part == "scatter-stream") scatterStream = true;
+                if (name == "planet" && part == "scatter-solid-stream") solidStream = true;
                 // These capabilities describe the JSON resource read by the
                 // scatter form. The reader itself is exercised in scatter_test.
                 if (name == "planet" && (part == "scatter-v1" || part == "scatter-sample" || part == "scatter-layered" ||
-                                         part == "scatter-meadow" || part == "scatter-prototypes")) part = "scatter";
+                                         part == "scatter-meadow" || part == "scatter-prototypes" || part == "scatter-stream" ||
+                                         part == "scatter-solid-stream")) part = "scatter";
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
@@ -926,6 +929,8 @@ int main(int count, char** argument) {
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);
+        check(solidStream, "ray --forms advertises solid scatter support", 0);
+        check(scatterStream, "ray --forms advertises incremental scatter regions", 0);
         check(scatterPrototypes, "ray --forms advertises scene-owned scatter prototypes", 0);
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
         check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow","epoch-lights"},
