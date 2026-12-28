@@ -25,7 +25,6 @@ private:
     QString shown;
     void hear();
     void publish();
-    void applySettings(const QJsonObject& settings);
 };
 
 void installViewerMenu(Viewer& viewer, ViewerLink& link);

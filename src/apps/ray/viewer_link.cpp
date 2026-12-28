@@ -5,7 +5,7 @@
 ViewerLink::ViewerLink(Viewer& source, QObject& owner) : QObject(&owner), viewer(source) {
     observer.setInterval(160);
     connect(&observer,&QTimer::timeout,this,[this]{ publish(); });
-    connect(&socket,&QLocalSocket::connected,this,[this]{ socket.write("hello ray-viewer\n"); });
+    connect(&socket,&QLocalSocket::connected,this,[this]{ socket.write("hello ray-viewer\n"); observer.start(); });
     connect(&socket,&QLocalSocket::disconnected,this,[this] {
         viewer.setMappingRequest({});
         observer.stop();
@@ -18,22 +18,16 @@ ViewerLink::ViewerLink(Viewer& source, QObject& owner) : QObject(&owner), viewer
     if (!endpoint.isEmpty()) socket.connectToServer(endpoint);
 }
 
-void ViewerLink::applySettings(const QJsonObject& settings) {
-    if (settings["follow"] == "on") {
-        if (!observer.isActive()) observer.start();
-    } else {
-        observer.stop();
-        lastPose.clear();
-    }
-}
-
+// The session can observe the live pose even with the map marker hidden.
+// This stream is separate from render-completion samples used for saving.
 void ViewerLink::publish() {
     auto* w = viewer.window();
     if (!w || !w->showingScene() || socket.state() != QLocalSocket::ConnectedState || socket.bytesToWrite()) return;
     const auto live = w->renderer()->cameraReport();
     if (live["scene"].toString().isEmpty()) return;
     QJsonObject pose;
-    for (auto k : {"scene","latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","navigation"})
+    for (auto k : {"sample","scene","frame","position","forward","up","focalLengthMm","address","navigation",
+                   "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg"})
         if (live.contains(k)) pose[k] = live[k];
     const auto bytes = QJsonDocument(pose).toJson(QJsonDocument::Compact);
     if (bytes != lastPose) {
@@ -57,10 +51,10 @@ void ViewerLink::hear() {
             shown = now["shown"].toString();
             mapped = now["canStandpoint"].toBool();
             viewer.setMappingRequest(requestName(now["spectralProfile"].toObject()));
-            applySettings(now["settings"].toObject());
+            lastPose.clear();
         }
         if (o["changed"] == "spectralProfile") viewer.setMappingRequest(requestName(o["to"].toObject()));
-        if (o["changed"] == "settings") applySettings(o["to"].toObject());
+        if (o["changed"] == "settings") lastPose.clear();
         if (o["changed"] == "guideActions") actions = o["to"].toObject();
         if (o["changed"] == "shown") shown = o["to"].toString(), lastPose.clear();
         if (o["changed"] == "canStandpoint") mapped = o["to"].toBool(), lastPose.clear();
