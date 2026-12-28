@@ -445,6 +445,35 @@ int main() {
         check(!LandSolids(land, dry, 9.81, 1000.).fluid(at), "a dry world has no liquid");
         const auto ice = wet->iced(Planet::Small{1,1,1});
         check(!LandSolids(land, ice, 9.81, 1000.).fluid(at), "ice has no free liquid surface");
+        // A scene box coexists with the preset of the same kind. Swapping
+        // liquid density changes support without changing either solid.
+        const parametric::SolidBox slab{{.30,.06,.30},917};
+        for (double density : {1000.,600.}) {
+            Fall motion(std::make_shared<LandSolids>(land,wet,9.81,density));
+            motion.wait = true;
+            const auto local = motion.release(slab, raised(at,.25));
+            const Vec beside = LandFrame::above(at).toWorld({4,float(wet->seaLevel()+.75),0});
+            const auto preset = motion.drop(Kind::Box,beside);
+            check(motion.body(local).velocity == Vec{} && motion.body(local).kind == Kind::Box &&
+                  std::abs(motion.body(local).volumeM3-.0432) < 1e-6 && std::abs(motion.body(local).massKg-39.6144) < .001 &&
+                  motion.body(preset).massKg == 25 && std::abs(motion.body(preset).volumeM3-.216) < 1e-5,
+                  "the supplied box starts at rest with its own mass and dimensions");
+            run(motion,10);
+            double selected = 0, standard = 0;
+            for (int k=0; k<600; ++k) {
+                motion.advance(1./60);
+                selected += motion.body(local).submerged.value_or(-1)/600.;
+                standard += motion.body(preset).submerged.value_or(-1)/600.;
+            }
+            printf("Liquid %.0f, local box %.5f, preset %.5f submerged\n",density,selected,standard);
+            check(std::abs(standard - 25./(.216*density)) < .025, "preset mass remains independent");
+            const double above = size(motion.body(local).at)-size(at);
+            if (density > slab.density)
+                check(std::abs(selected-.917)<.025 && std::abs(above+.05004)<.009, "local box settles with the predicted freeboard");
+            else check(selected>.99 && above < -2, "the identical box sinks in less dense liquid");
+        }
+        check(!parametric::SolidBox{{.1,.1,NAN},900}.valid() && !parametric::SolidBox{{.1,.1,.1},INFINITY}.valid(),
+              "nonfinite box properties are rejected");
         // Compare the same hull in calm water, a long crest and short ripples.
         SeaPacket packet;
         packet.frame = LandFrame::above(at);

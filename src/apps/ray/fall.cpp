@@ -1,6 +1,7 @@
 #include "fall.h"
 #include "jolt_contact.h"
 #include "workers.h"
+#include <stdexcept>
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
@@ -171,7 +172,7 @@ struct Fall::Impl {
         JPH::Body* body = nullptr;
         std::optional<float> submerged;
         std::optional<Solids::Fluid> fluid;
-        double sigma = 0;
+        double sigma = 0, kg = 0, across = 0;
         bool supported = false;
         JPH::Vec3 residual = JPH::Vec3::sZero();
         JPH::RVec3 before;  // one step ago
@@ -326,7 +327,7 @@ struct Fall::Impl {
         auto& i = items[number];
         const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
         const Vec at = place(i), next = at + Vec{v.GetX(), v.GetY(), v.GetZ()} * (ahead / 2);
-        const double radius = across[size_t(i.kind)], speed = v.Length();
+        const double radius = i.across, speed = v.Length();
         keys.clear();
         solids->near(next, 2 * radius + 1 + speed * ahead / 2 + 5 * ahead * ahead, radius, keys);
         bool all = true, enough = true;
@@ -410,7 +411,7 @@ struct Fall::Impl {
             if (now >= i.due) look(k);
             i.before = i.body->GetPosition(), i.turned = i.body->GetRotation(), i.speed = i.body->GetLinearVelocity(), i.stepped = now;
             if (!i.hangs) {
-                const auto kg = mass[size_t(i.kind)];
+                const auto kg = i.kg;
                 displace(i, kg);
                 // The instantaneous liquid impulse is not a collision.
                 i.speed = i.body->GetLinearVelocity();
@@ -430,7 +431,7 @@ struct Fall::Impl {
         settle();
     }
     // The impulse of all contacts of a body in this step.
-    JPH::Vec3 pushed(const Item& i) const { return (i.body->GetLinearVelocity() - i.speed - i.pull * float(tick)) * float(mass[size_t(i.kind)]); }
+    JPH::Vec3 pushed(const Item& i) const { return (i.body->GetLinearVelocity() - i.speed - i.pull * float(tick)) * float(i.kg); }
     void settle() {
         const uint32_t count = std::min(contacts.count.load(), uint32_t(contacts.records.size()));
         const auto first = contacts.records.begin(), last = first + count;
@@ -458,7 +459,7 @@ struct Fall::Impl {
             const float n = support[k].Length();
             const double round = radius(i.kind);
             if (round == 0 || n == 0 || i.hangs) continue;
-            const double push = pushed(i).Dot(support[k] / n), fast = i.body->GetAngularVelocity().Length(), inertia = .4 * mass[size_t(i.kind)] * round * round;
+            const double push = pushed(i).Dot(support[k] / n), fast = i.body->GetAngularVelocity().Length(), inertia = .4 * i.kg * round * round;
             if (push > 0 && fast > 0) i.body->SetAngularVelocity(i.body->GetAngularVelocity() * float(1 - std::min(1., rolls * round * push / (inertia * fast))));
         }
         if (!fresh) return;
@@ -473,7 +474,7 @@ struct Fall::Impl {
             for (; k < added.size() && added[k].a == r.a && added[k].b == r.b; ++k)
                 if (a.stepped == now) hard = std::max(hard, double(pushed(a).Dot(added[k].normal)));
             // Nothing but its own weight for a step is no touch.
-            if (hard > 30 * tick * mass[size_t(a.kind)]) touched.push_back({r.a - 1, r.b ? r.b - 1 : Fall::ground, out(r.at), hard});
+            if (hard > 30 * tick * a.kg) touched.push_back({r.a - 1, r.b ? r.b - 1 : Fall::ground, out(r.at), hard});
         }
     }
 };
@@ -489,6 +490,15 @@ bool Fall::full(Kind kind) const {
 }
 
 size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin) {
+    return insert(kind, at, velocity, spin, nullptr);
+}
+
+size_t Fall::release(const parametric::SolidBox& shape, const Vec& at) {
+    if (!shape.valid()) throw std::invalid_argument("Invalid local solid dimensions or density");
+    return insert(Kind::Box, at, {}, {}, &shape);
+}
+
+size_t Fall::insert(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin, const parametric::SolidBox* supplied) {
     auto& f = *impl;
     size_t number = f.items.size();
     if (!number) f.base = at;
@@ -506,8 +516,17 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     // It stands up straight at first.
     const Vec g = f.solids->gravity(at);
     const auto turn = length(g) > 0 ? JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), -narrow(g).Normalized()) : JPH::Quat::sIdentity();
-    JPH::BodyCreationSettings s(f.shapes[size_t(kind)], f.in(at), turn, JPH::EMotionType::Dynamic, moving);
-    s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia, s.mMassPropertiesOverride.mMass = float(f.mass[size_t(kind)]);
+    JPH::ShapeRefC shape = f.shapes[size_t(kind)];
+    i.kg = f.mass[size_t(kind)];
+    i.across = f.across[size_t(kind)];
+    if (supplied) {
+        const auto& h = supplied->half;
+        shape = new JPH::BoxShape(narrow(h), .01f);
+        i.kg = float(supplied->density * shape->GetVolume());
+        i.across = *std::max_element(h.begin(),h.end());
+    }
+    JPH::BodyCreationSettings s(shape, f.in(at), turn, JPH::EMotionType::Dynamic, moving);
+    s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia, s.mMassPropertiesOverride.mMass = float(i.kg);
     s.mFriction = .8f, s.mRestitution = float(f.bouncy[size_t(kind)]);
     const bool round = f.radius(kind) > 0;
     s.mLinearDamping = round ? 0 : .01f, s.mAngularDamping = round ? 0 : .05f;
@@ -556,7 +575,7 @@ Fall::Body Fall::body(size_t number) const {
     const auto q = i.turned.SLERP(i.body->GetRotation(), part);
     const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
     return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick, i.born, i.submerged,
-            impl->mass[size_t(i.kind)], i.body->GetShape()->GetVolume()};
+            i.kg, i.body->GetShape()->GetVolume()};
 }
 
 std::vector<Fall::Touch> Fall::touches() {

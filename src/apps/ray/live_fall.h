@@ -10,7 +10,7 @@
 // costs memory for three small meshes, and no time: the shaders for bodies are
 // others, which are made in the background and used while there are any.
 struct RayRenderer::LiveFall {
-    LiveFall(RayRenderer& renderer, float bounce);
+    LiveFall(RayRenderer& renderer, float bounce, const std::optional<parametric::LocalSolid>& solid);
     // Puts a thing in front of the camera: ball, box, teapot or lamp. Thrown,
     // it is faster and also gets the speed of the camera, in the scene.
     bool drop(const std::string& what, const QVector3D* carried = nullptr);
@@ -29,7 +29,7 @@ struct RayRenderer::LiveFall {
     // they are not solid.
     bool surround(Walker& walker, float above);
     void leave(Walker& walker) { around.forget(walker); } // for another place
-    bool waits() const { return bool(waiting); } // the last throw, for the shaders
+    bool waits() const { return pendingSolid || bool(waiting); }
     uint32_t count() const { return fall ? uint32_t(fall->count()) : 0; }
 
     RayRenderer& r;
@@ -40,6 +40,13 @@ struct RayRenderer::LiveFall {
     using Vec = LandFrame::Vec;
     std::shared_ptr<const LandSolids> solids;
     std::unique_ptr<Fall> fall;
+    std::optional<parametric::LocalSolid> solid;
+    uint32_t solidMesh = 0;
+    uint64_t solidBorn = 0; // identifies the box even if a later drop reuses its slot
+    bool pendingSolid = false, failedSolid = false;
+    void prepareFall();
+    void releaseSolid();
+    void added(size_t number);
     std::optional<WaveClock> appliedClock, appliedLakeClock;
     std::vector<std::array<float, 3>> pot;
     std::array<uint32_t, 3> meshes{};

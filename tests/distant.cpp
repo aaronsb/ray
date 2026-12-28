@@ -609,6 +609,28 @@ int main(int count, char** argument) {
         check(refused("(sun (toward 0 0 1))", base, "sun toward needs a planet"), "the axes of no planet", 0);
         {
             const std::string models = "(obj-mesh covers \"covers.obj\")";
+            const std::string matte = "(material slab (type diffuse) (rgb .8 .9 1))";
+            const std::string local = "(local-solid ref-17 (box (half .30 .06 .30)) (density 917) (at 0 .25 -3) slab)";
+            parametric::SceneData floating;
+            check(parametric::SceneLoader::loadString(planet + models + matte + local, floating, base)
+                      && floating.localSolid && floating.localSolid->id == "ref-17" && floating.localSolid->material == "slab"
+                      && floating.localSolid->box.half[1] == .06 && floating.localSolid->at[2] == -3 && floating.localSolid->box.density == 917,
+                  "a mobile box has scene coordinates, density and an existing material",0);
+            check(refused(matte + local,base,"needs a planet") &&
+                      refused("(planet (seed 1) (ground off))" + matte + local,base,"ground on") &&
+                      refused(planet + models + local,base,"Unknown material") &&
+                      refused(planet + models + "(material slab (type glass))" + local,base,"diffuse material") &&
+                      refused(planet + models + matte + local + local,base,"Duplicate local-solid"),
+                  "a single mobile box needs a ground and diffuse binding",0);
+            for (const auto& [from,to] : std::vector<std::pair<std::string,std::string>>{
+                    {"ref-17","bad/id"},{"box","other"},{".06",".029"},{" .30"," .301"},{"917","0"},{"917","30001"},
+                    {"-3","100001"},{"(density 917)","(density 17 19)"},{"(at 0 .25 -3)","(at 0 .25)"}}) {
+                auto invalid = local;
+                invalid.replace(invalid.find(from),from.size(),to);
+                parametric::SceneData rejected;
+                check(!parametric::SceneLoader::loadString(planet + models + matte + invalid,rejected,base),
+                      "strict local-solid fields: " + invalid,0);
+            }
             parametric::SceneData sun, after;
             const bool one = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4) (intensity 2))" + body + "(light (toward 0 0 -2) (strength 385)))", sun, base);
             check(one && sun.lights.sun.ofPlanet && sun.lights.sun.toward[1] == .6 && sun.lights.sun.toward[2] == .8 && sun.lights.sun.intensity == 2, "a sun along the axes of the planet", sun.lights.sun.toward[1]);
@@ -649,7 +671,7 @@ int main(int count, char** argument) {
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
-        std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields;
+        std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false, radiusForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
@@ -659,6 +681,10 @@ int main(int count, char** argument) {
             while (words >> part) {
                 if (name == "viewpoint" && part == "launch") continue; // viewer option, covered by launch_viewpoint.py
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "local-solid") {
+                    solidFields.insert(part);
+                    continue;
+                }
                 if (name == "sea-wind") {
                     seaWindFields.insert(part);
                     continue;
@@ -735,6 +761,7 @@ int main(int count, char** argument) {
                 check(why.find("not " + part) == std::string::npos, name + " does not take " + part, 0);
             }
         }
+        check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
         check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow"},
               "directional capabilities", 0);

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../parametric/transform.h"
+#include "../../parametric/scene/local_solid.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -80,6 +81,8 @@ class Fall {
     std::function<double(const Vec& at)> unseen;
 
     size_t drop(Kind kind, const Vec& at, const Vec& velocity = {}, const Vec& spin = {}); // its number
+    // Release a scene-supplied box from rest. Its mass follows its actual collision volume.
+    size_t release(const parametric::SolidBox& box, const Vec& at);
     bool full(Kind kind) const; // whether a body gives way to the next one of this kind
     void clear();
     // Goes on by some time and returns whether anything has moved.
@@ -113,6 +116,7 @@ class Fall {
     std::vector<Touch> touches();
 
   private:
+    size_t insert(Kind, const Vec&, const Vec&, const Vec&, const parametric::SolidBox*);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

@@ -191,7 +191,7 @@ void RayRenderer::initResources() {
         for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
         for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
         if (m_land) {
-            m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
+            m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce, sceneData.localSolid);
             if (!m_ground && !m_gaussianFile.empty()) {
                 // File Gaussians normally use the cover transform. Keep a transform
                 // outside the ray tree, borrowing an existing mesh for its valid index.

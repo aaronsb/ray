@@ -743,6 +743,39 @@ seeded scenes without this field keep their original starting frames.
   inside the form for physics contact.
 
 
+### A mobile solid on a planet
+
+Ray builds advertising `local-solid box` in `--forms` can release one
+unanchored box in the original scene frame. The example below is a slab
+over calm water. Save the scene under `scenes/` so the relative include resolves.
+
+```lisp
+(include "planet/bare.inc")
+(material fluid (type liquid) (density 1000) (tension .072) (ior 1.333))
+(material pale (type diffuse) (rgb .8 .88 .96))
+(planet (seed 1) (bare .2 .2 .2) (sea 1 fluid) (cover 0))
+(sun (azimuth 105) (elevation 44) (intensity 3.6) (ambient .34))
+(wind (speed 0) (azimuth 0))
+(local-solid sample-1 (box (half .30 .06 .30)) (density 917) (at .125 .25 0) pale)
+(camera (at .125 .95 1.5) (target .125 0 0))
+```
+
+Use one identifier of 1–64 ASCII letters, digits, dots, underscores,
+colons or hyphens, written as a symbol. Declare the diffuse material first.
+The three half extents in metres each range from 0.03 to 0.30. Density
+ranges from 10 to 30000 kg/m³. The starting centre uses scene x, y, z
+in metres, each between −100000 and 100000. Choose a point clear of
+solid ground. This form needs a planet with ground enabled and the
+default reference radius. Standalone `physics` scenes remain separate.
+
+Once body shaders are ready, the solver releases the box at rest with
+its local y axis pointing up against gravity. The starting coordinates
+stay fixed even if the observer moves during preparation. The solid then
+moves and rotates freely, subject to the same contacts, drag, buoyancy
+and capacity limits as a dropped box. `drop nothing` clears it. Reloading
+the scene starts it over. The [immersion calculation and report](landforms.md#floating-and-sinking-objects)
+describe how to inspect the motion.
+
 ### Lakes
 
 ```lisp

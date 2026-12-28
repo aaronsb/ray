@@ -42,13 +42,15 @@ Mesh ballMesh(float radius, uint32_t light, uint32_t dark) {
         }
     return m;
 }
-Mesh boxMesh(float h, uint32_t wood, uint32_t frame) {
+Mesh boxMesh(const SolidBox& box, uint32_t wood, uint32_t frame) {
     Mesh m;
     for (int axis = 0; axis < 3; ++axis)
         for (const float side : {-1.f, 1.f}) {
             const auto at = [&](float u, float v) {
                 float p[3];
-                p[axis] = side * h, p[(axis + 1) % 3] = side * u * h, p[(axis + 2) % 3] = v * h;
+                p[axis] = side * float(box.half[axis]);
+                p[(axis + 1) % 3] = side * u * float(box.half[(axis + 1) % 3]);
+                p[(axis + 2) % 3] = v * float(box.half[(axis + 2) % 3]);
                 return Vec3(p[0], p[1], p[2]);
             };
             constexpr float in = .8f;
@@ -79,7 +81,8 @@ Mesh teapotMesh(double size, uint32_t material) {
 }
 } // namespace
 
-RayRenderer::LiveFall::LiveFall(RayRenderer& renderer, float bounce) : r(renderer), bounce(bounce) {
+RayRenderer::LiveFall::LiveFall(RayRenderer& renderer, float bounce, const std::optional<LocalSolid>& supplied)
+    : r(renderer), bounce(bounce), solid(supplied), pendingSolid(supplied.has_value()) {
     const auto matte = [&](const char* name, float red, float green, float blue) {
         Material m;
         m.type = uint32_t(MaterialType::Diffuse), m.r = red, m.g = green, m.b = blue;
@@ -87,8 +90,12 @@ RayRenderer::LiveFall::LiveFall(RayRenderer& renderer, float bounce) : r(rendere
     };
     const uint32_t red = matte("fall/red", .75f, .06f, .04f), white = matte("fall/white", .82f, .80f, .74f);
     const uint32_t wood = matte("fall/wood", .52f, .30f, .13f), frame = matte("fall/frame", .33f, .17f, .07f), blue = matte("fall/blue", .10f, .24f, .55f);
-    const Mesh made[] = {ballMesh(float(Fall::ball), white, red), boxMesh(float(Fall::box), wood, frame), teapotMesh(Fall::teapot, blue)};
+    const Mesh made[] = {ballMesh(float(Fall::ball), white, red), boxMesh({{Fall::box,Fall::box,Fall::box}}, wood, frame), teapotMesh(Fall::teapot, blue)};
     for (size_t k = 0; k < 3; ++k) meshes[k] = r.appendLocalMesh(made[k].triangles.empty() ? made[1] : made[k]);
+    if (solid) {
+        const auto material = r.m_materials.find(solid->material);
+        solidMesh = r.appendLocalMesh(boxMesh(solid->box, material, material));
+    }
     for (const auto& v : made[2].vertices) pot.push_back({v.position.x, v.position.y, v.position.z});
     // Until something falls, their places are like those of tiles that are not
     // there, which nobody takes for plants.
@@ -103,6 +110,55 @@ Transform RayRenderer::LiveFall::toScene(const Vec& at, const Quat& turn) const 
     return {p.x(), p.y(), p.z(), 1, (r.m_land->frame.turn * turn).normalized()};
 }
 
+void RayRenderer::LiveFall::prepareFall() {
+    if (fall) return;
+    const auto& land = *r.m_land;
+    // The walker keeps its own surface collision cache. Only moving
+    // objects need the submerged terrain of an open sea.
+    std::shared_ptr<const LandSolids> ground;
+    if (land.planet && (land.sea || !land.lakes.empty())) {
+        auto wet = std::make_shared<LandSolids>(land.land, land.planet, land.gravity,
+                                                 land.sea ? land.sea->liquid.density : 0.);
+        wet->liquidDensity = [this](int lake) {
+            const auto& land = *r.m_land;
+            return lake < 0 ? land.sea->liquid.density : land.lakes.at(lake).liquid.density;
+        };
+        wet->waves = [this](const Vec& up, double sigma, double above, int lake) -> std::optional<Solids::Wave> {
+            const auto& land = *r.m_land;
+            // Sum of absolute amplitudes <= sqrt(2N) * RMS. All current
+            // collision hulls fit inside the remaining metre.
+            const auto& waves = lake < 0 ? land.seaWaves : land.waves;
+            const auto& stats = lake < 0 ? land.seaStats : land.lakeStats;
+            if (std::abs(above) > 1. + std::sqrt(2.*waves.list.size())*stats.heightRmsM) return {};
+            const auto& packet = land.packet;
+            const auto wave = packet.resolved(up,sigma,lake);
+            if (!wave) return {};
+            const auto clock = lake < 0 ? packet.clock : packet.lakeClock;
+            return Solids::Wave{wave->height,wave->slope,sigma,clock.name(),clock.seconds};
+        };
+        ground = std::move(wet);
+    } else {
+        if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
+        ground = solids;
+    }
+    fall = std::make_unique<Fall>(ground, pot);
+    if (bounce >= 0) fall->bounce = bounce;
+}
+
+void RayRenderer::LiveFall::releaseSolid() {
+    prepareFall();
+    // A delayed shader must not move the authored position to the eye
+    // or the rebased renderer origin. Keep sub-metre coordinates in double.
+    const auto& frame = r.m_land->start;
+    Vec world = frame.at;
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j)
+            world[k] += frame.axis[j][k] * solid->at[j];
+    const auto n = fall->release(solid->box,world);
+    solidBorn = fall->body(n).born;
+    added(n);
+}
+
 bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carried) {
     const auto kind = std::find(std::begin(names), std::end(names), what);
     if (kind == std::end(names)) return false;
@@ -113,38 +169,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         return r.startBodyShaders(true), r.lookAgain(), true;
     }
     const auto& land = *r.m_land;
-    if (!fall) {
-        // The walker keeps its own surface collision cache. Only moving
-        // objects need the submerged terrain of an open sea.
-        std::shared_ptr<const LandSolids> ground;
-        if (land.planet && (land.sea || !land.lakes.empty())) {
-            auto wet = std::make_shared<LandSolids>(land.land, land.planet, land.gravity,
-                                                     land.sea ? land.sea->liquid.density : 0.);
-            wet->liquidDensity = [this](int lake) {
-                const auto& land = *r.m_land;
-                return lake < 0 ? land.sea->liquid.density : land.lakes.at(lake).liquid.density;
-            };
-            wet->waves = [this](const Vec& up, double sigma, double above, int lake) -> std::optional<Solids::Wave> {
-                const auto& land = *r.m_land;
-                // Sum of absolute amplitudes <= sqrt(2N) * RMS. All current
-                // collision hulls fit inside the remaining metre.
-                const auto& waves = lake < 0 ? land.seaWaves : land.waves;
-                const auto& stats = lake < 0 ? land.seaStats : land.lakeStats;
-                if (std::abs(above) > 1. + std::sqrt(2.*waves.list.size())*stats.heightRmsM) return {};
-                const auto& packet = land.packet;
-                const auto wave = packet.resolved(up,sigma,lake);
-                if (!wave) return {};
-                const auto clock = lake < 0 ? packet.clock : packet.lakeClock;
-                return Solids::Wave{wave->height,wave->slope,sigma,clock.name(),clock.seconds};
-            };
-            ground = std::move(wet);
-        } else {
-            if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
-            ground = solids;
-        }
-        fall = std::make_unique<Fall>(ground, pot);
-        if (bounce >= 0) fall->bounce = bounce;
-    }
+    prepareFall();
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
     auto at = QVector3D(eye.x, eye.y, eye.z) + (carried ? 1.2f : 3) * r.m_camera.forward();
@@ -164,10 +189,14 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
     const double speed = (carried ? thrown : dropped)[kind - names];
     const Vec v = launchSpeed(land.frame, r.m_camera.forward(), speed, carried ? *carried : QVector3D(), fastest);
     const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), v);
+    added(n);
+    return true;
+}
+
+void RayRenderer::LiveFall::added(size_t n) {
     rests.resize(fall->count()), moved.resize(fall->count());
     rests[n] = Moves;
     r.m_window->requestUpdate();
-    return true;
 }
 
 // Explicit site query only. The local clock advances independently of
@@ -178,8 +207,8 @@ QJsonObject RayRenderer::LiveFall::observations() const {
         const auto b = fall->body(k);
         const auto& fluid = fall->fluid(k);
         QJsonObject waves{{"status",fluid ? "mean" : "absent"}};
+        const auto xyz = [](const Vec& v) { return QJsonArray{v[0],v[1],v[2]}; };
         if (fluid) {
-            const auto xyz = [](const Vec& v) { return QJsonArray{v[0],v[1],v[2]}; };
             waves["atWorld"] = xyz(fluid->surface);
             waves["hullCenterWorld"] = xyz(fluid->hullCenter);
             waves["normalWorld"] = xyz(fluid->normal);
@@ -195,11 +224,29 @@ QJsonObject RayRenderer::LiveFall::observations() const {
                 waves["sigmaM"] = wave->sigma;
             }
         }
-        samples.append(QJsonObject{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]}, {"waves",waves},
+        QJsonObject item{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]}, {"waves",waves},
             {"ageSeconds",b.age}, {"rests",b.rests}, {"massKg",b.massKg}, {"volumeM3",b.volumeM3},
-            {"submergedFraction", b.submerged ? QJsonValue(*b.submerged) : QJsonValue(QJsonValue::Null)}});
+            {"submergedFraction", b.submerged ? QJsonValue(*b.submerged) : QJsonValue(QJsonValue::Null)}};
+        if (solid && b.born == solidBorn) {
+            item["solidId"] = QString::fromStdString(solid->id);
+            item["material"] = QString::fromStdString(solid->material);
+            item["halfM"] = xyz(solid->box.half);
+            item["densityKgM3"] = solid->box.density;
+            item["positionWorld"] = xyz(b.at);
+            const auto& frame = r.m_land->start;
+            Vec scene{};
+            for (int j = 0; j < 3; ++j)
+                for (int k = 0; k < 3; ++k)
+                    scene[j] += (b.at[k]-frame.at[k])*frame.axis[j][k];
+            item["positionSceneM"] = xyz(scene);
+            item["rotationWorldXYZW"] = QJsonArray{b.turn.x,b.turn.y,b.turn.z,b.turn.w};
+            item["velocityWorldMps"] = xyz(b.velocity);
+        }
+        samples.append(item);
     }
-    return {{"pending",bool(waiting)}, {"running",running()}, {"bodies",samples}};
+    QJsonObject result{{"pending",waits()}, {"running",running()}, {"bodies",samples}};
+    if (failedSolid) result["error"] = "Local solid unavailable because body shaders failed.";
+    return result;
 }
 
 std::string RayRenderer::LiveFall::tell() const {
@@ -227,6 +274,7 @@ std::string RayRenderer::LiveFall::tell() const {
 void RayRenderer::LiveFall::clear() {
     if (fall) fall->clear();
     waiting.reset();
+    pendingSolid = failedSolid = false;
     rests.clear(), moved.clear();
     r.m_treeDirty = true;
     r.markCameraMotion();
@@ -234,12 +282,19 @@ void RayRenderer::LiveFall::clear() {
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
-    if (waiting || count()) {
+    if (waits() || count()) {
         // There can be bodies without shaders when the graphics card came back.
         const bool shown = r.bodiesShow();
         const auto state = r.bodyShaders();
         if (state == BodyShaders::Making) r.startBodyShaders(true), r.lookAgain();
-        else if (const auto next = std::exchange(waiting, {}); next && state == BodyShaders::Ready) drop(next->first, next->second ? &r.m_walkSpeed : nullptr);
+        else {
+            if (std::exchange(pendingSolid, false)) {
+                if (state == BodyShaders::Ready) releaseSolid();
+                else failedSolid = true;
+            }
+            if (const auto next = std::exchange(waiting, {}); next && state == BodyShaders::Ready)
+                drop(next->first, next->second ? &r.m_walkSpeed : nullptr);
+        }
         if (r.bodiesShow() != shown) r.markCameraMotion();
     }
     // The view does not start anew. Only pixels where a body or its shadow
@@ -286,7 +341,7 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         auto& rec = r.m_meshInstances[first + i];
         // A lamp is a disk of light, see lampsInView. As a mesh it would hide that.
         if (lamp) rec.xform = {}, rec.xform.py = -1e6f, rec.ground = true, rec.awake = false;
-        else rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
+        else rec.xform = toScene(b.at, b.turn), rec.meshId = b.born == solidBorn ? solidMesh : meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
         low = std::min(low, i), high = i;
     }
     if (low == UINT32_MAX) return;

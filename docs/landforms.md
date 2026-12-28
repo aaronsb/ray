@@ -302,6 +302,14 @@ use the submerged terrain as the collision floor. The active liquid
 material supplies the density. The walker keeps its previous supporting
 surface. On a frozen sea, objects collide with the ice.
 
+A [scene-supplied box](scene-format.md#a-mobile-solid-on-a-planet)
+provides an independent test of displacement. The solver multiplies
+collision volume by the box density to obtain mass. A 0.6 × 0.12 × 0.6 m
+solid at 917 kg/m³ weighs 39.6144 kg. In a 1000 kg/m³ liquid the predicted
+equilibrium is 91.7% submerged, leaving 9.96 mm of the upright box above
+the mean water surface. In a 600 kg/m³ liquid it sinks. A continuous
+frozen sheet remains solid terrain.
+
 At each active physics step the local free surface cuts the collision
 hull. Jolt applies buoyancy at the centre of displaced volume using local
 gravity and the ratio of fluid density to hull density. The drag model
@@ -354,6 +362,15 @@ simulation seconds and submerged fraction from its latest physics step.
 A null fraction means there was no applicable surface measurement.
 An explicit zero means the sampled hull was clear of the liquid. The
 simulation advances independently of a paused orbital epoch.
+
+For a scene-supplied box, `solidId` identifies the authored object
+independently of its drop serial `id`. The entry adds `material`, `halfM`,
+solid `densityKgM3`, the interpolated centre `positionWorld` in metres,
+the same point in the original scene frame `positionSceneM`, orientation
+`rotationWorldXYZW` as a quaternion and current velocity `velocityWorldMps`.
+With the same setup as the lake check, run
+`python3 tests/local_solid.py OUTPUT` to record the drop and compare
+immersion after the initial oscillations. The sample uses calm water.
 
 The `waves` object on each entry in `terrain.dynamics.bodies` describes
 the plane actually used by the last physics step. `absent` means no

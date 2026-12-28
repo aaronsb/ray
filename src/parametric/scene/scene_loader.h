@@ -4,6 +4,7 @@
 // Uses the same public API you'd use programmatically
 
 #include "distant.h"
+#include "local_solid.h"
 #include "suspension.h"
 #include "sexp.h"
 #include "scene_controls.h"
@@ -95,6 +96,7 @@ struct SceneData {
     };
     std::map<std::string, Viewpoint> viewpoints;
     std::optional<double> epochSeconds; // a fixed scene instant, independent of animation time
+    std::optional<LocalSolid> localSolid;
     std::optional<double> surfaceGravity; // local downward acceleration in m/s^2 for walking, drops and waves
     float walkHeight = 1.6f; // eye height of the first-person camera
     float bounce = -1;       // of the ground, the share of its speed that a fall leaves over. Below 0 it is as soft as usual
@@ -357,6 +359,8 @@ public:
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             const auto& spec = data.planetSpec;
+            if (data.localSolid && (!data.planet || !data.ground || spec.radiusM))
+                throw std::runtime_error("local-solid needs a planet with ground on and no radius override");
             if (spec.canonicalFrame && data.ground)
                 throw std::runtime_error("frame canonical needs (ground off)");
             if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
@@ -812,6 +816,25 @@ public:
             processDistant(expr);
         } else if (cmd == "far-lights") {
             processFarLights(expr);
+        } else if (cmd == "local-solid") {
+            if (data_.localSolid) throw std::runtime_error("Duplicate local-solid");
+            PhysicsScene::arity(expr, 5);
+            LocalSolid s;
+            s.id = PhysicsScene::symbol(expr[1]);
+            if (s.id.size() > 64 || s.id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-") != std::string::npos)
+                throw std::runtime_error("Invalid local-solid ID");
+            if (expr[2].head() != "box" || expr[2].size() != 2 || expr[2][1].head() != "half" ||
+                expr[3].head() != "density" || expr[4].head() != "at")
+                throw std::runtime_error("Expected (local-solid ID (box (half x y z)) (density kg/m3) (at x y z) MAT)");
+            s.box.half = PhysicsScene::vector3(expr[2][1], 1);
+            PhysicsScene::arity(expr[3], 1);
+            s.box.density = PhysicsScene::number(expr[3][1], 0, 1e6, "local-solid density");
+            if (!s.box.valid()) throw std::runtime_error("local-solid needs half extents 0.03 to 0.30 m and density 10 to 30000 kg/m3");
+            s.at = PhysicsScene::vector3(expr[4], 1e5);
+            s.material = PhysicsScene::symbol(expr[5]);
+            if (data_.materials.materials().at(requireMaterial(s.material)).type != uint32_t(MaterialType::Diffuse))
+                throw std::runtime_error("local-solid needs a diffuse material");
+            data_.localSolid = std::move(s);
         } else if (cmd == "surface-gravity") {
             PhysicsScene::arity(expr, 1);
             if (data_.surfaceGravity) throw std::runtime_error("Duplicate surface-gravity");
