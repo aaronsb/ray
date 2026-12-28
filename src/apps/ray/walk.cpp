@@ -274,7 +274,7 @@ void RayRenderer::advanceWalk(double seconds) {
             }
             m_restoreGround.invalidate();
         }
-        m_walker->setFloor(solid ? ground - 1 : ground);
+        m_walker->setFloor(ground, solid);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
         if (hero && m_ground) heroics(above, seconds);
         // The higher, the faster, or nobody would ever see the planet.

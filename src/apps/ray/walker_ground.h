@@ -23,7 +23,7 @@ class WalkerGround {
         const auto eye = walker.eye();
         std::vector<Solids::Key> keys;
         solids.near(frame.toWorld({eye.x, eye.y, eye.z}), above < 10 ? 6 : 20, .5, keys);
-        bool all = true;
+        bool all = !keys.empty();
         for (const auto key : keys) {
             if (pieces.count(key)) continue;
             if (const auto piece = solids.piece(key, wait, 0)) walker.addGround(key, *piece, inScene(frame, *piece)), pieces.emplace(key, piece);

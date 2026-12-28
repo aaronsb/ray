@@ -148,10 +148,15 @@ struct Walker::Impl {
     }
     float eyeY() const { return at.y() - skin - bodyMeters / 2 + eyeMeters; }
     // Distance to the first surface below, or a negative number
-    float below(const btVector3& from) const {
+    float below(const btVector3& from, Support::Source* source = nullptr) const {
         const btVector3 to = from - btVector3(0, far, 0);
         btCollisionWorld::ClosestRayResultCallback hit(from, to);
         world.rayTest(from, to, hit);
+        if (source) {
+            const auto* object = hit.m_collisionObject;
+            *source = !object ? Support::None : object == floor ? Support::Safety :
+                object->getCollisionShape()->getShapeType() == TRIANGLE_MESH_SHAPE_PROXYTYPE ? Support::Mesh : Support::Object;
+        }
         return hit.hasHit() ? far * hit.m_closestHitFraction : -1;
     }
     // Move the body until it nearly touches something. Return whether it did.
@@ -358,7 +363,25 @@ void Walker::setShapes(const CSGScene& scene, const std::function<bool(uint32_t)
     w.transforms = scene.transforms();
 }
 
-void Walker::setFloor(float y) {
+Walker::Support Walker::support() const {
+    const auto p = eye();
+    Support out;
+    out.clearance = impl->below(btVector3(p.x, p.y, p.z) * impl->scale, &out.source) / impl->scale;
+    return out;
+}
+
+void Walker::setFloor(float y, bool groundReady) {
+    if (groundReady) {
+        // The filtered height can sit above detailed terrain by more than a
+        // metre. Keep a backup under the actual tiles, using the broadphase
+        // bounds Bullet already updates when their frame moves.
+        for (const auto& [key, piece] : impl->ground) {
+            if (!piece.mesh) continue;
+            const auto* proxy = piece.objects.front()->getBroadphaseHandle();
+            y = std::min(y, proxy->m_aabbMin.y() / impl->scale);
+        }
+        y -= 1;
+    }
     if (!impl->floor) {
         impl->shapes.push_back(std::make_unique<btStaticPlaneShape>(btVector3(0, 1, 0), btScalar(0)));
         impl->floor = impl->add(impl->shapes.back().get(), btTransform::getIdentity());

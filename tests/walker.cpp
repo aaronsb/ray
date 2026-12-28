@@ -53,6 +53,7 @@ int walk(float h) {
     CHECK(!w.grounded() && w.eye().y < 2.95f * u && w.eye().y > 2 * u);
     hold(w, 1.5, {});
     CHECK(w.grounded() && near(w.eye().y, h, .05f * u));
+    CHECK(w.support().source == Walker::Support::Safety && near(w.support().clearance, h, .05f * u));
     const Vec3 rest = w.eye();
     CHECK(!w.step(1. / 60, {}, 0, 0));
     CHECK(near(w.eye().x, rest.x, 1e-3f * u) && near(w.eye().z, rest.z, 1e-3f * u));
@@ -279,6 +280,22 @@ int land(float h) {
     };
     face(-8, 6, 0, 6), face(0, 6, .5f, 0), face(.5f, 0, 20, 0);
     piece.posts.push_back({{8 * u, -1 * u, 0}, {8 * u, 5 * u, 0}, .3f * u});
+    // Simulate a coarse survey above the fine valley floor. The backup
+    // still protects a missing tile, and falls below it once ready.
+    {
+        Walker w(h);
+        w.start({0, h, 0});
+        CHECK(!w.grounded() && w.support().source == Walker::Support::None && w.support().clearance < 0);
+        w.setFloor(3 * u);
+        w.start({4 * u, 3 * u + h, 0});
+        hold(w, .5, {});
+        CHECK(w.grounded() && w.support().source == Walker::Support::Safety);
+        w.addGround(7, piece, {});
+        w.setFloor(3 * u, true);
+        hold(w, 2, {});
+        CHECK(w.grounded() && w.support().source == Walker::Support::Mesh);
+        CHECK(near(w.eye().y, h, .03f * u) && near(w.support().clearance, h, .03f * u));
+    }
     Walker w(h);
     w.addGround(7, piece, {});
     w.start({-3 * u, 6 * u + h, 0});

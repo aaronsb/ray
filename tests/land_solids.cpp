@@ -348,7 +348,7 @@ int main() {
             };
             const auto step = [&](float up) {
                 const float ground = height(walker.eye()), above = walker.eye().y - ground;
-                walker.setFloor(around.follow(walker, *solids, frame, above, true) ? ground - 1 : ground);
+                walker.setFloor(ground, around.follow(walker, *solids, frame, above, true));
                 walker.haste = std::clamp(above / 10, 1.f, 5e5f);
                 Walker::Input in;
                 in.up = up;

@@ -27,7 +27,13 @@ class Walker {
     // Shapes with the same tree as the first call only move. `solid` leaves
     // out roots, such as lamps, that nobody should bump into.
     void setShapes(const parametric::CSGScene& scene, const std::function<bool(uint32_t root)>& solid);
-    void setFloor(float y);
+    // Once all nearby ground has arrived the safety plane belongs below it.
+    void setFloor(float y, bool groundReady = false);
+    struct Support {
+        enum Source { None, Safety, Mesh, Object } source;
+        float clearance; // eye to first vertical hit in scene units, negative for None
+    };
+    Support support() const;
     // A piece of land. The transform takes its numbers into the scene, and may
     // change when the scene moves.
     void addGround(Solids::Key key, const Solids::Piece& piece, const parametric::Transform& transform);

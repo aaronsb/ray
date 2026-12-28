@@ -277,6 +277,21 @@ The curve of warmth is steeper near the equator than the measured one, so the ce
 
 On planets with plates the tropical share grows from 8 to 10 % of the land to 14 to 17 % (seeds 1 to 3, 71 % sea), and the arid share falls by 2 to 5 points. A planet without a sea keeps its climate, because the cells carry the vapor of seas.
 
+## Measuring a landing
+
+During a walk on spherical terrain, `site-sample` reports
+`terrain.walkSupport` once the local frame is ready. `grounded` is the
+walker's contact state. A separate vertical ray from the walker eye
+before camera bob reports the first collision `source` (`mesh`, `object`,
+`safety` or `none`) and `clearanceM` when it hits. A broad foot on a slope
+can stand higher than the surface directly below its centre.
+
+The safety plane follows the filtered terrain while tiles load. Once
+all nearby tiles are ready, the plane moves below their collision bounds.
+For a landing on terrain, check for grounded feet and a mesh hit.
+`terrain.center.groundM` remains a survey with a 2 m filter. Its height
+can differ from the fine collision mesh by over a metre.
+
 ## Floating and sinking objects
 
 On an open sea, `drop ball` and the other local drop commands use the

@@ -321,6 +321,14 @@ QString RayRenderer::siteSample() const {
         terrain["cellM"] = cell;
         const auto center = sample(0,0);
         terrain["center"] = center;
+        if (m_walking && !m_flying && m_walker && !m_walkWaits) {
+            const auto hit = m_walker->support();
+            const char* source = hit.source == Walker::Support::Mesh ? "mesh" :
+                hit.source == Walker::Support::Safety ? "safety" : hit.source == Walker::Support::Object ? "object" : "none";
+            QJsonObject support{{"grounded", m_walker->grounded()}, {"source", source}};
+            if (hit.source != Walker::Support::None) support["clearanceM"] = hit.clearance;
+            terrain["walkSupport"] = support;
+        }
         if (m_land->gas && terrain["primaryEnabled"].toBool()) {
             auto profile = terrain["gas"].toObject();
             const double h = std::max(0.,center["groundM"].toDouble() + center["depthM"].toDouble());
