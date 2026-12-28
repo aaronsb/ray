@@ -579,6 +579,11 @@ each tick, even when returning to the identity. No star file is rewritten.
 For example, append `120 0 0 -1 0 1 0 1 0 0` for a quarter turn. Check
 `view.farLights` for `sceneEpochSeconds`, `epochSeconds`, `loadedFromWorld`
 and `submitted`. A false `submitted` means the sky pass did not run.
+Sky previews require the ordinary picture with levels enabled, a fixed
+zero aperture and a spectrum that can display the sky. Ray checks again
+before applying the update. An incompatible lens or view leaves the
+previous epoch and sphere positions intact. Light-only updates without
+a sky frame retain their original requirements.
 This transform does not move finite distant spheres.
 
 When `distant` advertises `epoch-spheres`, use

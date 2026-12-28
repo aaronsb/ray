@@ -236,14 +236,17 @@ void RayRenderer::keepOutside() {
     if (m_distant && m_camera.frame()) m_camera.place(distant::outside(m_distant->bodies, m_camera.world()));
 }
 
+bool RayRenderer::distantReady(uint32_t slices, bool emission) const {
+    return distantBuffer() && m_passPipelines.count(36) && m_levelPass && m_camera.frame() &&
+           distant::canProject(showing() == Show::Picture, m_render.aperture, emission, slices);
+}
+
 bool RayRenderer::distantShown() const { return m_distant && m_distant->shown; }
 
 void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc) {
     m_visibleGuides.clear();
     if (m_distant) m_distant->shown = m_distant->focusSubmitted = m_distant->skySubmitted = false;
-    if (!m_distant || !m_distant->buffer || !m_passPipelines.count(36) || !m_levelPass || !m_camera.frame()) return;
-    // With an open lens the words that tell of the sky belong to the lens, and a view of the insides shows no light.
-    if (showing() != Show::Picture || m_render.aperture > 0 || pc.sliceCount != 1) return;
+    if (!distantReady(pc.sliceCount, m_spectrum.emission())) return;
     auto& d = *m_distant;
     const LandFrame& scene = *m_camera.frame();
     const double tall = .5 * m_camera.filmScale, across = tall * pc.width / pc.height;

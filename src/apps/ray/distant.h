@@ -13,6 +13,12 @@ namespace distant {
 using Vec = LandFrame::Vec;
 constexpr double pi = 3.14159265358979;
 
+// The sky pass needs the unmodified single-slice picture buffer. Both a
+// clock preview and the drawing pass must use the same camera restrictions.
+inline bool canProject(bool picture, double aperture, bool emission, uint32_t slices) {
+    return picture && aperture == 0 && !emission && slices == 1;
+}
+
 // As in shaders/includes/distant_ball.glsl.
 struct Body {
     float toward[3], far, pole[3], inner, zero[3], outer, flat[3], thin, color[3];

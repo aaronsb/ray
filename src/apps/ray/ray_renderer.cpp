@@ -3524,7 +3524,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     mark(cmdBuf, "edges");
     // Distant pictures and the stellar disc have no sampled temperature.
-    if (!m_spectrum.emission()) recordDistant(cmdBuf, pc);
+    recordDistant(cmdBuf, pc); // also clears stale guides and submission flags when skipped
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);

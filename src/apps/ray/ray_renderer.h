@@ -637,6 +637,7 @@ private:
     std::shared_ptr<guides::Standpoint> m_standpoint;
     double toDistant() const;
     void keepOutside(); // of those balls
+    bool distantReady(uint32_t slices, bool emission) const;
     bool distantShown() const; // in the last picture
     void recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc);
     VkBuffer m_lakeBuffer = VK_NULL_HANDLE; // the lakes of a planet and their waves

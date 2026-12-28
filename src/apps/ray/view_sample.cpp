@@ -175,8 +175,7 @@ bool RayRenderer::focusReady(QString& reason) const {
         !m_gaussianFile.empty() || m_splatPass || m_physics || !m_lights.lamps.empty() ||
         (m_falls && (m_falls->count() || m_falls->waits())))
         reason = "A groundless world frame without local objects is required.";
-    else if (!distantBuffer() || !m_passPipelines.count(36) || !m_levelPass ||
-             showing() != Show::Picture || m_render.aperture != 0)
+    else if (!distantReady(m_displaySlices, spectralView().emission()))
         reason = "Use the distant picture with levels and zero aperture.";
     else if (hasTracks() || autoOrbit() || autoSpin() || m_walkWaits || (m_walking && (!m_flying || !m_walker)))
         reason = "Use a stationary camera or free flight without tracks.";
@@ -210,13 +209,18 @@ bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason)
         return refuse("A ground scene with an explicit epoch and world-space sun is required.");
     if (m_scene && (m_scene->animated.count("sun") || m_scene->animated.count("light")))
         return refuse("Light tracks require a scene reload.");
-    if (a[0] == "epoch-spheres") {
-        if (!m_camera.frame()) return refuse("A surface frame is required.");
-        const auto frame = EpochLighting::frame(a,m_lights,distantBodies(),m_camera.frame()->radius,reason);
-        return frame && queue(*frame);
+    if (a[0] == "epoch-spheres" && !m_camera.frame()) return refuse("A surface frame is required.");
+    const auto lighting = a[0] == "epoch-spheres"
+        ? EpochLighting::frame(a,m_lights,distantBodies(),m_camera.frame()->radius,reason)
+        : EpochLighting::read(a,m_lights,reason);
+    if (!lighting) return false;
+    if (lighting->sky) {
+        if (m_scene && m_scene->animated.count("aperture"))
+            return refuse("Sky previews require a fixed zero aperture.");
+        if (!distantReady(m_displaySlices, spectralView().emission()))
+            return refuse("Sky previews require the distant picture with levels, zero aperture and a visible-light spectrum.");
     }
-    const auto lighting = EpochLighting::read(a,m_lights,reason);
-    return lighting && queue(*lighting);
+    return queue(*lighting);
 }
 
 void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
@@ -249,6 +253,9 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
     }
 
     const auto& lighting = std::get<EpochLighting>(m_pendingEpoch->update);
+    // A lens or spectral change can arrive between validation and the frame.
+    // Check again before orientSky mutates the loaded spheres or time advances.
+    if (lighting.sky && !distantReady(m_displaySlices, spectralView().emission())) return finishEpoch(false);
     if (!orientSky(lighting.sky)) return finishEpoch(false);
     advance(); // also read by the anchored sea packet on this frame
     if (lighting.matches(m_lights)) return;

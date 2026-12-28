@@ -233,6 +233,11 @@ static void followFocus() {
 
 int main(int count, char** argument) {
     followFocus();
+    check(distant::canProject(true, 0, false, 1), "sky in a normal picture", 0);
+    check(!distant::canProject(true, .1, false, 1), "resumed open lens cannot submit sky", 0);
+    check(!distant::canProject(false, 0, false, 1), "diagnostic view cannot submit sky", 0);
+    check(!distant::canProject(true, 0, true, 1), "thermal emission cannot submit sky", 0);
+    check(!distant::canProject(true, 0, false, 3), "sliced frame cannot submit sky", 0);
     {
         // The focus may follow the reporting limit. The picture bytes include
         // alpha but exclude scanline padding, metadata and the file name.
@@ -805,7 +810,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool spectra = false, rotation = false;
+        bool spectra = false, rotation = false, sphereFrame = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -816,6 +821,10 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "epoch-spheres") {
+                    sphereFrame = true;
+                    continue; // live command, not a scene form
+                }
                 if (name == "distant" && part == "epoch-focus") {
                     rotation = true;
                     continue; // live command, not a scene form
@@ -911,6 +920,7 @@ int main(int count, char** argument) {
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(rotation, "distant focus preview",0);
+        check(sphereFrame, "distant sphere preview",0);
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
         check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow","epoch-lights"},
               "directional capabilities", 0);
