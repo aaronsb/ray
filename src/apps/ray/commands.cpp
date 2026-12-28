@@ -43,6 +43,14 @@ const Place editor{"in the editor", [](const Here& h) { return h.editor; }};
 Argument onOff() { return {"on/off", Type::Switch}; }
 Argument toggle(const char* name) { return {name, Type::Switch}; }
 Argument number(const char* name, double least = -any, double most = any) { return {name, Type::Number, least, most}; }
+std::vector<Argument> epochArguments(bool pair) {
+    std::vector<Argument> args{number("REQUEST",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),number("TO",-1e12,1e12),
+        number("X"),number("Y"),number("Z"),number("R",0,1e6),number("G",0,1e6),number("B",0,1e6),
+        number("INTENSITY",0,1e6),number("AMBIENT",0,1e6),number("RADIUS",0,90)};
+    if (pair) args.insert(args.end(), {number("X2"), number("Y2"), number("Z2"),
+        number("R2",0,1), number("G2",0,1), number("B2",0,1), number("INTENSITY2",0,1000)});
+    return args;
+}
 Argument whole(const char* name, double least, double most) { return {name, Type::Whole, least, most}; }
 Argument word(const char* name, double least = 0) { return {name, Type::Word, least}; }
 Argument file(const char* ending) { return {"FILE", Type::Word, 0, any, false, ending}; }
@@ -158,10 +166,10 @@ const std::vector<Command>& table() {
         {"restore-view", "view", "Restore camera", "Apply a rendered camera sample in this scene, encoded as URL-safe base64.",
          {word("TOKEN")}, "restore-view TOKEN"},
         {"epoch-sun", "view", "Preview primary light", "Preview a world-space sun and anchored waves at an explicit epoch.",
-         {number("REQUEST",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),number("TO",-1e12,1e12),
-          number("X"),number("Y"),number("Z"),number("R",0,1e6),number("G",0,1e6),number("B",0,1e6),
-          number("INTENSITY",0,1e6),number("AMBIENT",0,1e6),number("RADIUS",0,90)},
+         epochArguments(false),
          "epoch-sun 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27"},
+        {"epoch-lights", "view", "Preview two lights", "Preview both world-space directional lights together at an explicit epoch.",
+         epochArguments(true), "epoch-lights 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27 1 0 0 1 0.8 0.6 0.5"},
         {"site-sample", "view", "Terrain sample", "Read camera and five terrain heights within 100 m below the observer as JSON.",
          {}, "site-sample"},
         {"highlight", "view", "Highlight a body", "Select a named distant body without moving. Omit the name to clear.",
@@ -369,7 +377,7 @@ QString refusal(const QJsonArray& args) {
         if (a.wrong)
             if (const auto why = a.wrong(v.toString()); !why.isEmpty()) return why;
     }
-    if (name == "epoch-sun" && (args[1].toInteger() < 1 || args[2].toInteger() < 1))
+    if ((name == "epoch-sun" || name == "epoch-lights") && (args[1].toInteger() < 1 || args[2].toInteger() < 1))
         return "The request and scene serial must be whole numbers.";
     return {};
 }

@@ -3,6 +3,7 @@
 //   commands_test docs/scene-controls.md           compares
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
+#include "../src/apps/ray/epoch_lights.h"
 #include "../src/apps/ray/scene_files.h"
 #include <QTemporaryDir>
 #include <QFile>
@@ -147,6 +148,42 @@ int main(int argc, char** argv) {
         args[i] = bad;
         CHECK(!refusal(args).isEmpty());
     }
+    auto pair = epoch;
+    pair[0] = "epoch-lights";
+    CHECK(!refusal(pair).isEmpty());
+    pair << 1.000001 << 0 << 0 << .3 << .5 << 1 << 1000;
+    CHECK(refusal(pair).isEmpty());
+    for (const auto& [i,bad] : std::map<int,double>{{1,1.25},{2,0},{4,-1e12-1},{8,1e6+1},
+                                                    {17,-.1},{18,1.01},{19,-1},{20,1000.01}}) {
+        auto args = pair;
+        args[i] = bad;
+        CHECK(!refusal(args).isEmpty());
+    }
+    QString reason;
+    parametric::LightList loaded;
+    CHECK(EpochLighting::read(epoch,loaded,reason));
+    CHECK(!EpochLighting::read(pair,loaded,reason));
+    loaded.directional.emplace().shadow = true;
+    CHECK(!EpochLighting::read(epoch,loaded,reason));
+    const auto lights = EpochLighting::read(pair,loaded,reason);
+    CHECK(lights && lights->extra && lights->extra->shadow && lights->extra->enabled());
+    CHECK(lights->extra->toward[0] == 1. && lights->extra->local.r == .3f);
+    for (const auto& [i,bad] : std::map<int,double>{{7,0},{14,-2},{17,1e-100},{20,1e-100}}) {
+        auto args = pair;
+        args[i] = bad;
+        CHECK(!EpochLighting::read(args,loaded,reason));
+        CHECK(loaded.sun.intensity == 0 && !loaded.directional->enabled());
+    }
+    loaded.sun = lights->sun;
+    loaded.directional = lights->extra;
+    CHECK(lights->matches(loaded));
+    pair[14] = -1;
+    const auto turned = EpochLighting::read(pair,loaded,reason);
+    CHECK(turned && !turned->matches(loaded));
+    pair[14] = 1;
+    pair[20] = 0;
+    const auto off = EpochLighting::read(pair,loaded,reason);
+    CHECK(off && !off->matches(loaded) && !off->extra->enabled() && off->extra->shadow);
     auto shortEpoch = epoch;
     shortEpoch.removeLast();
     CHECK(!refusal(shortEpoch).isEmpty());
@@ -362,7 +399,7 @@ int main(int argc, char** argv) {
         }
         for (int width : {40, 80, 100})
             for (const auto& text : {everything(width), help("help", width), help("help exposure", width)})
-                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")) || line == "  " + usage(get("epoch-sun")));
+                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")) || line == "  " + usage(get("epoch-sun")) || line == "  " + usage(get("epoch-lights")));
     }
 
     // The block of keys

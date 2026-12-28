@@ -200,6 +200,13 @@ int main(int count, char** argument) {
         check(applied.low != original.low || applied.high != original.high || applied.scale != original.scale,
               "hatching follows the applied preview direction without changing the saved map",0);
         c.items.clear();
+        map.lights.push_back({0,0,1});
+        const guides::Vec second{0,1,0};
+        map.draw(c,close,7,&preview,&second);
+        check(c.items.size() == 2 && c.items[0].low == applied.low && c.items[0].high == applied.high &&
+              (c.items[1].low != original.low || c.items[1].high != original.high || c.items[1].scale != original.scale),
+              "both overlay directions follow the same preview",0);
+        c.items.clear();
         map.lights.clear();
         const auto angle = .2*distant::pi/180;
         map.paths.push_back({{-std::sin(angle),0,std::cos(angle)},{std::sin(angle),0,std::cos(angle)}});
@@ -767,7 +774,7 @@ int main(int count, char** argument) {
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
-        check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow"},
+        check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow","epoch-lights"},
               "directional capabilities", 0);
         {
             using namespace parametric;

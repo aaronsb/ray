@@ -246,6 +246,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `view-sample` | `["view-sample"]` | Print the camera of the last completed render as JSON. |
 | `restore-view TOKEN` | `["restore-view","TOKEN"]` | Apply a rendered camera sample in this scene, encoded as URL-safe base64. |
 | `epoch-sun REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS` | `["epoch-sun",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27]` | Preview a world-space sun and anchored waves at an explicit epoch. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. |
+| `epoch-lights REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS X2 Y2 Z2 R2 G2 B2 INTENSITY2` | `["epoch-lights",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27,1,0,0,1,0.8,0.6,0.5]` | Preview both world-space directional lights together at an explicit epoch. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. X2, Y2 and Z2 are numbers. R2, G2 and B2 are numbers from 0 to 1. INTENSITY2 is a number from 0 to 1000. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
@@ -535,13 +536,13 @@ once. If you start moving or the mesh takes over half a second, the
 coarse ground estimate supports the walker until the mesh arrives.
 Flight and standalone geometry skip this wait.
 
-### Preview the primary light at another time
+### Preview directional lights at another time
 
 Read `sceneSerial` and `epochSeconds` from `whereami` or `view-sample`.
 Use `epoch-sun` for an already rendered planet with ground, an explicit
-`(epoch SECONDS)` and a `(sun (toward X Y Z) ...)`. A scene with a second
-directional source or animated lights requires a reload. Wait for travel,
-restoration and exports to finish. An initial probe may reuse the same time.
+`(epoch SECONDS)` and a single `(sun (toward X Y Z) ...)`. Animated lights
+require a reload. Wait for travel, restoration and exports to finish.
+An initial probe may reuse the same time.
 
 ```json
 ["epoch-sun",41,7,120,180,0,0,1,1,0.8,0.7,2,0.15,0.27]
@@ -553,6 +554,20 @@ linear RGB, intensity, ambient and angular radius in degrees. Request and
 scene IDs are positive integers up to 2⁵³−1. Use a new request ID each time.
 Scene serials are local to a single Ray process and change on every reload.
 
+For a dry ground scene with a [second directional light](scene-format.md#a-second-directional-light),
+check that the `directional` line from `--forms` includes `epoch-lights`.
+Use that command with the same first 13 values and append a second world
+unit vector, linear RGB (each 0 to 1) and intensity (0 to 1000).
+
+```json
+["epoch-lights",42,7,120,180,0,0,1,1,0.8,0.7,2,0.15,0.27,1,0,0,1,0.5,0.4,0.2]
+```
+
+Zero intensity disables the second source while retaining its slot and
+shadow setting. Both directions and radiometric inputs must pass validation
+before either light changes. Ray checks the loaded slot count and refuses
+`epoch-sun` on a pair or `epoch-lights` on a single source.
+
 A line starting with `Ray epoch ` contains a JSON object with `requestId`,
 `ok` and either a rendered `view` or a failure `reason`. Malformed commands
 use the usual rejection on stderr. A mismatched scene or previous epoch
@@ -562,15 +577,20 @@ it every 4 ms while drawing continues. Completion means the graphics queue
 finished that frame. Presentation and shadow refinement can happen later.
 After a timeout, read the current state before retrying.
 
-The preview updates only the primary light and the phase of anchored waves.
+The preview updates directional lights and the phase of any anchored waves.
 Distant positions, thermal coefficients, haze and other descriptors retain
-their original scene values. Thermal incidence follows the new direction.
+their original scene values. Thermal incidence follows the primary.
 The track and wind clocks continue independently. Live and rendered samples
-carry `epochScope` of `primary-light-preview`, the original `sceneEpochSeconds`
-and the preview `epochSeconds`. In `terrain`, inspect `primaryTowardWorld`,
+carry `epochScope` of `primary-light-preview` for a single source or
+`directional-light-preview` for two, the original `sceneEpochSeconds` and
+the preview `epochSeconds`. In `terrain`, inspect `primaryTowardWorld`,
 `primaryColor`, `primaryIntensity`, `primaryAmbient`, `primaryRadiusDeg` and,
-when applicable, `waveTimeSeconds`. Reload a freshly resolved scene at the
-desired epoch before saving or analyzing that instant.
+when applicable, `waveTimeSeconds`. For two sources, `terrain.directionalLights`
+reports each rendered slot's `towardWorld`, `color`, `intensity`, `enabled` and
+`shadow`. Standpoint hatching follows both directions when its sidecar
+contains both slots in order. Other overlay layouts keep their authored
+directions. Reload a freshly resolved scene at the desired epoch before
+saving or analyzing that instant.
 
 ### Observer updates
 

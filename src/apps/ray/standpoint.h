@@ -55,7 +55,7 @@ struct Standpoint {
         return !paths.empty() || !regions.isEmpty();
     }
 
-    void draw(Canvas& c, const View& view, int gap, const Vec* primary = nullptr) const {
+    void draw(Canvas& c, const View& view, int gap, const Vec* primary = nullptr, const Vec* secondary = nullptr) const {
         const double radius = view.referenceRadius;
         const auto right = view.right();
         const auto& eye = view.eye;
@@ -70,9 +70,10 @@ struct Standpoint {
         if (!regions.isEmpty())
             c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
                 float(-dot(eye,view.forward)/radius),float(view.focal),uint32_t(12+16*gap),0,0,0});
+        // Only a matching set of ordered slots can override the authored directions.
+        const bool preview = primary && lights.size() == (secondary ? 2u : 1u);
         for (size_t i=0; i<lights.size() && i<8; ++i) {
-            // The authored directions stay immutable across preview frames.
-            const auto& sun = primary && lights.size() == 1 ? *primary : lights[i];
+            const auto& sun = preview ? (i ? *secondary : *primary) : lights[i];
             c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
                 float(-dot(eye,view.forward)/radius),float(view.focal),
                 uint32_t(4+i+16*gap),bits(dot(sun,right)),bits(-dot(sun,view.top)),bits(dot(sun,view.forward))});

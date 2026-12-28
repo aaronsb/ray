@@ -145,7 +145,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 session.remark = "No rendered view.";
                 return false;
             }
-            if (args[0] == "epoch-sun") {
+            if (args[0] == "epoch-sun" || args[0] == "epoch-lights") {
                 const auto id = args[1].toInteger();
                 QString reason;
                 if (renderer->queueEpoch(args, session.patience, reason))

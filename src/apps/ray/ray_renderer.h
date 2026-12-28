@@ -47,6 +47,7 @@ namespace distant { struct Surface; }
 #include "../../parametric/csg/csg_bvh.h"
 #include "../../parametric/materials/material.h"
 #include "../../parametric/lights/lights.h"
+#include "epoch_lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
 #include "ray_camera.h"
@@ -347,7 +348,7 @@ private:
     struct EpochSun {
         qint64 id;
         double seconds;
-        parametric::SunLight sun;
+        EpochLighting lighting;
         QDeadlineTimer deadline;
         QJsonObject view;
     };

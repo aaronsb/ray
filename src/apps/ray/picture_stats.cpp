@@ -96,7 +96,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (r.m_sceneEpochSeconds) {
         out["sceneEpochSeconds"] = *r.m_sceneEpochSeconds;
-        out["epochScope"] = "primary-light-preview";
+        out["epochScope"] = r.m_lights.directional ? "directional-light-preview" : "primary-light-preview";
     }
     if (planet) {
         out["referenceRadiusM"] = planet->referenceRadius();
@@ -213,7 +213,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
     if (m_epochSeconds) result["epochSeconds"] = *m_epochSeconds;
     if (m_sceneEpochSeconds) {
         result["sceneEpochSeconds"] = *m_sceneEpochSeconds;
-        result["epochScope"] = "primary-light-preview";
+        result["epochScope"] = m_lights.directional ? "directional-light-preview" : "primary-light-preview";
     }
     if (rendered) {
         result["timeSeconds"] = v.seconds;
@@ -594,8 +594,11 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         if (m_standpoint && view.surface) {
             const bool preview = m_sceneEpochSeconds && m_land;
             const auto toward = preview ? m_land->primaryToward() : guides::Vec{};
+            const auto& extra = m_lights.directional;
+            const auto second = preview && extra && extra->enabled()
+                ? worldDirection(m_land->frame,extra->local) : guides::Vec{};
             m_standpoint->draw(canvas,view,std::clamp(int(std::round(7*m_window->devicePixelRatio())),4,64),
-                               preview ? &toward : nullptr);
+                               preview ? &toward : nullptr, preview && extra ? &second : nullptr);
         }
         if (m_hudMode >= hud::Full) guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
         if (m_hudMode && m_navigationClock.isValid()) {
