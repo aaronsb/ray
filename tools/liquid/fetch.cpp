@@ -159,7 +159,8 @@ int main(int argc, char** argv) try {
         // Match the scene reader's supported ranges. Liquid stores floats.
         study.gravity = number(argv[3], .001, 100, "Gravity must be between 0.001 and 100 m/s²");
         study.liquid.density = number(argv[4], 10, 30000, "Density must be between 10 and 30000 kg/m³");
-        study.liquid.tension = number(argv[5], .0001, 1, "Surface tension must be between 0.0001 and 1 N/m");
+        // Accept the exact float value sent by terrainSettings at the lower limit.
+        study.liquid.tension = number(argv[5], .0001f, 1, "Surface tension must be between 0.0001 and 1 N/m");
         bool ok;
         toward = QByteArray(argv[6]).toInt(&ok);
         if (!ok || toward < 0 || toward > 359) throw std::runtime_error("Expected a whole compass bearing from 0 to 359");

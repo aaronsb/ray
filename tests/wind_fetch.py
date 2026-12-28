@@ -66,6 +66,11 @@ class Fetch(unittest.TestCase):
         dry = sample("1-plates-sea0.03@0,0,100,0,0", 9, 1, 600, .02, 0)
         self.assertEqual(dry["probe"], {"valid": False})
 
+    def test_replay_applied_tension(self):
+        minimum = sample(ocean, 9, 9.81, 1000, .0001, 65)
+        replay = sample(ocean, 9, 9.81, 1000, minimum["model"]["tensionNPerM"], 65)
+        self.assertEqual(replay, minimum)
+
     def test_invalid_inputs(self):
         for args in [("nan", 1, 100, .03, 0), (9, 0, 100, .03, 0), (9, 10, 9, .03, 0),
                      (9, 10, 500, 0, 0), (9, 10, 500, .03, 360), (9, 10, 500)]:
