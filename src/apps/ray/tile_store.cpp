@@ -245,11 +245,12 @@ void TileStore::tellGrass() {
         if (auto& at = grass[k].first->grass = wants[k].at) named[at.index()] = grass[k].first;
 }
 
-bool TileStore::retire(uint64_t key) {
+bool TileStore::retire(uint64_t key, bool replacement) {
     const auto it = tiles.find(key);
     if (it == tiles.end()) return false;
     auto& t = *it->second;
-    if (t.busy || t.always || !t.made || t.used + 1 >= now || !table->invalidate(t.at)) return false;
+    if (t.busy || t.always || !t.made || t.used >= now || (!replacement && t.used + 1 >= now) ||
+        !table->invalidate(t.at)) return false;
     const auto i = t.at.index();
     named[i] = nullptr;
     const auto& p = places[i];

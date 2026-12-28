@@ -25,7 +25,14 @@ class WalkerGround {
         solids.near(frame.toWorld({eye.x, eye.y, eye.z}), above < 10 ? 6 : 20, .5, keys);
         bool all = !keys.empty();
         for (const auto key : keys) {
-            if (pieces.count(key)) continue;
+            if (auto it = pieces.find(key); it != pieces.end()) {
+                if (!it->second->pendingPosts) continue;
+                const auto next = solids.piece(key, false, 0);
+                if (!next || next->pendingPosts) continue;
+                if (!next->posts.empty()) walker.addGround(key, *next, inScene(frame, *next));
+                it->second = next;
+                continue;
+            }
             if (const auto piece = solids.piece(key, wait, 0)) walker.addGround(key, *piece, inScene(frame, *piece)), pieces.emplace(key, piece);
             else all = false;
         }

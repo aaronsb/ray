@@ -312,6 +312,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     if (recoverRegion.valid()) recoverRegion.wait();
     store->clear();
     recentFields.clear();
+    recoveryHome.reset();
     if (regions) regions->resume();
     for (auto& s : shown) s.clear();
     rebuilt.clear();
@@ -454,7 +455,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
         // A field page copies the original transforms. Its shadow density
         // needs the same terrain footprint, without a new placement query.
         piece = planet->surface(n.fieldHome.value_or(t), trees);
-        if (regions && n.kind == Ground && !t.level) material = planet->tintSurface(*piece, true);
+        if (regions && n.kind == Ground && !t.level) {
+            material = planet->tintSurface(*piece, true);
+            n.missingLeaf = !material && planet->streamed(t);
+        }
         n.origin = piece->origin;
         for (const auto& p : piece->point) point.push_back(narrow(p));
         for (const auto& u : piece->normal) normal.push_back(narrow(u));
@@ -541,7 +545,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     if ((t.level > topStand && planet) || (regions && t.level > 2)) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
     if (planet && trees && !n.fieldHome)
-        for (const auto& p : planet->plants(*piece,true)) {
+        for (const auto& p : planet->plants(*piece,true,&n.missingLeaf)) {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
@@ -1099,14 +1103,27 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     store->pin(!maps.empty() || !nearWork.empty()); // which read tiles
     if (regions) {
         const auto home = Planet::under(eyeWorld,0);
+        if (recoverRegion.valid() && recoverRegion.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            recoverRegion = {};
         // A warm render leaf can outlive its inspection data. Restore one
-        // page on demand without waiting or rebuilding the existing meshes.
-        if (!regions->focus(home) && now % 16 == 0 &&
-            (!recoverRegion.valid() || recoverRegion.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+        // page on demand, at most once per uninterrupted miss at this home.
+        const bool cached = regions->focus(home);
+        if (recoveryHome && (!(*recoveryHome == home) || (cached && planet->surfaceRegion(home))))
+            recoveryHome.reset();
+        if (!cached && !recoveryHome && !recoverRegion.valid() && (!pending || now % 16 == 0) && planet->streamed(home)) {
             const auto* tile = store->find(keyOf(Forest,home));
-            if (tile && tile->ready)
+            if (tile && tile->ready) {
+                recoveryHome = home;
                 recoverRegion = std::async(std::launch::async,[this,home]{ planet->surfaceRegion(home,true); });
+            }
         }
+        // A failed placement leaves usable terrain behind. Once a page
+        // arrives, rebuild only provisional leaves. Inspection cache eviction
+        // alone must never force a warm mesh to be rebuilt.
+        for (int k : {Ground, Forest})
+            for (const auto* n : shown[k])
+                if (n->missingLeaf && planet->surfaceRegion(n->tile))
+                    retiredRegions += store->retire(n->key, true);
     }
     // Bound detailed surface retention even on a host with abundant RAM.
     // Allow turns and short backtracking to reuse fully built leaves.
@@ -1462,6 +1479,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
         if (recoverRegion.valid()) recoverRegion.wait();
         store->resize(TileStore::Pages,pages);
         recentFields.clear();
+        recoveryHome.reset();
         if (regions) regions->resume();
         for (auto& s : shown) s.clear();
     }

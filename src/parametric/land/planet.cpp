@@ -1678,11 +1678,15 @@ Planet Planet::withSurfaceSource(std::shared_ptr<SurfaceSource> provider) const 
     return out;
 }
 
-std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& home, bool fetch, bool woodyOnly) const {
-    if (!surfaceSource || !patch || patch->stream.empty() || home.level != 0) return {};
-    if (fullSea() && !(patch->frozenStream && frozenSea())) return {};
+bool Planet::streamed(const Tile& home) const {
+    if (!surfaceSource || !patch || patch->stream.empty() || home.level != 0) return false;
+    if (fullSea() && !(patch->frozenStream && frozenSea())) return false;
     // Even a fully submerged or cleared authored tile owns its footprint.
-    if (sourcePatch->tiles.count({home.face, home.x, home.z})) return {};
+    return !sourcePatch->tiles.count({home.face, home.x, home.z});
+}
+
+std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& home, bool fetch, bool woodyOnly) const {
+    if (!streamed(home)) return {};
     return surfaceSource->region(*this, home, fetch, woodyOnly);
 }
 
@@ -1771,7 +1775,7 @@ std::shared_ptr<const Planet::SurfaceRegion> Planet::tintSurface(Ground& ground,
 
 // Procedural trees come from tiles of level 0 and from ground with cells
 // of 8 nominal meters, so that levels 0 to 2 find the same ones.
-std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch) const {
+std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* missingLeaf) const {
     constexpr double c = 8, size = 128;
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;
     if (patch) {
@@ -1784,7 +1788,10 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch) const {
                     if (!surfaceSource || tile.level > 2) continue;
                     const Tile child{tile.face, 0, tile.x * span + x, tile.z * span + z};
                     const auto region = surfaceRegion(child, fetch && tile.level < 2, tile.level != 0);
-                    if (!region) continue;
+                    if (!region) {
+                        if (missingLeaf && !tile.level) *missingLeaf = streamed(child);
+                        continue;
+                    }
                     const auto around = clear(child);
                     for (const auto& root : region->resolved) {
                         // Stable nested 1/4 and 1/16 samples at L1 and L2.
@@ -1857,7 +1864,8 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch) const {
     return out;
 }
 
-std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch) const {
+std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch, bool* missingLeaf) const {
+    if (missingLeaf) *missingLeaf = false;
     const Tile& tile = ground.tile;
     std::vector<Plant> out;
     if (fullSea() && !(patch && patch->frozenStream && frozenSea())) return out;
@@ -1877,7 +1885,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch) cons
         const Vec up = unit(p + ground.origin);
         out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
     };
-    for (const auto& t : trees(tile, fetch)) add(t.model, t.x, t.z, t.scale, t.turn);
+    for (const auto& t : trees(tile, fetch, missingLeaf)) add(t.model, t.x, t.z, t.scale, t.turn);
     if (tile.level || patch) return out;
     const auto around = clear(tile);
     const Patches patches(seed, tile, 0);

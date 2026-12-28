@@ -252,8 +252,15 @@ int main() {
         CHECK(live.prepareSurfaceRegion(*sample, ground));
         CHECK(sample->resolved.size() == Land::mostSmall + 1 && sample->resolved.front().model != 0);
         provider->snapshot = sample;
-        CHECK(live.plants(ground).empty() && provider->requests == 0);
-        const auto first = live.plants(ground, true);
+        bool missing = false;
+        CHECK(live.plants(ground, false, &missing).empty() && provider->requests == 0 && missing);
+        CHECK(offline.plants(ground, false, &missing).empty() && !missing);
+        provider->snapshot = std::make_shared<Region>();
+        provider->ready = true;
+        CHECK(live.plants(ground, false, &missing).empty() && !missing);
+        provider->snapshot = sample;
+        const auto first = live.plants(ground, true, &missing);
+        CHECK(!missing);
         CHECK(first.size() == sample->resolved.size() && first.front().model == sample->resolved.front().model);
         CHECK(live.plants(ground).size() == first.size() && provider->requests == 1);
         CHECK(!live.forest(ground).empty());

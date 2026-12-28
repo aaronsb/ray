@@ -604,6 +604,21 @@ void RayRenderer::refreshStats() {
             rows.push_back({"Requested",m_requestedMapping.name.left(16).toStdString(),true});
         if (!m_spectrum.fallback.isEmpty()) rows.push_back({"Reason",m_spectrum.fallback.toStdString(),true});
     }
+    if (m_hudMode == hud::Maximum && m_walking && m_ground && m_land && m_land->regions) {
+        // Only inspect an already resolved page. Do not initiate provider
+        // work or imply that the item is under the pointer.
+        const auto page = m_land->terrainSettings()["surfaceStream"].toObject();
+        const auto item = page["nearest"].toObject();
+        const auto id = item["id"].toString();
+        if (!id.isEmpty()) {
+            rows.push_back({"Region nearest",id.right(11).toStdString(),false,true});
+            const auto props = item["properties"].toObject();
+            const auto form = props["form"].toString().left(15);
+            if (!form.isEmpty()) rows.push_back({"Form",form.toStdString()});
+            if (props["heightM"].isDouble())
+                rows.push_back({"Item height",hud::number(props["heightM"].toDouble(),3) + " m"});
+        }
+    }
     if (m_hudMode && m_walking) {
         const auto* window = static_cast<RayWindow*>(m_window);
         const auto& gesture = window->gesture();

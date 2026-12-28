@@ -142,6 +142,7 @@ class Planet {
         virtual std::shared_ptr<const SurfaceRegion> region(const Planet&, const Tile& home, bool fetch, bool woodyOnly) = 0;
     };
     Planet withSurfaceSource(std::shared_ptr<SurfaceSource> provider) const;
+    bool streamed(const Tile& home) const;
     std::shared_ptr<const SurfaceRegion> surfaceRegion(const Tile& home, bool fetch = false, bool woodyOnly = false) const;
     bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const;
     // Return the same snapshot so ground colour and fine detail agree.
@@ -228,7 +229,8 @@ class Planet {
     // The trees of a tile of level 0 to 2, at most Land::mostTrees for each of
     // level 0, then the small plants if it is one of level 0. All levels give
     // the same trees, standing on the ground given.
-    std::vector<Plant> plants(const Ground& ground, bool fetch = false) const;
+    // A missing streamed leaf can be retried. An empty reply is complete.
+    std::vector<Plant> plants(const Ground& ground, bool fetch = false, bool* missingLeaf = nullptr) const;
     // Gaussians as in Land: three for a tree up to level 2, then one for the
     // trees of a cell. The shape is along the axes of the planet.
     std::vector<Land::Gaussian> forest(const Ground& ground, bool fetch = false) const;
@@ -253,7 +255,7 @@ class Planet {
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
-    std::vector<Tree> trees(const Tile& tile, bool fetch) const;
+    std::vector<Tree> trees(const Tile& tile, bool fetch, bool* missingLeaf = nullptr) const;
 };
 
 // Plates whose continents leave this share of the ball under water, with coasts

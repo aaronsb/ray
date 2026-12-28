@@ -50,6 +50,7 @@ struct RayRenderer::LiveLand {
         Planet::Tile tile;
         std::optional<Planet::Tile> fieldHome; // L1 page representing the small meshes of one L0 tile
         bool coast = false;               // of ground: a part lies under the sea and a part does not
+        bool missingLeaf = false;         // built without a required placement page
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
         std::vector<parametric::GPUVertex> vertices;
@@ -145,7 +146,7 @@ struct RayRenderer::LiveLand {
     void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
-    bool busy() const { return pending || !maps.empty() || !nearWork.empty(); }
+    bool busy() const { return pending || !maps.empty() || !nearWork.empty() || recoverRegion.valid(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
     const TileStore* tiles() const { return store.get(); } // absent in a frame without ground
@@ -184,6 +185,7 @@ struct RayRenderer::LiveLand {
     std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
     std::shared_ptr<RegionCache> regions;
     std::future<void> recoverRegion;
+    std::optional<Planet::Tile> recoveryHome;
     uint64_t retiredRegions = 0;
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well

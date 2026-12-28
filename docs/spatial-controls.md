@@ -126,6 +126,15 @@ The overlay uses a reference sphere and a snapshot of up to eight lights.
 It ignores local relief, buildings, clouds and eclipses. A space portrait
 or a studio scene has no mapped ground. The command reports that limitation.
 
+## Inspect nearby ground
+
+While walking, `ray hud maximum` shows the last eleven characters of
+the nearest accepted placement ID within the current region. It includes
+form and height when supplied. Match the suffix to the full ID in
+`whereami` or the session's `survey` report. This measures from your
+position within the region. An entity across the edge may be closer.
+The HUD omits these rows while the page or its measurements are unavailable.
+
 ## Navigation overlay and movie capture
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,

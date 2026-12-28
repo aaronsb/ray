@@ -197,6 +197,7 @@ struct Fall::Impl {
         std::future<std::vector<Made>> making; // beside the steps
         std::shared_ptr<char> wanted;          // as long as this is here
         bool laid = false;
+        bool pendingPosts = false;
         uint32_t users = 0;
     };
     std::shared_ptr<Workers> crew = Workers::ground(); // makes shapes
@@ -276,9 +277,9 @@ struct Fall::Impl {
         return size_t(std::min_element(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.born < b.born; }) - items.begin());
     }
 
-    static std::vector<Made> shape(const Solids::Piece& p, float bounce) {
+    static std::vector<Made> shape(const Solids::Piece& p, float bounce, bool postsOnly) {
         std::vector<Made> out;
-        if (!p.corners.empty()) {
+        if (!postsOnly && !p.corners.empty()) {
             JPH::TriangleList triangles;
             triangles.reserve(p.corners.size() / 3);
             JPH::PhysicsMaterialList materials;
@@ -304,15 +305,26 @@ struct Fall::Impl {
     // Whether a piece is in place. Its shape takes .3 ms, so a thread makes it,
     // unless somebody waits.
     bool lay(Ground& g, Solids::Key key, double far) {
-        if (g.laid) return true;
+        // Keep colliding with the terrain while adding late posts. Never
+        // rebuild the same triangle mesh twice or wait for the provider.
+        if (g.laid && !g.pendingPosts) return true;
+        if (g.laid && !g.piece) {
+            auto next = solids->piece(key, false, far);
+            if (!next || next->pendingPosts) return true;
+            if (next->posts.empty()) {
+                g.pendingPosts = false;
+                return true;
+            }
+            g.piece = std::move(next);
+        }
         if (!g.piece && !(g.piece = solids->piece(key, own.wait, far))) return false;
         if (!g.making.valid()) {
-            auto task = std::make_shared<std::packaged_task<std::vector<Made>()>>([piece = g.piece, bounce = float(own.bounce)] { return shape(*piece, bounce); });
+            auto task = std::make_shared<std::packaged_task<std::vector<Made>()>>([piece = g.piece, bounce = float(own.bounce), postsOnly = g.laid] { return shape(*piece, bounce, postsOnly); });
             g.making = task->get_future(), g.wanted = std::make_shared<char>();
             if (own.wait) (*task)();
             else crew->add(far, [task, wanted = std::weak_ptr<char>(g.wanted)] { if (!wanted.expired()) (*task)(); });
         }
-        if (!own.wait && g.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        if (!own.wait && g.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return g.laid;
         for (const auto& made : g.making.get()) {
             JPH::BodyCreationSettings s(made.shape, in(g.piece->origin), JPH::Quat::sIdentity(), JPH::EMotionType::Static, still);
             s.mFriction = .8f, s.mRestitution = float(own.bounce);
@@ -320,6 +332,7 @@ struct Fall::Impl {
             s.mUseManifoldReduction = !made.mixed;
             if (auto* body = bodies().CreateBody(s)) bodies().AddBody(body->GetID(), JPH::EActivation::DontActivate), g.bodies.push_back(body->GetID());
         }
+        g.pendingPosts = g.piece->pendingPosts;
         g.piece = nullptr;
         return g.laid = true;
     }

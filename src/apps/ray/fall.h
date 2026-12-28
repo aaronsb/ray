@@ -25,6 +25,7 @@ class Solids {
         struct Post { std::array<float, 3> foot, top; float radius; }; // round at both ends
         std::vector<Post> posts;
         std::vector<uint8_t> surface; // of each triangle, below 32, or empty for 0 everywhere
+        bool pendingPosts = false; // terrain is usable while local placements arrive
     };
     // A local free surface at a body's centre. The collision mesh must
     // provide the actual bed. The normal points out of the liquid.

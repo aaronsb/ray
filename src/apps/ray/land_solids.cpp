@@ -30,6 +30,7 @@ struct Source {
         Vec origin;
         struct Tree { QVector3D foot, up; float height, radius; int home; };
         std::vector<Tree> trees;
+        bool pendingPosts = false;
         // x and z are from the corner of the tile, and tell which piece it is in.
         const auto stands = [&](uint32_t model, double scale, const QVector3D& foot, const QVector3D& up, double x, double z) {
             const auto* patch = planet ? planet->scatter() : nullptr;
@@ -46,7 +47,7 @@ struct Source {
             for (const auto& p : g.point) point.push_back({p[0], p[1], p[2]});
             up = QVector3D(float(origin[0] / length(origin)), float(origin[1] / length(origin)), float(origin[2] / length(origin)));
             if (t.level == 0)
-                for (const auto& p : planet->plants(g)) {
+                for (const auto& p : planet->plants(g, false, &pendingPosts)) {
                     const auto in = Planet::within({origin[0] + p.at[0], origin[1] + p.at[1], origin[2] + p.at[2]}, t);
                     stands(p.model, p.scale, {p.at[0], p.at[1], p.at[2]}, {p.up[0], p.up[1], p.up[2]}, in[0], in[1]);
                 }
@@ -66,6 +67,7 @@ struct Source {
         for (int k = 0; k < parts * parts; ++k) {
             auto piece = std::make_shared<Solids::Piece>();
             piece->origin = origin;
+            piece->pendingPosts = pendingPosts;
             const auto add = [&](const QVector3D& p) { piece->corners.push_back({p.x(), p.y(), p.z()}); };
             for (int j = k / parts * part; j < (k / parts + 1) * part; ++j)
                 for (int i = k % parts * part; i < (k % parts + 1) * part; ++i) {
@@ -208,6 +210,11 @@ std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait, doubl
     {
         std::lock_guard hold(m.lock);
         auto& e = m.tiles[tile];
+        // Never initiate a provider request here. Preserve provisional
+        // terrain until a completed page is available to rebuild its posts.
+        if (e.made.valid() && e.made.wait_for(std::chrono::seconds(0)) == std::future_status::ready &&
+            e.made.get().pieces.front()->pendingPosts && m.source->planet->surfaceRegion(tileOf(tile)))
+            e.made = {};
         if (!e.made.valid()) {
             auto task = std::make_shared<std::packaged_task<Made()>>([source = m.source, tile] { return source->make(tileOf(tile)); });
             e.made = task->get_future().share();

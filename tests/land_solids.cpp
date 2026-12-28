@@ -110,6 +110,46 @@ int main() {
     printf("%zu trunks on the tile of the start\n", trunks);
     check(trunks == wanted && trunks > 20, "every tree has a trunk, and once");
 
+    // A walker arrives while the provider is still preparing the local
+    // page. Terrain remains solid, then gains its posts without moving.
+    {
+        struct Delayed final : Planet::SurfaceSource {
+            Planet::Tile home;
+            std::shared_ptr<const Planet::SurfaceRegion> page;
+            bool fetched = false;
+            std::shared_ptr<const Planet::SurfaceRegion> region(const Planet&, const Planet::Tile& t, bool fetch, bool) override {
+                if (fetch) fetched = true;
+                return t == home ? page : nullptr;
+            }
+        };
+        auto source = std::make_shared<Delayed>();
+        source->home = tile;
+        auto patch = std::make_shared<parametric::ScatterPatch>();
+        patch->stream = "fixture";
+        patch->models.push_back({"post", 0, 6, 1, 1, 0, .4});
+        parametric::PlanetSpec spec;
+        spec.scatter = patch;
+        auto world = planetOf(spec).withSurfaceSource(source);
+        const auto [x, z] = Planet::within(Planet::start, tile);
+        auto page = std::make_shared<Planet::SurfaceRegion>();
+        page->items.push_back({"trunk", "post", 0, x, z, 1., 0.});
+        check(world.prepareSurfaceRegion(*page, ground) && page->resolved.size() == 1, "one streamed trunk");
+        const LandSolids streamed(land, world);
+        Walker walker(1.6f);
+        WalkerGround around;
+        const auto frame = LandFrame::above(Planet::start);
+        const float floor = float(ground.contact(x, z).height);
+        walker.startAbove({0, floor + 8, 0}, floor);
+        check(around.follow(walker, streamed, frame, 8, true) && walker.support().source == Walker::Support::Mesh,
+              "ground works before the stream arrives");
+        source->page = page;
+        check(around.follow(walker, streamed, frame, 8), "ground stays during contact refresh");
+        Workers::ground()->finish();
+        check(around.follow(walker, streamed, frame, 8) && walker.support().source == Walker::Support::Object,
+              "late trunk joins existing walker ground");
+        check(!source->fetched, "contact never asks the provider to run");
+    }
+
     // At many places all over the ball, and beside the edges of its faces,
     // things come to rest on the ground that a tile shows there.
     double worst = 0;

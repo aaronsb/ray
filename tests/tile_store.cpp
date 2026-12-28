@@ -212,6 +212,20 @@ static void retirement(bool trade) {
     store.askGrass(put);
     check(replacement.slot == slot && replacement.small == 0 && store.of(TileStore::Grass)[0] == &replacement,
           "replacement did not recover both slots");
+    check(!store.retire(1, true), "replaced a tile during its active walk");
+    store.begin(6, 4);
+    check(store.retire(1, true), "could not replace the previous frame's provisional tile");
+    auto& complete = add(1);
+    ask(complete);
+    store.work(1);
+    send();
+    check(complete.made && complete.slot < 0, "replacement overwrote an in-flight slot");
+    store.begin(7, 6);
+    send();
+    ask(complete);
+    store.wantGrass(complete, 1);
+    store.askGrass(put);
+    check(complete.slot == slot && complete.small == 0, "replacement failed to reacquire released slots");
 }
 
 int main() {

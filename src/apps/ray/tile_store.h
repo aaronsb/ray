@@ -84,7 +84,9 @@ class TileStore {
     // Its small plants show too.
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
     // Release a cold leaf between walks, respecting in-flight readers.
-    bool retire(uint64_t key);
+    // A replacement may invalidate the last frame's tile before the new
+    // walk. Its slots remain reserved until that frame has finished.
+    bool retire(uint64_t key, bool replacement = false);
     void mow(Tile& t); // and now they do not
     // Tells the table what the walk asked for, and starts what is missing.
     void ask();
