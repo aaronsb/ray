@@ -451,6 +451,14 @@ Run `python3 tests/sea_contact.py OUTPUT` with a Vulkan display and Pillow.
 It pairs a crest and trough image with telemetry by frame number, then
 tests visibility of a red box where the two waterlines disagree.
 
+For moving drag, run `python3 tests/sea_drag.py NEW_OUTPUT` from Ray
+with a new directory name. This scene uses the live wind clock, with
+no paused epoch or track anchor. The test checks six distinct instants
+of partial immersion, reconstructs projected area, relative speed and
+bounded impulse, and verifies that the current remains unknown.
+The directory retains the scene, viewer log, images and complete
+`site-sample` replies in `drag.jsonl`. Set `RAY_BIN` to select a build.
+
 ### Sampling a held or advancing sea
 
 A local physics step samples the last submitted packet. During an explicit
