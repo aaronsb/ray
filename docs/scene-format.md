@@ -465,6 +465,45 @@ report adds `surfaceHeightM`, `primaryCosine` and `primaryTransmission`
 for the centre sample. These transmissions come from the same lookup
 table as the rendered light and exclude terrain shadows.
 
+### A second directional light
+
+Check for `directional toward color intensity shadow` in `ray --forms`.
+One extra source can light directly visible bare ground on a dry height
+map with `(ground on)`, `(air 0)` and `(cover 0)`. The map, optional
+radius and terrain palette follow the [dry terrain contract](#dry-terrain-from-a-height-map).
+
+```lisp
+(sun (toward -1 0 0.6) (color 1 0 0) (intensity 0.6) (ambient 0))
+(directional (toward 1 0 0.6) (color 0 0 1) (intensity 0.6) (shadow on))
+```
+
+All four `directional` properties are required once. Ray normalizes the
+nonzero `toward` vector in planetary Cartesian axes. Linear RGB components
+range from 0 to 1, intensity from 0 to 1,000 in the same scene units as
+the sun. Zero intensity disables the extra source. With the primary
+off, the second source still illuminates the ground. Both lights share
+the Earth-at-30° reference calibration even in vacuum.
+
+The second light contributes above the local radial horizon. With
+`shadow on` Ray checks one ray toward it against the loaded meshes and
+solid shapes. With `shadow off` only the horizon and surface orientation
+limit its contribution. This version has no second sky disk, penumbra,
+distant eclipse, bounce or thermal heating. The primary keeps its own
+lighting, shadows and heat. Additional scene geometry can block the
+second light on the default sphere. Only the terrain receives it.
+
+When the extra light is present, `terrain.directionalLights` records
+both sources in order. Entries carry `slot`, `towardWorld`, `color`,
+`intensity`, `enabled` and `shadow` (`primary`, `local-hard` or `off`).
+In `site-sample`, each entry includes `incidence`, the nonnegative
+cosine at the footprint centre against the radial normal, or zero for a
+disabled source. Local slopes and blockers still affect the pixel.
+`terrain.thermal.primaryOnly` describes the thermal model when present.
+
+Run `python3 tests/directional.py` from the Ray checkout on a Vulkan
+display for a fixed-exposure comparison. An optional directory argument
+keeps the generated scenes, reports and images.
+
 ### Thermal emission from dry ground
 
 When `ray --forms` lists `thermal` on the `planet` line, Ray accepts

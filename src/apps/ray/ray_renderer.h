@@ -101,6 +101,8 @@ struct RayPushConstants {
     static constexpr uint32_t lateShift = 24;
     static constexpr uint32_t seaFlag = 1u << (lateShift + 4);
     static constexpr uint32_t lakeFlag = 1u << (lateShift + 5);
+    static constexpr uint32_t directionalFlag = 1u << 30;
+    static constexpr uint32_t directionalShadowFlag = 1u << 31;
     uint32_t fieldFlags;
     uint32_t updateGI;     // 0 display, otherwise light-field pass
     uint32_t numMeshes;  // Local mesh asset count

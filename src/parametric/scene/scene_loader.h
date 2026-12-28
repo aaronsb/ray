@@ -357,6 +357,10 @@ public:
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             const auto& spec = data.planetSpec;
+            if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
+                                            data.cloudCover != 0 || data.air != 0 || spec.gas || spec.sea || spec.ice ||
+                                            !spec.lakes.empty() || spec.seaWind || !data.gaussians.empty() || data.splats))
+                throw std::runtime_error("directional needs a dry bare height-map, ground on, air 0 and cover 0");
             if (spec.radiusM && (!data.ground || data.air != 0 || data.cloudCover != 0 || spec.sea ||
                                  !spec.heightMap || !spec.bare || spec.gas || spec.ice || spec.seaWind || !spec.lakes.empty() ||
                                  !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
@@ -858,6 +862,8 @@ public:
             processInstance(expr);
         } else if (cmd == "sun") {
             processSun(expr);
+        } else if (cmd == "directional") {
+            processDirectional(expr);
         } else if (cmd == "light") {
             processPointLight(expr);
         } else if (cmd == "spot") {
@@ -1209,6 +1215,38 @@ public:
                 r.meshCaustics = symbolOn(v);
             } else throw std::runtime_error("Unknown render property " + key);
         }
+    }
+
+    void processDirectional(const SExp& expr) {
+        auto& source = data_.lights.directional;
+        if (source) refuse(expr, "only one additional directional light is supported");
+        auto& light = source.emplace();
+        std::set<std::string> seen;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            if (!p.isList() || p.size() < 2 || !p[0].isSymbol()) refuse(p, "expected a directional property");
+            const auto& key = p.head();
+            if (!seen.insert(key).second) refuse(p, "duplicate directional " + key);
+            auto scalar = [&](int index, double upper) {
+                const double v = PhysicsScene::number(p[index], 0, upper, "directional " + key);
+                if (v > 0 && !std::isnormal(float(v))) refuse(p, "directional " + key + " is too small to represent");
+                return float(v);
+            };
+            if (key == "toward") {
+                light.toward = wayOf(p);
+            } else if (key == "color") {
+                PhysicsScene::arity(p, 3);
+                light.local.r = scalar(1,1);
+                light.local.g = scalar(2,1);
+                light.local.b = scalar(3,1);
+            } else if (key == "intensity") {
+                PhysicsScene::arity(p, 1);
+                light.local.intensity = scalar(1,1000);
+            } else if (key == "shadow") {
+                light.shadow = PhysicsScene::choice(p, {"on","off"}) == "on";
+            } else refuse(p, "unknown directional property " + key);
+        }
+        if (seen.size() != 4) refuse(expr, "directional requires toward, color, intensity and shadow");
     }
 
     // (sun (azimuth 45) (elevation 30) (color 1 0.98 0.9) (intensity 1.2))

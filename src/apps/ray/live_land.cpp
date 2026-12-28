@@ -608,7 +608,12 @@ void RayRenderer::LiveLand::visit(Node& n) {
 }
 
 void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
+    if (auto& extra = r.m_lights.directional) {
+        const auto d = to.turned(extra->toward).normalized();
+        extra->local.dirX = d.x(), extra->local.dirY = d.y(), extra->local.dirZ = d.z();
+    }
     auto& sun = r.m_lights.sun;
+    if (from.at == to.at) return;
     QVector3D toward;
     sun.getDirection(toward[0], toward[1], toward[2]);
     toward = to.fromScene(from, toward).normalized();
@@ -631,7 +636,7 @@ void RayRenderer::LiveLand::sunFromStart() {
         sun.elevation = std::asin(std::clamp(toward.y(), -1.f, 1.f)) * float(180 / M_PI);
         sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
     }
-    if (frame.at != start.at) turnSun(start, frame);
+    turnSun(start, frame);
 }
 
 // Everything goes to its place in the new frame, and the sun reads differently

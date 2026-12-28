@@ -3136,6 +3136,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (drawSea) pc.fieldFlags |= RayPushConstants::seaFlag;
     const bool lakePicture = m_lakeLooks && m_levelPass && m_lakePicture && (preview || m_render.aperture == 0);
     if (lakePicture) pc.fieldFlags |= RayPushConstants::lakeFlag;
+    if (const auto& light = m_lights.directional; light && light->enabled()) {
+        pc.fieldFlags |= RayPushConstants::directionalFlag;
+        if (light->shadow) pc.fieldFlags |= RayPushConstants::directionalShadowFlag;
+    }
     pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (drawsSun()) pc.fieldFlags |= 4194304u;
     if (distantShown()) pc.fieldFlags |= 8388608u;

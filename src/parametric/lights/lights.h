@@ -2,6 +2,8 @@
 
 // Scene lighting: sun and point lights
 
+#include <array>
+#include <optional>
 #include <vector>
 #include <cstdint>
 #include <cmath>
@@ -103,10 +105,20 @@ struct Lamp {
     float radius = .1f;
 };
 
+// The immutable world direction survives changes of the scene origin.
+// Only the rotated Light is sent to the GPU.
+struct GroundDirectional {
+    std::array<double,3> toward{};
+    Light local{};
+    bool shadow = false;
+    bool enabled() const { return local.intensity > 0; }
+};
+
 // Light collection for a scene
 class LightList {
 public:
     SunLight sun;
+    std::optional<GroundDirectional> directional;
     std::vector<Light> pointLights;
     std::vector<SpotLight> spotLights;
     std::vector<EmissiveLight> emissiveLights;
@@ -117,6 +129,8 @@ public:
         std::vector<Light> result;
         result.push_back(sun.toLight());
         result.insert(result.end(), pointLights.begin(), pointLights.end());
+        // totalCount() is the original prefix seen by lamp and shadow passes.
+        if (directional) result.push_back(directional->local);
         return result;
     }
 

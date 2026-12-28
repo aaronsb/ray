@@ -71,24 +71,25 @@ QJsonArray bands(const AirTables::Vec& v) { return {v[0],v[1],v[2]}; }
 QJsonArray thermalBands(float kelvin) {
     return {thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen), thermalRadiance(kelvin,thermalBlue)};
 }
+LandFrame::Vec worldDirection(const LandFrame& frame, const parametric::Light& light) {
+    LandFrame::Vec world{};
+    const float direction[3]{light.dirX,light.dirY,light.dirZ};
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j) world[j] += frame.axis[k][j] * direction[k];
+    return land_math::unit(world);
+}
 }
 
 // Transform the actual light back from the current rendering frame, including
 // any change of origin or operator rotation. A disabled primary adds no heat.
 RayRenderer::LiveLand::Vec RayRenderer::LiveLand::primaryToward() const {
-    Vec world{};
     const auto& sun = r.m_lights.sun;
-    if (sun.intensity < .001f) return world;
-    float direction[3];
-    sun.getDirection(direction[0], direction[1], direction[2]);
-    for (int k = 0; k < 3; ++k)
-        for (int j = 0; j < 3; ++j) world[j] += frame.axis[k][j] * direction[k];
-    return land_math::unit(world);
+    return sun.intensity < .001f ? Vec{} : worldDirection(frame,sun.toLight());
 }
 
 // Read settings from the materialized terrain. This path also runs while
 // recording, so point queries and graph resolution stay outside it.
-QJsonObject RayRenderer::LiveLand::terrainSettings() const {
+QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     QJsonObject out{{"gravityMps2",gravity}};
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (planet) {
@@ -104,6 +105,19 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     const bool enabled = r.m_lights.sun.intensity >= .001f;
     out["primaryTowardWorld"] = direction;
     out["primaryEnabled"] = enabled;
+    if (const auto& extra = r.m_lights.directional) {
+        // The logical slots stay fixed if the scene also contains point lights.
+        const auto entry = [&](int slot, const parametric::Light& light, bool on, const char* shadow) {
+            const auto d = worldDirection(frame,light);
+            QJsonObject item{{"slot",slot},{"towardWorld",QJsonArray{d[0],d[1],d[2]}},
+                             {"color",QJsonArray{light.r,light.g,light.b}},{"intensity",light.intensity},
+                             {"enabled",on},{"shadow",shadow}};
+            if (radial) item["incidence"] = on ? std::clamp(land_math::dot(*radial,d),0.,1.) : 0.;
+            return item;
+        };
+        out["directionalLights"] = QJsonArray{entry(0,r.m_lights.sun.toLight(),enabled,"primary"),
+                                              entry(1,extra->local,extra->enabled(),extra->shadow ? "local-hard" : "off")};
+    }
     if (gas) {
         const auto& column = *gas->gas;
         out["gas"] = QJsonObject{{"heightM",column.height},{"scatter",bands(column.scatter)},{"absorb",bands(column.absorb)},
@@ -114,7 +128,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     if (thermal) {
         const float normalK = thermalKelvin(thermal->base + thermal->normal);
         out["thermal"] = QJsonObject{{"baseWm2",thermal->base},{"normalWm2",thermal->normal},
-            {"primaryEnabled",enabled},{"towardWorld",direction},
+            {"primaryEnabled",enabled},{"towardWorld",direction},{"primaryOnly",true},
             {"wavelengthNm",QJsonArray{thermalRed,thermalGreen,thermalBlue}},{"radiancePerSceneUnit",thermalRadiancePerUnit},
             {"normalTemperatureK",normalK},{"normalRadianceWm2SrNm",thermalBands(normalK)}};
     }
@@ -301,7 +315,7 @@ QString RayRenderer::siteSample() const {
             }
             return value;
         };
-        terrain = m_land->terrainSettings();
+        terrain = m_land->terrainSettings(&axes.up);
         if (m_falls) terrain["dynamics"] = m_falls->observations();
         terrain["radiusM"] = radius;
         terrain["cellM"] = cell;

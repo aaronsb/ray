@@ -259,6 +259,19 @@ vec3 causticLight(vec3 p, vec3 n, uint surface) {
 }
 #endif
 
+#ifndef ROOM_FIELD
+// A vacuum has no attenuation above the local horizon. The light uses
+// the same reference as the sun, but owns no disk or cached visibility.
+vec3 directionalGround(vec3 p, vec3 n, vec3 albedo) {
+    Light source = lights[pc.numLights];
+    vec3 dir = normalize(source.direction);
+    float cosine = litShare(n,dir);
+    if (cosine <= 0. || dot(p+vec3(0.,airRadius,0.),dir) <= 0.) return vec3(0.);
+    if (directionalShadow() && sunBlockedAlong(p,dir)) return vec3(0.);
+    return .85 * cosine * albedo * source.color * source.intensity / referenceSun.rgb;
+}
+#endif
+
 vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
@@ -267,6 +280,9 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #ifndef ROOM_FIELD
+    if ((pc.fieldFlags & directionalFlag) != 0u && hasLand && primary && thisPass != 21u && thisPass != 23u &&
+            (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u)
+        result += directionalGround(p,n,albedo);
     // Only the planetary ground mesh emits. Incident power here is already
     // absorbed, independent of the exposure, albedo and reflected illumination.
     if (hasLand && (groundThermal.x > 0. || groundThermal.y > 0.) &&

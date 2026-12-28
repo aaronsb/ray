@@ -591,7 +591,7 @@ int main(int count, char** argument) {
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
-        std::set<std::string> listed, materialFields, windFields, seaWindFields;
+        std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false, radiusForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
@@ -606,6 +606,10 @@ int main(int count, char** argument) {
                 }
                 if (name == "wind") {
                     windFields.insert(part);
+                    continue;
+                }
+                if (name == "directional") {
+                    directionalFields.insert(part);
                     continue;
                 }
                 if (name == "material") {
@@ -649,6 +653,45 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(directionalFields == std::set<std::string>{"toward","color","intensity","shadow"},
+              "directional capabilities", 0);
+        {
+            using namespace parametric;
+            put("dry.map", "");
+            const std::string ground = R"((obj-mesh covers "covers.obj") (planet (seed 1) (height-map "dry.map" dry) (air 0) (cover 0) (bare .1 .2 .3)))";
+            const std::string colors = "(color 1 .25 .5) (intensity 0.023) ";
+            const std::string light = "(directional (toward 3 4 0) " + colors + "(shadow on))";
+            SceneData test;
+            check(SceneLoader::loadString(light + ground + "(planet (thermal 1000 30) (radius 4444066))", test, base) &&
+                  test.lights.directional && test.planetSpec.thermal, "independent light before terrain", 0);
+            if (const auto& source = test.lights.directional) {
+                check(test.lights.sun.intensity == 0 && source->enabled() && source->shadow &&
+                      source->toward == std::array<double,3>{.6,.8,0} && source->local.g == .25f,
+                      "only the second source shines",0);
+                test.lights.pointLights.push_back({1,2,3,1,1,1,1,3});
+                const auto row = test.lights.buildBuffer();
+                check(row.size() == 3 && test.lights.totalCount() == 2 && row[1].intensity == 3 &&
+                      row[2].intensity == .023f, "second direction stays outside finite light range",0);
+            }
+            SceneData off;
+            check(SceneLoader::loadString(ground + "(directional (toward 0 1 0) (color 1 1 1) (intensity 0) (shadow off))",
+                  off,base) && off.lights.directional && !off.lights.directional->enabled() && !off.lights.directional->shadow,
+                  "explicit zero and shadow off",0);
+            for (const std::string& bad : {light, light + ground + light,
+                    ground + "(directional (toward 1 2 3) " + colors + ")",
+                    ground + "(directional (toward 0 0 0) " + colors + "(shadow off))",
+                    ground + "(directional (toward 1 0 0) " + colors + "(shadow maybe))",
+                    ground + "(directional (toward 1 0 0) " + colors + "(shadow on) (shadow off))",
+                    ground + "(directional (toward 1 0 0) " + colors + "(shadow on) (radius 2))",
+                    ground + "(directional (toward 1 0 0) (color 2 1 1) (intensity 1) (shadow off))",
+                    ground + "(directional (toward 1 0 0) (color 1 1 1) (intensity 1001) (shadow off))",
+                    ground + "(directional (toward 1 0 0) (color 1 1 1) (intensity 1e-100) (shadow off))",
+                    light + R"((obj-mesh covers "covers.obj") (planet (seed 1) (height-map "dry.map" dry) (air 1) (cover 0) (bare 1 1 1)))",
+                    light + R"((obj-mesh covers "covers.obj") (planet (seed 1) (air 0) (cover 0) (bare 1 1 1)))"}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(bad, rejected, base), "unsupported directional scene",0);
+            }
+        }
         check(radiusForm, "ray --forms advertises numeric ground radius", 0);
         {
             using namespace parametric;

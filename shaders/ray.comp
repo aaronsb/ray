@@ -113,8 +113,11 @@ struct Light {
 };
 
 layout(std430, set = 0, binding = 11) readonly buffer LightBuffer {
-    Light lights[];     // lights[0] is always the sun
+    Light lights[];     // sun, finite lights, optional directional at pc.numLights
 };
+// RayPushConstants reserves bits 30 and 31 for the optional directional source.
+const uint directionalFlag = 1u << 30, directionalShadowFlag = 1u << 31;
+bool directionalShadow() { return (pc.fieldFlags & directionalShadowFlag) != 0u; }
 
 // Emissive area light (from CSG primitive with emissive material)
 struct EmissiveLight {
@@ -605,6 +608,15 @@ int nearsBox(vec3 low, vec3 high, vec3 ro, vec3 rd, float spread, vec3 sun) {
     return min(dot(off+from*rd,sun),dot(off+to*rd,sun)) <= ahead ? 1 : 0;
 }
 
+// The bare shader omits CSG traversal. Route blocks in either shadow
+// through the geometry shader. The primary disk width is conservative for
+// a hard shadow from the additional direction.
+int shapeReach(vec3 low, vec3 high, vec3 d, float spread, vec3 sun) {
+    int first = nearsBox(low,high,pc.camPos,d,spread,sun);
+    if (first != 0 || !directionalShadow()) return first;
+    return nearsBox(low,high,pc.camPos,d,spread,lights[pc.numLights].direction);
+}
+
 int blockSide() { return 16*int(pc.pixelStride); }
 int blocksAcross() { return (int(pc.width)+blockSide()-1)/blockSide(); }
 uint blockOf(ivec2 pixel) {
@@ -628,7 +640,7 @@ int nearsShapes(ivec2 block) {
     for (uint i=0u; i<pc.numCSGBVHNodes; ++i) {
         CSGBVHNode node = csgBVHNodes[i];
         if (node.first == 0xffffffffu) continue;
-        int near = nearsBox(vec3(node.minX,node.minY,node.minZ),vec3(node.maxX,node.maxY,node.maxZ),pc.camPos,d,1.1*spread,sun);
+        int near = shapeReach(vec3(node.minX,node.minY,node.minZ),vec3(node.maxX,node.maxY,node.maxZ),d,1.1*spread,sun);
         most = max(most,min(near,1));
         if (near < 2) continue;
         for (uint k=0u; k<node.skipOrCount; ++k) {
@@ -670,7 +682,7 @@ int nearsShapes(ivec2 block) {
         vec3 half_ = .5*(box.high-box.low), at = vec3(dot(inst.l2w0,middle),dot(inst.l2w1,middle),dot(inst.l2w2,middle));
         half_ = vec3(dot(abs(inst.l2w0.xyz),half_),dot(abs(inst.l2w1.xyz),half_),dot(abs(inst.l2w2.xyz),half_));
         // A mesh with materials of its own is matte, or the picture has no shares.
-        int near = nearsBox(at-half_,at+half_,pc.camPos,d,1.1*spread,sun);
+        int near = shapeReach(at-half_,at+half_,d,1.1*spread,sun);
         most = max(most,inst.materialId == 0xffffffffu || materials[inst.materialId].type == MAT_DIFFUSE ? min(near,1) : near);
     }
     return most;
