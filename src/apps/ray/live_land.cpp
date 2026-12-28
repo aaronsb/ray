@@ -81,6 +81,12 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
         windTurn = speed / Planet::radius;
     }
+    // A groundless planet supplies a moving frame, but has no tiles, workers,
+    // or cover instance. All meshes so far were placed by the scene itself.
+    if (!r.m_ground) {
+        others = uint32_t(r.m_meshInstances.size());
+        return;
+    }
     const auto& range = r.m_meshRanges[covers];
     for (uint32_t i = 0; i < range.triCount; ++i) coverMaterial.push_back(r.m_meshTriangles[range.triBase + i].materialId);
     for (const auto& m : Land::models()) {
@@ -182,6 +188,10 @@ void RayRenderer::LiveLand::waitForMaps() {
 }
 
 void RayRenderer::LiveLand::releaseBuffers() {
+    if (!store) {
+        now = 0;
+        return;
+    }
     idle.reset();
     waitForMaps();
     maps.clear(), nearWork.clear();
@@ -203,6 +213,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
 }
 
 void RayRenderer::LiveLand::createBuffers() {
+    if (!store) return;
     auto* vk = r.m_devFuncs;
     const auto dev = r.m_window->device();
     auto address = [&](VkBuffer buffer) {
@@ -611,18 +622,23 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
     mappedSun = to.fromScene(from, mappedSun);
     cloudSun = to.fromScene(from, cloudSun);
     r.uploadLights(cmd);
-    // Things of the scene itself stay in the world.
-    const auto at = to.toScene(start.at);
-    const auto turn = turnTo(wide(to.fromScene(start, {1, 0, 0})), wide(to.fromScene(start, {0, 1, 0})), wide(to.fromScene(start, {0, 0, 1})));
-    for (uint32_t i = 0; i < firstGround; ++i) r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
-    r.moveInstances(cmd, 0, firstGround);
-    for (auto* t : store->of(TileStore::Ground))
-        if (t) r.m_meshInstances[groundBase(node(*t))].xform = placed(node(*t), frame);
-    r.moveInstances(cmd, firstGround, groundSlots);
-    moveSky(cmd);
-    for (auto* t : store->of(TileStore::Trees))
-        if (t && t->used + 2 >= now) plantAll(cmd, node(*t));
-        else if (t) node(*t).stale = true; // planted again when it shows
+    if (store || gaussianAnchor) {
+        // Things of the scene itself stay in the world.
+        const auto at = to.toScene(start.at);
+        const auto turn = turnTo(wide(to.fromScene(start, {1, 0, 0})), wide(to.fromScene(start, {0, 1, 0})), wide(to.fromScene(start, {0, 0, 1})));
+        const uint32_t first = gaussianAnchor.value_or(0), count = gaussianAnchor ? 1 : firstGround;
+        for (uint32_t i = first; i < first + count; ++i) r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
+        r.moveInstances(cmd, first, count);
+    }
+    if (store) {
+        for (auto* t : store->of(TileStore::Ground))
+            if (t) r.m_meshInstances[groundBase(node(*t))].xform = placed(node(*t), frame);
+        r.moveInstances(cmd, firstGround, groundSlots);
+        moveSky(cmd);
+        for (auto* t : store->of(TileStore::Trees))
+            if (t && t->used + 2 >= now) plantAll(cmd, node(*t));
+            else if (t) node(*t).stale = true; // planted again when it shows
+    }
     r.m_worldTree->sunStale = true;
     r.m_frameMoved = true;
     r.m_treeDirty = true;
@@ -762,6 +778,14 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     eyeSky = sky.toWorld(eye - r.cloudDrift());
     ++now;
     const bool first = now == 1;
+    if (!store) {
+        // Normally the move waits for the new maps. No maps are needed here.
+        const Frame to = frameForEye(!first && r.m_bakeViews > 1);
+        if (to.at != frame.at) move(cmd, to);
+        changed |= first;
+        replanted = changed;
+        return;
+    }
     // Rays meet the ground and whole trees, but no Gaussians.
     std::vector<uint64_t> before[kinds][2], after[2];
     const auto list = [&](int k, std::vector<uint64_t>* to) {
@@ -790,7 +814,6 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->walk();
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
-            if (!r.m_ground) continue;
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
                 if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;
@@ -1459,6 +1482,13 @@ void RayRenderer::LiveLand::refreshNear(VkCommandBuffer cmd) {
     }));
 }
 
+LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
+    static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
+    const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
+    if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4))) return Frame::above(eyeWorld);
+    return frame;
+}
+
 // Threads draw new maps into a second buffer, and the GPU copies them over.
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
@@ -1482,9 +1512,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
         // The scene moves together with its maps, unless it has things that
         // cannot turn with it.
-        next = frame;
-        static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-        if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4))) next = Frame::above(eyeWorld);
+        next = frameForEye(held);
         again = false;
         const auto around = next.toScene(eyeWorld);
         sun = next.fromScene(frame, sun);

@@ -112,7 +112,7 @@ struct RayRenderer::LiveLand {
     bool busy() const { return pending || !maps.empty() || !nearWork.empty(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
-    const TileStore& tiles() const { return *store; }
+    const TileStore* tiles() const { return store.get(); } // absent in a frame without ground
     QVector3D heading() const { return soon.forward; } // where the view is turning to
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
@@ -136,6 +136,7 @@ struct RayRenderer::LiveLand {
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
     std::vector<Node*> shown[kinds];
+    std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
     bool replanted = false; // among them some that rays meet
@@ -258,6 +259,7 @@ struct RayRenderer::LiveLand {
     char* spareMap = nullptr;
     Frame next; // that the maps in work are for
     void waitForMaps();
+    Frame frameForEye(bool held) const;
     void refreshMaps(VkCommandBuffer cmd, bool first);
     void copyMaps(VkCommandBuffer cmd, VkBuffer to, const std::vector<VkBufferCopy>& parts);
     void move(VkCommandBuffer cmd, const Frame& to);

@@ -1,7 +1,5 @@
-; The plants, the wind and the lens of all planets. The models are written by
-; tools/landscape/generate.py during the build.
-(physics off)
-(background 0.45 0.62 0.85)
+; The models are written by tools/landscape/generate.py during the build.
+(include "frame.inc")
 (obj-mesh covers "models/covers.obj")
 (obj-mesh douglas-fir0 "models/douglas-fir0.obj")
 (obj-mesh douglas-fir1 "models/douglas-fir1.obj")
@@ -38,6 +36,3 @@
 (obj-mesh grass0 "models/grass0.obj")
 (obj-mesh grass1 "models/grass1.obj")
 (obj-mesh grass2 "models/grass2.obj")
-(wind (speed 9) (azimuth 115))
-(render (caustics off) (focal-length 30))
-(walk (height 1.8))

@@ -553,6 +553,7 @@ struct RayRenderer::LevelPass {
     };
     static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = LiveLand::tileSplats;
     RayRenderer &r;
+    const bool depthOnly;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
     char *mapped = nullptr;
@@ -591,23 +592,26 @@ struct RayRenderer::LevelPass {
     size_t pickBytes = 0, mostPicked = 0;
 
     LevelPass(RayRenderer &renderer, std::map<uint32_t, Asset> found, const std::vector<SplatLevels::Splat> &all)
-        : r(renderer), view(renderer, capacity), assets(std::move(found)) {
+        : r(renderer), depthOnly(all.empty() && !(r.m_land && r.m_land->tiles())),
+          view(renderer, depthOnly ? 1u : capacity), assets(std::move(found)) {
         const VkDeviceSize bytes = all.size() * sizeof(all[0]);
-        if (r.m_land) {
+        if (r.m_land && r.m_land->tiles()) {
             // The rest of the buffer is for tiles, which come and go.
             r.createBuffer(bytes + VkDeviceSize(tileSplats) * sizeof(all[0]), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, splats.handle, splats.memory);
             void *p = nullptr;
             check(view.vk->vkMapMemory(view.device, splats.memory, 0, VK_WHOLE_SIZE, 0, &p));
-            memcpy(p, all.data(), bytes);
+            if (bytes) memcpy(p, all.data(), bytes);
             // A Gaussian names those below it with 25 bits.
             const size_t reach = size_t(1) << 25, room = all.size() < reach ? std::min<size_t>(tileSplats, reach - all.size()) : 0;
             r.m_land->lend(static_cast<SplatLevels::Splat *>(p), uint32_t(all.size()), uint32_t(room));
             blocks.resize(LiveLand::treeSlots);
-        } else
+        } else if (depthOnly)
+            view.upload(splats, 16, [](char *p) { memset(p, 0, 16); }); // unused descriptor
+        else
             view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
         // Of a tile no more pieces show than it has pages.
-        mostPicked = r.m_meshInstances.size() + r.m_worldTree->far.size() + (r.m_land ? tileSplats / PageLayout::size : 0);
+        mostPicked = r.m_meshInstances.size() + r.m_worldTree->far.size() + (r.m_land && r.m_land->tiles() ? tileSplats / PageLayout::size : 0);
         pickBytes = 16 + mostPicked * sizeof(Picked);
         const int frames = r.m_window->concurrentFrameCount();
         r.createBuffer(pickBytes * frames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -615,7 +619,7 @@ struct RayRenderer::LevelPass {
         check(view.vk->vkMapMemory(view.device, staging.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&mapped)));
         r.createBuffer(pickBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, picks.handle, picks.memory);
-        r.createBuffer(32 + runs * 16ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        r.createBuffer(32 + (depthOnly ? 0 : runs) * 16ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, groups.handle, groups.memory);
         r.createBuffer(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
         check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
@@ -1938,10 +1942,13 @@ bool RayRenderer::showLevels(bool on) {
         for (auto &s : built.splats) s.below += 128 * uint32_t(all.size());
         all.insert(all.end(), built.splats.begin(), built.splats.end());
     }
-    if (assets.empty()) return false;
+    // Distant bodies still need the depth and temporal resolve of this pass.
+    // With no splats the descriptors stay valid and recordLevels skips the draw.
+    if (assets.empty() && (m_ground || (!m_distant && far.empty()))) return false;
     m_levelPass = std::make_shared<LevelPass>(*this, std::move(assets), all);
     m_levelPass->far = std::move(far);
-    for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
+    if (m_land && m_land->gaussianAnchor) m_levelPass->still = *m_land->gaussianAnchor;
+    else for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
         float m[12];
         m_meshInstances[i].xform.worldFromLocal(m);
         if (m[0] == 1 && m[5] == 1 && m[10] == 1 && !m[3] && !m[7] && !m[11] && m_meshInstances[i].materialId == UINT32_MAX) { m_levelPass->still = i; break; }
@@ -1991,7 +1998,7 @@ void RayRenderer::settleLevels() {
 }
 
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(std::max(m_levelPass->used, m_levelPixels), 0, 'f', 2).arg(m_worldTree->traced) : QString();
+    return m_levelPass && !m_levelPass->depthOnly ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(std::max(m_levelPass->used, m_levelPixels), 0, 'f', 2).arg(m_worldTree->traced) : QString();
 }
 
 void RayRenderer::levelStats(stats::Figures &to) const {

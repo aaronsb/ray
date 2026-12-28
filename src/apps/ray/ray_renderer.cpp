@@ -140,15 +140,20 @@ void RayRenderer::initResources() {
         if (sceneData.land) {
             const auto& meshes = sceneData.objMeshes;
             std::string missing;
-            for (const auto& m : parametric::Land::models())
-                if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
-            // An instance that stays at the origin carries all distant forest.
-            const uint32_t covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
-            if (m_meshRanges[covers].triCount < parametric::Land::coverColors.size()) missing = "a triangle for each kind of ground";
+            uint32_t covers = UINT32_MAX;
+            std::vector<uint32_t> models;
+            if (m_ground) {
+                for (const auto& m : parametric::Land::models())
+                    if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
+                // An instance that stays at the origin carries all distant forest.
+                covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
+                if (m_meshRanges[covers].triCount < parametric::Land::coverColors.size()) missing = "a triangle for each kind of ground";
+                if (missing.empty()) {
+                    m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
+                    for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
+                }
+            }
             if (missing.empty()) {
-                m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
-                std::vector<uint32_t> models;
-                for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
                 if (!sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
                     printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
                     sceneData.weather = "fair";
@@ -174,7 +179,16 @@ void RayRenderer::initResources() {
         std::map<uint32_t, uint32_t> copies;
         for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
         for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
-        if (m_land) m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
+        if (m_land) {
+            m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
+            if (!m_ground && !m_gaussianFile.empty()) {
+                // File Gaussians normally use the cover transform. Keep a transform
+                // outside the ray tree, borrowing an existing mesh for its valid index.
+                m_land->gaussianAnchor = uint32_t(m_meshInstances.size());
+                m_meshInstances.push_back({"gaussians", {}, UINT32_MAX, m_meshInstances.at(m_falls->first).meshId, false});
+                m_meshInstances.back().ground = true;
+            }
+        }
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -787,7 +801,7 @@ void RayRenderer::startNextFrame() {
         return showNotice(why + QString("\n\n%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
     }
     // The first frame of a land takes seconds of its own.
-    if (m_land && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
+    if (m_land && m_ground && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
     m_frameLog.step("scene");
     // Temporary repro hook: force repeated swapchain recreations mid-run
     if (getenv("RAY_TEST_RESIZE") && m_frameIndex > 0 && m_frameIndex % 20 == 0) {
@@ -809,7 +823,7 @@ void RayRenderer::startNextFrame() {
 
     adoptSplats();
     if (m_land) {
-        if (!m_landStarted) m_landStarted = showLevels(true);
+        if (!m_landStarted) m_landStarted = showLevels(true) || !m_ground;
         if (m_landChanged) markCameraMotion();
         m_landChanged = false;
     }

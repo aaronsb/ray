@@ -881,6 +881,10 @@ int main(int argc, char** argv) {
             return parametric::SceneLoader::loadString(text, scene) && scene.land == 3;
         };
         CHECK(loads(base + still));
+        // Only a visible ground needs the cover palette. A vacuum can still have ground.
+        CHECK(loads("(planet (seed 3) (ground off))" + still));
+        CHECK(!loads("(planet (seed 3) (air 0))" + still));
+        CHECK(loads("(planet (seed 3) (ground off)) (material red) (obj-mesh q \"" + leaf + "\") (instance q (at 1 2 3) red)" + still));
         parametric::SceneData ball;
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
