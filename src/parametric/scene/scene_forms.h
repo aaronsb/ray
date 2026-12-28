@@ -4,11 +4,12 @@
 // parts that it takes, for those forms where somebody had to ask so far.
 // For include, list optional resources relative to the scenes directory.
 // For viewpoint, launch advertises --viewpoint NAME on the first scene.
+// For camera, launch-restore advertises --restore-view TOKEN at startup.
 // tests/distant.cpp holds this against the loader.
 
 namespace parametric {
 inline constexpr const char* sceneForms[] = {
-    "action", "background", "body", "bounce", "bounds", "buffer", "camera", "choice", "clear", "collider", "control",
+    "action", "background", "body", "bounce", "bounds", "buffer", "camera launch-restore", "choice", "clear", "collider", "control",
     "directional toward color intensity shadow epoch-lights",
     "distant at r axis turn color light picture rings track focus epoch-focus",
     "emitter", "epoch",

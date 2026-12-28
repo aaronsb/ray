@@ -1,5 +1,6 @@
 """Check --viewpoint before rendering. Pass --display to exercise the GPU too."""
 import argparse
+import base64
 import json
 import math
 from pathlib import Path
@@ -10,7 +11,8 @@ import gpu
 
 
 def check(scene):
-    assert "viewpoint launch" in subprocess.check_output([gpu.RAY, "--forms"], text=True).splitlines()
+    forms = subprocess.check_output([gpu.RAY, "--forms"], text=True).splitlines()
+    assert "viewpoint launch" in forms and "camera launch-restore" in forms
 
     def refuse(message, *args):
         result = subprocess.run([gpu.RAY, *args, scene], text=True, capture_output=True, timeout=10,
@@ -21,6 +23,10 @@ def check(scene):
     refuse("Use --viewpoint", "--viewpoint", "close", "--viewpoint", "home")
     refuse("Use --viewpoint", "--viewpoint", "close", "--orbit")
     refuse("Use --viewpoint", "--viewpoint", "close", "--screenshot", scene.with_suffix(".png"))
+    refuse("Use --restore-view", "--restore-view", "token", "--viewpoint", "close")
+    refuse("Use --restore-view", "--restore-view", "token", "--restore-view", "again")
+    refuse("Use --restore-view", "--restore-view", "token", "--orbit")
+    refuse("Use --restore-view", "--restore-view", "token", "--screenshot", scene.with_suffix(".png"))
     still = scene.read_text()
     scene.write_text(still.replace("(camera (at 0", "(track dolly (key 0 1) (key 1 2))\n(camera (at $dolly"))
     refuse("camera or focal-length track", "--viewpoint", "close")
@@ -55,6 +61,16 @@ def view(scene):
         loaded = sample()
         assert loaded["sceneSerial"] != first["sceneSerial"]
         assert loaded["position"] == home["position"]
+
+    token = base64.urlsafe_b64encode(json.dumps(first).encode()).decode().rstrip("=")
+    with Viewer(scene, "--restore-view", token) as ray:
+        restored = sample()
+        assert ray.output().count("Ray restored view") == 1
+        assert math.dist(restored["position"], first["position"]) < .001
+        assert abs(restored["focalLengthMm"] - first["focalLengthMm"]) < .001
+        ray.send("reload")
+        ray.save(scene.with_suffix(".fresh.png"))
+        assert sample()["position"] == home["position"]
 
 
 if __name__ == "__main__":

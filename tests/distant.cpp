@@ -821,6 +821,7 @@ int main(int count, char** argument) {
                     continue; // live command, not a scene form
                 }
                 if (name == "viewpoint" && part == "launch") continue; // viewer option, covered by launch_viewpoint.py
+                if (name == "camera" && part == "launch-restore") continue; // likewise
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
                 if (name == "local-solid") {
                     solidFields.insert(part);

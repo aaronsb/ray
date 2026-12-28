@@ -660,6 +660,13 @@ keeps the old scene. An invalid pose opens the requested scene at its
 default camera, reports a rejection and sends no restoration receipt.
 Use separate `scene` and `restore-view` commands with older versions.
 
+When `ray --forms` lists `camera launch-restore`, use
+`ray --control-stdin --restore-view TOKEN SCENE` to start a fresh process
+at that same pose. The first landscape tile requests use the saved camera.
+Wait for the same `Ray restored view` receipt before accepting the restore.
+The option applies only to the opening scene. Older viewers accept
+`restore-view` over stdin after drawing their initial view.
+
 When a focus preview ends, a retained Vulkan device can carry the last
 completed adaptive exposure into `scene-view` or the first `restore-view`
 in the next scene. The restore must arrive within the first 120 frames and match

@@ -101,6 +101,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"walk", "Walk or fly from the start on a land or planet. This is so without --control-stdin."});
     parser.addOption({"view", "Open just the scene viewer without an editor."});
     parser.addOption({"viewpoint", "Start the viewer at a named viewpoint of the first scene. Home keeps the scene camera.", "name"});
+    parser.addOption({"restore-view", "Apply a URL-safe base64 rendered camera sample before drawing the first scene.", "token"});
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
@@ -179,6 +180,12 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Use --viewpoint NAME once with a scene in the viewer, without --orbit or captures.\n");
         return 2;
     }
+    const auto opening = parser.value("restore-view");
+    if (parser.isSet("restore-view") && (!direct || capturing || path.isEmpty() || parser.isSet(orbitOption) ||
+            parser.isSet("viewpoint") || parser.values("restore-view").size() != 1 || opening.isEmpty())) {
+        fprintf(stderr, "Use --restore-view TOKEN once with a scene in the viewer, without --viewpoint, --orbit or captures.\n");
+        return 2;
+    }
     const QString statsMode = Console::mode(parser.value("stats"), stats::Terminal::possible(), capturing || parser.isSet("control-stdin"));
 
     printf("=== Ray's Bouncy Castle ===\n");
@@ -250,7 +257,7 @@ int main(int argc, char* argv[]) {
         });
     else if (direct) viewer.serve(session);
     else viewer.serve(session, [](QWidget&) {}); // the editor places it
-    if (!session.open(path))
+    if (!session.open(path, opening))
         return 2;
     if (outer) {
         if (parser.isSet("control-stdin") && qEnvironmentVariableIntValue("SPLATIVERSE_FINAL_SAMPLE") == 1)
