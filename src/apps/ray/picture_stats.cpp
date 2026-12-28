@@ -583,8 +583,12 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         canvas.items.clear();
         canvas.selected = m_picked;
         canvas.scale = std::clamp(scale,1,2);
-        if (m_standpoint && view.surface)
-            m_standpoint->draw(canvas,view,std::clamp(int(std::round(7*m_window->devicePixelRatio())),4,64));
+        if (m_standpoint && view.surface) {
+            const bool preview = m_sceneEpochSeconds && m_land;
+            const auto toward = preview ? m_land->primaryToward() : guides::Vec{};
+            m_standpoint->draw(canvas,view,std::clamp(int(std::round(7*m_window->devicePixelRatio())),4,64),
+                               preview ? &toward : nullptr);
+        }
         if (m_hudMode >= hud::Full) guides::draw(canvas,view,guideBodies(),m_visibleGuides,m_hudMode == hud::Maximum);
         if (m_hudMode && m_navigationClock.isValid()) {
             const auto stamp = movieTime ? movieTime() : -1;

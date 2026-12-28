@@ -190,6 +190,17 @@ int main(int count, char** argument) {
         auto close = view;
         close.eye = {0,0,parametric::Planet::radius+10};
         guides::Standpoint map;
+        map.lights.push_back({0,0,1});
+        const guides::Vec preview{1,0,0};
+        map.draw(c,close,7,&preview);
+        const auto applied = c.items.at(0);
+        c.items.clear();
+        map.draw(c,close,7);
+        const auto original = c.items.at(0);
+        check(applied.low != original.low || applied.high != original.high || applied.scale != original.scale,
+              "hatching follows the applied preview direction without changing the saved map",0);
+        c.items.clear();
+        map.lights.clear();
         const auto angle = .2*distant::pi/180;
         map.paths.push_back({{-std::sin(angle),0,std::cos(angle)},{std::sin(angle),0,std::cos(angle)}});
         map.draw(c,close,7);

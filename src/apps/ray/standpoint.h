@@ -55,7 +55,7 @@ struct Standpoint {
         return !paths.empty() || !regions.isEmpty();
     }
 
-    void draw(Canvas& c, const View& view, int gap) const {
+    void draw(Canvas& c, const View& view, int gap, const Vec* primary = nullptr) const {
         const double radius = view.referenceRadius;
         const auto right = view.right();
         const auto& eye = view.eye;
@@ -71,7 +71,8 @@ struct Standpoint {
             c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
                 float(-dot(eye,view.forward)/radius),float(view.focal),uint32_t(12+16*gap),0,0,0});
         for (size_t i=0; i<lights.size() && i<8; ++i) {
-            const auto& sun = lights[i];
+            // The authored directions stay immutable across preview frames.
+            const auto& sun = primary && lights.size() == 1 ? *primary : lights[i];
             c.items.push_back({float(-dot(eye,right)/radius),float(dot(eye,view.top)/radius),
                 float(-dot(eye,view.forward)/radius),float(view.focal),
                 uint32_t(4+i+16*gap),bits(dot(sun,right)),bits(-dot(sun,view.top)),bits(dot(sun,view.forward))});
