@@ -43,3 +43,8 @@ automatic per-frame telemetry. Run `test_view_sample` in tests/live_splats.py
 for geometry, malformed input and paused or advancing tracks. Include an
 interactive world-frame restore in the application journey. The host owns
 scene identity, revisions and private saves. See docs/scene-controls.md.
+
+For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
+Keep authoring coordinates anchored through shader loading and rebasing.
+Report the liquid packet actually sampled by the fixed step. A clock
+preview must wait for support at that epoch before confirming the frame.

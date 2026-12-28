@@ -199,7 +199,22 @@ void RayRenderer::LiveFall::added(size_t n) {
     r.m_window->requestUpdate();
 }
 
-// Explicit site query only. The local clock advances independently of
+// Physics reads the last submitted packet. The first draw of a changed
+// epoch can therefore still have the previous hull support. Wait for a
+// real fixed step, without manually ticking the simulation or relabeling it.
+bool RayRenderer::LiveFall::awaitingWaveStep(double epoch) const {
+    for (size_t k = 0; k < count(); ++k) {
+        const auto& fluid = fall->fluid(k);
+        if (!fluid || fluid->localIndex >= 0 || !fluid->wave ||
+            fluid->wave->clock != "epoch" || fluid->wave->seconds == epoch) continue;
+        const auto b = fall->body(k);
+        // Only an intersecting hull wakes on a change to the surface.
+        if (!b.rests || (b.submerged && *b.submerged > 0 && *b.submerged < 1)) return true;
+    }
+    return false;
+}
+
+// Explicit site and preview queries only. The local clock advances independently of
 // scene animation. Immersion is sampled at the most recent physics step.
 QJsonObject RayRenderer::LiveFall::observations() const {
     QJsonArray samples;

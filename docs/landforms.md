@@ -391,3 +391,14 @@ sample, `heightM` and `slopeWorld` already include the Gaussian filter
 of width `sigmaM`. Use these to check the plane, without applying an
 additional displacement. `clock` and `seconds` identify the phase time.
 This single plane describes that hull and instant only.
+
+### Sampling a held or advancing sea
+
+A local physics step samples the last submitted packet. During an explicit
+sea epoch preview the first draw can therefore precede the matching step.
+Ray keeps rendering and waits for a real step at that epoch for active or
+partially immersed hulls. It saves the hull sample with the frame before
+waiting for GPU completion. A failed preview times out without confirming a
+stale contact. The returned `terrain.dynamics` distinguishes the packet's
+`waves.seconds` from elapsed solver time in `ageSeconds`. Lake waves keep
+their independent wind clock. Ordinary camera telemetry skips this work.

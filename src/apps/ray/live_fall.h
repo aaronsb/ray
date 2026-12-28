@@ -18,6 +18,7 @@ struct RayRenderer::LiveFall {
     void lamps(uint32_t time, std::vector<lamp_tree::Lamp>& out);
     void clear();
     QJsonObject observations() const;
+    bool awaitingWaveStep(double epoch) const;
     std::string tell() const; // what there is, one line for each body
     void advance(double seconds);
     bool running() const { return fall && fall->running(); }

@@ -1,6 +1,7 @@
 // Restoring a camera takes a scene that is already open. Only the caller
 // knows which reality and generation supplied that scene.
 #include "live_land.h"
+#include "live_fall.h"
 #include <QJsonDocument>
 #include <QVulkanFunctions>
 #include <cmath>
@@ -231,6 +232,10 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
 // Later frames may continue rendering without blocking the event loop.
 void RayRenderer::fenceEpoch() {
     if (!m_submitted) return finishEpoch(false);
+    if (m_falls && m_falls->awaitingWaveStep(m_epochSun->seconds)) {
+        m_window->requestUpdate();
+        return;
+    }
     VkFenceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     VkFence fence;
@@ -240,6 +245,13 @@ void RayRenderer::fenceEpoch() {
     if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 0, nullptr, fence) != VK_SUCCESS)
         return finishEpoch(false);
     m_epochSun->view = describeView(*m_submitted, true);
+    // Sample the hull at submission, before another frame can move it
+    // while the fence is pending. Keep ordinary pose updates lightweight.
+    if (m_falls && m_falls->count()) {
+        auto terrain = m_epochSun->view["terrain"].toObject();
+        terrain["dynamics"] = m_falls->observations();
+        m_epochSun->view["terrain"] = terrain;
+    }
     reportDistant(m_epochSun->view);
     if (!m_epochPoll.interval()) {
         m_epochPoll.setInterval(4);
