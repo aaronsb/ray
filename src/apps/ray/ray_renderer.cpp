@@ -959,12 +959,9 @@ void RayRenderer::startNextFrame() {
     }
     if (advance && trackClockRuns())
         advanceTracks(m_window->currentCommandBuffer(), m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0);
+    m_renderRate.frame(interval);
     if (m_lastFrameTime > 0 || m_autoSpin || autoOrbit()) {
-        float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
-        if (m_lastFrameTime && frameMs > 0) {
-            const float rate = 1000.f / frameMs;
-            m_fps = m_fps > 0 ? m_fps * .9f + rate * .1f : rate;
-        }
+        const float frameMs = m_lastFrameTime ? float(interval) : 16.67f;
         if (advance && m_autoSpin && !m_meshInstances.empty()) {
             // 60 degrees per second about a tilted world axis
             rotateFirstMeshInstance(0.3f, 1.0f, 0.2f, 60.0f * std::min(frameMs, 100.0f) / 1000.0f);
@@ -1011,9 +1008,10 @@ void RayRenderer::startNextFrame() {
     }
 
     const QSize sz = m_window->swapChainImageSize();
+    QString title;
     if (!m_field.room) {
-        QString title = QString("Ray · %1×%2 · %3 fps · %4 field frames · %5 photon passes")
-            .arg(sz.width()).arg(sz.height()).arg(m_fps, 0, 'f', 1).arg(m_field.frame+1).arg(m_causticPasses);
+        title = QString("Ray · %1×%2 · %3 render fps · %4 field frames · %5 photon passes")
+            .arg(sz.width()).arg(sz.height()).arg(fps() > 0 ? QString::number(fps(), 'f', 1) : QStringLiteral("…")).arg(m_field.frame+1).arg(m_causticPasses);
         if (m_splatPass) {
             title += QString(" · %1 splats").arg(m_splats->count);
             if (m_physics) {
@@ -1034,7 +1032,12 @@ void RayRenderer::startNextFrame() {
         title += levelStatus();
         if (m_worldTree && (m_exposure || meter() != 0)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(!m_eyeAdapts ? " fixed" : m_centered ? " camera" : "");
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
-        m_window->setTitle(title);
+        // Changing a decorated title can invalidate the desktop every frame.
+        // Keep per-frame counters and logging independent of title updates.
+        if (!m_lastFrameTitle || !interval || now - m_lastFrameTitle >= 250000000) {
+            m_window->setTitle(title);
+            m_lastFrameTitle = now;
+        }
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
     }
 
@@ -1150,6 +1153,7 @@ void RayRenderer::startNextFrame() {
         } else
             m_ahead = false;
     } else {
+        if (!title.isEmpty()) m_window->setTitle(title);
         m_lastFrameTime = 0;
     }
 }

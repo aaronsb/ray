@@ -1,5 +1,17 @@
 # Inspecting a view
 
+The title reports **render fps** over half-second intervals. It counts
+rendered frames per elapsed second. A brief pause followed by quick
+frames still counts toward the elapsed time. An ellipsis means there
+is no full measurement yet. The GPU time covers work on the device.
+Neither measurement tells how often the compositor showed a new image.
+During continuous rendering Ray updates the title every quarter second.
+For uneven motion set `RAY_LOG_FRAMES=1`. The first five numbers after
+`frame` are the frame interval, preparation, recording, submission and GPU
+times in milliseconds. The GPU measurement is for an earlier frame.
+A long submission or a long wait between frames can affect motion even
+when GPU work is short.
+
 In a Splativerse session, try `go giant moons` in the `kinds` system.
 Use `ray hud maximum` to see the paths. Press Esc to release mouse look,
 then click a moon or its label. The orange brackets identify the selection.

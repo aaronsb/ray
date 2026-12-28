@@ -13,6 +13,30 @@
 // on the picture. Nothing here knows Qt or Vulkan. What a scene does not have stays empty and is left out.
 namespace stats {
 
+// Count renderer intervals over elapsed time. Short intervals in a burst
+// should carry no more weight than the slow frames that preceded them.
+class RenderRate {
+  public:
+    void frame(double ms) {
+        if (ms <= 0) {
+            *this = {};
+            return;
+        }
+        elapsed += ms;
+        ++frames;
+        if (elapsed >= 500) {
+            rate = 1000. * frames / elapsed;
+            elapsed = 0;
+            frames = 0;
+        }
+    }
+    double fps() const { return rate; }
+
+  private:
+    double elapsed = 0, rate = 0;
+    unsigned frames = 0;
+};
+
 struct Figures {
     double seconds = 0; // since the start
     std::optional<double> fps, frameMs, slowestMs, gpuMs; // the median frame, and the mean on the GPU

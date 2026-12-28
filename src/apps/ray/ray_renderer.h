@@ -7,6 +7,7 @@
 namespace guides { struct Standpoint; }
 #include "focus.h"
 #include "frame_log.h"
+#include "stats.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -58,7 +59,6 @@ using parametric::LightList;
 using parametric::FloorSettings;
 using parametric::BackgroundSettings;
 
-namespace stats { struct Figures; class Frames; } // see stats.h
 
 // Push constants matching ray.comp
 // Push constants - 128 bytes (aligned to 16)
@@ -160,7 +160,7 @@ public:
     float nearestZoom() const; // how near the camera may come to what it circles
     // The driver still compiles, so letting go of this renderer would wait for it.
     bool preparing() const;
-    float fps() const { return m_fps; }
+    float fps() const { return float(m_renderRate.fps()); }
     uint32_t frameIndex() const { return m_frameIndex; }
     void setAntialias(bool on) {
         m_antialias = on;
@@ -862,8 +862,8 @@ private:
     bool m_needsImageTransition = true;
     bool m_scenePrepared = false;
     QElapsedTimer m_frameTimer;
-    float m_fps = 0.0f;
-    qint64 m_lastFrameTime = 0;
+    stats::RenderRate m_renderRate;
+    qint64 m_lastFrameTime = 0, m_lastFrameTitle = 0;
     uint32_t m_meterMicros = 16667;
 
     // Helpers

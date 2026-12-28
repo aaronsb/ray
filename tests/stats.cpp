@@ -38,6 +38,18 @@ Figures roomy() {
 } // namespace
 
 int main() {
+    RenderRate rate;
+    for (int i = 0; i < 20; ++i) {
+        rate.frame(5);
+        rate.frame(20);
+    }
+    CHECK(rate.fps() == 80); // 40 intervals in half a second, not the mean of 200 and 50
+    rate.frame(200);
+    rate.frame(0);
+    CHECK(rate.fps() == 0);
+    for (int i = 0; i < 25; ++i) rate.frame(20);
+    CHECK(rate.fps() == 50);
+
     const auto full = landscape(), small = roomy();
     for (int width = 1; width <= 200; ++width)
         for (const auto& f : {full, small}) {
