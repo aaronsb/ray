@@ -100,6 +100,7 @@ struct RayRenderer::SplatPass {
     };
     // Main color/depth, mirror color, then local probe color/depth.
     Image layers[5];
+    bool layersReady = false; // main colour and depth are in GENERAL layout
     uint32_t mirror = UINT32_MAX, mirrorMaterial = 0;
     QVector4D previousPlane;
     VkFramebuffer reflected{}, probe{};
@@ -399,6 +400,7 @@ struct RayRenderer::SplatPass {
 
     void resize() {
         dirty = true;
+        layersReady = false;
         auto size = r.m_window->swapChainImageSize();
         view.width = size.width();
         view.height = size.height();
@@ -2089,6 +2091,17 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto vk = m_devFuncs;
     if (!p.count) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
+        // With no splats at startup, there has been no render pass to
+        // transition the layers. The mirror shader still binds both images
+        // even though its splatted flag prevents loading their contents.
+        if ((pc.fieldFlags & RayPushConstants::lakeFlag) && !p.view.layersReady) {
+            for (int k = 0; k < 2; ++k)
+                transitionImageLayout(cmd, p.view.layers[k].image,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                    0, VK_ACCESS_SHADER_READ_BIT,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            p.view.layersReady = true;
+        }
         mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, false);
         return;
     }
@@ -2133,6 +2146,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     rasterSplats(cmd, p.view, p.view.framebuffer);
+    p.view.layersReady = true;
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
     mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, true);
