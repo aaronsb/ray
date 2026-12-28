@@ -4,7 +4,7 @@
 #include "cloud_map.h"
 #include "ground_split.h"
 #include "land_frame.h"
-#include "sea_wind.h"
+#include "sea_sample.h"
 #include "journey.h"
 #include "world_tree.h"
 #include "splat_levels.h"
@@ -102,9 +102,10 @@ struct RayRenderer::LiveLand {
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
     Vec wavesFrom{};         // their phases count from here, near the camera
-    static constexpr uint32_t mostWaves = 48;
-    static constexpr VkDeviceSize lakeBytes = 32 + 9 * 48 + 32 + 2 * mostWaves * 16;
-    std::vector<float> lakeWords(QVector3D eye); // as in field/lakes.glsl
+    SeaPacket packet;
+    static constexpr uint32_t mostWaves = SeaPacket::mostWaves;
+    static constexpr VkDeviceSize lakeBytes = SeaPacket::wordCount * sizeof(float);
+    const std::vector<float>& lakeWords(QVector3D eye); // as in field/lakes.glsl
     ~LiveLand();
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame

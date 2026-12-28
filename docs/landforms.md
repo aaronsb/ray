@@ -87,6 +87,29 @@ color above. Frozen surfaces have no active liquid optics or waves.
 
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
 
+### Resolved waves in a survey
+
+`site-sample` includes `terrain.center.waves` for the location beneath the
+observer. `resolved-sea-modes/1` reads the phase, direction and slope of
+each mode in the latest sea packet sent for rendering. The packet retains
+its tangent frame, origin, `clock` and `seconds`. Reading the packet
+does not regenerate the spectrum or change its time.
+
+An `available` sample gives `count` (at most 48), `heightM` relative to the
+mean level, and `slopeEast` and `slopeNorth` as dimensionless rise per metre.
+For slope amplitude s, horizontal wave vector k and local phase θ, each
+mode contributes s sin(θ)/|k| metres. Its gradient is s cos(θ) k/|k|.
+The slopes use the same tangent rotation as the shader. This is the
+unfiltered wave field. Individual pixels can resolve fewer modes, and
+unresolved slope variance supplies no phase. Neither the collision plane
+nor the survey's `groundM` and `depthM` move with these waves.
+
+Calm water can give measured zeros. `unresolved` means no usable packet or
+only unresolved variance. Other statuses include `absent` for a world
+without a sea, `dry` at a land point, `frozen` at a solid layer, and
+`unsupported` on a lake or outside spherical terrain. The `validity`
+note explains each result. Unavailable values have no numeric substitute.
+
 ### Sunlight at low angles
 
 A facet can send direct light to the eye only when both paths are visible.

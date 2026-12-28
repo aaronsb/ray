@@ -305,6 +305,8 @@ QString RayRenderer::siteSample() const {
             const auto point = axes.displaced(east, north, planet.referenceRadius());
             const auto water = planet.water(point,cell,false);
             QJsonObject value{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
+            if (east == 0 && north == 0)
+                value["waves"] = m_land->packet.sample(axes,planet.seaLevel(),water,planet.frozenSea(),bool(m_land->sea));
             if (const auto& t = m_land->thermal) {
                 const float incidence = std::clamp(float(land_math::dot(land_math::unit(point),toward)),0.f,1.f);
                 const float flux = t->base + t->normal * incidence, kelvin = thermalKelvin(flux);
@@ -338,6 +340,7 @@ QString RayRenderer::siteSample() const {
     } else {
         if (m_land && m_land->shoreline) terrain = m_land->terrainSettings();
         terrain["none"] = "No spherical terrain in this view.";
+        terrain["center"] = QJsonObject{{"waves",SeaPacket::unavailable("unsupported","No spherical terrain.")}};
     }
     return QString::fromUtf8(QJsonDocument(QJsonObject{{"camera",cameraReport()},{"terrain",terrain}})
                              .toJson(QJsonDocument::Compact));

@@ -1,5 +1,5 @@
 // The scene moves around a planet and nothing in the picture may change.
-#include "../src/apps/ray/sea_wind.h"
+#include "../src/apps/ray/sea_sample.h"
 #include "../src/apps/ray/journey.h"
 #include <cstdio>
 
@@ -87,6 +87,45 @@ int main() {
                 CHECK(std::abs(std::remainder(observed - (phase - omega * seconds), 2 * M_PI)) < .01);
             }
         }
+        // Read the phases that would be bound, without regenerating the
+        // spectrum. A shifted anchor and wave origin cancel independently.
+        SeaPacket packet;
+        const Planet::Water wet{coast.seaLevel(),10};
+        const auto read = [&] { return packet.sample(basis,wet.level,wet,false,true); };
+        CHECK(read()["status"] == "unresolved");
+        packet.words.assign(SeaPacket::wordCount,0);
+        for (const auto f : {home,LandFrame::above(home.toWorld({18000,0,-12000}))}) {
+            packet.frame = f;
+            packet.clock = WaveClock::select(true,-17.5,12.,30.);
+            const QVector3D origin = f.toScene(surface.world())+QVector3D(30,0,-4);
+            const auto turn = sample.turn(f,origin);
+            const auto k = turn.apply(1.37,-.81);
+            auto& words = packet.words;
+            words[6] = origin.x();
+            words[7] = origin.z();
+            words[SeaPacket::seaAt+11] = wet.level;
+            words[SeaPacket::seaAt+18] = 1;
+            float* w = words.data()+SeaPacket::seaModesAt;
+            w[0] = k[0];
+            w[1] = k[1];
+            w[2] = .2;
+            w[3] = packet.clock.phase(turn.phaseAtOrigin(k,phase),omega);
+            const auto out = read();
+            CHECK(out["status"] == "available" && out["count"] == 1);
+            CHECK(out["clock"] == "epoch" && out["seconds"].toDouble() == -17.5);
+            const double angle = phase+17.5*omega, amplitude = .2/std::hypot(1.37,.81);
+            CHECK(std::abs(out["heightM"].toDouble() - amplitude*std::sin(angle)) < .0001);
+            CHECK(std::abs(out["slopeEast"].toDouble() - 1.37*amplitude*std::cos(angle)) < .0001);
+            CHECK(std::abs(out["slopeNorth"].toDouble() - .81*amplitude*std::cos(angle)) < .0001);
+        }
+        CHECK(packet.sample(basis,wet.level,wet,true,false)["status"] == "frozen");
+        CHECK(packet.sample(basis,wet.level,{},false,true)["status"] == "dry");
+        CHECK(packet.sample(basis,Planet::none,{},false,false)["status"] == "absent");
+        CHECK(packet.sample(basis,Planet::none,wet,false,false)["status"] == "unsupported");
+        packet.words[SeaPacket::seaAt+18] = 0;
+        CHECK(read()["status"] == "available" && read()["heightM"] == 0);
+        packet.words[SeaPacket::seaAt+16] = .005;
+        CHECK(read()["status"] == "unresolved" && !read().contains("heightM"));
         const Planet full(5, 1);
         CHECK(SeaWindSample(request, full, true).fetch.edge);
         CHECK(std::string(SeaWindSample(request, full, false).status) == "ground-off");

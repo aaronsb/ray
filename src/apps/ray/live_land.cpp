@@ -204,6 +204,7 @@ void RayRenderer::LiveLand::makeWaves() {
     // Hills around a lake keep about half of the wind away.
     if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
     wavesFrom = {};
+    packet.words.clear();
 }
 
 RayRenderer::LiveLand::~LiveLand() {
@@ -1408,7 +1409,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     outer.get();
 }
 
-std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
+const std::vector<float>& RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     // The origin of the waves follows the camera in steps, or their phases
     // would outgrow a float. Each wave keeps its phase at every place.
     if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
@@ -1419,7 +1420,8 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         }
         wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
     }
-    std::vector<float> out(lakeBytes / 4);
+    auto& out = packet.words;
+    out.assign(SeaPacket::wordCount,0.f);
     const uint32_t counts[] = {uint32_t(lakes.size()), uint32_t(waves.list.size())};
     std::memcpy(out.data(), counts, 8);
     out[2] = float(waves.x), out[3] = float(waves.z), out[4] = float(waves.alongRest), out[5] = float(waves.acrossRest);
@@ -1436,7 +1438,7 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
                                deep[0], deep[1], deep[2], lake.level};
         std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
     }
-    float* to = out.data() + 8 + 12 * 8;
+    float* to = out.data() + SeaPacket::seaAt;
     if (sea) {
         const auto deep = sea->liquid.endless();
         const float words[] = {0, 0, 0, 0, sea->liquid.loss(0), sea->liquid.loss(1), sea->liquid.loss(2), sea->ior, deep[0], deep[1], deep[2], sea->level};
@@ -1461,11 +1463,12 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         const float variance = solidFacets->rmsSlope * solidFacets->rmsSlope;
         to[14] = to[15] = to[16] = to[17] = variance;
     }
-    to += 20;
+    to = out.data() + SeaPacket::modesAt;
     for (const auto* list : {&waves.list, &seaWaves.list}) {
         float* next = to;
         const bool ocean = list == &seaWaves.list;
         const auto clock = ocean ? seaClock() : WaveClock{WaveClock::Wind, r.m_windTime};
+        if (ocean && sea) packet.frame = frame, packet.clock = clock;
         for (const auto& w : *list) {
             const auto k = ocean ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
             *next++ = float(k[0]), *next++ = float(k[1]), *next++ = float(w.slope);
