@@ -300,11 +300,7 @@ QString RayRenderer::siteSample() const {
         constexpr double radius = 100., cell = 2.;
         const auto toward = m_land->primaryToward();
         const auto sample = [&](double east, double north) {
-            const auto angle = std::hypot(east,north) / planet.referenceRadius();
-            Planet::Vec point{};
-            for (int i = 0; i < 3; ++i)
-                point[i] = planet.referenceRadius() * (std::cos(angle) * axes.up[i] +
-                    std::sin(angle) * (east * axes.east[i] + north * axes.north[i]) / radius);
+            const auto point = axes.displaced(east, north, planet.referenceRadius());
             const auto water = planet.water(point,cell,false);
             QJsonObject value{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
             if (const auto& t = m_land->thermal) {

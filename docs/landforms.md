@@ -89,6 +89,20 @@ The surface is part of the tiles of ground. Where the ground lies below the sea,
 
 ### Shoreline fetch
 
+Use the CPU probe to sample a disc without opening a window.
+
+```sh
+./build/wind_fetch --footprint 1-plates-sea0.11 27.694 -86.873 100 2
+```
+
+The last two arguments are the disc radius and the terrain filter width
+in metres. One terrain instance supplies the centre and four points on
+the rim, due east, west, north and south. The probe and the live survey
+use the same great-circle displacement, including across a pole or the
+date line. Each depth is a point measurement against the mean sea level.
+Counting wet points gives a sample fraction. Estimating inundated area
+would require an integration rule and additional error information.
+
 The `sea-wind at offset toward speed` capability lets you choose one
 point at which Ray measures how far the wind blows across open water.
 For example, the following excerpt places that point 900 m away

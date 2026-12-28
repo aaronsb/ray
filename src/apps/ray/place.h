@@ -39,6 +39,17 @@ struct Axes {
         east = {std::cos(o), 0, -std::sin(o)};
         north = land_math::cross(up, east);
     }
+    // Walk a surface arc along the initial tangent bearing. Distances
+    // are physical metres, independent of the terrain sampling filter.
+    Place::Vec displaced(double eastM, double northM, double radius) const {
+        const double distance = std::hypot(eastM, northM);
+        const double angle = distance / radius;
+        const double scale = distance ? std::sin(angle) / distance : 0.;
+        Place::Vec point{};
+        for (int i = 0; i < 3; ++i)
+            point[i] = radius * (std::cos(angle) * up[i] + scale * (eastM * east[i] + northM * north[i]));
+        return point;
+    }
 };
 } // namespace place_math
 

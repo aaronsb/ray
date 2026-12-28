@@ -126,36 +126,62 @@ static double number(const char* arg, double lo, double hi, const char* error) {
 // An exact radial query on the built-in terrain. Keep the filter scale
 // distinct from the footprint and leave phase and material to the caller.
 static QJsonObject point(int argc, char** argv) {
-    if (argc != 5 && argc != 6)
+    const bool area = std::string_view(argv[1]) == "--footprint";
+    if (area && argc != 7)
+        throw std::runtime_error("Use wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
+    if (!area && argc != 5 && argc != 6)
         throw std::runtime_error("Use wind_fetch --point TERRAIN LAT LON [CELL_M]");
     const auto spec = terrain(argv[2]);
     Place at;
     at.latitude = number(argv[3], -90, 90, "Latitude must be between -90 and 90 degrees");
     at.longitude = number(argv[4], -180, 180, "Longitude must be between -180 and 180 degrees");
-    const double cell = argc == 6 ? number(argv[5], .01, 100000, "Cell width must be between 0.01 and 100000 m") : step / 2;
     const auto planet = planetOf(spec);
-    const double ground = planet.height(place_math::Axes(at).up, cell);
-    const double level = planet.seaLevel();
-    if (!std::isfinite(ground) || !std::isfinite(level))
-        throw std::runtime_error("Terrain height unavailable");
-    const bool sea = level != Planet::none, covered = sea && ground <= level;
-    QJsonObject data{{"provider", "ray.terrain"}, {"revision", 1}, {"terrain", QString::fromStdString(spec.name())},
-                     {"latitudeDeg", at.latitude}, {"longitudeDeg", at.longitude}, {"radiusM", 0}, {"cellM", cell},
-                     {"referenceRadiusM", Planet::radius}, {"seaFraction", spec.sea}, {"groundM", ground},
-                     {"seaLevelM", sea ? QJsonValue(level) : QJsonValue::Null}, {"seaCovered", covered},
-                     {"depthM", covered ? level - ground : 0.}};
-    if (planet.fullSea()) data["assumedDepthM"] = Planet::assumedDepth;
+    const double datum = planet.referenceRadius();
+    const double cell = argc > 5 ? number(argv[argc-1], .01, 100000, "Cell width must be between 0.01 and 100000 m") : step / 2;
+    const double radius = area ? number(argv[5], 0., datum * (90. * place_math::degree),
+                                      "Footprint exceeds a quarter circumference") : 0.;
+    if (area && !(radius > 0.)) throw std::runtime_error("Footprint radius must be positive");
+    const place_math::Axes axes(at);
+    const QJsonObject base{{"provider", "ray.terrain"}, {"revision", 1}, {"terrain", QString::fromStdString(spec.name())},
+                           {"referenceRadiusM", datum}, {"seaFraction", spec.sea}, {"cellM", cell},
+                           {"latitudeDeg", at.latitude}, {"longitudeDeg", at.longitude}, {"radiusM", radius}};
+    // All five queries share one terrain construction and one datum.
+    const auto read = [&](double east, double north, const char* name) {
+        const auto pos = axes.displaced(east, north, datum);
+        const double ground = planet.height(pos, cell);
+        const double level = planet.seaLevel();
+        if (!std::isfinite(ground) || !std::isfinite(level)) throw std::runtime_error("Terrain height unavailable");
+        const bool sea = level != Planet::none, covered = sea && ground <= level;
+        auto data = base;
+        if (name) data["name"] = name;
+        if (east || north) {
+            data["latitudeDeg"] = globe::latitude(pos) / place_math::degree;
+            data["longitudeDeg"] = globe::longitude(pos) / place_math::degree;
+        }
+        data["radiusM"] = 0;
+        data["groundM"] = ground;
+        data["seaLevelM"] = sea ? QJsonValue(level) : QJsonValue::Null;
+        data["seaCovered"] = covered;
+        data["depthM"] = covered ? level - ground : 0.;
+        if (planet.fullSea()) data["assumedDepthM"] = Planet::assumedDepth;
+        return data;
+    };
+    if (!area) return read(0,0,nullptr);
+    auto data = base;
+    data["points"] = QJsonArray{read(0,0,"center"), read(radius,0,"east"), read(-radius,0,"west"),
+                                read(0,radius,"north"), read(0,-radius,"south")};
     return data;
 }
 
 int main(int argc, char** argv) try {
-    if (argc > 1 && std::string_view(argv[1]) == "--point") {
+    if (argc > 1 && (std::string_view(argv[1]) == "--point" || std::string_view(argv[1]) == "--footprint")) {
         std::cout << QJsonDocument(point(argc, argv)).toJson(QJsonDocument::Compact).constData() << '\n';
         return 0;
     }
     if (argc != 3 && argc != 7)
         throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]\n"
-                                 "    wind_fetch --point TERRAIN LAT LON [CELL_M]");
+                                 "    wind_fetch --point TERRAIN LAT LON [CELL_M]\n"
+                                 "    wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
     std::string why;
     const auto place = Place::read(argv[1], &why);
     if (!place) throw std::runtime_error(why);
