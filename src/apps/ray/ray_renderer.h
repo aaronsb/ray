@@ -20,7 +20,7 @@ namespace distant { struct Surface; }
 #include "pointer_controls.h"
 #include "spot.h"
 #include "gait.h"
-#include "walker.h"
+#include "walk_input.h"
 #include <QJsonArray>
 #include <QDeadlineTimer>
 #include <QSet>
@@ -376,7 +376,7 @@ private:
     void applyTrackCamera(const parametric::SceneData& frame);
 
     std::unique_ptr<Walker> m_walker; // built on the first use
-    Walker::Input m_walkInput;
+    WalkInput m_walkInput;
     pointer::Motion m_motion;
     qint64 m_firstPointerNs = 0, m_lastPointerNs = 0;
     void samplePointer(double intervalMs);
@@ -406,7 +406,7 @@ private:
     bool m_waitToHover = false;
     void startWalker(bool hover = false, bool restore = false);
     void moveWalkerScenery();
-    void advanceWalk(double seconds);
+    void advanceWalk(double seconds, qint64 nowNs);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     bool fell(bool done, std::string* remark) const;
     bool lampShows(const std::string& what, std::string* remark) const;

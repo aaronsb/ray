@@ -30,6 +30,19 @@ mouse input restarted refinement. `ageMs` runs from the first accepted event
 in that batch to the camera update. A frame settling [optional easing](scene-controls.md)
 alone has zero events and reports zero age. Display latency is separate.
 
+Walking and flight use elapsed time on the camera clock. A key pressed
+and released between two frames contributes its actual held duration.
+Ray integrates each change in direction and speed, keeping gravity and
+collisions on foot at 120 Hz. After a stall Ray uses only the last
+100 ms of movement to limit the distance travelled in a single frame.
+
+Build the `input_replay_test` target and run `ctest --test-dir build -V
+-R '^input_replay$'` to see angle, radius and displacement. The headless
+test feeds a timed tap, reversal and stop through the input queues with
+and without easing. It varies frame and event rates and moves the camera
+frame on a separate synthetic clock, including pause and reverse.
+Check the presentation probe separately for visible latency.
+
 In a Splativerse session, try `go giant moons` in the `kinds` system.
 Use `ray hud maximum` to see the paths. Press Esc to release mouse look,
 then click a moon or its label. The orange brackets identify the selection.

@@ -209,15 +209,15 @@ void RayRenderer::measureWalk(const QVector3D& moved, double seconds) {
 
 // Between flight and foot, by a touch of the ground and by Space held down.
 void RayRenderer::heroics(float above, double seconds) {
-    m_launch = m_launch && m_flying && m_walkInput.jump;
+    m_launch = m_launch && m_flying && m_walkInput.current().jump;
     if (m_flying) {
         m_spaceFor = 0;
         if (above > 1.6f * m_walkHeight) m_aloft = true;
-        if (!m_aloft || above > 1.2f * m_walkHeight || m_walkInput.up > 0) return;
+        if (!m_aloft || above > 1.2f * m_walkHeight || m_walkInput.current().up > 0) return;
         m_gait.land(m_walkSpeed.length() * 1.6 / m_walkHeight);
         toggleFlight();
     } else {
-        m_spaceFor = m_walkInput.jump ? m_spaceFor + std::min(seconds, Walker::longest) : 0;
+        m_spaceFor = m_walkInput.current().jump ? m_spaceFor + std::min(seconds, Walker::longest) : 0;
         if (m_spaceFor < .4) return;
         toggleFlight();
         m_launch = true;
@@ -231,7 +231,7 @@ bool RayRenderer::setSuperhero(bool on) {
     return true;
 }
 
-void RayRenderer::advanceWalk(double seconds) {
+void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) {
         m_walkWaits.reset();
@@ -267,8 +267,8 @@ void RayRenderer::advanceWalk(double seconds) {
         if (m_restoreGround.isValid()) {
             // Keep drawing and looking around. Movement or a missing piece
             // after half a second returns control to the ordinary floor.
-            if (!solid && !m_flying && !m_roll && !m_walkInput.forward && !m_walkInput.right &&
-                !m_walkInput.up && !m_walkInput.jump && !m_restoreGround.hasExpired(500)) {
+            if (!solid && !m_flying && !m_roll && !m_walkInput.current().forward && !m_walkInput.current().right &&
+                !m_walkInput.current().up && !m_walkInput.current().jump && !m_restoreGround.hasExpired(500)) {
                 m_walkBusy = true;
                 return;
             }
@@ -294,8 +294,10 @@ void RayRenderer::advanceWalk(double seconds) {
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
     // A hundred kilometers from the origin of the scene nothing solid is near.
     const bool clear = m_walker->clear = m_flying && m_camera.frame() && std::hypot(before.x, before.y, before.z) > 1e5f;
-    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)}) || m_roll != 0;
-    const auto to = m_walker->eye(), went = m_walker->went();
+    parametric::Vec3 went;
+    m_walkBusy = m_walkInput.step(*m_walker, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)},
+                                  nowNs, seconds, went) || m_roll != 0;
+    const auto to = m_walker->eye();
     const QVector3D stride = clear ? QVector3D(went.x, went.y, went.z) : QVector3D(to.x - before.x, to.y - before.y, to.z - before.z);
     measureWalk(stride, seconds);
     Gait::Pose pose;
@@ -304,7 +306,7 @@ void RayRenderer::advanceWalk(double seconds) {
         const bool stands = m_walker->grounded();
         if (stands && !m_stood && !m_flying) m_gait.land(std::max(0.f, -m_walkSpeed.y()) / unit * .5); // after a jump
         m_stood = stands;
-        pose = m_gait.step(seconds, {std::hypot(m_walkSpeed.x(), m_walkSpeed.z()) / unit, m_walkInput.right, m_flying ? 0 : -m_roll, stands, m_flying});
+        pose = m_gait.step(seconds, {std::hypot(m_walkSpeed.x(), m_walkSpeed.z()) / unit, m_walkInput.current().right, m_flying ? 0 : -m_roll, stands, m_flying});
         m_gaitAway = float(unit) * (float(pose.up) * QVector3D(0, 1, 0) + float(pose.side) * ways.side);
         m_walkBusy = m_walkBusy || !m_gait.still();
     } else m_gait = {}, m_gaitAway = {};
@@ -408,9 +410,7 @@ void RayRenderer::setRoll(float left) {
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
-    // A tap can end before the next frame.
-    if (input.jump && !m_walkInput.jump) m_walker->jump();
-    m_walkInput = input;
+    m_walkInput.set(m_frameTimer.isValid() ? m_frameTimer.nsecsElapsed() : 0, input);
     m_window->requestUpdate();
 }
 

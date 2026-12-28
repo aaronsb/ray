@@ -1027,7 +1027,7 @@ void RayRenderer::startNextFrame() {
     if (bodiesShow()) m_bodyShaders.inFlight |= 1u << m_window->currentFrame();
     if (m_motion.pending()) samplePointer(interval);
     if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
-    else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
+    else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60, now);
     // Compose with this frame's sampled controls before following the focus.
     if (followFocus && m_pendingEpoch) applyEpoch(m_window->currentCommandBuffer());
     const auto around = m_camera.target();

@@ -81,6 +81,7 @@ struct Walker::Impl {
     std::map<Solids::Key, Ground> ground;
     bool grounds = false;
     double spare = 0;
+    btVector3 pendingStride{0, 0, 0}; // input integrated so far in the current collision tick
     bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
     btVector3 lastAt{0, 0, 0};
@@ -447,6 +448,7 @@ void Walker::start(const Vec3& eye) {
     // A path camera often runs lower than a person's eyes. Stand up there.
     if (drop >= 0 && drop < eyeMeters) w.at.setY(w.at.y() + eyeMeters - drop + skin);
     w.spare = w.rise = 0, w.drift.setZero();
+    w.pendingStride.setZero();
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
     w.going.setZero(), w.ran = 0;
@@ -479,8 +481,7 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     seconds = std::clamp(seconds, 0., longest);
     // Flight has no gravity to integrate. On foot keep the fixed physics
     // step and interpolate the view between the last two positions.
-    const auto advance = [&](float dt) {
-        w.remember();
+    const auto strideFor = [&](float dt) {
         const bool floating = w.flies || w.floats;
         btVector3 move = in.forward * level + in.right * side;
         if (floating) move = in.forward * ahead + in.right * side + in.up * over;
@@ -492,7 +493,7 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         if ((move - w.going).length2() < 1e-6f) w.going = move;
         const float extra = runSpeed - walkSpeed;
         btVector3 travel = w.going * (dt * (walkSpeed + extra * w.ran));
-        if (w.flies && ease > 0) {
+        if (ease > 0) {
             // Integrate direction times speed over the frame. Each has a
             // decaying term, so their product also decays at twice the rate.
             const float speed = in.run ? runSpeed : walkSpeed;
@@ -500,7 +501,10 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
             travel = move * (dt * speed) + (old * speed + move * (change * extra)) * decay
                      + old * (change * extra * decay * (1 - .5f * share));
         }
-        const btVector3 stride = travel * (pace * (floating ? haste : 1));
+        return travel * (pace * (floating ? haste : 1));
+    };
+    const auto advance = [&](float dt, const btVector3& stride) {
+        w.remember();
         const float lift = w.shownY - w.eyeY();
         if (clear && w.flies) w.floats = true, w.grounds = false, w.went = stride;
         else w.advance(stride, in.jump || w.leap);
@@ -510,16 +514,25 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
     };
     if (w.flies) {
-        if (seconds > 0) advance(float(seconds));
+        if (seconds > 0) advance(float(seconds), strideFor(float(seconds)));
         w.remember();
     } else {
-        w.spare += seconds;
-        while (w.spare >= tick) {
-            w.spare -= tick;
-            advance(tick);
+        // A tap may begin and end inside a tick. Accumulate the actual
+        // stride across key changes, keeping collision and gravity at 120 Hz.
+        while (seconds >= tick - w.spare) {
+            const double part = tick - w.spare;
+            seconds -= part;
+            w.pendingStride += strideFor(float(part));
+            advance(tick, w.pendingStride);
+            w.pendingStride.setZero();
+            w.spare = 0;
+        }
+        if (seconds > 0) {
+            w.spare += seconds;
+            w.pendingStride += strideFor(float(seconds));
         }
     }
-    return in.forward || in.right || in.jump || w.leap || w.drift.length2() > 0 || w.going.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
+    return in.forward || in.right || in.jump || w.leap || w.pendingStride.length2() > 0 || w.drift.length2() > 0 || w.going.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
            (w.at - before).length2() > 1e-8f || w.shownY != shown || w.shownY != w.lastY || (w.at - w.lastAt).length2() > 1e-8f;
 }
 
@@ -553,6 +566,7 @@ void Walker::fly(bool on) {
     if (impl->flies == on) return;
     impl->flies = on;
     impl->spare = 0;
+    impl->pendingStride.setZero();
     impl->remember();
 }
 bool Walker::grounded() const { return impl->grounds; }
