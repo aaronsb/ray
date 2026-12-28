@@ -247,6 +247,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `restore-view TOKEN` | `["restore-view","TOKEN"]` | Apply a rendered camera sample in this scene, encoded as URL-safe base64. |
 | `epoch-sun REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS [SKY_BASE XX XY XZ YX YY YZ ZX ZY ZZ]` | `["epoch-sun",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27]` | Preview a world-space sun and anchored waves at an explicit epoch. Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. SKY_BASE is a number from -1e+12 to 1e+12. XX, XY, XZ, YX, YY, YZ, ZX, ZY and ZZ are numbers from -1.000001 to 1.000001. SKY_BASE and XX and XY and XZ and YX and YY and YZ and ZX and ZY and ZZ may be left out, but only together. |
 | `epoch-lights REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS X2 Y2 Z2 R2 G2 B2 INTENSITY2 [SKY_BASE XX XY XZ YX YY YZ ZX ZY ZZ]` | `["epoch-lights",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27,1,0,0,1,0.8,0.6,0.5]` | Preview both world-space directional lights together at an explicit epoch. Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. X2, Y2 and Z2 are numbers. R2, G2 and B2 are numbers from 0 to 1. INTENSITY2 is a number from 0 to 1000. SKY_BASE is a number from -1e+12 to 1e+12. XX, XY, XZ, YX, YY, YZ, ZX, ZY and ZZ are numbers from -1.000001 to 1.000001. SKY_BASE and XX and XY and XZ and YX and YY and YZ and ZX and ZY and ZZ may be left out, but only together. |
+| `epoch-spheres ID SCENE FROM TO TOKEN` | `["epoch-spheres",1,1,0,60,"TOKEN"]` | Update lights, the star field and loaded distant spheres together. TOKEN is a URL-safe base64 JSON surface frame. ID and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. |
 | `epoch-focus REQUEST SCENE FROM TO ID CX CY CZ RADIUS SCALE X Y Z TURN LX LY LZ STRENGTH` | `["epoch-focus",1,1,0,60,"globe",0,0,10000000,500,1000,0,1,0,90,1,0,0,0.5]` | Preview the orientation and light of the loaded distant focus with the camera attached. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. CX, CY and CZ are numbers from -1e+16 to 1e+16. RADIUS is a number from 1 to 1e+13. SCALE is a number from 1e-12 to 1e+12. X, Y and Z are numbers from -2 to 2. TURN is a number from -1000000 to 1000000. LX, LY and LZ are numbers. STRENGTH is a number from 0 to 1000000000. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
@@ -580,6 +581,29 @@ For example, append `120 0 0 -1 0 1 0 1 0 0` for a quarter turn. Check
 and `submitted`. A false `submitted` means the sky pass did not run.
 This transform does not move finite distant spheres.
 
+When `distant` advertises `epoch-spheres`, use
+`epoch-spheres ID SCENE FROM TO TOKEN` to move the loaded distant
+spheres, including their orbit guides, in that same lighting update.
+The token is URL-safe base64 of a compact JSON object, up to 128 KiB
+encoded. It contains three fields.
+
+- `epochSeconds` equals TO.
+- `lighting` is the numeric array after TO from the applicable single
+  or paired light command, including the sky epoch and nine axes.
+- `spheres` lists 1 to 128 entries in scene order. Each has `id`,
+  `radius`, `center`, `axis`, `turnDeg`, `lightTowardWorld` and
+  `lightStrength`. Use scene units, world directions and the same relative
+  strengths as in the scene file. When the original has a track, send
+  `track` with its three vectors `center`, `u` and `v`.
+
+After the first update use this form for every tick until reload.
+Changes to identity, radius, track availability, or the loaded roster
+require a new scene. Textures and ring descriptors remain resident.
+Check `view.distant.epochSeconds` and the complete `view.distant.spheres`
+receipt together with the submitted sky transform. This includes bodies
+outside the frustum. It records their scene state, independently of
+visibility or the number of bodies submitted to the drawing pass.
+
 A line starting with `Ray epoch ` contains a JSON object with `requestId`,
 `ok` and either a rendered `view` or a failure `reason`. Malformed commands
 use the usual rejection on stderr. A mismatched scene or previous epoch
@@ -590,8 +614,9 @@ finished that frame. Presentation and shadow refinement can happen later.
 After a timeout, read the current state before retrying.
 
 The preview updates directional lights and the phase of any anchored waves.
-Distant positions, thermal coefficients, haze and other descriptors retain
-their original scene values. Thermal incidence follows the primary.
+Only `epoch-spheres` updates distant positions. Thermal coefficients,
+haze and material descriptors retain their original scene values.
+Thermal incidence follows the primary.
 The track and wind clocks continue independently. Live and rendered samples
 carry `epochScope` of `primary-light-preview` for a single source or
 `directional-light-preview` for two, the original `sceneEpochSeconds` and

@@ -168,6 +168,41 @@ int main(int argc, char** argv) {
         const auto result = EpochLighting::read(args,loaded,reason);
         CHECK(result && result->sky && result->sky->base == -1e12);
         CHECK(result->sky->transform({1,0,0}) == (EpochSky::Vec{0,0,-1}));
+        parametric::Distant body;
+        body.name = "one";
+        body.radius = 10;
+        body.light.emplace();
+        body.track.emplace();
+        QJsonArray lighting;
+        for (qsizetype i=5;i<args.size();++i) lighting.append(args[i]);
+        const QJsonArray x{1,0,0}, y{0,1,0}, z{0,0,1};
+        const QJsonObject path{{"center",x},{"u",y},{"v",z}};
+        QJsonObject row{{"id","one"},{"center",QJsonArray{1000,0,0}},{"radius",10},{"axis",y},
+                        {"turnDeg",45},{"lightTowardWorld",z},{"lightStrength",1.},{"track",path}};
+        QJsonObject frame{{"epochSeconds",args[4]},{"spheres",QJsonArray{row}},{"lighting",lighting}};
+        const auto parseFrame = [&]() {
+            const auto packet = QJsonDocument(frame).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding);
+            const QJsonArray request{"epoch-spheres",args[1],args[2],args[3],args[4],QString::fromLatin1(packet)};
+            return EpochLighting::frame(request,loaded,{body},100.,reason);
+        };
+        auto motion = parseFrame();
+        CHECK(motion && motion->sky && motion->sky->spheres.size() == 1);
+        motion->sky->spheres[0].apply(body);
+        CHECK(body.at[0] == 1000 && body.track->v[2] == 1 && body.light->toward[2] == 1);
+        frame["epochSeconds"] = 0;
+        CHECK(!parseFrame());
+        frame["epochSeconds"] = args[4];
+        frame["spheres"] = QJsonArray{};
+        CHECK(!parseFrame());
+        for (const auto field : {"id","radius","center","axis","turnDeg","lightTowardWorld","lightStrength","track"}) {
+            auto incomplete = row;
+            incomplete.remove(field);
+            frame["spheres"] = QJsonArray{incomplete};
+            CHECK(!parseFrame());
+        }
+        row["center"] = QJsonArray{110,0,0};
+        frame["spheres"] = QJsonArray{row};
+        CHECK(!parseFrame()); // touches local ground
         args[args.size()-3] = -1;
         CHECK(!EpochLighting::read(args,loaded,reason)); // reflection
         args[args.size()-3] = .5;

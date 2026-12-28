@@ -1,6 +1,9 @@
 #pragma once
 #include "../../parametric/lights/lights.h"
+#include "epoch_spheres.h"
+#include "commands.h"
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,6 +14,7 @@
 struct EpochSky {
     using Vec = std::array<double,3>;
     double base = 0;
+    std::vector<EpochSphere> spheres;
     std::array<Vec,3> columns{};
     Vec transform(const Vec& v) const {
         Vec out{};
@@ -86,6 +90,31 @@ struct EpochLighting {
             extra->local.b = a[19].toDouble();
             extra->local.intensity = a[20].toDouble();
         }
+        return result;
+    }
+
+    // A bounded packet reuses the numeric validation of either light
+    // command, then validates every existing sphere before any mutation.
+    static std::optional<EpochLighting> frame(const QJsonArray& a, const parametric::LightList& loaded,
+                                              const std::vector<parametric::Distant>& bodies,
+                                              double groundRadius, QString& reason) {
+        reason = "Expected a matching lighting and sphere snapshot.";
+        if (a[5].toString().size() > 128 * 1024 || bodies.empty() || bodies.size() > 128) return {};
+        const auto decoded = QByteArray::fromBase64(a[5].toString().toLatin1(),
+                            QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+        const auto frame = QJsonDocument::fromJson(decoded).object();
+        const auto rows = frame["spheres"].toArray();
+        if (frame["epochSeconds"] != a[4] || rows.size() != qsizetype(bodies.size())) return {};
+        QJsonArray lights{loaded.directional ? "epoch-lights" : "epoch-sun",a[1],a[2],a[3],a[4]};
+        for (const auto value : frame["lighting"].toArray()) lights.append(value);
+        if (!commands::refusal(lights).isEmpty()) return {};
+        auto result = read(lights,loaded,reason);
+        if (!result || !result->sky) return {};
+        auto& updates = result->sky->spheres;
+        updates.resize(bodies.size());
+        for (size_t i=0;i<bodies.size();++i)
+            if (!updates[i].read(rows[qsizetype(i)].toObject(),bodies[i],groundRadius)) return {};
+        reason.clear();
         return result;
     }
 

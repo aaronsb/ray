@@ -116,6 +116,11 @@ bool RayRenderer::orientSky(const std::optional<EpochSky>& sky) {
     if (!sky) return !m_distant || !m_distant->sky;
     if (!m_distant || m_distant->lights.lights.empty() || !m_epochSeconds ||
         sky->base != m_sceneEpochSeconds.value_or(*m_epochSeconds)) return false;
+    if (m_distant->sky && !m_distant->sky->spheres.empty() && sky->spheres.empty()) return false;
+    if (!sky->spheres.empty()) {
+        if (sky->spheres.size() != m_distant->bodies.size()) return false;
+        for (size_t i=0;i<sky->spheres.size();++i) sky->spheres[i].apply(m_distant->bodies[i]);
+    }
     m_distant->sky = sky;
     m_distant->skySubmitted = false;
     return true;
@@ -130,7 +135,9 @@ void RayRenderer::reportDistant(QJsonObject& sample) const {
             {"loadedFromWorld",axes},{"submitted",m_distant->skySubmitted}};
     }
     if (!m_distant || m_distant->bodies.empty()) return;
-    auto report = distant::report(m_distant->bodies, m_distant->pictures);
+    const bool moving = m_distant->sky && !m_distant->sky->spheres.empty() && m_epochSeconds;
+    auto report = distant::report(m_distant->bodies, m_distant->pictures, moving);
+    if (moving) report["epochSeconds"] = *m_epochSeconds;
     if (!m_ground && report.contains("focusId")) report["focusSubmitted"] = m_distant->focusSubmitted;
     sample["distant"] = report;
 }

@@ -35,23 +35,23 @@ inline void describeFocus(QJsonObject& camera, const parametric::Distant& focus)
 
 // Keep the explicit focus even when it comes after many siblings. Scene
 // order otherwise stays stable through camera movement and culling.
-inline std::vector<size_t> reportOrder(const std::vector<parametric::Distant>& bodies) {
+inline std::vector<size_t> reportOrder(const std::vector<parametric::Distant>& bodies, bool moving = false) {
     std::vector<size_t> order;
     for (size_t i = 0; i < bodies.size(); ++i)
         if (bodies[i].focus > 0) {
             order.push_back(i);
             break;
         }
-    for (size_t i = 0; i < bodies.size() && order.size() < 16; ++i)
+    for (size_t i = 0; i < bodies.size() && (moving || order.size() < 16); ++i)
         if (!bodies[i].focus) order.push_back(i);
     return order;
 }
 
-inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const std::vector<Surface>& maps) {
+inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const std::vector<Surface>& maps, bool moving = false) {
     const auto xyz = [](const auto& v) { return QJsonArray{v[0],v[1],v[2]}; };
     QJsonObject result{{"count",qint64(bodies.size())},{"units","scene"}};
     QJsonArray spheres;
-    for (size_t i : reportOrder(bodies)) {
+    for (size_t i : reportOrder(bodies,moving)) {
         const auto& b = bodies[i];
         const auto id = QString::fromStdString(b.name);
         if (b.focus > 0) {
@@ -71,6 +71,8 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
             sphere["lightTowardWorld"] = xyz(b.light->toward);
             sphere["lightStrength"] = b.light->strength;
         }
+        if (moving && b.track)
+            sphere["track"] = QJsonObject{{"center",xyz(b.track->center)},{"u",xyz(b.track->u)},{"v",xyz(b.track->v)}};
         spheres.append(sphere);
     }
     result["spheres"] = spheres;

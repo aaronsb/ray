@@ -173,6 +173,10 @@ const std::vector<Command>& table() {
          "epoch-sun 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27", {}, nullptr, "Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame.", true},
         {"epoch-lights", "view", "Preview two lights", "Preview both world-space directional lights together at an explicit epoch.",
          epochArguments(true), "epoch-lights 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27 1 0 0 1 0.8 0.6 0.5", {}, nullptr, "Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame.", true},
+        {"epoch-spheres", "view", "Preview surface sky", "Update lights, the star field and loaded distant spheres together.",
+         {number("ID",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),
+          number("TO",-1e12,1e12),word("TOKEN",1)},
+         "epoch-spheres 1 1 0 60 TOKEN", {}, nullptr, "TOKEN is a URL-safe base64 JSON surface frame."},
         {"epoch-focus", "view", "Follow a rotating focus", "Preview the orientation and light of the loaded distant focus with the camera attached.",
          {number("REQUEST",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),number("TO",-1e12,1e12),
           word("ID",1),number("CX",-1e16,1e16),number("CY",-1e16,1e16),number("CZ",-1e16,1e16),
@@ -388,7 +392,7 @@ QString refusal(const QJsonArray& args) {
         if (a.wrong)
             if (const auto why = a.wrong(v.toString()); !why.isEmpty()) return why;
     }
-    if ((name == "epoch-sun" || name == "epoch-lights" || name == "epoch-focus") && (args[1].toInteger() < 1 || args[2].toInteger() < 1))
+    if ((name == "epoch-sun" || name == "epoch-lights" || name == "epoch-spheres" || name == "epoch-focus") && (args[1].toInteger() < 1 || args[2].toInteger() < 1))
         return "The request and scene serial must be whole numbers.";
     return {};
 }

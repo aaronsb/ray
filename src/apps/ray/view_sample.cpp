@@ -210,6 +210,11 @@ bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason)
         return refuse("A ground scene with an explicit epoch and world-space sun is required.");
     if (m_scene && (m_scene->animated.count("sun") || m_scene->animated.count("light")))
         return refuse("Light tracks require a scene reload.");
+    if (a[0] == "epoch-spheres") {
+        if (!m_camera.frame()) return refuse("A surface frame is required.");
+        const auto frame = EpochLighting::frame(a,m_lights,distantBodies(),m_camera.frame()->radius,reason);
+        return frame && queue(*frame);
+    }
     const auto lighting = EpochLighting::read(a,m_lights,reason);
     return lighting && queue(*lighting);
 }
