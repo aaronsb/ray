@@ -101,7 +101,9 @@ struct PlanetSpec {
     struct Thermal { float base, normal; }; // absorbed W/m², constant and additional at normal incidence
     std::optional<Thermal> thermal;
     std::optional<GasColumn> gas;
+    bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
     std::string name() const {
+        if (canonicalFrame) return "canonical";
         std::string out = std::to_string(seed);
         if (heightMap) return out + "-map-" + heightMap->id + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         const auto number = [](double v) { // the same in every language of the system

@@ -357,6 +357,8 @@ public:
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             const auto& spec = data.planetSpec;
+            if (spec.canonicalFrame && data.ground)
+                throw std::runtime_error("frame canonical needs (ground off)");
             if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
                                             data.cloudCover != 0 || data.air != 0 || spec.gas || spec.sea || spec.ice ||
                                             !spec.lakes.empty() || spec.seaWind || !data.gaussians.empty() || data.splats))
@@ -913,7 +915,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) (frame canonical) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "radius") spec.radiusM = int(number(p, "planet radius in metres", 100000, 20000000, true));
@@ -1005,6 +1007,10 @@ public:
                 spec.thermal = PlanetSpec::Thermal{
                     float(PhysicsScene::number(p[1], 0, 1.e12, "thermal base")),
                     float(PhysicsScene::number(p[2], 0, 1.e12, "thermal normal"))};
+            } else if (key == "frame") {
+                if (p.size() != 2 || !p[1].isSymbol() || p[1].asSymbol() != "canonical")
+                    refuse(p, "expected (frame canonical)");
+                spec.canonicalFrame = true;
             } else if (key == "ground") {
                 if (p.size() != 2 || !p[1].isSymbol() || (p[1].asSymbol() != "on" && p[1].asSymbol() != "off")) refuse(p, "ground of a planet is on or off");
                 data_.ground = p[1].asSymbol() == "on";
@@ -1018,12 +1024,12 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas, frame and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");
         if (!data_.ground) data_.air = 0; // there is nothing to hold it
-        if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
+        if (!planetKeys_.count("seed") && !spec.canonicalFrame) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.
         if (!planetKeys_.count("sea"))
             for (const auto& k : landformsKinds()) if (spec.landforms == k.name) spec.sea = k.sea;

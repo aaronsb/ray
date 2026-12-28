@@ -661,6 +661,30 @@ int main(int count, char** argument) {
                 if (name == "planet" && part == "thermal") thermalForm = true;
                 if (name == "planet" && part == "radius") radiusForm = true;
                 if (name == "planet" && part == "gas") gasForm = true;
+                if (name == "planet" && part == "frame-canonical") {
+                    parametric::SceneData world;
+                    check(parametric::SceneLoader::loadString("(planet (ground off) (frame canonical))",world,base) &&
+                          !world.ground && world.planetSpec.name() == "canonical",
+                          "canonical groundless frame needs no seed",0);
+                    const auto origin = parametric::planetOf(world.planetSpec).home();
+                    const auto basis = LandFrame::above(origin);
+                    check(origin == Vec{0,0,earth} && basis.toWorld({7,11,19}) == Vec{7,-19,earth+11} &&
+                          basis.toScene({7,-19,earth+11}) == QVector3D(7,11,19),
+                          "canonical east, up and south axes",0);
+                    parametric::SceneData explicitSeed, legacy;
+                    check(parametric::SceneLoader::loadString("(planet (seed 3) (frame canonical) (ground off))",explicitSeed,base) &&
+                          parametric::planetOf(explicitSeed.planetSpec).home() == origin,
+                          "seed does not move the canonical frame",0);
+                    check(parametric::SceneLoader::loadString("(planet (seed 3) (ground off))",legacy,base) &&
+                          parametric::planetOf(legacy.planetSpec).home() == parametric::Planet::start,
+                          "legacy groundless frame keeps its origin",0);
+                    check(refused("(planet (frame canonical))",base,"ground off") &&
+                          refused("(planet (ground off) (frame unknown))",base,"expected (frame canonical)") &&
+                          refused("(planet (ground off) (frame canonical) (frame canonical))",base,"two of frame") &&
+                          refused("(planet (ground off))",base,"needs a seed"),
+                          "canonical frames are explicit and groundless",0);
+                    continue;
+                }
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;

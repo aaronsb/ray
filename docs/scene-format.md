@@ -622,6 +622,29 @@ The first three numbers are a direction along the axes of the planet. Lux is the
 
 With `(planet (seed 1) (ground off))` the planet itself is not there, and neither are its air and its clouds. The frame can hold a giant with its moons and lights beyond them. Use [frame.inc](../scenes/planet/frame.inc) for shared lens and flight settings without a cover palette or plant meshes. Scenes that include [plants.inc](../scenes/planet/plants.inc) still load those files. Ray keeps any explicitly placed geometry and skips terrain and forest buffers. All places still count from the middle of that planet. The camera circles its `target` when you drag the mouse, at any distance, and the wheel goes nearer and further. So a `target` in the middle of a ball lets you look at it from all sides. A flight with **F7** gets slower on the way to a ball and ends above it.
 
+### Fixed axes without ground
+
+For a world-space catalogue, the `planet frame-canonical` capability gives
+the camera a deterministic starting frame. A seed is optional. The
+following scene looks along world +X towards the centre of the sphere.
+
+```lisp
+(planet (ground off) (frame canonical))
+(camera (at 0 90000000 0) (target 1600000 90000000 0))
+(distant example (at 1600000 0 96371000) (r 500000))
+(sun (toward -1 0 0) (intensity 1))
+```
+
+The anchor is the zero-latitude, zero-longitude point at world
+`(0, 0, 6371000)`. Local axes are east, up and south. Convert local
+camera or geometry coordinates `(x, y, z)` to world coordinates with
+`(x, -z, y + 6371000)`. The inverse maps `(X, Y, Z)` to
+`(X, Z - 6371000, -Y)`. Omit the translation for directions.
+Distant sphere centres, poles and `sun toward` already use world axes.
+`whereami` reports world coordinates and uses the address prefix
+`canonical@`. The datum serves as a coordinate reference only. Existing
+seeded scenes without this field keep their original starting frames.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`

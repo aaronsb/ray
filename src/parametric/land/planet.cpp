@@ -1196,6 +1196,8 @@ Planet planetOf(const PlanetSpec& spec) {
         out.datum = spec.radiusM.value_or(int(Planet::radius));
         out.began = Vec{0, 0, out.datum};
     }
+    // Groundless scenes can explicitly choose a seed-independent origin.
+    if (spec.canonicalFrame) out.began = Vec{0, 0, out.datum};
     out.seaOf = spec.seaOf;
     if (spec.lakes.empty()) return out;
     // Lakes lie around the start, which stays where it is without them.
