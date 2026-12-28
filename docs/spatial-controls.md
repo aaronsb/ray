@@ -25,8 +25,13 @@ assigned to the hold gesture retains that role.
 
 Open the command line with the grave accent key. Shift and grave opens
 a taller panel on a US keyboard. Tab offers completions, the arrows
-recall earlier input and Esc closes the panel. Use `whereami` to capture
+recall commands from the session and Down returns to your draft. Ctrl+C
+copies selected text. With no selection it clears the draft and cancels a
+pending question. Esc also closes the panel. In a shared session, `quit`
+gives a reminder and `quit yes` closes the session. Use `whereami` to capture
 the current position, forward and up vectors, field of view and lens.
+When a guide is selected, `picked` names Ray's local highlight. The
+reference `body` and the session's `$selection` can differ from it.
 A surface address omits roll and the lens, so keep the full report for
 a rendering problem. The scene path can be temporary.
 The report samples the live camera. Its `lastRecordedFrame` counts completed

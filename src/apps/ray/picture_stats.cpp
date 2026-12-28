@@ -89,6 +89,8 @@ QJsonObject RayRenderer::cameraReport() const {
         const auto level = at->right();
         result["rollDeg"] = std::atan2(dot(up,level),dot(up,cross(level,forward)))/place_math::degree;
     }
+    if (m_picked && *m_picked < guideBodies().size())
+        result["picked"] = QString::fromStdString(guideBodies()[*m_picked].name);
     if (const auto* focus = guides::reference(guideBodies())) {
         result["body"] = QString::fromStdString(focus->name);
         result["bodyCenter"] = array(focus->at);

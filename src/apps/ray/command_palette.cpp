@@ -29,6 +29,25 @@ class Palette final : public QObject {
     QJsonObject bindings{{"`",":compact"},{"~",":expand"}};
     QStringList history;
     int pos = 0;
+    QString draft;
+
+    void interrupt() {
+        line.clear();
+        draft.clear();
+        pos = history.size();
+        if (socket.state() == QLocalSocket::ConnectedState) socket.write("\x1b\n");
+    }
+    void remember(const QString& text) {
+        if (text.isEmpty() || (!history.isEmpty() && history.last() == text)) return;
+        // A command from another window must not move a reader through history.
+        const bool current = pos == history.size();
+        history << text;
+        if (history.size() > 100) {
+            history.removeFirst();
+            if (pos) --pos;
+        }
+        if (current) pos = history.size();
+    }
     bool large = false;
 
     void show(bool expanded) {
@@ -51,6 +70,9 @@ class Palette final : public QObject {
             history = now["history"].toVariant().toStringList().mid(std::max(0, int(now["history"].toArray().size())-100));
             pos = history.size();
         }
+        const auto entry = o["entry"].toObject();
+        if (!entry.isEmpty() && !entry["done"].toBool() && entry["by"].toString().isEmpty())
+            remember(entry[entry.contains("typed") ? "typed" : "command"].toString());
         if (o["changed"] == "bindings") bindings = o["to"].toObject();
         if (o.contains("completed") && o["of"] == line.text()) {
             line.setText(o["completed"].toString());
@@ -70,8 +92,8 @@ class Palette final : public QObject {
             return past.appendPlainText("Session unavailable. Close and reopen to reconnect.");
         if (!tab) {
             past.appendPlainText("> " + text);
-            if (history.isEmpty() || history.last() != text) history << text;
-            if (history.size() > 100) history.removeFirst();
+            if (endpoint.isEmpty()) remember(text);
+            draft.clear();
             pos = history.size();
             line.clear();
         }
@@ -116,10 +138,13 @@ class Palette final : public QObject {
             return true;
         }
         if (on != &line) return false;
+        if (key->matches(QKeySequence::Copy) && !line.hasSelectedText())
+            return interrupt(), true;
         if (k == Qt::Key_Tab) return submit(true), true;
         if (k == Qt::Key_Up || k == Qt::Key_Down) {
+            if (pos == history.size()) draft = line.text();
             pos = std::clamp(pos+(k == Qt::Key_Up ? -1 : 1),0,int(history.size()));
-            return line.setText(history.value(pos)), true;
+            return line.setText(history.value(pos, draft)), true;
         }
         return false;
     }
@@ -127,7 +152,7 @@ public:
     Palette(QWindow& window, SceneSession& owner, ViewerLink& link)
         : QObject(&link), view(window), session(owner), socket(link.socket), endpoint(link.endpoint) {
         connect(&link,&ViewerLink::received,this,&Palette::hear);
-        connect(&panel,&QDialog::rejected,this,[this] { if (socket.state() == QLocalSocket::ConnectedState) socket.write("\x1b\n"); });
+        connect(&panel,&QDialog::rejected,this,&Palette::interrupt);
         panel.setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
         panel.setWindowModality(Qt::WindowModal);
         panel.setAttribute(Qt::WA_QuitOnClose,false);
