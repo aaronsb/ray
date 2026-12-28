@@ -24,6 +24,8 @@ class Fetch(unittest.TestCase):
         before = sample(ocean, 9)
         after = sample(ocean, 9, 9.81, 1000, .0728, 0)
         self.assertEqual({key: after[key] for key in before}, before)
+        self.assertNotIn("seaFraction", before)
+        self.assertEqual(after["seaFraction"], 1)
         point = after["probe"]
         self.assertTrue(point["valid"] and point["edge"] and point["directEdge"])
         self.assertEqual((point["eastM"], point["northM"]), (0, 900))
@@ -53,6 +55,7 @@ class Fetch(unittest.TestCase):
             subprocess.check_call([sys.executable, tool, coast, "--build", build, "-o", page,
                                    "--gravity", "2", "--density", "600", "--tension", ".03", "--toward", "65"])
             data, _ = json.JSONDecoder().raw_decode(page.read_text().split("const data = ", 1)[1])
+        self.assertEqual(data["seaFraction"], .11)
         self.assertEqual(data["model"]["gravityMps2"], 2)
         point = data["probe"]
         self.assertTrue(point["valid"])

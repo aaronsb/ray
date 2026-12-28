@@ -1,5 +1,6 @@
 // The numerical inputs to fetch.py. Sample Ray's own terrain and spectrum.
 #include "../../src/apps/ray/place.h"
+#include "land/fetch.h"
 #include "land/waves.h"
 #include <QByteArray>
 #include <QJsonArray>
@@ -53,8 +54,7 @@ static PlanetSpec terrain(std::string_view name) {
     return spec;
 }
 
-constexpr int side = 320, step = 32;
-constexpr double origin = side / 2.;
+constexpr int side = FetchGrid::side, step = FetchGrid::step, origin = FetchGrid::origin;
 
 struct Study {
     double speed, gravity = 9.81;
@@ -85,8 +85,9 @@ struct Study {
 // Choose the same point across wind scenarios, without assuming the camera is over water.
 // Distances in the grid are tangent-plane displacements from the copied address.
 static QJsonObject probe(const QByteArray& map, double heading, int toward, const Study& study) {
+    const auto liquid = [&](int col, int row) { return map.at(row * side + col) == 0; };
     const auto water = [&](double x, double y) {
-        return map.at(std::lround(y) * side + std::lround(x)) == 0;
+        return liquid(int(std::lround(x)), int(std::lround(y)));
     };
     double x = 0, y = 0;
     bool found = false;
@@ -112,31 +113,13 @@ static QJsonObject probe(const QByteArray& map, double heading, int toward, cons
         if (!found) return {{"valid", false}};
     }
 
-    // Trace upwind in half-cell steps. An edge hit provides a lower bound.
-    double sum = 0, weights = 0, direct = 0;
-    bool edge = false, directEdge = false;
-    for (int i = -2; i <= 2; ++i) {
-        const double angle = (toward + 15 * i) * place_math::degree;
-        const double dx = -std::sin(angle), dy = std::cos(angle);
-        double distance = 0;
-        bool cut = false;
-        for (;;) {
-            distance += .5;
-            const double u = x + distance * dx, v = y + distance * dy;
-            if (u < 0 || v < 0 || u >= side - 1 || v >= side - 1) {
-                cut = edge = true;
-                break;
-            }
-            if (!water(u, v)) break;
-        }
-        const double weight = std::exp(-.5 * i * i);
-        sum += distance * weight;
-        weights += weight;
-        if (i == 0) { direct = distance * step; directEdge = cut; }
-    }
-    const auto stats = study.sample(sum * step / weights);
-    return {{"valid", true}, {"eastM", (x - origin) * step}, {"northM", (origin - y) * step},
-            {"directFetchM", direct}, {"directEdge", directEdge}, {"fetchM", stats[0]}, {"edge", edge},
+    const double eastM = (x - origin) * step, northM = (origin - y) * step;
+    const auto fetch = FetchGrid::measure(toward, eastM, northM, liquid);
+    if (!fetch.valid) return {{"valid", false}};
+    const auto stats = study.sample(fetch.fetchM);
+    return {{"valid", true}, {"eastM", eastM}, {"northM", northM},
+            {"directFetchM", fetch.directFetchM}, {"directEdge", fetch.directEdge},
+            {"fetchM", fetch.fetchM}, {"edge", fetch.edge},
             {"totalSlopeVariance", stats[1]}, {"longWaveSlopeVariance", stats[2]}, {"heightRmsM", stats[3]}};
 }
 
@@ -165,7 +148,8 @@ int main(int argc, char** argv) try {
         toward = QByteArray(argv[6]).toInt(&ok);
         if (!ok || toward < 0 || toward > 359) throw std::runtime_error("Expected a whole compass bearing from 0 to 359");
     }
-    const auto planet = planetOf(terrain(place->body));
+    const auto spec = terrain(place->body);
+    const auto planet = planetOf(spec);
     const place_math::Axes axes(*place);
     QByteArray map(side * side, 0);
     char* cells = map.data();
@@ -173,7 +157,7 @@ int main(int argc, char** argv) try {
     auto sample = [&](int start) {
         for (int row = start; row < side; row += workers) {
             for (int col = 0; col < side; ++col) {
-                const double x = (col - side / 2) * step, y = (side / 2 - row) * step;
+                const double x = FetchGrid::east(col), y = FetchGrid::north(row);
                 Place::Vec p;
                 for (int i = 0; i < 3; ++i)
                     p[i] = axes.up[i] * Planet::radius + axes.east[i] * x + axes.north[i] * y;
@@ -189,6 +173,7 @@ int main(int argc, char** argv) try {
     QJsonObject data{{"map", QString::fromLatin1(map.toBase64())}, {"side", side}, {"step", step},
                      {"heading", place->heading}, {"speed", study.speed}, {"waves", study.spectrum()}};
     if (argc == 7) {
+        data["seaFraction"] = spec.sea;
         data["toward"] = toward;
         data["model"] = QJsonObject{{"gravityMps2", study.gravity}, {"densityKgM3", study.liquid.density},
                                      {"tensionNPerM", study.liquid.tension}};
