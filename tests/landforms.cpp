@@ -175,6 +175,29 @@ int main() {
         std::atomic<bool> all{true};
         parallel(20000, [&](int k) { if (drowned.height(spread(k, 20000), 32) > drowned.seaLevel()) all = false; });
         check(all, "a share of 1 covers all, with the summits");
+        auto spec = described(5, "plates", {}, 1);
+        spec.seaOf = "brine";
+        const auto full = planetOf(spec);
+        check(full.fullSea() && !full.frozenSea() && full.bodies().size() == 1 && full.bodies()[0].liquid == "brine",
+              "a continuous sea retains its liquid");
+        check(full.seaLevel() == 0 && full.home() == Vec{0,0,Planet::radius}, "a full sea starts at its surface on the prime meridian");
+        spec.ice = Planet::Small{.7f,.8f,.9f};
+        const auto ice = planetOf(spec);
+        check(ice.fullSea() && ice.frozenSea() && ice.bodies().empty(), "a frozen ocean has no liquid surface");
+        for (int i = 0; i < 6; ++i) {
+            Vec up{};
+            up[i / 2] = i % 2 ? -1 : 1;
+            const auto water = full.water(up, 8);
+            check(water.wet() && water.shore > 2e7 && water.depth == -full.height(up, 8), "no hidden shore in a point sample");
+            for (int level : {0, 8, 16}) {
+                const auto t = Planet::under(up, level);
+                const auto liquid = full.surface(t), frozen = ice.surface(t), bed = ice.ground(t);
+                check(liquid.low == 0 && liquid.high == 0 && liquid.point == frozen.point && bed.high < liquid.low, "no dry cells at any scale");
+                check(frozen.color.size() == n * n && std::all_of(frozen.color.begin(), frozen.color.end(),
+                      [&](const auto& c){return c == *spec.ice;}), "uniform ice covers the tile");
+                check(ice.plants(frozen).empty() && full.forest(liquid).empty(), "a full sea has no vegetation");
+            }
+        }
     }
     // From few plates to many, and from little water to much. 6,000 places tell
     // a share to about .6 points, and the level comes from others.

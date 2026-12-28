@@ -357,6 +357,7 @@ public:
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             for (const auto& lake : data.planetSpec.lakes) {
                 if (!data.planet) throw std::runtime_error("lake needs a planet");
+                if (data.planetSpec.sea == 1) throw std::runtime_error("A continuous sea has no land for a lake");
                 if (!data.liquids.count(lake.liquid)) throw std::runtime_error("A lake needs a material of the type liquid, not " + lake.liquid);
             }
             if (data.land) {
@@ -865,7 +866,9 @@ public:
                     spec.seaOf = p[2].asSymbol();
                     share.asList().pop_back();
                 }
-                spec.sea = number(share, "sea, the share of the surface under water,", 0, PlanetSpec::mostSea, false);
+                spec.sea = number(share, "sea, the share of the surface under water,", 0, 1, false);
+                if (!PlanetSpec::validSea(spec.sea))
+                    refuse(p, "sea takes a share from 0 to " + text(PlanetSpec::mostSea) + " or 1 for a continuous sea");
             }
             else if (key == "landforms") {
                 std::string known;

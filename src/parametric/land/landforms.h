@@ -64,7 +64,10 @@ inline const std::vector<LandformsKind>& landformsKinds() {
 
 // A planet as a scene describes it.
 struct PlanetSpec {
-    static constexpr double mostSea = .95; // above that there may be no dry place to start
+    static constexpr double mostSea = .95; // largest partial share with a dry start
+    static constexpr bool validSea(double share) {
+        return (share >= 0 && share <= mostSea) || share == 1;
+    }
     int64_t seed = 1;
     std::string landforms = "noise";
     std::map<std::string, double> values; // the parameters that the scene sets

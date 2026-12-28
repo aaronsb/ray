@@ -62,6 +62,15 @@ RayRenderer::CameraSample RayRenderer::view() const {
             m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking()};
 }
 
+// Read settings from the materialized terrain. This path also runs while
+// recording, so point queries and graph resolution stay outside it.
+static QJsonObject seaSettings(const parametric::Planet& planet) {
+    QJsonObject out{{"seaFraction",planet.seaFraction()}, {"fullSea",planet.fullSea()},
+                    {"frozenSea",planet.frozenSea()}};
+    if (planet.fullSea()) out["assumedDepthM"] = planet.assumedDepth;
+    return out;
+}
+
 QJsonObject RayRenderer::cameraReport() const { return describeView(view(), false); }
 
 // One observation of the lens. The legacy address omits roll and
@@ -94,6 +103,8 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
             result["elevation"] = v.camera.elevation();
         }
     }
+    if (m_ground && m_land && m_land->planet)
+        result["terrain"] = seaSettings(*m_land->planet);
     result["spectralMapping"] = spectralMapping();
     if (!rendered && !m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
     if (!exposureWords().isEmpty())
@@ -137,7 +148,7 @@ QByteArray RayRenderer::observerReport() const {
     if (live["scene"].toString().isEmpty()) return {};
     QJsonObject pose;
     for (auto k : {"sample","scene","frame","position","forward","up","focalLengthMm","address","navigation",
-                   "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg"})
+                   "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];
     return QJsonDocument(pose).toJson(QJsonDocument::Compact);
 }
@@ -200,6 +211,8 @@ QString RayRenderer::siteSample() const {
                    {"gravityMps2",m_land->gravity},{"center",sample(0,0)},
                    {"east",sample(radius,0)},{"west",sample(-radius,0)},
                    {"north",sample(0,radius)},{"south",sample(0,-radius)}};
+        const auto sea = seaSettings(planet);
+        for (auto it = sea.begin(); it != sea.end(); ++it) terrain[it.key()] = it.value();
         if (const auto raw = planet.mapSample(axes.up))
             terrain["heightMap"] = QJsonObject{{"id",QString::fromStdString(raw->revision)},
                                                {"heightM",raw->heightM},{"renderScale",raw->scale}};

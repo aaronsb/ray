@@ -47,7 +47,7 @@ static PlanetSpec terrain(std::string_view name) {
     if (take("-sea")) {
         number(spec.sea);
     }
-    if (!tail.empty() || spec.name() != name || !(spec.sea >= 0 && spec.sea <= PlanetSpec::mostSea))
+    if (!tail.empty() || spec.name() != name || !PlanetSpec::validSea(spec.sea))
         throw std::runtime_error("Use a copied address on a built-in Ray planet");
     if (!spec.sea) throw std::runtime_error("This planet has no sea. Addresses do not encode individual lakes");
     return spec;

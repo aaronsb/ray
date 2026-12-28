@@ -683,7 +683,8 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         if (!r.m_ground) return no("This view has no ground to land on.");
         const auto up = unit(to.world());
         const auto water = planet->water(up, 2, false);
-        to.height = water.wet() ? water.level + 30. : planet->height(up, 2) + 2.;
+        const bool frozen = planet->frozenSea() && water.level == planet->seaLevel();
+        to.height = water.wet() ? water.level + (frozen ? 2. : 30.) : planet->height(up, 2) + 2.;
     }
     const Vec at = to.world();
     if (!movable() && (!start.withinColumn(at) || (ease && !start.withinColumn(camera()))))

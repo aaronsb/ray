@@ -1113,6 +1113,12 @@ double Planet::Ground::heightAt(double x, double z) const {
 
 Planet::Planet(int64_t seed, double sea, std::shared_ptr<const Landforms> forms) : seed(seed), forms(std::move(forms)) {
     if (sea < 0 && this->forms) level = 0;
+    fraction = sea;
+    if (fullSea()) {
+        level = 0;
+        began = Vec{0, 0, radius};
+        return;
+    }
     if (!(sea > 0)) return;
     // The level that so many of these places lie below, evenly spread.
     constexpr int count = 10000;
@@ -1131,7 +1137,7 @@ Planet::Planet(int64_t seed, double sea, std::shared_ptr<const Landforms> forms)
     std::sort(y.begin(), y.end());
     const double at = std::min(sea, 1.) * (count - 1);
     const int low = std::min(int(at), count - 2);
-    level = sea < 1 ? mix(y[low], y[low + 1], at - low) : 12000; // above all that the rules can make
+    level = mix(y[low], y[low + 1], at - low);
 }
 
 std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCount) {
@@ -1171,7 +1177,8 @@ Planet planetOf(const PlanetSpec& spec) {
     const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
     std::shared_ptr<const Landforms> forms;
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
-    if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
+    if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
+    if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
     std::shared_ptr<const WorldMap> source;
     if (const auto& file = spec.heightMap) {
         if (forms || spec.sea != 0) throw std::invalid_argument("height-map needs a dry surface without other landforms");
@@ -1316,12 +1323,15 @@ Vec Planet::home() const {
 }
 
 double Planet::height(const Vec& place, double cell) const {
+    if (fullSea()) return -assumedDepth;
     Sheet at(seed, place);
     return heightsOf(at, Regions(at, cell, forms.get()), cell, level, lakes).y[0];
 }
 
 Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
     if (level == none && lakes.empty()) return {};
+    // Use the usual no-shore search limit, half the circumference.
+    if (fullSea()) return {level, assumedDepth, shore ? M_PI * radius : -1e9};
     Sheet here(seed, place);
     const auto h = heightsOf(here, Regions(here, cell, forms.get()), cell, level, lakes);
     Water out{h.shore[0], h.shore[0] - h.y[0]};
@@ -1407,20 +1417,33 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
     // One more point on each side gives normals that all neighbors agree on.
     constexpr int n = row, wider = n + 2;
     Sheet at(seed, tile, tile.x * cells - 1, tile.z * cells - 1, wider, false);
-    const Regions regions(at, tile.cell(), forms.get());
-    auto h = heightsOf(at, regions, tile.cell(), level, lakes);
     std::vector<Vec> p(at.size());
-    for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
-    Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
-    auto covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare);
-    clearGround(middle, covers);
-    if (filled) {
-        for (size_t k = 0; k < covers.color.size(); ++k) {
-            const size_t a = k / cells * wider + k % cells + wider + 1;
-            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = ice ? *ice : waterColor(depth);
+    Heights h;
+    Covers covers;
+    if (fullSea()) {
+        // Use the same tile grid and normals as the surrounding terrain path.
+        // No quantile search, plate fitting or land cover generation is needed.
+        const double y = filled ? level : -assumedDepth;
+        h.y.assign(p.size(), y);
+        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + y);
+        covers.kind.assign(cells * cells, Land::Rock1);
+        const auto color = filled ? ice.value_or(waterColor(assumedDepth)) : bare.value_or(Land::coverColors[Land::Rock1]);
+        covers.color.assign(cells * cells, color);
+    } else {
+        const Regions regions(at, tile.cell(), forms.get());
+        h = heightsOf(at, regions, tile.cell(), level, lakes);
+        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
+        Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
+        covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare);
+        clearGround(middle, covers);
+        if (filled) {
+            for (size_t k = 0; k < covers.color.size(); ++k) {
+                const size_t a = k / cells * wider + k % cells + wider + 1;
+                if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = ice ? *ice : waterColor(depth);
+            }
+            for (size_t k = 0; k < p.size(); ++k)
+                if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
         }
-        for (size_t k = 0; k < p.size(); ++k)
-            if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
     }
     Ground out{tile, tile.origin(), 1e30f, -1e30f, {}, {}, {}, {}, {}};
     // Points keep to a grid that all tiles of the level share, fine enough for
@@ -1530,7 +1553,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
 std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     const Tile& tile = ground.tile;
     std::vector<Plant> out;
-    if (tile.level > 2) return out;
+    if (fullSea() || tile.level > 2) return out;
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const auto add = [&](uint32_t model, double x, double z, double scale, double turn) {
         const Vec p = ground.at(x - west, z - north), up = unit(p + ground.origin);
@@ -1558,6 +1581,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
 std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
     const Tile& tile = ground.tile;
     std::vector<Land::Gaussian> out;
+    if (fullSea()) return out;
     // `low` is the shape across, a sum over a a^T, and up^2 is added to it.
     const auto add = [&](const Vec& at, const Vec& up, double tall, const std::array<double, 6>& low, double area, int color) {
         const std::array<double, 6> up2{up[0] * up[0], up[0] * up[1], up[0] * up[2], up[1] * up[1], up[1] * up[2], up[2] * up[2]};

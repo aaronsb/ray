@@ -56,7 +56,7 @@ int main() {
     check(std::abs(wetShare(sea) - .6) < .01, "60 % are under water");
     check(std::abs(wetShare(Planet(2, .3)) - .3) < .01, "30 % of another planet are under water");
     check(Planet(1, .3).seaLevel() < level && level < Planet(1, .9).seaLevel(), "more water stands higher");
-    check(wetShare(Planet(1, 1)) == 1 && Planet(1, 1).seaLevel() > 4500, "all of it can be under water, with the summits");
+    check(wetShare(Planet(1, 1)) == 1 && Planet(1, 1).seaLevel() == 0, "a continuous ocean covers the sphere at the surface datum");
     check(Planet(1, .6).seaLevel() == level, "the level is the same twice");
     for (const Planet& p : {dry, Planet(1, 0), Planet(1, -1)}) {
         const auto w = p.water(Planet::start, 2);

@@ -22,7 +22,7 @@
 | `landforms` | `noise` or `plates` | `noise`, the land of the other scenes |
 | `count` of plates | Whole number from 3 to 16 | The seed of the plates gives 9 to 14 |
 | `seed` of plates | Whole number from 0 to 1,000,000,000 | The seed of the planet |
-| `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
+| `sea`, the share of the surface under water | 0 to 0.95, or exactly 1 | 0.71 with `plates` and 0 with `noise` |
 | `snow` | A file with a [table of snow](scene-format.md#snow-on-a-planet) | Snow above one height everywhere |
 
 The last word of `sea` names the liquid. It may be left out and then means water. Another one needs a [material of the type `liquid`](scene-format.md#lakes) before the planet. For now a sea has the color of water, whatever it is made of.
@@ -48,6 +48,24 @@ The numbers in `plates.cpp` are of two kinds. The depths of floors, ridges and s
 `Planet::home()` looks for the floor of a valley outside of the tropics and the polar circles, with a ridge near by. If there is none, it takes dry land about 200 m above the sea. A source can also name its own start. The fair weather of the sky moves to that place.
 
 ## The sea
+
+The `planet sea-full` capability in `ray --forms` permits a continuous
+surface. Use `(planet (seed 5) (sea 1 water))` for an ocean or add
+`(ice 0.7 0.8 0.9)` inside that form to freeze it. A continuous sea
+starts on its surface at zero latitude and longitude. A local camera
+at `(0 3 0)` starts 3 m above it. There are no coastlines, lakes or
+vegetation. The engine skips terrain synthesis, assumes a flat floor
+4,000 m below the datum and uses this depth only as a rendering
+approximation. Ice changes the surface material and disables waves.
+It supplies no measurement of ice thickness.
+
+For a rendered landscape, `whereami`, `view-sample` and `site-sample`
+report `terrain.seaFraction`, `terrain.fullSea` and `terrain.frozenSea`.
+The fraction is the applied coverage target. Partial coverage uses
+an estimated elevation quantile and reserves land for a dry start.
+Fractions strictly between 0.95 and 1 are rejected. A continuous sea
+also reports `terrain.assumedDepthM`. Site depth includes the space
+beneath a frozen surface and cannot establish the presence of liquid.
 
 The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. Wind tilts the reflection of the sky, clouds and sun. Waves smaller than a pixel spread the reflected light into glitter. A frozen sea keeps its solid color. The walker can walk on either surface.
 

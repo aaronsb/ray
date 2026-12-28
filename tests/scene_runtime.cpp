@@ -909,12 +909,17 @@ int main(int argc, char** argv) {
         CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.at("count") == 9 && spec.sea == .71);
         CHECK(described("(planet (seed 5) (sea 0.2)) (planet (landforms plates))", &why).sea == .2);
         CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
+        CHECK(described("(planet (seed 5) (sea 1))", &why).sea == 1);
+        spec = described("(planet (seed 5) (landforms plates) (sea 1 water) (ice .7 .8 .9))", &why);
+        CHECK(spec.sea == 1 && spec.ice && spec.name() == "5-plates-sea1");
         for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
                                              {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
                                              {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
                                              {"(planet (seed 1) (sea 0.5 water water))", "Line 2: sea, the share"},
                                              {"(planet)", "Line 2: planet needs a seed"},
-                                             {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 0.95, not 2"},
+                                             {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 1, not 2"},
+                                             {"(planet (seed 1) (sea 0.99))", "Line 2: sea takes a share from 0 to 0.95 or 1"},
+                                             {"(planet (seed 5) (sea 1)) (lake (at 0 0) (r 100) water)", "A continuous sea has no land"},
                                              {"(planet (seed 1) (sea lots))", "Line 2: sea, the share"},
                                              {"; hills\n(planet (seed 1)\n\n(landforms moon))", "Line 5: landforms are noise or plates, not moon"},
                                              {"(planet (seed 1) (landforms plates (count 2)))", "Line 2: count of plates takes a whole number from 3 to 16, not 2"},

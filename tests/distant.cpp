@@ -587,7 +587,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed;
-        bool bareTerrain = false, coverZero = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -595,6 +595,11 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "planet" && part == "sea-full") {
+                    parametric::SceneData ocean;
+                    fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
+                    continue;
+                }
                 if (name == "planet" && part == "cover-zero") {
                     coverZero = true; // advertises an allowed value of cover, tested above
                     continue;
@@ -624,6 +629,7 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(fullSea, "ray --forms advertises continuous sea coverage", 0);
         check(coverZero, "ray --forms advertises explicit zero cloud cover", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");
         const std::string source{std::istreambuf_iterator<char>(loader), {}};

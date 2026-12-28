@@ -60,7 +60,7 @@ class Planet {
     // That place without a source of landforms, unless it is under water. With
     // a source, the start it names, or else the floor of a dry valley with a
     // ridge beside it. If there is none, some dry land. Looking takes up to
-    // a second.
+    // a second. A continuous sea starts at 0 degrees latitude and longitude, on the surface.
     Vec home() const;
 
     // Points go along x first, and cells are cut as in Land. Points that two
@@ -108,6 +108,12 @@ class Planet {
     Planet iced(std::optional<Small> color) const;
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
+    // Applied coverage target. Partial coverage estimates a quantile.
+    double seaFraction() const { return fraction; }
+    bool fullSea() const { return fraction == 1; }
+    bool frozenSea() const { return level != none && ice.has_value(); }
+    // The datum is the continuous surface. Its assumed deep floor has no shoreline.
+    static constexpr double assumedDepth = 4000;
 
     // A level surface of some liquid. A sea stands around the whole ball. A lake
     // lies in a hollow, and the land around it is bent toward its rim, which
@@ -158,7 +164,7 @@ class Planet {
 
   private:
     int64_t seed;
-    double level = none;
+    double level = none, fraction = 0;
     std::shared_ptr<const Landforms> forms;
     std::shared_ptr<const Snow> snow;
     std::optional<Small> bare, ice;
