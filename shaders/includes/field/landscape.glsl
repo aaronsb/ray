@@ -19,7 +19,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 gasAbsorb;  // per metre at the datum
     vec4 referenceDay; // sky calibration for explicit gas
     vec2 groundThermal; // base and normal absorbed flux, W/m²
-    uint explicitCover, fineSupport; // fines: 0 absent, 1/2 authored land/ice, 3/4 streamed land/ice
+    uint coverMode; // WorldTree::Ground::Cover
+    uint fineSupport; // fines: 0 absent, 1/2 authored land/ice, 3/4 streamed land/ice
     vec4 mixEast, mixNorth, mixFraction, mixOrigin; // w: half width, side, vec4 offset, unused
     vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, low leaf area, then the clouds, then the air
@@ -36,6 +37,8 @@ layout(std430, binding=32) readonly buffer Shade {
 };
 #include "clouds.glsl"
 #include "air.glsl"
+
+const uint legacyCover = 0u, plantedCover = 1u;
 
 // Leaf area above p.
 float leafAbove(vec3 p) {
@@ -884,11 +887,10 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         n = normalize(n-(rise-dot(rise,n)*n));
     }
     // Moss and fallen leaves on the soil of a forest.
-    float soil = fineSupport < 3u ? legacySoil*(1.-soilDetail) : 0.;
+    float soil = coverMode == legacyCover ? legacySoil*(1.-soilDetail) : 0.;
     // A supplied patch replaces the procedural forest cover. Reuse
     // projected crown area from the shadow map builder at walking range.
-    if (explicitCover != 0u) {
-        soil = 0.;
+    if (coverMode == plantedCover) {
         if (first && pixel < .06) {
             soil = smoothstep(.04,.7,leafAbove(p))*(1.-smoothstep(.02,.06,pixel));
             color = mix(color,vec3(.17,.13,.07),.75*soil);
@@ -900,7 +902,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         float near = soil*(1.-smoothstep(.02,.06,pixel));
         for (int k=0; k<2 && near > 0.; ++k) {
             vec2 q = p.xz/(k == 0 ? .16 : .11)+17.*float(k);
-            if (explicitCover != 0u) {
+            if (coverMode == plantedCover) {
                 // Keep markings fixed across tile changes and camera rebases.
                 // Both spacings divide the wrapped 4096 m world grid exactly.
                 vec3 a = abs(turn*up);

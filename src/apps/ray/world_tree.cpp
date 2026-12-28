@@ -192,9 +192,10 @@ void RayRenderer::WorldTree::createCanopy() {
         head.ground = {flux.base, flux.normal};
     }
     if (r.m_land && r.m_land->planet) {
+        if (r.m_bareGround) head.ground.cover = Ground::Bare;
         if (const auto* patch = r.m_land->planet->scatter()) {
             if (patch->bareStream) head.ground.fineSupport = patch->frozenStream ? 4 : 3;
-            else head.ground.explicitCover = 1;
+            else head.ground.cover = Ground::Planted;
         }
     }
     const auto* patch = r.m_land ? r.m_land->surfaceFragments() : nullptr;

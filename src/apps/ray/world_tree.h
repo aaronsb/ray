@@ -59,7 +59,10 @@ struct RayRenderer::WorldTree {
                   offsetof(Atmosphere, gasScatter) == 32 && offsetof(Atmosphere, referenceDay) == 64);
     struct Ground {
         float base = 0, normal = 0; // absorbed flux in W/m²
-        uint32_t explicitCover = 0, fineSupport = 0;
+        // Matches landscape.glsl. Bare ground can have the same albedo as forest soil.
+        enum Cover : uint32_t { Legacy, Planted, Bare };
+        Cover cover = Legacy;
+        uint32_t fineSupport = 0;
         std::array<float, 4> mixEast{}, mixNorth{}, mixFraction{}, mixOrigin{};
         std::array<float, 4> fineEast{}, fineNorth{}, fineFraction{}, fineOrigin{};
     };
