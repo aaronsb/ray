@@ -21,6 +21,13 @@ const float airKnee = .625, airNear = 60000., airBend = 1.6;
 // 2 degrees, and the first few from 4 degrees on. mu is the sine of the sun's height.
 const int directSteps = 6, directPoints = 4;
 int shaftDirect(float mu) { return directSteps+int(round(float(airSlices-directSteps)*(1.-smoothstep(.035,.07,mu)))); }
+// The direct section reaches beyond the knee only with a low sun. Long
+// intervals there can cross the whole twilight gradient. Keep the original
+// cloud and hill samples but resolve the changing light inside the gas.
+int airSteps(float start, float h0, float h1, float top, int points) {
+    bool inAir = min(h0,h1) < top && max(h0,h1) > 0.;
+    return points > 0 && start >= airNear && inAir ? 4 : 1;
+}
 float airPlace(float x, float end) {
     return x < airKnee ? airNear*pow(x/airKnee,airBend) : airNear*pow(x/airKnee,log(end/airNear)/log(1./airKnee));
 }

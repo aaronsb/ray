@@ -328,8 +328,16 @@ vec3 airShaded(vec3 dir, float a, float b, vec3 sun, int points, inout AirPath p
         if (up < 1.) lit = mix(shaftLight(path.shaft,a,b,path.height,height)*seen.y,seen.x,up);
     }
     lit *= hillsAlong(dir,a,b,path);
+    int steps = airSteps(a,path.height,height,airTop,points);
     path.height = height;
-    return airBetween(dir,a,b,sun,lit,left);
+    vec3 light = vec3(0.);
+    float start = a;
+    for (int i=1; i<=steps; ++i) {
+        float end = i == steps ? b : mix(a,b,float(i)/float(steps));
+        light += airBetween(dir,start,end,sun,lit,left);
+        start = end;
+    }
+    return light;
 }
 // What the tables give for a sun of 1, in the units of the scene.
 vec3 airScale(out vec3 sun) {

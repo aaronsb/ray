@@ -2,6 +2,7 @@
 // ray. The way from the shadow map to the light is the one that the shaders
 // compile. One lookup for each step, as it was before, has to fail here: then
 // shafts turn into puffs that move along with the camera.
+#include "../src/apps/ray/air_tables.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -246,11 +247,65 @@ template <class Place, class Where, class Lit> static double stored(const Vec& e
 }
 static double shown(double light) { return 255 * std::pow(std::clamp(light, 0., 1.), 1 / 2.2); }
 
+// A clear twilight pencil. Compare single scattering against a fine integral
+// of the same gas tables. Phase is constant along each ray and cancels.
+static bool twilightResolved() {
+    constexpr double h = 9602, r = AirTables::legacyRadius, top = AirTables::top;
+    const AirTables tables(.000025);
+    const double sun = -11.74 * M_PI / 180;
+    const float end = float(std::sqrt(h * (2*r+h)) + std::sqrt(top * (2*r+top)));
+    double square[2]{};
+    for (int row = -8; row <= 40; ++row) {
+        const double elevation = row * M_PI / 720;
+        const double mu = std::sin(elevation), cosine = mu * std::sin(sun)
+            + std::cos(elevation) * std::cos(sun) * std::cos(30 * M_PI / 180);
+        const auto integrate = [&](int fixed) {
+            Vec light{}, left{1,1,1};
+            float a = 0;
+            for (int i = 1; i <= glsl::airSlices; ++i) {
+                const float b = glsl::airPlace(float(i) / glsl::airSlices, end);
+                const int n = fixed ? fixed : glsl::airSteps(a, float(tables.rise(h,mu,a)),
+                    float(tables.rise(h,mu,b)), top, glsl::directPoints);
+                const double dt = (b-a) / n;
+                for (int j = 0; j < n; ++j) {
+                    const double t = a + (j+.5) * dt, height = tables.rise(h,mu,t);
+                    if (height > top) break;
+                    const auto beam = tables.sunlight(((r+h) * std::sin(sun) + t * cosine) / (r+height), height);
+                    const auto sent = tables.scattering(height), lost = tables.extinction(height);
+                    for (int c = 0; c < 3; ++c) {
+                        const double through = std::exp(-lost[c]*dt);
+                        light[c] += left[c] * (1-through) * sent[c] / lost[c] * beam[c];
+                        left[c] *= through;
+                    }
+                }
+                a = b;
+            }
+            return light;
+        };
+        const Vec reference = integrate(128);
+        for (int k : {0,1}) {
+            const Vec sample = integrate(k);
+            double error = 0, total = 0;
+            for (int c = 0; c < 3; ++c) {
+                error += std::abs(reference[c] - sample[c]);
+                total += reference[c];
+            }
+            square[k] += std::pow(error / total, 2);
+        }
+    }
+    for (double& sum : square) sum = std::sqrt(sum / 49);
+    printf("Twilight RGB relative RMS error: %.2f%%, midpoint control %.2f%%\n", 100*square[0], 100*square[1]);
+    return square[0] < .06 && square[1] > .15;
+}
+
 int main() {
     int bad = 0;
     const auto check = [&](bool ok, const char* what) {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
+    check(twilightResolved(), "long steps resolve the changing solar transmission at twilight");
+    check(glsl::airSteps(0, 1, 2, 1.e5, glsl::directPoints) == 1 &&
+          glsl::airSteps(1.e5, 1, 2, 1.e5, 0) == 1, "near and daylight steps keep one gas evaluation");
     // The way there and back along a ray.
     constexpr double end = 1.2e6;
     double off = 0, back = 0;

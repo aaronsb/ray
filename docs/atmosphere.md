@@ -55,3 +55,31 @@ bound stayed below 1/255 at this radius and at the R = 500 km, H = 10 km
 control. This check covers direct transmission along those paths.
 Multiple scattering, image exposure and the limb transition require
 separate evaluation.
+
+## Twilight sampling
+
+Below 15 km, the sky uses 48 depth intervals per 8 × 8 pixel block. The
+first 30 intervals span 60 km. Farther out, a single interval can cross
+the entire twilight gradient. Sampling only its midpoint can alternate
+warm and blue bands across an otherwise clear sky.
+
+During the low-sun portion of the march, each far interval that crosses
+air uses four ordered midpoints. [The shader](../shaders/includes/field/air.glsl)
+updates gas transmission after each midpoint. Cloud and hill shade are
+still evaluated once per interval and the stored depths stay fixed.
+Near shafts, the reflection map and the per-pixel path above 15 km keep
+their existing sampling.
+
+Run the [shaft test](../tests/shafts.cpp) without a display.
+
+```sh
+cmake --build build --target shafts_test
+ctest --test-dir build -R '^shafts$' -V
+```
+
+With a 9,602 m observer, the sun 11.74° below horizontal and a 30°
+azimuth offset, the test sweeps elevations from −2° to 10°. It compares
+single scattering through a clear column against 128 samples per interval.
+The RMS of relative RGB errors fell from 23.26% with one midpoint to
+4.61% with refinement. Inspect final pixels separately for color bands
+while panning and crossing 15 km at fixed exposure.
