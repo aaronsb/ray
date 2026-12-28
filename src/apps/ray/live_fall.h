@@ -25,7 +25,7 @@ struct RayRenderer::LiveFall {
     // Into the scene as it lies now, after the land has moved it.
     void place(VkCommandBuffer cmd);
     // The buffers of the graphics card are gone, so the next frame places all.
-    void release() { shown = 0, placed = false; }
+    void release() { shown = 0, placed = contact = false; }
     // Ground and trunks around the walker, so high above the ground. False while
     // they are not solid.
     bool surround(Walker& walker, float above);
@@ -56,6 +56,7 @@ struct RayRenderer::LiveFall {
     std::vector<Placed> rests;
     Vec placedFor{};         // the frame of the scene then
     bool placed = false;     // since the buffers are there
+    bool contact = false; // a support plane accompanies the submitted hull
     uint32_t shown = 0;      // that the shaders know of
     std::vector<uint32_t> moved; // the frame plus 1 in which each last moved, for lamps
     WalkerGround around;

@@ -392,6 +392,29 @@ of width `sigmaM`. Use these to check the plane, without applying an
 additional displacement. `clock` and `seconds` identify the phase time.
 This single plane describes that hull and instant only.
 
+### Local waterline
+
+For a single free hull on an open, continuous sea, the camera can test
+visibility against the plane used for immersion. A crest hides the hull
+and a trough reveals surfaces below the mean sea triangles. The camera
+query keeps the sea triangle for its colour and compares the corrected
+depth with the hull. The reflection pass reads this depth too. Its
+existing wave spectrum still supplies the optical slopes. This does not
+add a reflected image of the hull or refract the submerged part.
+
+`waves.contactPlane` reports whether Ray supplied that plane with the
+moving mesh. It requires a resolved non-calm sea, no lake or placed
+geometry, a gentle slope and a support plane within one bounding radius
+of the hull centre. The wave height must also fit within that radius.
+The camera fades displacement across one projected radius outside the
+hull bound, between 32 and 64 radii away and at grazing angles. These
+limits keep the secondary query local. Ordinary terrain, multiple
+bodies and calm water keep the mean-water intersection.
+
+Run `python3 tests/sea_contact.py OUTPUT` with a Vulkan display and Pillow.
+It pairs a crest and trough image with telemetry by frame number, then
+tests visibility of a red box where the two waterlines disagree.
+
 ### Sampling a held or advancing sea
 
 A local physics step samples the last submitted packet. During an explicit

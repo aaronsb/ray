@@ -446,6 +446,15 @@ int main() {
         for (int i = 0; i < 80; ++i) heaps.push_back({(i % 2 ? 1000.f : 0.f) + .6f * float(i % 5), .6f * float(i / 20), .6f * float(i % 4)});
         const BodyGroups two(heaps, 5, .5f), none;
         check(two.groups == 2 && two.first == 5 && two.count == 80 && two.end[0] == 40 && fits(two, heaps, .5f) && widest(two) < 5, "two heaps far apart are two small groups");
+        BodyGroups one({{2, 3, 4}}, 0, .5f), pair({{2, 3, 4}, {2, 4, 4}}, 0, .5f);
+        pair.support({0,1,0}, .1f, .02);
+        one.support({0,1,0}, .6f, .02);
+        one.support({0,1,0}, .1f, -.6);
+        one.support({0,1,0}, NAN, .02);
+        one.support({0,.8f,.6f}, .1f, .02);
+        check(one.contact[1] == 0 && pair.contact[1] == 0, "one nearby hull needs a bounded, gentle support plane");
+        one.support({0,1,0}, -.1f, -.02);
+        check(one.contact[1] == 1 && one.contact[3] == -.1f, "the signed distance to water survives the upload");
         // One body on its way from the first heap to the other.
         for (const float x : {5.f, 12.f, 500.f, 990.f})
             for (const bool early : {false, true}) {

@@ -10,6 +10,7 @@ layout(std430, binding=30) buffer Canopy {
     vec4 bodyBall[8]; // around each group: middle and radius
     uint bodyEnd[8];  // of each group in bodyOrder
     uint bodyOrder[128]; // which bodies, counted from the first
+    vec4 bodyContact; // scene normal, offset from bodyBall[0].xyz, zero when unsupported
     float airThick, airSkyShare;
     uint groundless;
     float airRadius; // datum in metres, including vacuum terrain
@@ -423,12 +424,34 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
 
+#ifdef BODY_PASS
+float seaLevelDepth = 0.; // keep the original triangle point for the underlay
+#endif
+
 // With the shadows of bodies that fall. Light on one of them is new in every
 // frame, since it turns.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     if (!bodies || bodyRange.z == 0u) return heldSun(p,n,sun,surface);
-    if (ofBody(surface)) return sunShareNow(p,sun);
+    if (ofBody(surface)) {
+#ifdef BODY_PASS
+        // A hull exposed in a trough is below the opaque mean triangles.
+        // Only the hull itself can shadow it on this open, unoccupied sea.
+        uint saved = meshMask;
+        if (bodyContact.y > 0.) meshMask = bodyMeshes;
+        float lit = sunShareNow(p,sun);
+        meshMask = saved;
+        return lit;
+#else
+        return sunShareNow(p,sun);
+#endif
+    }
     float share = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
+#ifdef BODY_PASS
+    // On this continuous sea the only local occluder is the hull.
+    // Lighting the displaced patch through its mean triangles would
+    // put the entire trough in shadow.
+    if (seaLevelDepth > 0.) return share;
+#endif
     if (share == 0.) return 0.;
     uint all = meshMask;
     meshMask = heldMeshes;
@@ -550,6 +573,25 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
 
 // The camera ray can still meet a lamp in front of the water.
 float seaDepth = 0.;
+#ifdef BODY_PASS
+// Near one free hull the ocean follows the same tangent plane as its
+// buoyancy solver. Beyond the hull silhouette fade the displaced water
+// depth out across one more projected radius. At grazing angles and far
+// away the footprint no longer constrains the visible surface well.
+vec2 waterContact(Ray ray) {
+    if (bodyContact.y == 0.) return vec2(0.);
+    vec3 d = bodyBall[0].xyz-ray.origin;
+    float r = bodyBall[0].w, along = dot(d,ray.direction);
+    if (along <= 0. || along > 64.*r) return vec2(0.);
+    float across = length(d-along*ray.direction);
+    if (across >= 2.*r) return vec2(0.);
+    float down = -dot(bodyContact.xyz,ray.direction);
+    if (down <= .2) return vec2(0.);
+    float t = -(dot(d,bodyContact.xyz)+bodyContact.w)/down;
+    if (t <= EPSILON) return vec2(0.);
+    return vec2(t, (1.-smoothstep(r,2.*r,across)) * (1.-smoothstep(32.*r,64.*r,along)) * smoothstep(.2,.4,down));
+}
+#endif
 
 // The color of a piece of land. Corners carry the mean color around them and
 // the size of a cell. Noise shifts the weights in between, so that borders look

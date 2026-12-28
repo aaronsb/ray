@@ -18,6 +18,16 @@ struct BodyGroups {
     uint32_t end[most]{};                                // of each group in order
     uint32_t order[bodies]{};                            // which bodies, counted from the first
 
+    // One continuous patch. The unit normal and signed distance from
+    // ball[0] to the support plane, in the current scene. Zero disables it.
+    float contact[4]{};
+    void support(const std::array<float, 3>& normal, float offset, double height) {
+        if (count != 1 || !(std::abs(offset) <= ball[0][3] && std::abs(height) <= ball[0][3])) return;
+        const auto [x,y,z] = normal;
+        if (!(y > .95f && std::abs(x*x+y*y+z*z-1.f) < 1e-4f)) return;
+        contact[0] = x, contact[1] = y, contact[2] = z, contact[3] = offset;
+    }
+
     BodyGroups() = default;
     // Of bodies at these places, none of which is larger than radius. They are
     // numbered as they come, or as `number` says.
@@ -65,3 +75,4 @@ struct BodyGroups {
         }
     }
 };
+static_assert(sizeof(BodyGroups) == 16*(2 + BodyGroups::most) + 4*(BodyGroups::most + BodyGroups::bodies));

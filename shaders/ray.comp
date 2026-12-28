@@ -1304,6 +1304,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     firstDepth = 0.;
 #ifndef ROOM_FIELD
     seaDepth = 0.;
+#ifdef BODY_PASS
+    seaLevelDepth = 0.;
+#endif
     discSeen = vec3(0.);
 #endif
     glass = false;
@@ -1426,6 +1429,15 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             }
 #endif
             meshMask = bounce == 0 ? 4u | (seenMeshes & bodyMeshes) : seenMeshes; // splats may stand in for the rest
+#ifdef BODY_PASS
+            vec2 contact = vec2(0.);
+            if (bounce == 0 && (thisPass == 0u || thisPass == 6u) && primaryMesh &&
+                (meshMask & bodyMeshes) != 0u && (pc.fieldFlags & seaFlag) != 0u)
+                contact = waterContact(ray);
+            // A combined closest-hit query would discard either the body
+            // below mean water or the triangle behind an exposed body.
+            if (contact.y > 0.) meshMask = 4u;
+#endif
 #ifdef LAKES
             float meshT = T_MAX;
             vec3 meshN = vec3(0.,1.,0.);
@@ -1435,6 +1447,26 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #endif
             hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,reach,pc.numMeshes,
                                           meshT,meshN,hitMatId,hitInstance,hitFace);
+#ifdef BODY_PASS
+            if (contact.y > 0.) {
+                if (hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u) {
+                    seaLevelDepth = meshT;
+                    meshT = mix(meshT, contact.x, contact.y);
+                    bodyMoves = true;
+                }
+                if (mayMeet(bodyBall[0].xyz,bodyBall[0].w,ray.origin,ray.direction,reach,0.)) {
+                    meshMask = bodyMeshes;
+                    float bt;
+                    vec3 bn;
+                    uint mat, inst, face;
+                    if (hitWorldTree(ray.origin,ray.direction,EPSILON,hitMesh ? meshT : reach,bt,bn,mat,inst,face)) {
+                        hitMesh = true;
+                        meshT = bt; meshN = bn; hitMatId = mat; hitInstance = inst; hitFace = face;
+                        seaLevelDepth = 0.;
+                    }
+                }
+            }
+#endif
             if (hitMesh) {
                 t = meshT;
                 normal = meshN;
@@ -1681,7 +1713,12 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifdef LAKES
             baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal);
 #else
+#ifdef BODY_PASS
+            baseColor = groundColor(seaLevelDepth > 0. && bounce == 0 ? ray.origin+seaLevelDepth*ray.direction : hitPoint,
+                                    hitInstance,hitFace,t,bounce == 0,normal);
+#else
             baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal);
+#endif
 #endif
         else if (manyInstances && hitMesh && bounce == 0 && canopyPlace.w > 0. && (meshInstances[hitInstance].flags & 16u) != 0u)
             baseColor = mat.through > 0. ? leafColor(hitPoint,baseColor,hitInstance,hitFace,t,normal) : barkColor(hitPoint,baseColor,hitInstance,t,normal);
@@ -2696,8 +2733,13 @@ void main() {
                 uint id = lensIndex(pixel+ivec2(x,y));
                 lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
 #ifndef ROOM_FIELD
-                if ((pc.fieldFlags & seaFlag) != 0u)
-                    lens[seaPixel(id)].surface = uint(seaDepth > 0. && seaDepth == firstDepth);
+                if ((pc.fieldFlags & seaFlag) != 0u) {
+                    uint mark = uint(seaDepth > 0. && seaDepth == firstDepth);
+#ifdef BODY_PASS
+                    if (mark != 0u && seaLevelDepth > 0.) mark = floatBitsToUint(seaDepth);
+#endif
+                    lens[seaPixel(id)].surface = mark;
+                }
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
                 if ((pc.fieldFlags & 4194304u) != 0u) {
                     lens[id].work = packLight(exposed(discSeen));

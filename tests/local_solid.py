@@ -70,7 +70,7 @@ def check(folder):
         assert math.hypot(*(mean(s["velocityWorldMps"][i] for s in settled) for i in range(3))) < .03
         w = b["waves"]
         assert w["status"] == "available" and w["densityKgM3"] == 1000
-        assert w["clock"] == "wind" and w["heightM"] == 0
+        assert w["clock"] == "wind" and w["heightM"] == 0 and not w["contactPlane"]
         fraction = mean(s["submergedFraction"] for s in settled)
         assert abs(fraction-.917) < .025
         print("Mean immersed", fraction, "mean centre in original scene", [x, y, z])

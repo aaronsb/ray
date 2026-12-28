@@ -224,6 +224,7 @@ QJsonObject RayRenderer::LiveFall::observations() const {
         QJsonObject waves{{"status",fluid ? "mean" : "absent"}};
         const auto xyz = [](const Vec& v) { return QJsonArray{v[0],v[1],v[2]}; };
         if (fluid) {
+            waves["contactPlane"] = contact && count() == 1;
             waves["atWorld"] = xyz(fluid->surface);
             waves["hullCenterWorld"] = xyz(fluid->hullCenter);
             waves["normalWorld"] = xyz(fluid->normal);
@@ -340,6 +341,7 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
     const auto tell = [&](const BodyGroups& bodies) {
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(bodies), &bodies, WorldTree::bodiesStart);
         shown = count();
+        contact = bodies.contact[1] > 0;
     };
     if (!count()) {
         if (shown) tell({});
@@ -369,7 +371,23 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         at.push_back({t.px, t.py, t.pz});
     }
     static_assert(BodyGroups::bodies == Fall::capacity);
-    tell({at, first, float(std::sqrt(3) * Fall::box), number});
+    BodyGroups group(at, first, float(std::sqrt(3) * Fall::box), number);
+    const auto& land = *r.m_land;
+    // Only a lone hull on open water. The ordinary primary ray can hit
+    // nothing else here. Use the actual fixed-step plane, including its
+    // footprint filter and clock, while the mesh interpolates between steps.
+    if (count() == 1 && group.count && land.sea && land.lakes.empty() &&
+        land.seaStats.heightRmsM > 0 && land.movable() && land.planet->fullSea()) {
+        const auto& fluid = fall->fluid(0);
+        if (fluid && fluid->localIndex < 0 && fluid->wave) {
+            const auto normal = land.frame.turned(fluid->normal);
+            const auto center = fall->body(0).at;
+            double offset = 0;
+            for (int i = 0; i < 3; ++i) offset += fluid->normal[i] * (fluid->surface[i] - center[i]);
+            group.support({normal.x(), normal.y(), normal.z()}, float(offset), fluid->wave->height);
+        }
+    }
+    tell(group);
     r.moveInstances(cmd, first + low, high - low + 1);
     r.m_treeDirty = true;
 }
