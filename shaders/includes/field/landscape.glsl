@@ -557,16 +557,26 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
         tone -= shown*.35*max(0.,over);
         rise -= shown*(k == 0 ? .9 : .75)*over*up;
     }
-    rise += .5*(1.-smoothstep(1.5,6.,pixel))*(broad.xyz+mid.xyz);
+    // worldNoise returns a derivative per cell. Relief with a height
+    // proportional to the cell width therefore has a constant slope
+    // weight. Share the slope variance among the six noise bands and four
+    // independent block tilts. A noise component has RMS ~.33, a tilt ~.58.
+    // At full resolution these weights give ~.09 RMS slope per axis.
+    const float relief = .10, tilt = .04;
+    rise += relief*(1.-smoothstep(1.5,6.,pixel))*(broad.xyz+mid.xyz);
     float size = 4.;
     for (int k=0; k<4; ++k, size *= .25) {
         float shown = 1.-smoothstep(.10,.4,pixel/size);
         if (shown <= 0.) break;
         // Blocks are worn round toward their joints, and not every joint is open.
         vec4 v = worldBlock(at+size*(.35*mid.xyz+broad.xyz),size,95u+uint(k)), rough = worldNoise(at,.5*size,99u+uint(k));
-        float open = 1.-smoothstep(0.,.05+.6*pixel/size,v.w);
-        rise += shown*(.20*smoothstep(0.,.25,v.w)*v.xyz+(k == 0 ? .30 : .24)*rough.xyz);
-        tone += shown*(.10*v.y+.45*(rough.w-.5)-.34*open*smoothstep(-.3,.6,v.x)*(k < 2 ? 1. : .6));
+        // A footprint straddling a joint sees less of either face. Widen
+        // the joint with that footprint while preserving its integrated tone.
+        float joint = .05+.6*pixel/size;
+        float open = (1.-smoothstep(0.,joint,v.w))*(.05/joint);
+        float face = smoothstep(0.,.20+joint,v.w);
+        rise += shown*(tilt*face*v.xyz + relief*rough.xyz);
+        tone += shown*(.10*face*v.y+.45*(rough.w-.5)-.34*open*smoothstep(-.3,.6,v.x)*(k < 2 ? 1. : .6));
     }
     return tone;
 }
@@ -646,6 +656,19 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         float height = standColor[4].w > 0. ? airHeight(p) : p.y;
         sum += rock*rockTone(at,turn*up,height,1.-smoothstep(.75,.93,level),pixel,own);
         rise += rock*own;
+    }
+    // Resolved grain on all solid ground, in the same wrapped world
+    // frame. Each layer fades with its projected footprint. Combine the
+    // slopes in planet axes before projecting onto the actual surface.
+    if (first && pixel < .6/64.) {
+        for (int k=0; k<2; ++k) {
+            float spacing = k == 0 ? 1./64. : 1./128.;
+            float shown = 1.-smoothstep(.15,.6,pixel/spacing);
+            if (shown <= 0.) break;
+            vec4 grit = worldNoise(at,spacing,117u+uint(k));
+            sum += .24*shown*(grit.w-.5);
+            rise += .045*shown*grit.xyz;
+        }
     }
     if (rise != vec3(0.)) {
         rise = rise*turn; // back to the scene

@@ -129,6 +129,27 @@ A mirror may look anywhere, so a scene with metal or glass keeps all plants up t
 
 Where splats already cover a pixel, the ray from the camera stops behind them. It does not look for what nobody can see.
 
+### Detail at walking height
+
+The closest terrain mesh has metre-scale cells. For smaller features the
+[ground shader](../shaders/includes/field/landscape.glsl) varies the color
+and the normal used for lighting. Its samples stay in planet coordinates
+when the camera moves. Two grain layers with spacings of 15.6 and 7.8 mm
+fade as the projected width of a pixel grows from 15% to 60% of their
+spacing. The estimate includes the angle at which the ray meets the ground.
+
+A small slope can turn a surface away from a low sun. Adding many large
+slopes to the same point once made lit ground look full of dark holes.
+Ray now weights the smooth noise and the tilt of the blocks together.
+For six independent noise bands and four random tilts, the estimated
+root mean square slope along one axis is about 0.09 before the effect of
+layering and fine grain. This is a visual estimate. The color of the
+ground still controls how much of the block texture is present.
+
+Near a joint the tilt fades and the joint widens with the pixel footprint.
+Its contrast falls as its width grows. These details affect shading only.
+The walker and shadow rays use the same geometry as before.
+
 ## Air and clouds
 
 The air dims what is behind it and adds light of its own. To add that up for each pixel would take many steps. The light in the air changes slowly from pixel to pixel, though. So Ray follows one ray for each block of 8 × 8 pixels, stores the sum at 16 distances, and every pixel and splat reads between them. Above 15 km the air is a thin layer far below, and there each pixel follows its own ray.
