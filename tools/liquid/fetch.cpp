@@ -50,7 +50,6 @@ static PlanetSpec terrain(std::string_view name) {
     }
     if (!tail.empty() || spec.name() != name || !PlanetSpec::validSea(spec.sea))
         throw std::runtime_error("Use a copied address on a built-in Ray planet");
-    if (!spec.sea) throw std::runtime_error("This planet has no sea. Addresses do not encode individual lakes");
     return spec;
 }
 
@@ -124,9 +123,39 @@ static double number(const char* arg, double lo, double hi, const char* error) {
     return value;
 }
 
+// An exact radial query on the built-in terrain. Keep the filter scale
+// distinct from the footprint and leave phase and material to the caller.
+static QJsonObject point(int argc, char** argv) {
+    if (argc != 5 && argc != 6)
+        throw std::runtime_error("Use wind_fetch --point TERRAIN LAT LON [CELL_M]");
+    const auto spec = terrain(argv[2]);
+    Place at;
+    at.latitude = number(argv[3], -90, 90, "Latitude must be between -90 and 90 degrees");
+    at.longitude = number(argv[4], -180, 180, "Longitude must be between -180 and 180 degrees");
+    const double cell = argc == 6 ? number(argv[5], .01, 100000, "Cell width must be between 0.01 and 100000 m") : step / 2;
+    const auto planet = planetOf(spec);
+    const double ground = planet.height(place_math::Axes(at).up, cell);
+    const double level = planet.seaLevel();
+    if (!std::isfinite(ground) || !std::isfinite(level))
+        throw std::runtime_error("Terrain height unavailable");
+    const bool sea = level != Planet::none, covered = sea && ground <= level;
+    QJsonObject data{{"provider", "ray.terrain"}, {"revision", 1}, {"terrain", QString::fromStdString(spec.name())},
+                     {"latitudeDeg", at.latitude}, {"longitudeDeg", at.longitude}, {"radiusM", 0}, {"cellM", cell},
+                     {"referenceRadiusM", Planet::radius}, {"seaFraction", spec.sea}, {"groundM", ground},
+                     {"seaLevelM", sea ? QJsonValue(level) : QJsonValue::Null}, {"seaCovered", covered},
+                     {"depthM", covered ? level - ground : 0.}};
+    if (planet.fullSea()) data["assumedDepthM"] = Planet::assumedDepth;
+    return data;
+}
+
 int main(int argc, char** argv) try {
+    if (argc > 1 && std::string_view(argv[1]) == "--point") {
+        std::cout << QJsonDocument(point(argc, argv)).toJson(QJsonDocument::Compact).constData() << '\n';
+        return 0;
+    }
     if (argc != 3 && argc != 7)
-        throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]");
+        throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]\n"
+                                 "    wind_fetch --point TERRAIN LAT LON [CELL_M]");
     std::string why;
     const auto place = Place::read(argv[1], &why);
     if (!place) throw std::runtime_error(why);
@@ -143,6 +172,7 @@ int main(int argc, char** argv) try {
         if (!ok || toward < 0 || toward > 359) throw std::runtime_error("Expected a whole compass bearing from 0 to 359");
     }
     const auto spec = terrain(place->body);
+    if (!spec.sea) throw std::runtime_error("This planet has no sea. Addresses do not encode individual lakes");
     const auto planet = planetOf(spec);
     const place_math::Axes axes(*place);
     QByteArray map(side * side, 0);

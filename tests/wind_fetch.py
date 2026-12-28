@@ -20,6 +20,42 @@ def sample(address, *args):
 
 
 class Fetch(unittest.TestCase):
+    def test_selected_point(self):
+        terrain = coast.split("@")[0]
+        dry = sample("--point", terrain, 27.6936909, -86.8752053, 2)
+        # This point lies 900 m along the saved camera's bearing. A point
+        # query must never move a dry selection to this nearby patch of sea.
+        wet = sample("--point", terrain, 27.697865396337683, -86.86737370363295, 2)
+        for point in (dry, wet):
+            self.assertEqual((point["provider"], point["revision"], point["terrain"]), ("ray.terrain", 1, terrain))
+            self.assertEqual((point["radiusM"], point["cellM"], point["referenceRadiusM"]), (0, 2, 6371000))
+            self.assertEqual(point["seaFraction"], .11)
+            self.assertNotIn("map", point)
+        self.assertEqual((dry["latitudeDeg"], dry["longitudeDeg"]), (27.6936909, -86.8752053))
+        self.assertIs(dry["seaCovered"], False)
+        self.assertEqual(dry["depthM"], 0)
+        self.assertGreater(dry["groundM"], dry["seaLevelM"])
+        self.assertEqual(dry["seaLevelM"], wet["seaLevelM"])
+        self.assertIs(wet["seaCovered"], True)
+        self.assertGreater(wet["depthM"], 0)
+        self.assertAlmostEqual(wet["depthM"], wet["seaLevelM"] - wet["groundM"])
+
+    def test_uniform_and_invalid_points(self):
+        land = sample("--point", "1", 0, 0)
+        self.assertIsNone(land["seaLevelM"])
+        self.assertIs(land["seaCovered"], False)
+        self.assertEqual(land["cellM"], 16)
+        sea = sample("--point", "1-plates-sea1", 90, 180)
+        self.assertEqual(sea["seaLevelM"], 0)
+        self.assertIs(sea["seaCovered"], True)
+        self.assertEqual(sea["depthM"], sea["assumedDepthM"])
+        for args in [("--point", "1-map-unknown", 0, 0), ("--point", "1", 91, 0),
+                     ("--point", "1", 0, -181), ("--point", "1", 0, "nan"),
+                     ("--point", "1", 0, 0, 0), ("--point", "1", 0), ("1@0,0,0", 9)]:
+            result = subprocess.run([sampler, *map(str, args)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+
     def test_legacy_and_extended(self):
         before = sample(ocean, 9)
         after = sample(ocean, 9, 9.81, 1000, .0728, 0)
