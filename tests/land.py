@@ -80,6 +80,32 @@ def disc(picture, size=None, like=None):
     return list((inside.resize((size, size), Image.Resampling.BOX) if size else inside).getdata())
 
 
+def test_terrain_pipelines(directory):
+    """Use a projected pupil as well as the primary view on the same terrain."""
+    source = directory / "terrain.scene"
+    source.write_text(f'(include "{MEADOW.with_name("planet.scene").resolve()}")\n'
+                      '(wind (speed 0) (azimuth 115))\n'
+                      '(render (aperture 0.02) (focus-distance 500))\n')
+    pictures = []
+    for mode in ("1", "0"):
+        image = directory / f"terrain-{mode}.png"
+        env = gpu.environment(RAY_TERRAIN_PIPELINES=mode, RAY_LOG_SHADER_TIMING="1", RAY_ONE_SHADER="0")
+        run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", "48",
+                              "--screenshot", str(image)], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=240)
+        gpu.check(run, image)
+        passes = set(re.findall(r"variant=terrain pass=(-?\d+) .*result=0", run.stdout))
+        assert passes == (set("-1 0 2 6 9 25 26 29 30 31 35".split()) if mode == "1" else set()), run.stdout
+        with Image.open(image) as shot:
+            pictures.append(shot.convert("RGB"))
+    found = blocks(*pictures)
+    mean = sum(found) / len(found)
+    high = found[len(found) * 99 // 100]
+    print(f"terrain pipelines, mean block difference {mean:.2f}, 99th percentile {high:.1f}")
+    assert max(ImageStat.Stat(pictures[0]).mean) > 20, "empty terrain picture"
+    assert mean < 1.5 and high < 10, "terrain and general shaders disagree"
+
+
 def test_shared_picture(directory):
     # Three shaders draw one picture. A block that none of them draws stays
     # black, and one that the wrong one draws loses glass or light.
@@ -578,7 +604,7 @@ def test_same_light_at_every_start(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
+        for test in (test_terrain_pipelines, test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
                      test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,

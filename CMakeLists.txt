@@ -75,6 +75,9 @@ set(SHADERS
 # Sets COMPILE to the commands that make `to` from ray.comp, with more options for glslc.
 function(compile_ray to)
     set(RAY ${SHADER_SOURCE_DIR}/ray.comp)
+    if("-DPLAIN_TERRAIN" IN_LIST ARGN)
+        list(PREPEND OPTIMIZE --eliminate-dead-branches --eliminate-dead-functions --eliminate-dead-code-aggressive --compact-ids)
+    endif()
     set(COMMON ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
     if(SPIRV_OPT)
         set(COMPILE COMMAND ${GLSLC} -O0 ${COMMON} ${RAY} -o ${to}.raw
@@ -116,6 +119,25 @@ foreach(PASS ${BODY_PASSES})
             COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
     endif()
     add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")
+    list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
+endforeach()
+
+# The worker pool uses one small module per terrain pass and a dynamic
+# version for all remaining work. Fold constant branches *before* the
+# optimizer inlines the general ray tracer into every module.
+foreach(PASS full 0 2 6 9 25 26 29 30 31 35 36 37)
+    set(SHADER_SPV ${SHADER_BINARY_DIR}/terrain-${PASS}.spv)
+    set(FLAGS -DPLAIN_TERRAIN)
+    if(NOT PASS STREQUAL "full")
+        list(APPEND FLAGS -DTERRAIN_PASS=${PASS})
+    endif()
+    if(PASS STREQUAL "37")
+        list(APPEND FLAGS -DLAKES)
+    endif()
+    compile_ray(${SHADER_SPV} ${FLAGS})
+    add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE}
+        DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
+        COMMENT "Compiling ray.comp for terrain, pass ${PASS}")
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
 

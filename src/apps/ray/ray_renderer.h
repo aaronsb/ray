@@ -458,7 +458,7 @@ private:
     QElapsedTimer m_makingSince;
     bool m_timeFirstSubmit = false;
     void makePipeline(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool terrain = false);
     std::function<VkPipeline()> pipelineMaker(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
@@ -881,7 +881,7 @@ private:
     uint32_t m_meterMicros = 16667;
 
     // Helpers
-    VkShaderModule createShaderModule(const QString& path);
+    VkShaderModule createShaderModule(const QString& path, bool optional = false);
     void createStorageImage();
     void createSceneBuffers();
     void createMeshBuffers();

@@ -5,7 +5,7 @@
 Ray reads the compiled SPIR-V files once on a worker after argument
 parsing. The fingerprint and all Vulkan modules use the same immutable
 bytes for the life of the process, including scene changes and device
-recreation. This costs about 16 MiB of host memory for the current
+recreation. This costs about 20 MiB of host memory for the current
 shader set. The exact size depends on the build.
 Once Vulkan selects a device, a second task can look up the corresponding
 pipeline cache while Ray prepares the scene. The first pipeline batch waits
@@ -156,3 +156,37 @@ On native Wayland configure with `-DRAY_WAYLAND_FEEDBACK=ON` and set
 `RAY_LOG_PRESENTATION=1` at runtime for `presented`.
 Ray adds the compositor's request-to-presentation interval to the request
 time on Ray's clock. On X11 or without feedback, check the recorded desktop.
+
+## Plain terrain pipelines
+
+When the terrain owns the entire visible geometry, Ray can decide at
+build time which paths are unreachable. CMake compiles the same
+`ray.comp` into small modules for the existing display, air, splat,
+distant and sea passes. It also builds the camera passes for gloss (2),
+the lens pupil (6) and antialiasing (9). These join the primary rays (0).
+A shared support module handles the remaining work, including light field
+updates, post-processing and export. The moving-body variants still take
+over their passes when the scene needs them.
+
+Ray checks eligibility for every renderer, including after scene changes.
+It requires the existing matte terrain path with a world tree. Placed
+geometry, a floor, lakes, emissive or local lights, standalone dynamics
+and animation tracks all keep the original pipelines. Sea optics can
+use their dedicated pass. `RAY_TERRAIN_PIPELINES=0` forces the original
+path for comparison. `RAY_ONE_SHADER=1` also bypasses this optimization.
+
+If an optional module is absent from the startup catalog or a driver
+rejects it, Ray logs the failure and tries the original module. A failed
+required camera pipeline cannot continue with the support shader alone.
+
+The 13 terrain modules added about 3.8 MiB to the in-memory catalog on
+the development build. They participate in the existing fingerprint.
+Rebuilds that change these bytes or the pipeline ABI start with a fresh
+Ray cache. The switch itself does not change the key. A cache primed on
+one path may still need to compile the other path on first use.
+
+For the visual comparison, `tests/land.py` renders the same terrain
+through a finite pupil with both settings. The check verifies successful
+pass creation and compares image blocks to tolerate minor differences
+in tile refinement. Time first submission and framebuffer availability
+separately using the startup journey.
