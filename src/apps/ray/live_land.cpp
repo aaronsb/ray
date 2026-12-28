@@ -1394,15 +1394,12 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
 std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     // The origin of the waves follows the camera in steps, or their phases
     // would outgrow a float. Each wave keeps its phase at every place.
-    // The spectrum is constant in east/south at its anchor. Rotate both the
-    // resolved waves and the angular distribution as the scene origin moves.
-    const auto turn = anchoredWaves() ? shoreline->turn(frame) : SeaWindSample::Turn{};
     if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
-        for (auto* waves : {&this->waves, &seaWaves})
-            for (auto& w : waves->list) {
-                const auto k = waves == &seaWaves ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
-                w.phase = std::remainder(w.phase + k[0] * away.x() + k[1] * away.z(), 2 * M_PI);
-            }
+        for (auto* waves : {&this->waves, &seaWaves}) {
+            if (waves == &seaWaves && anchoredWaves()) continue;
+            for (auto& w : waves->list)
+                w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
+        }
         wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
     }
     std::vector<float> out(lakeBytes / 4);
@@ -1411,6 +1408,9 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     out[2] = float(waves.x), out[3] = float(waves.z), out[4] = float(waves.alongRest), out[5] = float(waves.acrossRest);
     const auto from = frame.toScene(wavesFrom);
     out[6] = from.x(), out[7] = from.z();
+    // Reconstruct anchored waves from their original phase on the sea.
+    // Integrating camera travel across rotating tangent frames drifts.
+    const auto turn = anchoredWaves() ? shoreline->turn(frame, from) : SeaWindSample::Turn{};
     for (size_t i = 0; i < lakes.size(); ++i) {
         const auto& lake = lakes[i];
         const auto at = frame.toScene(lake.middle);
@@ -1443,7 +1443,8 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         for (const auto& w : *list) {
             const auto k = ocean ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
             *next++ = float(k[0]), *next++ = float(k[1]), *next++ = float(w.slope);
-            *next++ = float(std::remainder(w.phase - w.speed * seconds, 2 * M_PI));
+            const double phase = ocean ? turn.phaseAtOrigin(k, w.phase) : w.phase;
+            *next++ = float(std::remainder(phase - w.speed * seconds, 2 * M_PI));
         }
         to += mostWaves * 4;
     }

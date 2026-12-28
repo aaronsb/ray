@@ -52,10 +52,27 @@ int main() {
         // Verify the inverse of the shader tangent transform after moving frames.
         const place_math::Axes basis(sample.anchor);
         for (auto f : {start, LandFrame::above(sample.anchor.world()), LandFrame::above({0,r,0})}) {
-            const auto east = sample.turn(f).apply(1,0);
+            const auto east = sample.turn(f, {}).apply(1,0);
             const auto up = f.turned(basis.up);
             const double bend = (east[0] * up.x() + east[1] * up.z()) / (1 + up.y());
             CHECK((QVector3D(east[0],0,east[1]) - float(bend) * (up + QVector3D(0,1,0)) - f.turned(basis.east)).length() < 1e-6);
+        }
+        // Recover the same phase at the sea surface after rebasing the
+        // scene and after shifting the wave origin independently of it.
+        Place surface = sample.anchor;
+        surface.height = coast.seaLevel();
+        const auto home = LandFrame::above(surface.world());
+        constexpr double phase = .43, omega = 4.15, seconds = 17.5;
+        for (auto f : {home, LandFrame::above(home.toWorld({18000,0,-12000})), home}) {
+            const auto point = f.toScene(surface.world());
+            for (auto origin : {QVector3D{}, QVector3D(3200,0,-2100), point}) {
+                const auto turn = sample.turn(f, origin);
+                const auto k = turn.apply(1.37, -.81);
+                const auto uploaded = float(std::remainder(turn.phaseAtOrigin(k, phase) - omega * seconds, 2 * M_PI));
+                const auto at = point - origin;
+                const float observed = float(k[0]) * at.x() + float(k[1]) * at.z() + uploaded;
+                CHECK(std::abs(std::remainder(observed - (phase - omega * seconds), 2 * M_PI)) < .01);
+            }
         }
         const Planet full(5, 1);
         CHECK(SeaWindSample(request, full, true).fetch.edge);

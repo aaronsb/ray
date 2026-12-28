@@ -40,6 +40,7 @@ struct SeaWindSample {
         if (!fetch.valid) { status = visited.empty() ? "outside" : "dry"; return; }
         status = "applied";
         anchor = center;
+        anchor.height = planet.seaLevel();
         if (input.east || input.north) {
             const auto up = direction(input.east, input.north);
             anchor.latitude = parametric::globe::latitude(up) / place_math::degree;
@@ -52,11 +53,17 @@ struct SeaWindSample {
     // exact antipode the transport is ambiguous and the anchor is out of view.
     struct Turn {
         double x = 1, z = 0;
+        double dx = 0, dz = 0;
         std::array<double, 2> apply(double east, double south) const {
             return {x * east - z * south, z * east + x * south};
         }
+        // lakeSlope adds k dot (point - origin). The two offsets cancel at
+        // the anchor regardless of which frames the camera passed through.
+        double phaseAtOrigin(const std::array<double, 2>& k, double phase) const {
+            return phase + k[0] * dx + k[1] * dz;
+        }
     };
-    Turn turn(const LandFrame& frame) const {
+    Turn turn(const LandFrame& frame, QVector3D origin) const {
         const place_math::Axes axes(anchor);
         const double pole = 1 + land_math::dot(frame.axis[1], axes.up);
         if (pole < 1.e-10) return {};
@@ -65,6 +72,9 @@ struct SeaWindSample {
             return land_math::dot(frame.axis[k], axes.east) - bend * land_math::dot(frame.axis[k], axes.up);
         };
         const double x = part(0), z = part(2), length = std::hypot(x, z);
-        return {x / length, z / length};
+        const double radius = parametric::Planet::radius + anchor.height;
+        return {x / length, z / length,
+                origin.x() - radius * land_math::dot(frame.axis[0], axes.up),
+                origin.z() - radius * land_math::dot(frame.axis[2], axes.up)};
     }
 };
