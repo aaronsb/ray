@@ -28,6 +28,31 @@ int main() {
         CHECK(std::abs(half.longitude - 45) < 1e-8);
         CHECK(std::abs(half.height - (10 + .22 * datum * M_PI/2)) < 1e-6);
     }
+    {
+        // Recorded from walking height to a vertical orbit at 30 mm.
+        const Place grove{"1-plates-sea0.34",39.274526767793795,-70.92221644839229,
+                          15.970027866773307,269.99976543396224,4.000774649598475};
+        const Place orbit{grove.body,39.2745268,-70.9222164,5000000,90,-80};
+        constexpr double datum = 6371000.;
+        const Journey up(grove,orbit,datum,.8), down(orbit,grove,datum,.8);
+        const auto gap = [](const Place& p) {
+            return p.pitch + std::acos(datum/(datum+p.height))/place_math::degree;
+        };
+        for (int i=0; i<=200; ++i) {
+            const double t = i / 200.;
+            const auto p = up.sample(t), q = down.sample(1.-t);
+            CHECK(gap(p) <= gap(grove) + 1e-6);
+            CHECK(std::abs(p.pitch - q.pitch) < 1e-6);
+        }
+        // A deliberate sky view, including the same start through a long
+        // lens that excludes the horizon, keeps its original angular ease.
+        auto sky = grove;
+        sky.pitch = 65.;
+        for (const auto& route : {Journey(sky,orbit,datum,.8), Journey(grove,orbit,datum,.1)}) {
+            CHECK(std::abs(route.sample(.5).pitch - .5*(route.start.pitch + orbit.pitch)) < 1e-6);
+            CHECK(route.sample(0) == route.start && route.sample(1) == orbit);
+        }
+    }
     const double r = Planet::radius;
     const LandFrame start = LandFrame::above(Planet::start);
     for (const Vec& place : {Planet::start, Vec{r, 0, 0}, Vec{0, r, 0}, Vec{0, -r, 0}, Vec{3, r, 1}, Vec{-r, r, r}}) {

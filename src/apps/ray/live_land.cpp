@@ -808,7 +808,7 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
         r.m_walkWaits.reset();
         r.m_waitToHover = false;
-        journey.emplace(*place(), to, frame.radius);
+        journey.emplace(*place(), to, frame.radius, r.m_camera.filmScale);
     } else {
         journey.reset();
         going = to;

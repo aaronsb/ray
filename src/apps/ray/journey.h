@@ -9,7 +9,7 @@
 struct Journey {
     using Vec = Place::Vec;
     Place start, finish;
-    double radius;
+    double radius, halfView;
     Vec origin, along;
     double arc, seconds, startOffset, endOffset, elapsed = 0;
 
@@ -18,7 +18,8 @@ struct Journey {
         return t*t*t*(10. + t*(-15. + t*6.));
     }
 
-    Journey(const Place& a, const Place& b, double datum = parametric::Planet::radius) : start(a), finish(b), radius(datum) {
+    Journey(const Place& a, const Place& b, double datum = parametric::Planet::radius, double filmScale = .8)
+        : start(a), finish(b), radius(datum), halfView(std::atan(.5*filmScale) / place_math::degree) {
         using namespace land_math;
         origin = place_math::Axes(a).up;
         const auto end = place_math::Axes(b).up;
@@ -61,10 +62,19 @@ struct Journey {
         };
         const auto blend = [t](double a, double b) { return a + ease(t)*(b-a); };
         const double span = disc(p.height);
-        const double a = (90. + start.pitch) / disc(start.height);
-        const double b = (90. + finish.pitch) / disc(finish.height);
-        const double pitch = a >= 0 && a < 1 && b >= 0 && b < 1
-            ? -90. + span*blend(a,b) : blend(start.pitch,finish.pitch);
+        // A near-horizon composition can also include the body below
+        // the central ray. Preserve the angular gap above the limb rather
+        // than magnifying it with the disc. Fade to ordinary sky motion
+        // as the limb reaches the lower edge of either endpoint's view.
+        const double first = disc(start.height), last = disc(finish.height);
+        const double a = 90. + start.pitch, b = 90. + finish.pitch;
+        const double above = std::max({0., a-first, b-last});
+        const auto projected = [span](double offset, double disc) {
+            return offset <= disc ? span*(offset/disc) : span + (offset-disc);
+        };
+        const double tracked = -90. + blend(projected(a,first),projected(b,last));
+        const double sky = halfView > 0 ? ease(2.*above/halfView - 1.) : 1.;
+        const double pitch = tracked + sky*(blend(start.pitch,finish.pitch) - tracked);
         const double cruise = -std::clamp(90. - span + 12., 24., 90. - std::min(1., .25*span));
         p.pitch = pitch + weight*(cruise-pitch);
         return p;
