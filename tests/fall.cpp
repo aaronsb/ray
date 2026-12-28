@@ -58,6 +58,20 @@ struct Space : Solids {
 static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(seconds * 60)); ++k) f.advance(1. / 60); }
 
 int main() {
+    {
+        struct Shallows : Ramp {
+            std::optional<Fluid> fluid(const Vec&) const override {
+                return Fluid{{0,.04,0}, {0,1,0}, 1000.};
+            }
+        };
+        Fall hull(std::make_shared<Shallows>());
+        hull.wait = true;
+        hull.drop(Kind::Ball, {2,.45,3});
+        run(hull, 8);
+        const auto b = hull.body(0);
+        check(b.rests && b.submerged && *b.submerged > 0 && *b.submerged < .1,
+              "a partially immersed ball can rest on a shallow bottom");
+    }
     // The middle of the world, and places on a ball as big as the Earth.
     const Vec places[] = {{0, 0, 0}, {-803315, 4401634, 4535646}, {4900000, -1200000, -3900000}};
     double rolled[3]{}, bounced[3]{};

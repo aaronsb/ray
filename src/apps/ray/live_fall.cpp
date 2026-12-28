@@ -1,4 +1,5 @@
 #include "live_fall.h"
+#include <QJsonArray>
 #include "launch.h"
 #include "world_tree.h"
 #include "mesh/tessellate.h"
@@ -112,9 +113,17 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         return r.startBodyShaders(true), r.lookAgain(), true;
     }
     const auto& land = *r.m_land;
-    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
     if (!fall) {
-        fall = std::make_unique<Fall>(solids, pot);
+        // The walker keeps its own surface collision cache. Only moving
+        // objects need the submerged terrain of an open sea.
+        std::shared_ptr<const LandSolids> ground;
+        if (land.sea && land.planet && !land.planet->frozenSea())
+            ground = std::make_shared<LandSolids>(land.land, land.planet, land.gravity, land.sea->liquid.density);
+        else {
+            if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet, land.gravity);
+            ground = solids;
+        }
+        fall = std::make_unique<Fall>(ground, pot);
         if (bounce >= 0) fall->bounce = bounce;
     }
     Vec3 eye;
@@ -142,6 +151,19 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
     return true;
 }
 
+// Explicit site query only. The local clock advances independently of
+// scene animation. Immersion is sampled at the most recent physics step.
+QJsonObject RayRenderer::LiveFall::observations() const {
+    QJsonArray samples;
+    for (size_t k = 0; k < count(); ++k) {
+        const auto b = fall->body(k);
+        samples.append(QJsonObject{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]},
+            {"ageSeconds",b.age}, {"rests",b.rests}, {"massKg",b.massKg}, {"volumeM3",b.volumeM3},
+            {"submergedFraction", b.submerged ? QJsonValue(*b.submerged) : QJsonValue(QJsonValue::Null)}});
+    }
+    return {{"pending",bool(waiting)}, {"running",running()}, {"bodies",samples}};
+}
+
 std::string RayRenderer::LiveFall::tell() const {
     if (waiting && !count()) return "Throwing gets ready. Nothing is there yet.";
     if (!count()) return "Nothing has been dropped.";
@@ -156,6 +178,10 @@ std::string RayRenderer::LiveFall::tell() const {
         snprintf(line, sizeof(line), "%u %s, %.2f m from the camera, %.2f m/s, %.2f s after its drop%s\n", i, names[size_t(b.kind)], std::sqrt(dot(d, d)),
                  std::sqrt(dot(b.velocity, b.velocity)), b.age, b.rests ? ", at rest" : "");
         text += line;
+        if (b.submerged) {
+            snprintf(line, sizeof(line), "  %.2f%% of collision volume submerged\n", 100. * *b.submerged);
+            text += line;
+        }
     }
     return text + std::to_string(count()) + (count() == 1 ? " body in all." : " bodies in all.");
 }

@@ -366,7 +366,7 @@ int main() {
         printf("%d of 12 second places lie lower than the first\n", lower);
         check(lower >= 3 && !caught, "no ground stays in the air when the scene has moved");
     }
-    // A sea is as solid as it looks. Nothing sinks to the ground below it.
+    // Walkers can stand on the surface. Dropped objects displace a stated liquid.
     {
         const std::optional<Planet> wet(std::in_place, 1, .5);
         Vec at{};
@@ -382,7 +382,36 @@ int main() {
         run(f, 5);
         const double over = size(f.body(0).at) - Planet::radius - wet->seaLevel();
         printf("On the sea a ball lies %.3f m above its level\n", over);
-        check(std::abs(over - Fall::ball) < .02, "a ball comes to rest on the sea");
+        check(std::abs(over - Fall::ball) < .02, "walker collision retains the sea plane");
+        check(!LandSolids(land, wet, 9.81, 0.).fluid(at), "zero density keeps the solid floor");
+        check(!LandSolids(land, wet, 9.81, NAN).fluid(at), "nonfinite density keeps the solid floor");
+        const std::optional<Planet> dry(std::in_place, 1, 0.);
+        check(!LandSolids(land, dry, 9.81, 1000.).fluid(at), "a dry world has no liquid");
+        const auto ice = wet->iced(Planet::Small{1,1,1});
+        check(!LandSolids(land, ice, 9.81, 1000.).fluid(at), "ice has no free liquid surface");
+        for (double density : {1000., 200., 70.}) {
+            const double gravity = density == 200. ? 1.6 : 9.81;
+            Fall floating(std::make_shared<LandSolids>(land, wet, gravity, density));
+            floating.wait = true;
+            floating.drop(Kind::Ball, raised(at, 2), {});
+            run(floating, 10);
+            // The impact starts a damped oscillation, especially under weak
+            // gravity. Check displacement averaged over several cycles.
+            double fraction = 0;
+            constexpr int samples = 20 * 60;
+            for (int n = 0; n < samples; ++n) {
+                floating.advance(1./60);
+                fraction += floating.body(0).submerged.value_or(-1) / double(samples);
+            }
+            const auto body = floating.body(0);
+            const double wanted = 8. / (density * (4./3.) * M_PI * std::pow(Fall::ball, 3));
+            const double height = size(body.at) - Planet::radius - wet->seaLevel();
+            printf("density %.0f, gravity %.2f, mean submerged %.4f, centre %.3f m\n", density, gravity, fraction, height);
+            if (wanted < 1)
+                check(std::abs(fraction - wanted) < .025 && std::abs(height) < Fall::ball,
+                      "an immersed hull displaces its mass in liquid");
+            else check(fraction > .99 && height < -2, "a denser body sinks below the surface");
+        }
     }
     if (failures) return printf("%d failed\n", failures), 1;
     printf("land solids ok\n");

@@ -169,6 +169,9 @@ struct Fall::Impl {
     struct Item {
         Kind kind;
         JPH::Body* body = nullptr;
+        std::optional<float> submerged;
+        bool supported = false;
+        JPH::Vec3 residual = JPH::Vec3::sZero();
         JPH::RVec3 before;  // one step ago
         JPH::Quat turned;
         JPH::Vec3 speed, pull; // at the start of the step, and gravity
@@ -359,6 +362,35 @@ struct Fall::Impl {
         i.due = now + (all ? wait / 2 + number % (wait / 2) : soon);
     }
 
+    void displace(Item& i, double kg) {
+        i.submerged.reset();
+        i.residual = JPH::Vec3::sZero();
+        const auto liquid = solids->fluid(place(i));
+        if (!liquid || !(liquid->density > 0) || !std::isfinite(liquid->density)) return;
+        // Use the same convex shape and mass as contacts. Jolt accepts a
+        // density ratio. Its buoyancy acts at the displaced volume's centre.
+        float total, wet;
+        JPH::Vec3 center;
+        const auto normal = narrow(liquid->normal);
+        const float length2 = normal.LengthSq();
+        if (!(length2 > 0) || !std::isfinite(length2)) return;
+        for (auto x : liquid->surface) if (!std::isfinite(x)) return;
+        i.body->GetSubmergedVolume(in(liquid->surface), normal.Normalized(), total, wet, center);
+        if (!(total > 0)) return;
+        i.submerged = std::clamp(wet / total, 0.f, 1.f);
+        if (!(wet > 0)) return;
+        const float ratio = float(liquid->density * total / kg);
+        if (!(ratio > 0) || !std::isfinite(ratio)) return;
+        // Low gravity can keep a bobbing hull within the default sleep
+        // tolerance for an entire half-cycle. Wait for buoyant balance.
+        // A bed or another body may be carrying the remaining weight.
+        i.residual = i.pull * (1.f - ratio * wet / total);
+        if (!i.supported && wet < total && i.pull.LengthSq() > 0 && i.speed.LengthSq() < .25f &&
+            std::abs(ratio * wet / total - 1.f) > .025f)
+            i.body->ResetSleepTimer();
+        i.body->ApplyBuoyancyImpulse(total, wet, center, ratio, .5f, .01f, JPH::Vec3::sZero(), i.pull, float(tick));
+    }
+
     void step() {
         ++now;
         if (!hanging.empty())
@@ -373,7 +405,13 @@ struct Fall::Impl {
             auto& i = items[k];
             if (now >= i.due) look(k);
             i.before = i.body->GetPosition(), i.turned = i.body->GetRotation(), i.speed = i.body->GetLinearVelocity(), i.stepped = now;
-            if (!i.hangs) i.body->AddForce(i.pull * float(mass[size_t(i.kind)]));
+            if (!i.hangs) {
+                const auto kg = mass[size_t(i.kind)];
+                displace(i, kg);
+                // The instantaneous liquid impulse is not a collision.
+                i.speed = i.body->GetLinearVelocity();
+                i.body->AddForce(i.pull * float(kg));
+            }
         }
         if (awake.empty()) return;
         if (const int want = std::clamp(own.threads, 1, 8) - 1; !jobs || want != workers) {
@@ -393,11 +431,20 @@ struct Fall::Impl {
         const uint32_t count = std::min(contacts.count.load(), uint32_t(contacts.records.size()));
         const auto first = contacts.records.begin(), last = first + count;
         support.resize(items.size());
-        for (const auto k : awake) support[k] = JPH::Vec3::sZero();
+        for (const auto k : awake) {
+            support[k] = JPH::Vec3::sZero();
+            items[k].supported = false;
+        }
         bool fresh = false;
         for (auto r = first; r != last; ++r) {
             fresh |= r->fresh;
             if (!r->b) support[r->a - 1] += r->normal;
+            auto& a = items[r->a - 1];
+            if (a.submerged && a.residual.Dot(r->normal) < 0) a.supported = true;
+            if (r->b) {
+                auto& b = items[r->b - 1];
+                if (b.submerged && b.residual.Dot(r->normal) > 0) b.supported = true;
+            }
         }
         // Grass and soil give way a little under a ball, which holds its
         // rotation back.
@@ -449,6 +496,8 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     } else if (number == capacity) number = f.yields(), f.leave(f.items[number]);
     else f.items.emplace_back();
     auto& i = f.items[number];
+    i.submerged.reset();
+    i.supported = false;
     i.kind = kind, i.born = ++f.drops, i.since = f.now;
     // It stands up straight at first.
     const Vec g = f.solids->gravity(at);
@@ -486,7 +535,8 @@ Fall::Body Fall::body(size_t number) const {
     const auto at = i.before + (i.body->GetPosition() - i.before) * part;
     const auto q = i.turned.SLERP(i.body->GetRotation(), part);
     const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
-    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick, i.born};
+    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick, i.born, i.submerged,
+            impl->mass[size_t(i.kind)], i.body->GetShape()->GetVolume()};
 }
 
 std::vector<Fall::Touch> Fall::touches() {

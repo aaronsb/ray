@@ -221,3 +221,26 @@ The published cells are a mean of the year. On the Earth the wet belt moves towa
 The curve of warmth is steeper near the equator than the measured one, so the cells also come out too strong: 2,900 mm a year at the equator itself. The rule caps this at the rain over the sea.
 
 On planets with plates the tropical share grows from 8 to 10 % of the land to 14 to 17 % (seeds 1 to 3, 71 % sea), and the arid share falls by 2 to 5 points. A planet without a sea keeps its climate, because the cells carry the vapor of seas.
+
+## Floating and sinking objects
+
+On an open sea, `drop ball` and the other local drop commands use the
+seabed as the collision floor. The fluid has the density of the active
+liquid material. The walker keeps its previous supporting surface. On
+a frozen sea, objects collide with the ice.
+
+At each active physics step a local tangent plane through the mean sea
+level cuts the collision hull. Jolt applies buoyancy at the centre of
+displacement using the local gravity and the ratio of fluid density to
+hull density. The drag model assumes still fluid. Visible ripples,
+currents, breaking waves and separate lakes do not drive this model.
+A closed convex hull approximates the teapot, including its interior.
+
+`bodies` reports the submerged percentage when available. A
+`site-sample` query on spherical terrain also returns `terrain.dynamics`
+when the local simulation is present. Its bounded list identifies each
+drop by ID and gives the mass in kg, volume in m³, rest state, elapsed
+simulation seconds and submerged fraction from its latest physics step.
+A null fraction means there was no applicable surface measurement.
+An explicit zero means the sampled hull was clear of the liquid. The
+simulation advances independently of a paused orbital epoch.

@@ -23,6 +23,7 @@ struct Made { std::array<std::shared_ptr<const Solids::Piece>, parts * parts> pi
 struct Source {
     Land land;
     std::optional<Planet> planet;
+    std::optional<double> density;
 
     Made make(const Tile& t) const {
         std::vector<QVector3D> point;
@@ -37,7 +38,9 @@ struct Source {
         };
         QVector3D up(0, 1, 0);
         if (planet) {
-            const auto g = planet->surface(t, true); // with the sea, on which things stand, too
+            // Walkers and ice keep a solid surface. Immersible bodies
+            // collide with the seabed and receive a separate liquid force.
+            const auto g = density ? planet->ground(t, true) : planet->surface(t, true);
             origin = g.origin;
             for (const auto& p : g.point) point.push_back({p[0], p[1], p[2]});
             up = QVector3D(float(origin[0] / length(origin)), float(origin[1] / length(origin)), float(origin[2] / length(origin)));
@@ -90,7 +93,21 @@ struct LandSolids::Impl {
     uint64_t now = 0;
 };
 
-LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, double gravity) : pull(gravity), impl(std::make_unique<Impl>()) { impl->source = std::make_shared<Source>(Source{land, planet}); }
+LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, double gravity,
+                       std::optional<double> seaDensity) : pull(gravity), impl(std::make_unique<Impl>()) {
+    if (!planet || planet->frozenSea() || planet->seaLevel() == Planet::none ||
+        !(seaDensity.value_or(0) > 0) || !std::isfinite(*seaDensity)) seaDensity.reset();
+    impl->source = std::make_shared<Source>(Source{land, planet, seaDensity});
+}
+
+std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at) const {
+    const auto& source = *impl->source;
+    if (!source.density) return {};
+    const double radius = length(at), surface = Planet::radius + source.planet->seaLevel();
+    if (!(radius > 0) || radius > surface + 1.) return {}; // all current hulls fit within 1 m
+    const Vec up{at[0]/radius, at[1]/radius, at[2]/radius};
+    return Fluid{{surface*up[0],surface*up[1],surface*up[2]}, up, *source.density};
+}
 LandSolids::~LandSolids() = default;
 
 void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>& out) const {

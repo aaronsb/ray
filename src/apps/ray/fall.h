@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // The solid surfaces around a place, for bodies that move there. A land returns
@@ -23,6 +24,10 @@ class Solids {
         std::vector<Post> posts;
         std::vector<uint8_t> surface; // of each triangle, below 32, or empty for 0 everywhere
     };
+    // A local free surface at a body's centre. The collision mesh must
+    // provide the actual bed. The normal points out of the liquid.
+    struct Fluid { Vec surface, normal; double density; }; // metres, unit vector, kg/m³
+    virtual std::optional<Fluid> fluid(const Vec&) const { return {}; }
     virtual ~Solids() = default;
     // The pieces within reach of a place. Details much smaller than `size` may
     // be missing from them.
@@ -73,6 +78,8 @@ class Fall {
         bool rests;
         double age;           // simulated seconds since it was dropped
         uint64_t born;        // no other body ever has this number
+        std::optional<float> submerged; // fraction of collision volume at the last step
+        double massKg, volumeM3;
     };
     size_t count() const;
     Body body(size_t number) const; // between two steps, for the time that has passed

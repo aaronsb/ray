@@ -2,6 +2,7 @@
 // alone, in the pass that presents the picture. Files are saved from the
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
+#include "live_fall.h"
 #include "hud.h"
 #include "standpoint.h"
 #include "show.h"
@@ -291,6 +292,7 @@ QString RayRenderer::siteSample() const {
             return value;
         };
         terrain = m_land->terrainSettings();
+        if (m_falls) terrain["dynamics"] = m_falls->observations();
         terrain["radiusM"] = radius;
         terrain["cellM"] = cell;
         terrain["referenceRadiusM"] = Planet::radius;

@@ -1,5 +1,6 @@
 #pragma once
 #include "live_land.h"
+#include <QJsonObject>
 #include "land_solids.h"
 #include "walker_ground.h"
 #include "lamp_tree.h"
@@ -16,6 +17,7 @@ struct RayRenderer::LiveFall {
     // The lamps among them, as they stand in the scene, for frame `time`.
     void lamps(uint32_t time, std::vector<lamp_tree::Lamp>& out);
     void clear();
+    QJsonObject observations() const;
     std::string tell() const; // what there is, one line for each body
     void advance(double seconds);
     bool running() const { return fall && fall->running(); }
