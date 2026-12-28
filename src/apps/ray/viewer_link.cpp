@@ -31,12 +31,6 @@ void ViewerLink::publish() {
     }
 }
 
-// A saved user profile can shadow the bundled eye without changing Ray's display.
-static QString requestName(const QJsonObject& profile) {
-    const auto name = profile["name"].toString();
-    return name == "eye" && profile["own"].toBool() ? QStringLiteral("eye (custom)") : name;
-}
-
 void ViewerLink::hear() {
     while (socket.canReadLine()) {
         const auto o = QJsonDocument::fromJson(socket.readLine()).object();
@@ -45,10 +39,10 @@ void ViewerLink::hear() {
             actions = now["guideActions"].toObject();
             shown = now["shown"].toString();
             mapped = now["canStandpoint"].toBool();
-            viewer.setMappingRequest(requestName(now["spectralProfile"].toObject()));
+            viewer.setMappingRequest(SpectralRequest::read(now["spectralProfile"].toObject()));
             lastPose.clear();
         }
-        if (o["changed"] == "spectralProfile") viewer.setMappingRequest(requestName(o["to"].toObject()));
+        if (o["changed"] == "spectralProfile") viewer.setMappingRequest(SpectralRequest::read(o["to"].toObject()));
         if (o["changed"] == "settings") lastPose.clear();
         if (o["changed"] == "guideActions") actions = o["to"].toObject();
         if (o["changed"] == "shown") shown = o["to"].toString(), lastPose.clear();

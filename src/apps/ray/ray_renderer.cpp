@@ -171,6 +171,7 @@ void RayRenderer::initResources() {
                 const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
                 m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, sceneData.liquids, sceneData.windSpeedSet, models, covers);
                 m_land->thermal = sceneData.planetSpec.thermal;
+                m_bareGround = bool(sceneData.planetSpec.bare);
                 m_land->sunFromStart();
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
@@ -3412,7 +3413,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
     bindPass(cmdBuf, UINT32_MAX);
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
-    if (projectLens || fringe || aa || optics || depthPass) {
+    m_spectrum = spectralView();
+    if (projectLens || fringe || aa || optics || depthPass || m_spectrum.emission()) {
         auto post = [&](uint32_t pass, bool indirect = false) {
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -3435,7 +3437,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 m_devFuncs->vkCmdDispatch(cmdBuf, (pc.width+15)/16, (pc.height+15)/16, 1);
         };
         pc.sliceCount = 1;
-        if (projectLens) {
+        if (m_spectrum.emission()) {
+            // This dispatch only consumes camera depth. The pass-local
+            // background slots carry the three sensor wavelengths in nm.
+            const auto prior = pc;
+            const auto bands = m_spectrum.request.nm;
+            pc.bgR = bands[0], pc.bgG = bands[1], pc.bgB = bands[2];
+            post(38);
+            pc = prior;
+        } else if (projectLens) {
             post(4); // silhouettes
             post(5); // gather and queue pupil rays
             post(6,true);
@@ -3464,11 +3474,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     mark(cmdBuf, "edges");
-    recordDistant(cmdBuf, pc);
+    // Distant pictures and the stellar disc have no sampled temperature.
+    if (!m_spectrum.emission()) recordDistant(cmdBuf, pc);
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);
-    if (m_levelPass) recordLevels(cmdBuf, pc);
+    if (m_levelPass) {
+        if (m_spectrum.emission()) sendRays(cmdBuf, pc, true);
+        else recordLevels(cmdBuf, pc);
+    }
     m_camera = view;
     if (m_levelPass) smoothEdges(cmdBuf);
     mark(cmdBuf, "smooth");
@@ -4444,6 +4458,7 @@ std::unique_ptr<RayRenderer> RayWindow::makeRenderer() {
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
     m_renderer->setInitialExposure(m_exposure, m_eyeAdapts, m_centered);
+    m_renderer->setMappingRequest(m_mapping);
     return renderer;
 }
 

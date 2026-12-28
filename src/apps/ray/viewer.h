@@ -33,7 +33,7 @@ class Viewer {
     // Without \p embed the session shows bare windows. With it each window gets
     // a widget around it, which is handed over to be placed.
     void serve(SceneSession& session, std::function<void(QWidget&)> embed = {});
-    void setMappingRequest(const QString& name);
+    void setMappingRequest(const SpectralRequest& request);
     RayWindow* window() const { return shown; } // the one that is there now
     // For \p embed, where all scenes come to the same place. The view before is
     // still there for a moment, and would share the room.
@@ -43,7 +43,8 @@ class Viewer {
     Settings settings;
     Movie movie;
     bool navigation = false;
-    QString hudMode, hudBackground, requestedMapping;
+    QString hudMode, hudBackground;
+    SpectralRequest requestedMapping;
     QVulkanInstance instance;
     QPointer<RayWindow> shown;
     // Qt creates the logical device after the window is exposed. Keep the

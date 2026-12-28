@@ -48,3 +48,8 @@ For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
 Keep authoring coordinates anchored through shader loading and rebasing.
 Report the liquid packet actually sampled by the fixed step. A clock
 preview must wait for support at that epoch before confirming the frame.
+
+For saved thermal profiles, run the `distant` CPU test and
+`python3 tests/thermal_emission.py OUTPUT` on Vulkan. Compare emitted
+radiance and camera gain against pixels on the ground and verify that
+a bright background stays black. Keep profile selection in the caller.

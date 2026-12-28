@@ -31,7 +31,7 @@ Run these commands from the repository root.
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
 | `--stats live`, `--stats log`, `--stats off` | Show [figures, keys and a prompt](#the-terminal) in the terminal, or only figures as lines, or nothing. In a terminal `live` is the default, but not for captures and not with `--control-stdin`. |
 | `--commands` | List all [commands and keys](#commands-and-keys) and exit. |
-| `--forms` | List the forms of a [scene file](scene-format.md) that this Ray reads and exit, for programs that write scenes. It needs no display. Each line has the name of a form. The parts that it takes follow for `distant`, `planet` and `sun`. |
+| `--forms` | Print [scene forms](scene-format.md) and capabilities without a display. Each line lists a name and any advertised features. `spectral-profile` describes the live [session protocol](#measure-thermal-emission). |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -591,6 +591,54 @@ reports each rendered slot's `towardWorld`, `color`, `intensity`, `enabled` and
 contains both slots in order. Other overlay layouts keep their authored
 directions. Reload a freshly resolved scene at the desired epoch before
 saving or analyzing that instant.
+
+### Measure thermal emission
+
+When `ray --forms` includes `spectral-profile emission-wavelength-nm`, the
+session can send a saved profile over the viewer link. The same profile
+can arrive in the initial `now.spectralProfile`. The example supplies
+three narrow band centres in red, green and blue display order.
+Each number is in nm and must be in the inclusive range 300–2500.
+
+```json
+{"changed":"spectralProfile","to":{"name":"near infrared","emissionWavelengthNm":[953,856,724]}}
+```
+
+Use a pinhole camera, terrain detail levels and a fixed exposure, for
+example `exposure fixed -5`. The exposure control requires positive
+`haze` on the sun. Set `(air 0)` in the planet to keep a vacuum.
+The scene needs [dry thermal ground](scene-format.md#thermal-emission-from-dry-ground)
+with a `bare` surface. Omit additional directional lights, local objects,
+bodies and lamps. Remain in the ordinary picture view with no export active.
+
+The thermal view samples blackbody emission alone. For every pixel with
+positive finite terrain depth it reconstructs the hit from the existing
+camera ray and the recorded depth along camera forward. Sky pixels stay
+black. This pass excludes reflected light, the star, background pictures
+and other distant objects. It ignores possible occultations by those
+objects. The lookup uses the primary direction and radial up vector,
+including during a primary-light preview. As the view settles, edge
+coverage can mix neighbouring pixels. For a fully covered pixel with
+radiance `B` in W/m²/sr/nm the predicted channel byte is
+
+```text
+round(255 × clamp(B / 10 × 2^exposureStops, 0, 1)^(1/2.2))
+```
+
+Confirm `spectralScope` is `thermal-emission-only` on a completed
+`view-sample`. Check `spectralMapping`, `emissionWavelengthNm` and
+`terrain.thermal.emissionNormalRadianceWm2SrNm`. At the local site,
+`site-sample` reports `terrain.center.thermal.emissionRadianceWm2SrNm`
+and the corresponding values for neighbours. The original visible
+radiance fields stay at 640, 550 and 440 nm.
+
+The renderer checks the current request against each new scene and
+camera. On a refusal it returns to `eye`, reports `spectralFallback`
+and keeps the request visible. To cancel the request, send
+
+```json
+{"changed":"spectralProfile","to":{"name":"eye"}}
+```
 
 ### Observer updates
 

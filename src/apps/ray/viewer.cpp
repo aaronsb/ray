@@ -18,9 +18,9 @@ Viewer::Viewer(Settings given) : settings(std::move(given)) {
     }
 }
 
-void Viewer::setMappingRequest(const QString& name) {
-    requestedMapping = name;
-    if (shown && shown->renderer()) shown->renderer()->setMappingRequest(name);
+void Viewer::setMappingRequest(const SpectralRequest& request) {
+    requestedMapping = request;
+    if (shown) shown->setMappingRequest(request);
 }
 
 void Viewer::replace(QLayout& room, QWidget& view) {
@@ -100,6 +100,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         // Set scene file if specified
         const float spread = settings.dispersion.value_or(scene->physics.dispersion);
         window.setScene(session.path, std::move(scene), start);
+        window.setMappingRequest(requestedMapping);
 
         window.setRefinementBudget(settings.budgetMs);
         window.setExposure(session.exposure(), session.adapts(), session.centered());
@@ -343,7 +344,6 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [this, &window, &session] {
-            window.renderer()->setMappingRequest(requestedMapping);
             window.renderer()->movieTime = [this]{ return movie.timecode(); };
             if (navigation) window.renderer()->navigationOverlay(true);
             if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);

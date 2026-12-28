@@ -4,6 +4,7 @@
 #include "../src/apps/ray/distant_report.h"
 #include "../src/apps/ray/air_tables.h"
 #include "../src/apps/ray/standpoint.h"
+#include "../src/apps/ray/spectral_profile.h"
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <QJsonDocument>
@@ -680,7 +681,12 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
+        bool spectra = false;
         for (const std::string line : parametric::sceneForms) {
+            if (line == "spectral-profile emission-wavelength-nm") {
+                spectra = true;
+                continue; // a session capability, no corresponding scene form
+            }
             std::istringstream words(line);
             std::string name, part;
             words >> name, listed.insert(name);
@@ -890,6 +896,22 @@ int main(int count, char** argument) {
             }
         }
         check(thermalForm, "ray --forms advertises ground emission", 0);
+        check(spectra, "ray --forms advertises live thermal emission wavelengths", 0);
+        {
+            const auto request = [](QJsonArray bands) {
+                return SpectralRequest::read({{"name","detector"},{"emissionWavelengthNm",bands}});
+            };
+            const SpectralView selected{request({2500,853.5,300}),{}};
+            check(selected.emission() && selected.name() == "detector" &&
+                  selected.channels() == QJsonArray{2500,853.5,300}, "display order and closed wavelength bounds", 0);
+            for (const auto& bad : {QJsonArray{2500.1,850,300}, QJsonArray{2500,850,299.9},
+                    QJsonArray{1000,"850",500}, QJsonArray{700,800}, QJsonArray{1000,900,800,700}})
+                check(request(bad).invalid && !SpectralView{request(bad),{}}.emission(), "invalid triplet is never partially applied", 0);
+            const SpectralView refused{selected.request,QStringLiteral("unsupported")};
+            check(!refused.emission() && refused.name()=="eye" && !SpectralView{}.emission(),
+                  "rejection retains the ordinary display", 0);
+            check(std::abs(thermal::thermalRadiance(2304.98f,952.632f)-216.893f)<.002f, "infrared radiance per nm", 0);
+        }
         {
             using namespace thermal;
             const std::string dry = "(obj-mesh covers \"covers.obj\") (planet (seed 5) (air 0) (sea 0) ";

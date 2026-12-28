@@ -272,6 +272,17 @@ vec3 directionalGround(vec3 p, vec3 n, vec3 albedo) {
 }
 #endif
 
+#ifndef ROOM_FIELD
+vec3 groundEmission(vec3 p, vec3 nm) {
+    vec3 sun, ignored;
+    vec3 up = normalize(p + vec3(0.,airRadius,0.));
+    float incidence = getSunLight(sun,ignored) ? clamp(dot(up,sun),0.,1.) : 0.;
+    float kelvin = thermalKelvin(groundThermal.x + groundThermal.y * incidence);
+    return vec3(thermalRadiance(kelvin,nm.x), thermalRadiance(kelvin,nm.y),
+                thermalRadiance(kelvin,nm.z)) / thermalRadiancePerUnit;
+}
+#endif
+
 vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
@@ -287,12 +298,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     // absorbed, independent of the exposure, albedo and reflected illumination.
     if (hasLand && (groundThermal.x > 0. || groundThermal.y > 0.) &&
             (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u) {
-        vec3 sun, ignored;
-        vec3 up = normalize(p + vec3(0.,airRadius,0.));
-        float incidence = getSunLight(sun,ignored) ? clamp(dot(up,sun),0.,1.) : 0.;
-        float kelvin = thermalKelvin(groundThermal.x + groundThermal.y * incidence);
-        result += vec3(thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen),
-                       thermalRadiance(kelvin,thermalBlue)) / thermalRadiancePerUnit;
+        result += groundEmission(p,vec3(thermalRed,thermalGreen,thermalBlue));
     }
 #endif
 #if FEATURE_CAUSTIC_MAP

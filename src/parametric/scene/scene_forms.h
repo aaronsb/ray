@@ -20,6 +20,7 @@ inline constexpr const char* sceneForms[] = {
     "planet seed landforms height-map radius radius-sea-full sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical weather cover cover-zero substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sea-wind at offset toward speed",
+    "spectral-profile emission-wavelength-nm", // live session input
     "sun azimuth elevation direction toward color intensity radius ambient haze",
     "track", "var", "view", "viewpoint launch", "walk", "wind speed azimuth speed-zero",
 };

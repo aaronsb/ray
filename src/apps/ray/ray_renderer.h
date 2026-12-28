@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "shader_cache.h"
+#include "spectral_profile.h"
 #include "shader_timing.h"
 #include "shader_budget.h"
 #include <QSemaphore>
@@ -270,7 +271,7 @@ public:
     bool setHud(const QString& mode);
     std::function<qint64()> movieTime;
     void navigationOverlay(bool on);
-    void setMappingRequest(const QString& name);
+    void setMappingRequest(const SpectralRequest& request);
     QJsonObject cameraReport() const;
     QByteArray observerReport() const;
     QString renderedView() const;
@@ -337,6 +338,7 @@ private:
         double seconds;
         float aperture, focus, exposure;
         bool paused, adapts, centered, walking, flying, journey, cartesian, looking;
+        SpectralView spectrum;
     };
     bool trackClockRuns() const;
     CameraSample view() const;
@@ -716,10 +718,10 @@ private:
     void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
     bool m_showFigures = false, m_hudSolid = false;
-    // The display transform is currently fixed. A session request alone
-    // cannot enable an alternate pass or change the meaning of a capture.
-    QString spectralMapping() const { return QStringLiteral("eye"); }
-    QString m_requestedMapping;
+    SpectralRequest m_requestedMapping;
+    SpectralView m_spectrum; // evaluated for the recorded frame
+    SpectralView spectralView() const;
+    bool m_bareGround = false;
     QElapsedTimer m_navigationClock;
     int m_hudMode = 0;
     void updatePlate();
@@ -994,6 +996,10 @@ public:
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
     void setExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
+    void setMappingRequest(const SpectralRequest& request) {
+        m_mapping = request;
+        if (m_renderer) m_renderer->setMappingRequest(request);
+    }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
@@ -1033,6 +1039,7 @@ private:
     class Surface;
     std::unique_ptr<RayRenderer> makeRenderer();
     RayRenderer* m_renderer = nullptr;
+    SpectralRequest m_mapping; // session request survives replacing the renderer
     QPointF m_lastMousePos;
     enum class Drag { None, Look, Orbit, Pan, Ground, Grab };
     Drag drag = Drag::None;

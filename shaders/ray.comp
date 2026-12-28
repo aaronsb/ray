@@ -2462,6 +2462,26 @@ void main() {
     }
     // Only the shader made for this pass has its code, so no other gets larger.
     if (onlyPass == 36u) { distantSky(); return; }
+    if (thisPass == 38u) {
+        // On bare, unoccupied ground the positive camera depths are all
+        // terrain. Before any distant pictures, sky or overlays are added,
+        // sample its absorbed flux at three wavelengths in display order.
+        ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+        if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
+        float depth = uintBitsToFloat(lens[lensIndex(pixel)].rg);
+        vec3 intensity = vec3(0.);
+        if (depth > 0. && depth < T_MAX) {
+            vec2 uv = (vec2(pixel)+.5)/vec2(pc.width,pc.height);
+            vec3 ray = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
+            float t = depth/dot(ray,normalize(pc.camTarget-pc.camPos));
+            vec3 nm = vec3(pc.bgR,pc.bgG,pc.bgB);
+            intensity = groundEmission(pc.camPos+t*ray,nm)*eyeSet.x;
+        }
+        // A measurement uses fixed gain and gamma only. No solar highlight
+        // compression, atmospheric light or shadow from the visible scene.
+        imageStore(outputImage,pixel,vec4(pow(clamp(intensity,0.,1.),vec3(1./2.2)),1.));
+        return;
+    }
 #endif
     if (thisPass == 1u || thisPass == 2u || thisPass == 13u || thisPass == 21u || thisPass == 23u) seenMeshes = meshMask = heldMeshes;
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }

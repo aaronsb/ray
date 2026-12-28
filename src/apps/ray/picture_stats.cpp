@@ -50,19 +50,40 @@ struct RayRenderer::StatsPlate {
     VkPipeline pipeline = VK_NULL_HANDLE;
 };
 
-void RayRenderer::setMappingRequest(const QString& name) {
-    if (m_requestedMapping == name) return;
-    m_requestedMapping = name;
-    if (m_hudMode && m_statsPlate) {
-        refreshStats();
-        m_window->requestUpdate();
-    }
+void RayRenderer::setMappingRequest(const SpectralRequest& request) {
+    if (m_requestedMapping == request) return;
+    m_requestedMapping = request;
+    expectChange();
+    markCameraMotion();
+}
+
+// Evaluate against the current scene and camera before each dispatch.
+// An ordinary request never opts into a scientific measurement by name.
+SpectralView RayRenderer::spectralView() const {
+    SpectralView view{m_requestedMapping, {}};
+    if (m_requestedMapping.invalid) view.fallback = QStringLiteral("Need three bands from 300 to 2500 nm");
+    else if (!view.emission()) {
+        if (!view.request.name.isEmpty() && view.request.name != "eye") view.fallback = QStringLiteral("No emission bands supplied");
+    } else if (!m_land || !m_land->thermal || !m_ground || !m_bareGround || m_air != 0 || m_land->weather)
+        view.fallback = QStringLiteral("Needs bare thermal ground in vacuum");
+    else if (m_lights.directional)
+        view.fallback = QStringLiteral("Only one light supported");
+    else if (!m_land->movable() || !m_lights.lamps.empty() || (m_falls && (m_falls->count() || m_falls->waits())) ||
+             !m_gaussianFile.empty() || m_splatPass || m_physics)
+        view.fallback = QStringLiteral("Remove local objects");
+    else if (m_eyeAdapts)
+        view.fallback = QStringLiteral("Set fixed exposure");
+    else if (m_render.aperture != 0)
+        view.fallback = QStringLiteral("Set aperture to zero");
+    else if (!m_levelPass || !m_worldTree || showing() != Show::Picture || m_field.bounce || m_field.coverage || exporting() || m_bakeView)
+        view.fallback = QStringLiteral("Needs the terrain picture");
+    return view;
 }
 
 RayRenderer::CameraSample RayRenderer::view() const {
     return {m_camera, m_window->swapChainImageSize(), m_totalFrames, m_trackTime,
             m_render.aperture, m_render.focusDistance, m_exposure, !trackClockRuns(), m_eyeAdapts, m_centered,
-            m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking()};
+            m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking(), m_spectrum};
 }
 
 namespace {
@@ -70,8 +91,15 @@ using std::exp;
 using std::sqrt;
 #include "../../../shaders/includes/ground_thermal.glsl"
 QJsonArray bands(const AirTables::Vec& v) { return {v[0],v[1],v[2]}; }
-QJsonArray thermalBands(float kelvin) {
-    return {thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen), thermalRadiance(kelvin,thermalBlue)};
+QJsonArray thermalBands(float kelvin, std::array<float,3> nm = {thermalRed,thermalGreen,thermalBlue}) {
+    return {thermalRadiance(kelvin,nm[0]), thermalRadiance(kelvin,nm[1]), thermalRadiance(kelvin,nm[2])};
+}
+void emissionReport(QJsonObject& terrain, const SpectralView& view) {
+    if (!view.emission()) return;
+    auto thermal = terrain["thermal"].toObject();
+    thermal["emissionWavelengthNm"] = view.channels();
+    thermal["emissionNormalRadianceWm2SrNm"] = thermalBands(float(thermal["normalTemperatureK"].toDouble()),view.request.nm);
+    terrain["thermal"] = thermal;
 }
 LandFrame::Vec worldDirection(const LandFrame& frame, const parametric::Light& light) {
     LandFrame::Vec world{};
@@ -226,10 +254,19 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
             result["elevation"] = v.camera.elevation();
         }
     }
-    if (m_land && m_land->planet && (m_ground || m_land->shoreline))
-        result["terrain"] = m_land->terrainSettings();
-    result["spectralMapping"] = spectralMapping();
-    if (!rendered && !m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
+    if (m_land && m_land->planet && (m_ground || m_land->shoreline)) {
+        auto terrain = m_land->terrainSettings();
+        emissionReport(terrain,v.spectrum);
+        result["terrain"] = terrain;
+    }
+    result["spectralMapping"] = v.spectrum.name();
+    const auto& requested = rendered ? v.spectrum.request : m_requestedMapping;
+    if (!requested.name.isEmpty()) result["requestedSpectralMapping"] = requested.name;
+    if (v.spectrum.emission()) {
+        result["spectralScope"] = "thermal-emission-only";
+        result["emissionWavelengthNm"] = v.spectrum.channels();
+    }
+    if (!v.spectrum.fallback.isEmpty()) result["spectralFallback"] = v.spectrum.fallback;
     if (!exposureWords().isEmpty())
         result["exposureMode"] = !v.adapts ? "fixed" : v.centered ? "camera" : "eye";
     if (v.cartesian) {
@@ -268,6 +305,7 @@ QByteArray RayRenderer::observerReport() const {
     QJsonObject pose;
     for (auto k : {"sample","scene","sceneSerial","frame","epochSeconds","sceneEpochSeconds","epochScope",
                    "position","forward","up","focalLengthMm","address","navigation",
+                   "spectralMapping","requestedSpectralMapping","spectralScope","emissionWavelengthNm","spectralFallback",
                    "cartesian","body","bodyCenter","bodyRadius","metresPerUnit",
                    "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];
@@ -331,12 +369,15 @@ QString RayRenderer::siteSample() const {
             if (const auto& t = m_land->thermal) {
                 const float incidence = std::clamp(float(land_math::dot(land_math::unit(point),toward)),0.f,1.f);
                 const float flux = t->base + t->normal * incidence, kelvin = thermalKelvin(flux);
-                value["thermal"] = QJsonObject{{"incidence",incidence},{"fluxWm2",flux},{"temperatureK",kelvin},
-                                               {"radianceWm2SrNm",thermalBands(kelvin)}};
+                QJsonObject thermal{{"incidence",incidence},{"fluxWm2",flux},{"temperatureK",kelvin},
+                                    {"radianceWm2SrNm",thermalBands(kelvin)}};
+                if (m_spectrum.emission()) thermal["emissionRadianceWm2SrNm"] = thermalBands(kelvin,m_spectrum.request.nm);
+                value["thermal"] = thermal;
             }
             return value;
         };
         terrain = m_land->terrainSettings(&axes.up);
+        emissionReport(terrain,m_spectrum);
         if (m_falls) terrain["dynamics"] = m_falls->observations();
         terrain["radiusM"] = radius;
         terrain["cellM"] = cell;
@@ -497,10 +538,12 @@ void RayRenderer::refreshStats() {
                           m_land && m_land->journey ? &*m_land->journey : nullptr, m_walking, m_field.room, location,
                           m_land && m_land->crossing ? std::optional(m_land->crossing->progress()) : std::nullopt);
     if (m_hudMode) {
-        const auto active = spectralMapping();
-        rows.push_back({"Spectrum",active.toStdString()});
-        if (!m_requestedMapping.isEmpty() && m_requestedMapping != active)
-            rows.push_back({"Requested",m_requestedMapping.left(16).toStdString(),true});
+        const auto active = m_spectrum.name();
+        rows.push_back({"Spectrum",active.left(20).toStdString()});
+        if (m_spectrum.emission()) rows.push_back({"Source","Thermal emission only"});
+        if (!m_requestedMapping.name.isEmpty() && m_requestedMapping.name != active)
+            rows.push_back({"Requested",m_requestedMapping.name.left(16).toStdString(),true});
+        if (!m_spectrum.fallback.isEmpty()) rows.push_back({"Reason",m_spectrum.fallback.toStdString(),true});
     }
     if (m_hudMode && m_walking) {
         const auto* window = static_cast<RayWindow*>(m_window);

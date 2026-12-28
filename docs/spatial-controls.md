@@ -131,10 +131,12 @@ saved paths before shutting down.
 
 ## Spectral status
 
-The HUD shows the mapping Ray actually draws. The current display path
-uses `eye`. When the session supplies a different saved profile, a separate
-**Requested** row identifies it. Editing an unsaved draft in Navigator
-does not change the viewer request.
+The HUD shows the mapping Ray actually draws. The default is `eye`.
+On bare thermal ground a saved profile can select
+[three emission bands](scene-controls.md#measure-thermal-emission).
+The HUD then identifies the source as **Thermal emission only**.
+**Requested** and **Reason** explain a fallback. Unsaved drafts in
+Navigator leave the viewer request unchanged.
 
 Use `whereami` or the JSONL beside a movie to compare `spectralMapping`
 with `requestedSpectralMapping` when present. Check `exposureMode`,

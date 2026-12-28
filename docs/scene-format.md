@@ -586,7 +586,9 @@ The display uses a fixed compression of 10 W/m²/sr/nm per scene unit
 to coexist with relative scene light levels. Reflected light and
 camera output have no absolute radiometric calibration. This model
 assumes instantaneous equilibrium with a single primary and ignores
-terrain shadows and heat transport.
+terrain shadows and heat transport. A session can also
+[measure only the emitted light](scene-controls.md#measure-thermal-emission)
+at three wavelengths on bare terrain.
 
 ### Clearing vegetation
 
