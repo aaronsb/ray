@@ -361,6 +361,26 @@ float leastLight(vec3 dir, float height) {
     // Dark land in the sun, as in airSeen(). Snow and clouds are brighter.
     return .08*max(0.,airMu(pc.camPos+over/(sqrt(inside)-level)*dir,sun))*dot(color,vec3(.25,.65,.10));
 }
+// Once per meter update on a sparse view. Test the same central ray and
+// local datum as the picture. Only coverage changes, never measured colour.
+float subjectCoverage(float lit, float height, float rows) {
+    vec3 dir = getCameraRay(vec2(.5)).direction;
+    float level = airRadius*dir.y+dot(pc.camPos,dir), over = height*(2.*airRadius+height);
+    if (level >= 0. || over <= 0.) return lit;
+    float inside = groundDiscriminant(dir,level,over);
+    if (inside <= 0.) return lit;
+    float radius = airRadius/(sqrt(over)*cam.prevCamPos.w); // projected radius in frame heights
+    vec3 hit = pc.camPos+over/(sqrt(inside)-level)*dir;
+    vec3 up = normalize(hit+vec3(0.,airRadius,0.)), sun, light;
+    getSunLight(sun,light);
+    light *= max(0.,dot(up,sun));
+    if ((pc.fieldFlags & directionalFlag) != 0u) {
+        Light other = lights[pc.numLights];
+        light += other.color*other.intensity*max(0.,dot(up,normalize(other.direction)));
+    }
+    return exposureSubject(lit,radius*rows,2.*radius,inside/(airRadius*airRadius),dot(light,vec3(.25,.65,.10)));
+}
+
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     float now = standColor[0].w > 0. ? standColor[0].w : 1.;
@@ -404,6 +424,8 @@ void adaptEye() {
     }
     vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
     float lit = exposureCoverage(seen.y/seen.x,litCells/float(grid.x*grid.y));
+    if (night > 0. && groundless == 0u && lit < exposureLit)
+        lit = subjectCoverage(lit,height,float(grid.y));
     float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,lit,most,night);
     // Pass 30 has no slices. Its index carries the metering interval in microseconds.
     standColor[0].w = exposureStep(now,want,float(pc.sliceIndex)*1.e-6);

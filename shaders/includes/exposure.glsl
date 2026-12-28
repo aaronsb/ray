@@ -27,11 +27,27 @@ float exposureFor(float light, float limit, float most) {
     if (light < .085f) return min(pow(.085f/light,.75f),most);
     return light > limit ? max(pow(limit/light,.75f),.02f) : 1.f;
 }
+const float exposureLit = .04f; // effective coverage that fully selects the lit samples
+
+// The whole-frame meter can mistake a small sunlit disc for a star field.
+// As a resolved disc covers the centre, favour the measured lit samples.
+// Fade at the limb, at grazing light and when the disc fills the frame.
+float exposureRamp(float x) {
+    x = clamp(x,0.f,1.f);
+    return x*x*(3.f-2.f*x);
+}
+float exposureSubject(float lit, float radiusInRows, float diameterInFrames, float chordSquared, float incident) {
+    float resolved = exposureRamp(2.f*radiusInRows-1.f)*exposureRamp(2.f-diameterInFrames);
+    float centred = exposureRamp(2.f*chordSquared);
+    float daylight = exposureRamp(incident/.02f);
+    return lit + max(0.f,exposureLit-lit)*resolved*centred*daylight;
+}
+
 // all is the mean light of the picture, bright that of the places that are not
 // dark, lit the share of those places, and most how far the exposure may open.
 // High up in the dark, the fewer places are lit the more all of them count.
 float exposureWanted(float height, float all, float bright, float lit, float most, float night) {
-    float x = clamp((height-exposureLow)/(exposureHigh-exposureLow),0.f,1.f), few = clamp(1.f-lit/.04f,0.f,1.f);
+    float x = clamp((height-exposureLow)/(exposureHigh-exposureLow),0.f,1.f), few = clamp(1.f-lit/exposureLit,0.f,1.f);
     float near = log(exposureFor(all,.35f,most)), far = mix(log(exposureFor(bright,.13f,most)),near,night*few*few*(3.f-2.f*few));
     return exp(mix(near,far,x*x*(3.f-2.f*x)));
 }

@@ -79,6 +79,40 @@ int main() {
     // Out of the air the sun stands above the horizon, and still the sky is black.
     check(nightAt(-30, 1e5f) == 1 && nightAt(-30, 1e8f) == 1, "out of the air the picture tells");
     check(close(exposureWanted(1e6f, 1e-7f, .1f, 0, exposureMost(1), 1), 4000), "it opens for nothing but stars");
+    // A disc 74 pixels across in a 600-pixel-high frame only reaches a
+    // handful of samples on the 32 by 18 grid. Its brightness should set
+    // the exposure while it grows, without relying on a catalogue target.
+    {
+        constexpr float sparse = .002f, light = .026f;
+        const auto meter = [](float lit) {
+            return exposureWanted(5.e6f,1.e-7f,light,lit,exposureNight,1.f);
+        };
+        const auto disc = [](float radius, float chord, float incident) {
+            return exposureSubject(sparse,radius*18,2*radius,chord,incident);
+        };
+        const float target = exposureFor(light,.13f,exposureNight);
+        check(meter(sparse) > 1000 && close(meter(disc(37.f/600,.92f,.05f)),target),
+              "a centred, resolved disc retains surface detail in space");
+        check(disc(0,.92f,.05f) == sparse && disc(.02f,.92f,.05f) == sparse &&
+              disc(.06f,0,.05f) == sparse && disc(.06f,.92f,0) == sparse && disc(1,.92f,.05f) == sparse,
+              "stars, off-axis, dark and full-frame subjects retain the ordinary meter");
+        check(exposureSubject(.1f,2,.2f,1,.5f) == .1f, "well-lit frames keep their coverage");
+        // Through the limits of resolution, centring and direct light, the
+        // target must change continuously even before temporal adaptation.
+        for (int edge=0; edge<4; ++edge) {
+            float previous = 0;
+            for (int i=0; i<=1000; ++i) {
+                const float t = i/1000.f;
+                const float radius = edge == 0 ? (1+t)/36.f : edge == 3 ? 1.f-.5f*t : .06f;
+                const float now = meter(disc(radius,edge == 1 ? .5f*t : 1.f,edge == 2 ? .02f*t : .1f));
+                if (i) check(now <= previous*1.00001f && std::log2(previous/now) < .03f,
+                             "the acquired disc closes the iris smoothly");
+                if (i == 0) check(close(now,meter(sparse)), "begin at ordinary exposure");
+                if (i == 1000) check(close(now,target), "end at subject exposure");
+                previous = now;
+            }
+        }
+    }
     // Pitching by 0.35 degrees around a sunlit limb can bring another
     // partial row of the grid into view. The camera's centre is black.
     // Keep metering the planet through the row change, even though its
