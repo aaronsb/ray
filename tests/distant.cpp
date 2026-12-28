@@ -672,7 +672,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
-        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false, radiusForm = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -731,6 +731,10 @@ int main(int count, char** argument) {
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
+                    continue;
+                }
+                if (name == "planet" && part == "radius-sea-full") {
+                    seaRadius = true; // permitted combination of existing fields, exercised below
                     continue;
                 }
                 if (name == "planet" && part == "cover-zero") {
@@ -905,6 +909,24 @@ int main(int count, char** argument) {
                   std::abs(thermalRadiance(kelvin,thermalBlue) - 4.97893) < .001 && thermalRadiancePerUnit == 10,
                   "RGB Planck radiance and display scale", 0);
         }
+        {
+            const std::string prefix = "(obj-mesh covers \"covers.obj\") (planet (seed 1) (landforms plates) "
+                                       "(bare .2 .2 .2) (cover 0) (radius 500000) ";
+            const std::string solid = "(material sample (type diffuse) (rgb .7 .8 .9)) "
+                "(local-solid test (box (half .3 .06 .3)) (density 917) (at 0 .25 0) sample)";
+            for (const auto& air : {"(air 0)", "(gas (height 10000) (scatter .1 .2 .3) (absorb 0 0 0))"}) {
+                parametric::SceneData loaded;
+                check(parametric::SceneLoader::loadString(prefix + "(sea 1)" + air + ") " + solid, loaded, base)
+                      && loaded.planetSpec.name() == "1-plates-sea1-r500000" && loaded.localSolid.has_value(),
+                      "explicit sea datum and local material", 0);
+            }
+            for (const auto& bad : {"(sea .4) (air 0)", "(sea 1) (air .7)", "(sea 1) (ice 1 1 1) (air 0)",
+                                   "(sea 1) (gas (height 10001) (scatter .1 .2 .3) (absorb 0 0 0))"}) {
+                parametric::SceneData rejected;
+                check(!parametric::SceneLoader::loadString(prefix + bad + ")", rejected, base),
+                      "unsupported ocean calibration",0);
+            }
+        }
         for (const auto field : {"at", "offset", "toward", "speed"})
             check(seaWindFields.count(field), std::string("missing sea-wind field ") + field, 0);
         {
@@ -952,6 +974,7 @@ int main(int count, char** argument) {
                 }
             }
         }
+        check(seaRadius, "ray --forms advertises explicit radius on full seas", 0);
         check(fullSea, "ray --forms advertises continuous sea coverage", 0);
         check(coverZero, "ray --forms advertises explicit zero cloud cover", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");

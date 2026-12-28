@@ -46,7 +46,7 @@ struct SeaWindSample {
         const auto direction = [&](double east, double north) {
             Place::Vec point;
             for (int i = 0; i < 3; ++i)
-                point[i] = axes.up[i] * parametric::Planet::radius + axes.east[i] * east + axes.north[i] * north;
+                point[i] = axes.up[i] * planet.referenceRadius() + axes.east[i] * east + axes.north[i] * north;
             return land_math::unit(point);
         };
         std::unordered_map<int, bool> visited;
@@ -93,7 +93,7 @@ struct SeaWindSample {
             return land_math::dot(frame.axis[k], axes.east) - bend * land_math::dot(frame.axis[k], axes.up);
         };
         const double x = part(0), z = part(2), length = std::hypot(x, z);
-        const double radius = parametric::Planet::radius + anchor.height;
+        const double radius = frame.radius + anchor.height;
         return {x / length, z / length,
                 origin.x() - radius * land_math::dot(frame.axis[0], axes.up),
                 origin.z() - radius * land_math::dot(frame.axis[2], axes.up)};

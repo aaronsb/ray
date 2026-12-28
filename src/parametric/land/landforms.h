@@ -106,6 +106,14 @@ struct PlanetSpec {
     std::optional<Thermal> thermal;
     std::optional<GasColumn> gas;
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
+    // The angular map and uniform ocean are the two surfaces whose
+    // geometry is independent of the nominal terrain calibration.
+    bool scalableSurface() const {
+        if (!bare || ice || !lakes.empty()) return false;
+        if (heightMap) return sea == 0 && !gas && !seaWind;
+        return sea == 1 && !thermal && !solidFacets &&
+               (!gas || (radiusM && *radiusM >= 50 * gas->height));
+    }
     std::string name() const {
         if (canonicalFrame) return "canonical";
         std::string out = std::to_string(seed);
@@ -120,6 +128,7 @@ struct PlanetSpec {
                 for (const auto& [key, value] : values) out += "-" + key + number(value);
                 if (sea != kind.sea) out += "-sea" + number(sea);
             }
+        if (radiusM) out += "-r" + std::to_string(*radiusM);
         return out;
     }
 };

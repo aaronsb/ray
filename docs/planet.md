@@ -152,7 +152,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **Size and atmosphere.** A [dry height map](scene-format.md#dry-terrain-from-a-height-map) in vacuum can specify its radius. Other scenes use the Earth-sized reference sphere and can [thin the air or take it away](scene-format.md#bare-ground). A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
+- **Size and atmosphere.** A [dry height map](scene-format.md#dry-terrain-from-a-height-map) in vacuum or a continuous liquid ocean with vacuum or clear gas can specify its radius. Other scenes use the Earth-sized reference sphere and can [thin the air or take it away](scene-format.md#bare-ground). A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No river or puddle, and lakes only where a scene puts them.** The planet of these scenes has no sea, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, where liquid seas reflect the sky and sunlight.
 - **A lake is drawn from above only.** From below its surface Ray shows no sky and no total reflection.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.

@@ -150,6 +150,21 @@ int main() {
         const uint32_t bad = SeaPacket::mostWaves+1;
         std::memcpy(words.data()+1,&bad,sizeof bad);
         CHECK(lake(1)["status"] == "unresolved");
+        // The same 900 m fetch offset subtends a different angle on each sea.
+        for (int sphere : {100000, 10090199, 20000000}) {
+            parametric::PlanetSpec ocean;
+            ocean.radiusM = sphere;
+            ocean.sea = 1;
+            ocean.bare = std::array<float,3>{.2f,.3f,.4f};
+            const auto world = parametric::planetOf(ocean);
+            CHECK(world.referenceRadius() == sphere && world.home()[2] == sphere);
+            const SeaWindSample anchored({0,0,900,0,65,9}, world, true);
+            CHECK(anchored.fetch.edge);
+            CHECK(std::abs(anchored.anchor.longitude * place_math::degree - std::atan2(900.,sphere)) < 1e-12);
+            const auto here = LandFrame::above(world.home(),sphere);
+            const auto turn = anchored.turn(here,QVector3D{});
+            CHECK(std::abs(turn.dx + 900.*sphere/std::hypot(sphere,900.)) < 1.e-6);
+        }
         const Planet full(5, 1);
         CHECK(SeaWindSample(request, full, true).fetch.edge);
         CHECK(std::string(SeaWindSample(request, full, false).status) == "ground-off");

@@ -702,7 +702,7 @@ int nearsShapes(ivec2 block) {
             float t = 0.;
             if (!hitLevel(pc.camPos,d,lakes[i].glow.w,t)) continue;
             vec3 p = pc.camPos+t*d;
-            float slant = -dot(d,normalize(p+vec3(0.,6371000.,0.)));
+            float slant = -dot(d,normalize(p+vec3(0.,seaRest.w,0.)));
             if (slant > 8.*spread && distance(p,place.xyz) > place.w+2.*spread*t/slant) most = 0;
         }
 #endif

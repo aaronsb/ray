@@ -1177,8 +1177,8 @@ Planet planetOf(const PlanetSpec& spec) {
     const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
     std::shared_ptr<const Landforms> forms;
     if (spec.radiusM && (*spec.radiusM < 100000 || *spec.radiusM > 20000000 ||
-                         !spec.heightMap || !spec.bare || !spec.lakes.empty() || spec.ice || spec.gas || spec.seaWind))
-        throw std::invalid_argument("radius needs a dry, bare height-map and 100000 to 20000000 metres");
+                         !spec.scalableSurface()))
+        throw std::invalid_argument("radius needs a bare height-map or continuous liquid sea and 100000 to 20000000 metres");
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
     if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
@@ -1192,6 +1192,8 @@ Planet planetOf(const PlanetSpec& spec) {
     if (source) {
         out.source = std::move(source);
         out.mapSpec = spec.heightMap;
+    }
+    if (spec.heightMap || out.fullSea()) {
         // Use the datum at zero longitude and latitude as the authored frame.
         out.datum = spec.radiusM.value_or(int(Planet::radius));
         out.began = Vec{0, 0, out.datum};
@@ -1350,7 +1352,7 @@ int Planet::lakeAt(const Vec& up, double atLevel) const {
 Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
     if (level == none && lakes.empty()) return {};
     // Use the usual no-shore search limit, half the circumference.
-    if (fullSea()) return {level, assumedDepth, shore ? M_PI * radius : -1e9};
+    if (fullSea()) return {level, assumedDepth, shore ? M_PI * datum : -1e9};
     Sheet here(seed, place);
     const auto h = heightsOf(here, Regions(here, cell, forms.get()), cell, level, lakes);
     Water out{h.shore[0], h.shore[0] - h.y[0]};

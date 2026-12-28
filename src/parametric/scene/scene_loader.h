@@ -359,20 +359,20 @@ public:
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             const auto& spec = data.planetSpec;
-            if (data.localSolid && (!data.planet || !data.ground || spec.radiusM))
-                throw std::runtime_error("local-solid needs a planet with ground on and no radius override");
+            if (data.localSolid && (!data.planet || !data.ground || (spec.radiusM && spec.sea != 1)))
+                throw std::runtime_error("local-solid needs a planet with ground on and a supported local frame");
             if (spec.canonicalFrame && data.ground)
                 throw std::runtime_error("frame canonical needs (ground off)");
             if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
                                             data.cloudCover != 0 || data.air != 0 || spec.gas || spec.sea || spec.ice ||
                                             !spec.lakes.empty() || spec.seaWind || !data.gaussians.empty() || data.splats))
                 throw std::runtime_error("directional needs a dry bare height-map, ground on, air 0 and cover 0");
-            if (spec.radiusM && (!data.ground || data.air != 0 || data.cloudCover != 0 || spec.sea ||
-                                 !spec.heightMap || !spec.bare || spec.gas || spec.ice || spec.seaWind || !spec.lakes.empty() ||
+            if (spec.radiusM && (!data.ground || data.cloudCover != 0 || !spec.scalableSurface() ||
+                                 (data.air != 0 && !spec.gas) ||
                                  !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
                                  data.csg.rootCount() || !data.patchInstances.empty() || !data.lights.lamps.empty() ||
                                  data.lights.pointLightCount() || data.lights.spotLightCount()))
-                throw std::runtime_error("radius needs a bare height-map, ground on, air 0, cover 0, no water, clearings or local objects");
+                throw std::runtime_error("radius requires bare airless height-map or continuous liquid sea (vacuum or gas with radius at least 50 scale heights), ground on, cover 0 and no fixed scenery");
             // Distant forms may precede the planet declaration.
             for (const auto& d : data.distant)
                 if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))

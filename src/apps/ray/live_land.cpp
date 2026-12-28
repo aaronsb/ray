@@ -53,9 +53,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (ball) {
         QElapsedTimer spent;
         spent.start();
-        if (ball->gas) gas.emplace(*ball->gas);
         solidFacets = ball->solidFacets;
         planet.emplace(planetOf(*ball));
+        if (ball->gas) gas.emplace(*ball->gas, planet->referenceRadius());
         radiusExplicit = ball->radiusM.has_value();
         const Vec home = planet->home();
         body = ball->name();
@@ -1468,6 +1468,9 @@ const std::vector<float>& RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         const float variance = solidFacets->rmsSlope * solidFacets->rmsSlope;
         to[14] = to[15] = to[16] = to[17] = variance;
     }
+    // The last word of seaRest carries the datum for both the primary
+    // trace and the mirror pass, including lake-only scenes.
+    to[19] = float(frame.radius);
     packet.frame = frame;
     packet.lakeClock = {WaveClock::Wind, r.m_windTime};
     packet.clock = seaClock();

@@ -33,7 +33,7 @@ layout(push_constant) uniform Push {
     vec3 forward; uint pass;
     uint splatted; // whether there are splats in this frame
 };
-const float airRadius = 6371000.; // as in field/air.glsl
+#define airRadius seaRest.w
 const float one = 65536.;
 const float reach = 2.5; // how many times their spread the slopes of a pixel are looked at
 

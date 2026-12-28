@@ -377,10 +377,25 @@ vacuum, set a whole number of metres from 100,000 through 20,000,000.
 This changes the address prefix to `1-map-ridge-3-r4444066@`. Ray keeps
 the map and terrain detail at the same angular coordinates. Heights,
 camera offsets and sampling footprints stay in metres. Gravity is an
-independent input. Distant bodies use centre-relative metres. Explicit
+independent input. Distant bodies use centre-relative metres. For a height map, explicit
 radius requires ground and excludes liquids, ice, clearings and placed
 local geometry or lights. The sun, optional terrain emission and distant
 sky remain available.
+
+A renderer advertising `planet radius-sea-full` also supports a whole
+ocean at a specified radius within the same range. For example,
+
+```lisp
+(planet (seed 1) (landforms plates) (sea 1) (radius 10090199)
+        (air 0) (cover 0) (bare .3 .2 .1))
+```
+
+Its address starts with `1-plates-sea1-r10090199@`. The datum controls
+the ocean, atmosphere, wind anchor, reflection rays and collision surface.
+Choose vacuum or a clear gas column with at least 50 scale heights per
+radius. The seabed is estimated. A local solid can float here. Partial
+seas, frozen sheets, lakes, fixed geometry and clouds retain their
+existing radius restrictions.
 
 Read `terrain.referenceRadiusM` on live, rendered and site samples.
 `terrain.radiusM` describes the site footprint. Camera restoration checks
@@ -481,8 +496,7 @@ preview. Omit the numeric column to keep the existing Earth model.
 At the datum each coefficient per metre is its optical depth divided
 by H. It decreases by a factor of e with each H above the datum. The
 stated depth is integrated to infinity. The renderer uses a 100 km top,
-so the applied fraction is `1 − exp(−100000 / H)`. The radius remains
-6,371 km. Scattering uses the Rayleigh phase function. Absorption
+so the applied fraction is `1 − exp(−100000 / H)`. The [column tables](atmosphere.md) use the scene radius. Scattering uses the Rayleigh phase function. Absorption
 removes light without generating a scattered source. Camera rays and
 reflected rays share the same transmission calculation.
 
@@ -765,8 +779,8 @@ colons or hyphens, written as a symbol. Declare the diffuse material first.
 The three half extents in metres each range from 0.03 to 0.30. Density
 ranges from 10 to 30000 kg/m³. The starting centre uses scene x, y, z
 in metres, each between −100000 and 100000. Choose a point clear of
-solid ground. This form needs a planet with ground enabled and the
-default reference radius. Standalone `physics` scenes remain separate.
+solid ground. This form needs a planet with ground enabled. Use the
+default radius or a supported continuous ocean at an explicit radius. Standalone `physics` scenes remain separate.
 
 Once body shaders are ready, the solver releases the box at rest with
 its local y axis pointing up against gravity. The starting coordinates

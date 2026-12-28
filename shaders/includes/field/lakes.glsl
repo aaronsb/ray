@@ -12,7 +12,7 @@ layout(std430, binding=39) readonly buffer Liquids {
     Lake lakes[8];
     Lake sea;         // all around the planet, with an index of refraction of 0 if there is none
     vec4 seaWind;     // where it goes, and slope squared along and across it, of all waves
-    vec4 seaRest;     // waveRest for the waves of the sea, and in place of its origin how many there are
+    vec4 seaRest;     // sea slope variance along and across wind, mode count, datum radius in metres
     vec4 waves[];     // the wave vector, the greatest slope, and the phase of now. Those of the sea start at mostWaves
 };
 
@@ -22,7 +22,7 @@ bool lakeReaches(uint i, vec3 p) { return lakes[i].place.w <= 0. || distance(p,l
 // that wide, without its radius squared, which would leave nothing of the
 // meters.
 bool hitLevel(vec3 o, vec3 d, float level, out float t) {
-    const float radius = 6371000.; // airRadius
+    float radius = seaRest.w;
     float high = 2.*radius*(o.y-level)+dot(o,o)-level*level, down = -dot(o,d)-radius*d.y, square = down*down-high;
     t = 0.;
     if (high <= 0. || down <= 0. || square <= 0.) return false;
