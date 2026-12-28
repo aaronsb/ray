@@ -20,7 +20,7 @@ const double radius = 6371000, airTop = 100000;
 struct Way { double molecules = 0, haze = 0, ozone = 0; };
 
 // far is the distance from the height a to the height b, past as in airWay().
-static Way summed(double b, double past, double far, double gasHeight = 8000) {
+static Way summed(double b, double past, double far, double gasHeight = 8000, double radius = ::radius) {
     const double end = b * (2 * radius + b), inside = past * past - end + airTop * (2 * radius + airTop);
     Way way;
     if (inside <= 0) return way;
@@ -56,21 +56,24 @@ int main() {
     int bad = 0;
     // Compare the actual shader path to numerical quadrature at the datum,
     // including an orbital limb and a path past the top of the column.
-    for (double h : {1000., 5684.93, 20000.}) {
+    const double columns[][2] = {{radius,1000.}, {radius,5684.93}, {radius,20000.},
+                                 {10090199.,3159.57}, {500000.,10000.}, {20000000.,20000.}};
+    for (auto [r,h] : columns) {
         double worst = 0;
-        for (double mu : {0., .01, .1, .5, 1.}) {
-            const double a = 240000, b = 0, past = -radius * mu;
-            const double far = past + std::sqrt(past*past + a*(2*radius+a));
-            const double measured = gasWay(a,b,past,far,radius,h,airTop);
-            const double reference = summed(b,past,far,h).molecules;
+        for (int step = 0; step <= 80; ++step) {
+            const double mu = step / 80.;
+            const double a = 240000, b = 0, past = -r * mu;
+            const double far = past + std::sqrt(past*past + a*(2*r+a));
+            const double measured = gasWay(a,b,past,far,r,h,airTop);
+            const double reference = summed(b,past,far,h,r).molecules;
             // Bound absolute transmission error for every optical depth,
             // using x exp(-x) <= 1/e. Compare the same light scale as below.
             const double least = std::min(measured, reference);
             if (!(least > 0) || !std::isfinite(measured)) ++bad;
             worst = std::max(worst,255 * std::abs(measured-reference) / (std::exp(1.) * least));
         }
-        printf("gas, H %.2f m: transmission error at most %.3f of 255\n",h,worst);
-        if (worst > 1. || gasWay(120000,110000,-radius,10000,radius,h,airTop) != 0) ++bad;
+        printf("gas, R %.0f m, H %.2f m: transmission error at most %.3f of 255\n",r,h,worst);
+        if (worst > 1. || gasWay(120000,110000,-r,10000,r,h,airTop) != 0) ++bad;
     }
     std::mt19937 random(7);
     std::uniform_real_distribution<double> any;

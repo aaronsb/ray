@@ -249,14 +249,16 @@ void RayRenderer::WorldTree::createCanopy() {
     // A scene states sunlight below the legacy Earth atmosphere. Keep
     // this reference independent of the selected column's optical depth.
     const AirTables earth(r.m_lights.haze());
-    std::optional<AirTables> thin;
-    if (r.m_air < 1) thin.emplace(r.m_lights.haze(), r.m_air);
-    const auto& air = r.m_land && r.m_land->gas ? *r.m_land->gas : thin ? *thin : earth;
+    const double radius = r.m_land && r.m_land->planet ? r.m_land->planet->referenceRadius() : parametric::Planet::radius;
+    const auto* gasTable = r.m_land && r.m_land->gas ? &*r.m_land->gas : nullptr;
+    std::optional<AirTables> local;
+    if (!gasTable && (r.m_air < 1 || radius != AirTables::legacyRadius)) local.emplace(r.m_lights.haze(), r.m_air, radius);
+    const auto& air = gasTable ? *gasTable : local ? *local : earth;
     auto& medium = head.atmosphere;
     medium.density = float(r.m_air);
     medium.groundless = !r.m_ground;
-    medium.referenceRadius = float(r.m_land && r.m_land->planet ? r.m_land->planet->referenceRadius() : parametric::Planet::radius);
-    if (air.gas || thin) {
+    medium.referenceRadius = float(radius);
+    if (air.gas || local) {
         const double sine = r.startSun();
         const auto ground = earth.sunlight(sine, 0);
         for (int k = 0; k < 3; ++k) {

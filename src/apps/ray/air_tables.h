@@ -16,17 +16,20 @@ struct AirTables {
     static constexpr int wide = 256, high = 64, bounce = 32; // as in air.glsl
     // Last row stores diffuse light reaching the surface through the medium.
     static constexpr size_t daylight = wide * high + bounce * bounce;
-    static constexpr double radius = 6371000, top = 100000;
+    static constexpr double legacyRadius = 6371000, top = 100000;
+    double radius; // metres, same datum as airRadius in field/air.glsl
     std::optional<parametric::GasColumn> gas;
     double thick; // the density against the air of the Earth
     double haze; // lost to haze per meter at the ground
     std::vector<std::array<float, 4>> cells;
 
-    explicit AirTables(const parametric::GasColumn& column) : AirTables(0, 0, column) {}
-    explicit AirTables(double haze, double thick = 1) : AirTables(haze, thick, std::nullopt) {}
+    explicit AirTables(const parametric::GasColumn& column, double radiusM = legacyRadius)
+        : AirTables(0, 0, radiusM, column) {}
+    explicit AirTables(double haze, double thick = 1, double radiusM = legacyRadius)
+        : AirTables(haze, thick, radiusM, std::nullopt) {}
   private:
-    AirTables(double haze, double thick, std::optional<parametric::GasColumn> column)
-        : gas(column), thick(thick), haze(haze), cells(daylight + bounce) {
+    AirTables(double haze, double thick, double radiusM, std::optional<parametric::GasColumn> column)
+        : radius(radiusM), gas(column), thick(thick), haze(haze), cells(daylight + bounce) {
         const double H = std::sqrt(top * (2 * radius + top));
         for (int j = 0; j < high; ++j)
             for (int i = 0; i < wide; ++i) {
@@ -103,7 +106,7 @@ struct AirTables {
         return (1 - x + i) * row[i][band] + (x - i) * row[i + 1][band];
     }
     // Height after t meters along a ray that starts at h and climbs by mu.
-    static double rise(double h, double mu, double t) {
+    double rise(double h, double mu, double t) const {
         const double more = h * (2 * radius + h) + 2 * (radius + h) * mu * t + t * t;
         return more / (std::sqrt(radius * radius + more) + radius);
     }
@@ -124,7 +127,7 @@ struct AirTables {
         auto out = scattering(h);
         return {out[0] + kept + 1.9e-6 * ozone + 1e-15, out[1] + kept + 1.6e-6 * ozone + 1e-15, out[2] + kept + .17e-6 * ozone + 1e-15};
     }
-    // Share of the sun that arrives at a height, or nothing behind the Earth.
+    // Share of the sun that arrives at a height, or nothing behind the reference sphere.
     Vec sunlight(double mu, double h) const {
         h = std::clamp(h, 0., top);
         const double r = radius + h, rho = std::sqrt(h * (2 * radius + h)), H = std::sqrt(top * (2 * radius + top));

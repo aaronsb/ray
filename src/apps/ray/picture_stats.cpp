@@ -139,7 +139,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     if (gas) {
         const auto& column = *gas->gas;
         out["gas"] = QJsonObject{{"heightM",column.height},{"scatter",bands(column.scatter)},{"absorb",bands(column.absorb)},
-            {"wavelengthNm",QJsonArray{640,550,440}},{"topM",AirTables::top},{"referenceRadiusM",AirTables::radius},
+            {"wavelengthNm",QJsonArray{640,550,440}},{"topM",AirTables::top},{"referenceRadiusM",gas->radius},
             {"columnFraction",-std::expm1(-AirTables::top / column.height)},
             {"zenithTransmission",bands(gas->sunlight(1,0))}};
     }
