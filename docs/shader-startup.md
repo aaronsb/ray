@@ -157,7 +157,7 @@ On native Wayland configure with `-DRAY_WAYLAND_FEEDBACK=ON` and set
 Ray adds the compositor's request-to-presentation interval to the request
 time on Ray's clock. On X11 or without feedback, check the recorded desktop.
 
-## Plain terrain pipelines
+## Terrain pipelines
 
 When the terrain owns the entire visible geometry, Ray can decide at
 build time which paths are unreachable. CMake compiles the same
@@ -168,25 +168,54 @@ A shared support module handles the remaining work, including light field
 updates, post-processing and export. The moving-body variants still take
 over their passes when the scene needs them.
 
+Terrain with fixed shapes or placed meshes uses six mixed modules. One
+primary module serves all three camera partitions. The classifier in
+the support module assigns each image block to a partition according to
+whether its rays or shadows can meet shapes, including reflective and
+refractive geometry. Gloss, lens pupil and antialiasing have their own
+pipelines. A separate pipeline for Gaussian export (13) keeps a second
+copy of the camera tracer out of support. Sea and distant views reuse
+the corresponding terrain modules. The number of modules stays fixed
+as more shapes and materials are placed.
+
 Ray checks eligibility for every renderer, including after scene changes.
-It requires the existing matte terrain path with a world tree. Placed
-geometry, a floor, lakes, emissive or local lights, standalone dynamics
-and animation tracks all keep the original pipelines. Sea optics can
-use their dedicated pass. `RAY_TERRAIN_PIPELINES=0` forces the original
+Both families require the existing terrain split and a world tree.
+The split accepts material overrides on instances and requires diffuse
+triangles on meshes that use their own materials. Floors, lakes, emissive
+or local lights, standalone dynamics and animation tracks keep the
+original pipelines. `RAY_TERRAIN_PIPELINES=0` forces the original
 path for comparison. `RAY_ONE_SHADER=1` also bypasses this optimization.
 
 If an optional module is absent from the startup catalog or a driver
 rejects it, Ray logs the failure and tries the original module. A failed
-required camera pipeline cannot continue with the support shader alone.
+required camera or export pipeline cannot continue with the support shader alone.
 
-The 13 terrain modules added about 3.8 MiB to the in-memory catalog on
-the development build. They participate in the existing fingerprint.
+The 13 plain modules added about 3.8 MiB to the in-memory catalog on
+the development build. The six mixed modules added another 7.1 MiB.
+Both families participate in the existing fingerprint.
 Rebuilds that change these bytes or the pipeline ABI start with a fresh
 Ray cache. The switch itself does not change the key. A cache primed on
 one path may still need to compile the other path on first use.
 
-For the visual comparison, `tests/land.py` renders the same terrain
-through a finite pupil with both settings. The check verifies successful
-pass creation and compares image blocks to tolerate minor differences
-in tile refinement. Time first submission and framebuffer availability
-separately using the startup journey.
+For the visual comparison, `tests/land.py` renders both plain terrain
+and the Cornell meadow through a finite pupil with both settings. The
+check verifies pass creation, compares image blocks to tolerate small
+differences in tile refinement, and exercises visible and occluded
+probes in a meadow PLY export.
+
+### Cold meadow measurement
+
+One run per path on a Radeon RX 7900 XTX (RADV), with Vulkan validation,
+private Xwayland, eight foreground workers and separate empty driver and
+Ray caches. The front view in `test_mixed_pipelines` used 800 × 600 pixels,
+aperture 0.01 and focus distance 14.
+
+| Pipeline path | Longest compile | First submission | Mean GPU time over 151 frames |
+| --- | ---: | ---: | ---: |
+| Original with terrain modules disabled | 49.39 s | 59.41 s | 10.9 ms |
+| Mixed, including separate appearance export | 8.61 s | 23.02 s | 9.8 ms |
+
+The 99th percentile difference in 16 × 16 block averages was 1 on a
+0–255 scale. These are single-run figures. Cold startup still exceeds
+the 5–10 second target. The first submission uses Ray's clock. Measure
+framebuffer availability separately in the application startup journey.

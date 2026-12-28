@@ -18,6 +18,7 @@ from live_splats import Viewer, difference
 from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
+FRONT = "(camera (at 813 224.54 -130.6) (target 800 223.14 -130.35))"
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
 
 
@@ -86,30 +87,53 @@ def test_terrain_pipelines(directory):
     source.write_text(f'(include "{MEADOW.with_name("planet.scene").resolve()}")\n'
                       '(wind (speed 0) (azimuth 115))\n'
                       '(render (aperture 0.02) (focus-distance 500))\n')
+    compare_pipelines(source, "terrain", [-1, 0, 2, 6, 9, 25, 26, 29, 30, 31, 35], 48)
+
+
+def compare_pipelines(source, family, expected, frames):
     pictures = []
     for mode in ("1", "0"):
-        image = directory / f"terrain-{mode}.png"
+        image = source.with_name(f"{family}-{mode}.png")
         env = gpu.environment(RAY_TERRAIN_PIPELINES=mode, RAY_LOG_SHADER_TIMING="1", RAY_ONE_SHADER="0")
-        run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", "48",
+        run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", str(frames),
                               "--screenshot", str(image)], env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, timeout=240)
         gpu.check(run, image)
-        passes = set(re.findall(r"variant=terrain pass=(-?\d+) .*result=0", run.stdout))
-        assert passes == (set("-1 0 2 6 9 25 26 29 30 31 35".split()) if mode == "1" else set()), run.stdout
+        passes = sorted(map(int, re.findall(rf"variant={family} pass=(-?\d+) .*result=0", run.stdout)))
+        assert passes == (expected if mode == "1" else []), run.stdout
         with Image.open(image) as shot:
             pictures.append(shot.convert("RGB"))
     found = blocks(*pictures)
     mean = sum(found) / len(found)
     high = found[len(found) * 99 // 100]
-    print(f"terrain pipelines, mean block difference {mean:.2f}, 99th percentile {high:.1f}")
+    print(f"{family} pipelines, mean block difference {mean:.2f}, 99th percentile {high:.1f}")
     assert max(ImageStat.Stat(pictures[0]).mean) > 20, "empty terrain picture"
     assert mean < 1.5 and high < 10, "terrain and general shaders disagree"
+
+
+def test_mixed_pipelines(directory):
+    """CSG, mirror, glass and a placed mesh exercise all three primary partitions."""
+    source = directory / "mixed.scene"
+    source.write_text(meadow(directory, camera=FRONT) + "(render (aperture 0.01) (focus-distance 14))\n")
+    compare_pipelines(source, "mixed", [-1, 0, 0, 0, 2, 6, 9, 13], 150)
+
+    # A valid PLY file alone cannot prove that export rays ran. Pass 13
+    # overwrites the requested distance with zero for a blocked probe and
+    # packed RGBA otherwise. Both results must occur in this enclosed room.
+    ply = directory / "mixed.ply"
+    env = gpu.environment(RAY_TERRAIN_PIPELINES="1", RAY_ONE_SHADER="0", QT_SCALE_FACTOR="0.4")
+    run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", "60",
+                          "--splat-out", str(ply), "--splat-views", "1"], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=240)
+    gpu.check(run, ply)
+    counts = re.search(r"Radiance: (\d+) probes, (\d+) occluded", run.stdout)
+    assert counts and 0 < int(counts[2]) < int(counts[1]), run.stdout
 
 
 def test_shared_picture(directory):
     # Three shaders draw one picture. A block that none of them draws stays
     # black, and one that the wrong one draws loses glass or light.
-    views = {"front": "(camera (at 813 224.54 -130.6) (target 800 223.14 -130.35))",
+    views = {"front": FRONT,
              "far": "(camera (at 826 228.34 -113) (target 800 223.34 -130))"}
     for name, camera in views.items():
         scene = meadow(directory, camera=camera)
@@ -604,7 +628,7 @@ def test_same_light_at_every_start(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_terrain_pipelines, test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
+        for test in (test_terrain_pipelines, test_mixed_pipelines, test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
                      test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
