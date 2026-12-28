@@ -520,6 +520,12 @@ host to stop the flight and capture a settled pose first. A restore
 excludes pressed keys, velocities, pointer capture preferences, spectral
 profile changes and physics history.
 
+When restoring a standing observer near terrain, Ray keeps the saved eye
+position while the local collision mesh loads. You can look around at
+once. If you start moving or the mesh takes over half a second, the
+coarse ground estimate supports the walker until the mesh arrives.
+Flight and standalone geometry skip this wait.
+
 For a direct window with `--control-stdin`, a host may opt into
 `SPLATIVERSE_FINAL_SAMPLE=1`. An ordinary window close then prints
 `Ray final view ` followed by the rendered JSON if the scene has a valid

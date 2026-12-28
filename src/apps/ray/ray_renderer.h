@@ -363,6 +363,7 @@ private:
     void heroics(float above, double seconds);
     void leanHead(float right) { m_camera.tilt(m_leant - right), m_leant = right; }
     std::optional<LandFrame::Vec> m_walkWaits; // the middle of the scene as long as it has not followed a far jump
+    QElapsedTimer m_restoreGround;   // while contact pieces for a saved walking pose arrive
     RayCamera m_walkCamera;           // the last camera that the walker set
     QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
@@ -371,7 +372,7 @@ private:
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
     bool m_waitToHover = false;
-    void startWalker(bool hover = false);
+    void startWalker(bool hover = false, bool restore = false);
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it

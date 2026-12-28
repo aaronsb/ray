@@ -158,7 +158,7 @@ void RayRenderer::applyView(VkCommandBuffer cmd) {
         m_land->relocate(cmd,m_camera.world());
     } else jumped();
     if (m_walking) {
-        startWalker(v.flying);
+        startWalker(v.flying, true);
         if (m_flying != v.flying) m_walker->fly(m_flying = v.flying);
     }
     markCameraMotion();

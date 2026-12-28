@@ -138,7 +138,8 @@ bool RayRenderer::setWalking(bool on) {
 }
 
 // Begin at the camera, with nothing left of an earlier walk or fall.
-void RayRenderer::startWalker(bool hover) {
+void RayRenderer::startWalker(bool hover, bool restore) {
+    m_restoreGround.invalidate();
     const auto eye = eyeOf(m_camera);
     if (m_falls) m_falls->leave(*m_walker);
     // Nobody can stand on a ground that is left out.
@@ -147,8 +148,17 @@ void RayRenderer::startWalker(bool hover) {
         m_walker->fly(true);
         m_walker->start(eye);
         m_flying = true;
-    } else if (m_land) m_flying = m_walker->startAbove(eye, m_ground ? m_land->height(eye.x, eye.z) : -1e30f);
-    else m_walker->start(eye);
+    } else if (m_land) {
+        const float ground = m_ground ? m_land->height(eye.x, eye.z) : -1e30f;
+        // A settled eye came from the local collision mesh. Starting on the
+        // coarser height probe can push it up before that mesh arrives.
+        const bool resume = restore && m_ground && std::abs(eye.y - ground - m_walkHeight) < 1.f;
+        m_flying = m_walker->startAbove(eye, resume ? ground - 1 : ground);
+        if (resume && !m_falls->surround(*m_walker, eye.y - ground)) {
+            m_restoreGround.start();
+            m_walkBusy = true;
+        }
+    } else m_walker->start(eye);
     walkFromHere();
 }
 
@@ -254,6 +264,16 @@ void RayRenderer::advanceWalk(double seconds) {
         // Close to the ground, it and the trunks are solid. Until they are
         // made, and from high up, a floor at the height of the ground will do.
         const bool solid = m_ground && m_falls->surround(*m_walker, above);
+        if (m_restoreGround.isValid()) {
+            // Keep drawing and looking around. Movement or a missing piece
+            // after half a second returns control to the ordinary floor.
+            if (!solid && !m_flying && !m_roll && !m_walkInput.forward && !m_walkInput.right &&
+                !m_walkInput.up && !m_walkInput.jump && !m_restoreGround.hasExpired(500)) {
+                m_walkBusy = true;
+                return;
+            }
+            m_restoreGround.invalidate();
+        }
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
         if (hero && m_ground) heroics(above, seconds);
