@@ -10,6 +10,9 @@ layout(std430, binding=30) buffer Canopy {
     vec4 bodyBall[8]; // around each group: middle and radius
     uint bodyEnd[8];  // of each group in bodyOrder
     uint bodyOrder[128]; // which bodies, counted from the first
+    float airThick, airSkyShare;
+    uint groundless, airReserved;
+    vec4 referenceSun;
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;

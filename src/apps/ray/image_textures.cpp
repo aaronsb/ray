@@ -131,6 +131,13 @@ void RayRenderer::createImageBuffer() {
         around.push_back(at->second);
     }
     if (m_distant) createDistantBuffer(std::move(around));
+    // A different number of distant colour and relief maps should not force
+    // every pass through the driver compiler again. Group small sky layouts
+    // within the device limit. Keep large and standalone layouts exact.
+    const size_t minimum = m_distant ? std::min<size_t>(16, most) : 1;
+    m_pictureSlots = uint32_t(std::max(minimum, pictures.size()));
+    if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+        printf("Shaders: picture descriptors %zu of %u\n", pictures.size(), m_pictureSlots);
     uploadPictures(pictures);
 
     const VkDeviceSize table = uses.size()*sizeof(uses[0]);
@@ -279,6 +286,8 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
 void RayRenderer::bindPictures() {
     std::vector<VkDescriptorImageInfo> views;
     for (const auto& p : m_pictures) views.push_back({VK_NULL_HANDLE, p.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    // Bind every slot without allocating or owning another image.
+    views.resize(m_pictureSlots, views.front());
     const VkDescriptorImageInfo sampler{m_pictureSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     VkWriteDescriptorSet writes[2]{};
     for (auto& w : writes) {

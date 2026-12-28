@@ -1,5 +1,4 @@
 #include "ray_renderer.h"
-#include "air_tables.h"
 #include "shader_files.h"
 #include "world_tree.h"
 #include "live_land.h"
@@ -1498,7 +1497,7 @@ void RayRenderer::createDescriptorSet() {
     VkDevice dev = m_window->device();
 
     std::array<VkDescriptorPoolSize, 5> poolSizes{};
-    poolSizes[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size()))};
+    poolSizes[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_pictureSlots};
     poolSizes[4] = {VK_DESCRIPTOR_TYPE_SAMPLER, 1};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
@@ -1634,7 +1633,7 @@ void RayRenderer::createComputePipeline() {
     for (uint32_t i = 1; i < 16; ++i)
         bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
 
-    bindings.push_back({36, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size())), VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    bindings.push_back({36, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_pictureSlots, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     bindings.push_back({37, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     for (uint32_t i : {38u, 39u}) bindings.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
@@ -1689,8 +1688,6 @@ void RayRenderer::createComputePipeline() {
         VkBool32 shapesMove;
         VkBool32 bodies;
         uint32_t show;
-        float airThick, airSkyShare, airGround[3];
-        VkBool32 groundless;
         VkBool32 lakeLooks;
     };
     const auto& nodes = m_csgScene.nodes();
@@ -1712,18 +1709,8 @@ void RayRenderer::createComputePipeline() {
         m_scene && m_scene->animated.count("shape"),
         false,
         uint32_t(showing()),
-        float(m_air), 1, {1, 1, 1},
-        !m_ground, false
+        false
     };
-    if (m_air < 1) {
-        // Another air changes neither what the scene says of the sun nor the
-        // light of a day on the Earth, which both are counted against.
-        const AirTables earth(m_lights.haze()), own(m_lights.haze(), m_air);
-        const double sine = startSun();
-        const auto ground = earth.sunlight(sine, 0);
-        for (int k = 0; k < 3; ++k) settings.airGround[k] = float(std::max(1e-3, ground[size_t(k)]));
-        settings.airSkyShare = float(own.sky(sine) / earth.sky(sine));
-    }
     const std::vector<VkSpecializationMapEntry> entries = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
@@ -1739,12 +1726,6 @@ void RayRenderer::createComputePipeline() {
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
         {13, offsetof(DisplaySettings, bodies), sizeof(VkBool32)},
-        {14, offsetof(DisplaySettings, airThick), sizeof(float)},
-        {15, offsetof(DisplaySettings, airSkyShare), sizeof(float)},
-        {16, offsetof(DisplaySettings, airGround), sizeof(float)},
-        {17, offsetof(DisplaySettings, airGround) + 4, sizeof(float)},
-        {18, offsetof(DisplaySettings, airGround) + 8, sizeof(float)},
-        {19, offsetof(DisplaySettings, groundless), sizeof(VkBool32)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)},
         {21, offsetof(DisplaySettings, lakeLooks), sizeof(VkBool32)}
     };

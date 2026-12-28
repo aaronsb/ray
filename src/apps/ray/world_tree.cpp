@@ -180,7 +180,7 @@ float RayRenderer::startSun() const {
 
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
-    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; Atmosphere atmosphere; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
@@ -243,6 +243,17 @@ void RayRenderer::WorldTree::createCanopy() {
     // tables of the air, a map of the sky, the shadows of hills, and the shade
     // of clouds along lines from the eye, as in field/air.glsl.
     const AirTables air(r.m_lights.haze(), r.m_air);
+    head.atmosphere.density = float(r.m_air);
+    head.atmosphere.groundless = !r.m_ground;
+    if (r.m_air < 1) {
+        // The scene states sunlight below Earth air, even in a vacuum.
+        // Reuse the actual sky table that will be uploaded below.
+        const AirTables earth(r.m_lights.haze());
+        const double sine = r.startSun();
+        const auto ground = earth.sunlight(sine, 0);
+        for (size_t k = 0; k < 3; ++k) head.atmosphere.referenceSun[k] = float(std::max(1e-3, ground[k]));
+        head.atmosphere.skyShare = float(air.sky(sine) / earth.sky(sine));
+    }
     constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
     nearStart = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16 + farBytes; // after the local and distant cloud shadows
     const VkDeviceSize clouded = nearStart + nearBytes;

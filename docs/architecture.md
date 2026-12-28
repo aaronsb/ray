@@ -93,6 +93,31 @@ No driver stops halfway, and the device has to outlive the work. Another
 scene is therefore opened only when the shaders are ready. Quitting waits
 for them as well.
 
+### Sharing pipelines across views
+
+Scene data changes more often than the code that reads it. The atmospheric
+density, sky ratio, reference sunlight and ground visibility now occupy
+the last 32 bytes of the canopy header. The GPU sees them beside the tables
+for that scene. The header layout is shared by [WorldTree](../src/apps/ray/world_tree.h)
+and [the landscape shader](../shaders/includes/field/landscape.glsl).
+Body updates still stop at the end of the body groups. The start of the
+cells moves with the size of the complete header.
+
+The Vulkan descriptor layout also affects reuse. A scene with distant
+lights or objects reserves up to 16 sampled image descriptors for small
+image sets, bounded by device limits. The first image is white. Unused
+descriptors refer to the same view, so the extra slots need no duplicate
+image storage. Larger sets and scenes without a distant sky keep their
+actual counts. Keep the pool, layout and writes in agreement.
+
+For a repeatable check, run the application's
+[scene switch recording](https://github.com/splativerse/splativerse/blob/main/programs/README.md#record-scene-changes).
+Check the descriptor counts in the shader log, then compare p8 and p4 on
+the first visit and on return. The same layout lets the driver reuse
+compatible work. A different shader, material path or topology can still
+require a compile. Each scene still gets a new viewer and device.
+Measure scene preparation separately from compilation and presentation.
+
 On a cold start of the planet the process peaked at 5.4 GB of system memory,
 and at 4.9 GB when the driver knew the shaders.
 

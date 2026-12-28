@@ -687,6 +687,7 @@ private:
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
     struct Picture { VkImage image; VkImageView view; };
     std::vector<Picture> m_pictures; // the first is white
+    uint32_t m_pictureSlots = 1; // descriptor capacity, including any white aliases
     std::vector<VkDeviceMemory> m_pictureMemory;
     VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
