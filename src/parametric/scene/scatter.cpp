@@ -92,6 +92,8 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         if (m == models.end()) throw std::runtime_error("unknown model or variant for " + id);
         const double scale = number(entry, "scale", .01, 2), turn = number(entry, "turnDeg", -360, 360);
         if (secondary && !m->small()) throw std::runtime_error("secondary placement requires a small model");
+        // Old layered scenes only require the original palette.
+        if (size_t(m - models.begin()) >= Land::models(true, false).size()) patch->meadow = true;
         if (secondary) ++patch->secondarySupplied;
         if (m->height * scale > ScatterPatch::maxHeightM) throw std::runtime_error("scaled model exceeds 54 m for " + id);
         const auto [lambda, up, home, u, v] = locate(entry);

@@ -152,7 +152,7 @@ void RayRenderer::initResources() {
                 // Meshes placed explicitly by the scene are already above.
                 const bool grows = !sceneData.planet || !sceneData.planetSpec.bare;
                 const auto& patch = sceneData.planetSpec.scatter;
-                const auto& palette = parametric::Land::models(patch && patch->layered);
+                const auto& palette = parametric::Land::models(patch && patch->layered, patch && patch->meadow);
                 if (grows)
                     for (const auto& m : palette)
                         if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;

@@ -21,7 +21,7 @@ layout(std430, binding=30) buffer Canopy {
     vec2 groundThermal; // base and normal absorbed flux, W/m²
     uint explicitCover, fineSupport; // 0 absent, 1 land, 2 frozen sea
     vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
-    vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
+    vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, low leaf area, then the clouds, then the air
 };
 const int canopyCells = 512;
 // Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
@@ -50,6 +50,21 @@ float leafAbove(vec3 p) {
         if (leaf.x > 0.) above += w.x*w.y*leaf.x/(1.+exp(1.7*(p.y-leaf.y)/leaf.z));
     }
     return above;
+}
+// Area of low blades per square metre. Only the receiving ground loses
+// diffuse sky light. Sun, lamps and the leaf litter use independent paths.
+float lowSkyShare(vec3 p) {
+    vec2 at = (p.xz-canopyPlace.xy)/canopyPlace.z-.5;
+    ivec2 c = ivec2(floor(at));
+    vec2 f = fract(at);
+    float low = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(canopyCells)))) continue;
+        vec2 w = mix(1.-f,f,vec2(o));
+        low += w.x*w.y*canopy[q.y*canopyCells+q.x].w;
+    }
+    return mix(.35 + .65*exp(-.5*low),1.,smoothstep(45.,120.,distance(p,pc.camPos)));
 }
 // Share of the sky's light that the leaves let through.
 float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }

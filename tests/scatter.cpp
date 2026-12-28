@@ -70,6 +70,22 @@ int main() {
     auto invalid = grass;
     invalid["secondary"] = true;
     CHECK(refused({invalid}, "sample"));
+    auto meadow = extra;
+    meadow["model"] = "tall-grass";
+    CHECK(refused({meadow}, "sample"));
+    save({meadow}, "layered");
+    CHECK(readScatter(path)->meadow);
+    {
+        PlanetSpec field;
+        field.scatter = readScatter(path);
+        const auto world = planetOf(field);
+        for (int level : {3, ScatterPatch::fieldLevel, ScatterPatch::fieldLevel + 1}) {
+            const auto tile = Planet::under(up, level);
+            CHECK(world.plants(world.surface(tile, true)).size() == (level <= ScatterPatch::fieldLevel ? 1 : 0));
+        }
+    }
+    save({extra}, "layered");
+    CHECK(!readScatter(path)->meadow);
     save({grass, tree});
     const std::string scene = R"((planet (seed 1) (scatter "patch.json")))";
     SceneData missing;

@@ -386,11 +386,17 @@ execute_process(COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_SOURCE_DIR}/scenes/pla
 file(REMOVE ${CMAKE_SOURCE_DIR}/scenes/planet/.writable)
 if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
     file(GLOB GROWERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/landscape/*.py)
-    add_custom_command(OUTPUT ${PLANTS}/covers.obj ${PLANTS}/sward0.obj ${PLANTS}/sward1.obj ${PLANTS}/sward2.obj
+    set(PLANT_OUTPUTS ${PLANTS}/covers.obj)
+    foreach(group sward meadow tall-grass)
+        foreach(i RANGE 0 2)
+            list(APPEND PLANT_OUTPUTS ${PLANTS}/${group}${i}.obj)
+        endforeach()
+    endforeach()
+    add_custom_command(OUTPUT ${PLANT_OUTPUTS}
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
-    add_custom_target(plant_meshes DEPENDS ${PLANTS}/covers.obj ${PLANTS}/sward0.obj ${PLANTS}/sward1.obj ${PLANTS}/sward2.obj)
+    add_custom_target(plant_meshes DEPENDS ${PLANT_OUTPUTS})
     add_dependencies(ray plant_meshes)
     # The houses of its town take 28 MB more. The files that say where they
     # stand lie beside them. The streets follow the ground, whose heights come

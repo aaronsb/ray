@@ -480,14 +480,44 @@ allocation. `terrain.scatter.secondarySupplied` and `secondaryAccepted`
 are subsets of the corresponding totals. A secondary root passes the
 same water and clearing checks as any primary root. No parent link is required.
 
+With `scatter-meadow`, include `scenes/planet/meadow.inc` and select
+the layered policy. It supplies `meadow` and `tall-grass` variants 0–2.
+Each has 480 blades with a common root plane. Using any of these meshes
+enables the meadow path. Ray deforms these shared meshes once at scene
+load using the steady wind vector driving the waves. A validated
+shoreline observation supplies an east/south frame. Otherwise the
+scene wind or the default wave forcing applies. With calm wind the
+geometry retains its original shape.
+
+Lateral displacement increases quadratically above the root plane.
+`terrain.scatter.steadyTipLean` is the ratio of tip offset to model
+height. This illustrative response saturates at one half. The transformed
+mesh supplies both near geometry and the Gaussian hierarchy. Sway over
+time and contact for every individual blade remain open.
+
 With a scatter file, an empty list leaves the entire planet without plants.
 Omit the field to retain procedural placement. Use ground on and omit
 `bare`. Ray excludes roots in water and clearings at a fixed two-metre
 nominal resolution. Surviving roots attach to the current ground triangles.
 Level zero uses the mesh instances, including small plants. Levels one
 and two use sketches of the same tree models. Layered scenes also use
-filtered sketches of their small meshes at both levels. Coarser tiles have no
-stands in this version. Small meshes rest at their authored roots while
+filtered sketches of their small meshes at both levels. Meadow scenes
+merge grass by material in 8 m and 32 m bins at levels one and two.
+Coarser levels merge the trees too. Level six uses a single Gaussian
+per occupied tile and material. Beyond it the terrain palette takes over.
+`fieldGaussians` counts these merged pieces in active tiles before
+view filtering. `sketched` counts the represented placements.
+
+Meadow scenes weight the projected size of small plants by 0.65 for
+detail selection. The shared frame budget still applies. With
+`RAY_LOG_FRAMES=1`, `small-meshes` and `small-splats` count the small
+instances in the frustum for each representation. The sun map uses the
+compact grass sketches separately from the near canopy litter estimate.
+A separate low leaf area channel in the canopy map reduces diffuse
+sky light on the ground under nearby groups. It fades from 45 m to
+120 m and leaves direct sunlight and lamp intensity alone.
+
+Small meshes rest at their authored roots while
 trunks extend into the ground by up to 10 cm. The underlying palette
 remains procedural. At walking range, Ray shades fallen leaves under
 the projected crowns of the supplied trees. Litter fades as the pixel
@@ -498,7 +528,7 @@ The camera sample's `terrain.scatter` reports the patch ID, `supplied`,
 clearings is `supplied - accepted - capacityDropped`.
 Ray reports `submitted` as the sum of `trees`, `small` and
 `sketched` in active tiles before visibility tests. These counts include
-offscreen placements. `distant: false` records the absence of coarse stands.
+offscreen placements. `distant` reports support for stands beyond level two.
 A terrain address alone does not identify the patch.
 
 ### Inert fragments

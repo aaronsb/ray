@@ -161,6 +161,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     }
     if (vegetated()) {
         for (const auto& m : Land::models()) isSmall.push_back(m.small());
+        if (planet && planet->scatter() && planet->scatter()->meadow) prepareBlades();
         firstTree = uint32_t(r.m_meshInstances.size());
         for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
         firstSmall = uint32_t(r.m_meshInstances.size());
@@ -422,7 +423,8 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
 void RayRenderer::LiveLand::make(Node& n) const {
     const auto& t = n.tile;
     if (aloft(n.kind)) return makeSky(n);
-    const bool trees = t.level <= 2;
+    const bool extended = n.kind == Forest && planet && planet->scatter() && planet->scatter()->meadow;
+    const bool trees = t.level <= (extended ? parametric::ScatterPatch::fieldLevel : 2);
     const double spacing = t.cell() * (planet ? planet->metresPerNominal() : 1.);
     // What both worlds give, relative to the middle of the tile.
     std::vector<QVector3D> point, normal;
@@ -503,7 +505,19 @@ void RayRenderer::LiveLand::make(Node& n) const {
         for (const auto& p : planet->plants(*piece)) {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
-            n.plants.push_back({p.model, narrow(p.at), turnTo(big(axes[0]), big(axes[1]), big(axes[2])), p.scale});
+            auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
+            if (tipLean > 0 && Land::models()[p.model].flexible) {
+                const Vec across = cross(standWind, up);
+                if (dot(across, across) > 1e-10) {
+                    z = unit(across);
+                    x = cross(up, z);
+                    // Retain a little authored variation inside a stand.
+                    const double yaw = .36 * std::sin(p.turn * place_math::degree);
+                    for (int j = 0; j < 3; ++j) x[j] = x[j] * std::cos(yaw) - z[j] * std::sin(yaw);
+                    z = cross(x, up);
+                }
+            }
+            n.plants.push_back({p.model, narrow(p.at), turnTo(x, up, z), p.scale});
         }
     else if (trees) {
         std::vector<Tile> small{t};
@@ -528,12 +542,17 @@ void RayRenderer::LiveLand::make(Node& n) const {
     }
     std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
     auto add = [&](const SplatLevels::Piece& p, uint32_t material) { pieces[material].push_back(p); };
+    // Collapse grass in spatial bins before building the ordinary projected
+    // hierarchy. Preserve each material, projected area and second moment.
+    using Cell = std::array<int, 3>;
+    std::map<uint32_t, std::map<Cell, std::vector<SplatLevels::Piece>>> fields;
+    const float fieldWidth = std::ldexp(2.f, 2 * t.level); // 8, 32, 128... metres
     // Each tree as a few Gaussians merged from its model.
     for (const auto& tree : n.plants) {
         float m[9];
         tree.turn.toMatrix(m);
         for (auto& v : m) v *= tree.scale;
-        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] ? 1 : t.level - 1]) {
+        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] || t.level >= 2 ? 1 : 0]) {
             SplatLevels::Piece p;
             const float *s = g.shape, full[9] = {s[0], s[1], s[2], s[1], s[3], s[4], s[2], s[4], s[5]};
             for (int i = 0, k = 0; i < 3; ++i) {
@@ -545,9 +564,21 @@ void RayRenderer::LiveLand::make(Node& n) const {
             }
             p.area = double(g.area) * tree.scale * tree.scale;
             for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
-            add(p, g.material);
+            if (isSmall[tree.model] || t.level > 2) {
+                Cell cell{};
+                if (t.level < parametric::ScatterPatch::fieldLevel)
+                    for (int j = 0; j < 3; ++j)
+                        cell[j] = int(std::floor(QVector3D::dotProduct(p.at, n.axis[j]) / fieldWidth));
+                fields[g.material][cell].push_back(p);
+            } else add(p, g.material);
         }
     }
+    n.fieldPieces = 0;
+    for (const auto& [material, bins] : fields)
+        for (const auto& [cell, group] : bins) {
+            add(SplatLevels::merge(group.data(), group.size()), material);
+            ++n.fieldPieces;
+        }
     n.sketched = uint32_t(n.plants.size());
     n.plants = {};
     if (!trees)
@@ -1084,6 +1115,38 @@ void RayRenderer::LiveLand::wantGrass() {
     }
 }
 
+// Deform the shared local meshes once, before building either acceleration
+// structures or Gaussian levels. Both representations then share the same
+// root, normals, silhouette and shadow geometry, including after a rebase.
+void RayRenderer::LiveLand::prepareBlades() {
+    const double speed = std::hypot(seaWind[0], seaWind[1]);
+    if (!(speed > 0)) return;
+    Vec x = start.axis[0], z = start.axis[2];
+    if (anchoredWaves()) {
+        const place_math::Axes axes(shoreline->anchor);
+        x = axes.east;
+        for (int j = 0; j < 3; ++j) z[j] = -axes.north[j];
+    }
+    for (int j = 0; j < 3; ++j) standWind[j] = (x[j] * seaWind[0] + z[j] * seaWind[1]) / speed;
+    // Illustrative steady deflection, limited to half the blade height.
+    tipLean = float(.5 * speed * speed / (36. + speed * speed));
+    for (size_t i = 0; i < models.size(); ++i) {
+        if (!Land::models()[i].flexible) continue;
+        auto& bounds = r.m_meshBounds[models[i]];
+        const auto& range = r.m_meshRanges[models[i]];
+        if (bounds.maxY <= 0) continue;
+        const float bend = tipLean / bounds.maxY;
+        for (uint32_t k = 0; k < range.vertCount; ++k) {
+            auto& v = r.m_meshVertices[range.vertBase + k];
+            if (v.py <= 0) continue;
+            v.px += bend * v.py * v.py;
+            bounds.maxX = std::max(bounds.maxX, v.px);
+            const auto normal = QVector3D(v.nx, v.ny - 2 * bend * v.py * v.nx, v.nz).normalized();
+            v.nx = normal.x(), v.ny = normal.y(), v.nz = normal.z();
+        }
+    }
+}
+
 void RayRenderer::LiveLand::plantSmall(VkCommandBuffer cmd, Node& n) { plant(cmd, smallBase(n), n, n.trees, std::min(uint32_t(n.plants.size()) - n.trees, smallEach)); }
 void RayRenderer::LiveLand::plantAll(VkCommandBuffer cmd, Node& n) {
     plant(cmd, treeBase(n), n, 0, n.trees);
@@ -1237,9 +1300,13 @@ void RayRenderer::LiveLand::fill(Node& n) {
 
 std::vector<RayRenderer::WorldTree::Placed> RayRenderer::LiveLand::standing(const Frame& in) const {
     std::vector<WorldTree::Placed> all;
-    for (const auto* n : shown[Forest])
-        if (!n->tile.level)
-            for (uint32_t i = 0; i < n->trees; ++i) all.push_back({models[n->plants[i].model], placed(*n, n->plants[i], in)});
+    const bool layered = planet && planet->scatter() && planet->scatter()->layered;
+    for (const auto* n : shown[Forest]) {
+        if (n->tile.level) continue;
+        const auto count = layered ? n->plants.size() : n->trees;
+        for (size_t i = 0; i < count; ++i)
+            all.push_back({models[n->plants[i].model], placed(*n, n->plants[i], in), i >= n->trees});
+    }
     return all;
 }
 

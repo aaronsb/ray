@@ -1,0 +1,7 @@
+(include "layered.inc")
+(obj-mesh meadow0 "models/meadow0.obj")
+(obj-mesh meadow1 "models/meadow1.obj")
+(obj-mesh meadow2 "models/meadow2.obj")
+(obj-mesh tall-grass0 "models/tall-grass0.obj")
+(obj-mesh tall-grass1 "models/tall-grass1.obj")
+(obj-mesh tall-grass2 "models/tall-grass2.obj")

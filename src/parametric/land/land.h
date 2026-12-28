@@ -57,9 +57,10 @@ class Land {
         double height, crown, leaves; // meters, radius in meters, square meters
         int color;                    // of forestColors
         double trunk = 0;             // radius in meters at the height of a chest
+        bool flexible = false;         // root-fixed blade mesh
         bool small() const { return trunk == 0; }
     };
-    static const std::vector<Model>& models(bool layered = true);
+    static const std::vector<Model>& models(bool layered = true, bool meadow = true);
     struct Plant {
         uint32_t model;
         float x, y, z, scale, turn; // turn in degrees around y

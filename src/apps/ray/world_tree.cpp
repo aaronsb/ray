@@ -95,16 +95,18 @@ void RayRenderer::WorldTree::learnPlants() {
 // its height. skyShare in shaders/includes/field/landscape.glsl reads it.
 // Returns the corner and the size of a cell.
 std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const {
-    struct Copy { float x, y, z, area, wide, tall; };
+    struct Copy { float x, y, z, area, wide, tall; bool low = false; };
     std::vector<Copy> list;
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
     for (const auto& rec : standing) {
+        // Low cover has its own area channel, separate from the crown moments.
         const auto& c = crowns[rec.mesh];
         if (c.area <= 0) continue;
         float m[12];
         rec.at.worldFromLocal(m);
         const float scale = rec.at.scale;
         Copy at{0, 0, 0, float(c.area) * scale * scale, scale * float(std::sqrt((c.xx[0] + c.xx[2]) / 2)), scale * float(std::sqrt(c.xx[1]))};
+        at.low = rec.low;
         float* out[] = {&at.x, &at.y, &at.z};
         for (int k = 0; k < 3; ++k) *out[k] = float(m[4 * k] * c.x[0] + m[4 * k + 1] * c.x[1] + m[4 * k + 2] * c.x[2]) + m[4 * k + 3];
         lo[0] = std::min(lo[0], at.x), hi[0] = std::max(hi[0], at.x), lo[1] = std::min(lo[1], at.z), hi[1] = std::max(hi[1], at.z);
@@ -129,7 +131,8 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
     struct { float x, z, cell; } head{0, 0, 1};
     cells.assign(n * n, {});
     if (!list.empty()) {
-        head.cell = std::max(1.f, 1.02f * std::max(hi[0] - lo[0], hi[1] - lo[1]) / (n - 4));
+        const bool understory = std::any_of(list.begin(), list.end(), [](const Copy& plant) { return plant.low; });
+        head.cell = std::max(understory ? .25f : 1.f, 1.02f * std::max(hi[0] - lo[0], hi[1] - lo[1]) / (n - 4));
         head.x = lo[0] - 2 * head.cell;
         head.z = lo[1] - 2 * head.cell;
     }
@@ -155,14 +158,15 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
                     if (!add) { sum += share; continue; }
                     const float a = c.area * share / sum / (head.cell * head.cell);
                     auto& cell = cells[z * n + x];
-                    cell[0] += a, cell[1] += a * c.y, cell[2] += a * (c.y * c.y + c.tall * c.tall);
+                    if (c.low) cell[3] += a;
+                    else cell[0] += a, cell[1] += a * c.y, cell[2] += a * (c.y * c.y + c.tall * c.tall);
                 }
     }
     }));
     for (auto& w : work) w.get();
     for (const auto& sheet : sheets)
         for (size_t k = 0; k < cells.size(); ++k)
-            for (int j = 0; j < 3; ++j) cells[k][j] += sheet[k][j];
+            for (int j = 0; j < 4; ++j) cells[k][j] += sheet[k][j];
     for (auto& c : cells)
         if (c[0] > 0) c[1] /= c[0], c[2] = std::sqrt(std::max(.01f, c[2] / c[0] - c[1] * c[1]));
     return {head.x, head.z, head.cell};
@@ -399,7 +403,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                 }
             }
             for (const auto& rec : standing) {
-                const auto& plant = plants[rec.mesh];
+                const auto& plant = rec.low ? sketches[rec.mesh][1] : plants[rec.mesh];
                 const float foot = (QVector3D::dotProduct({rec.at.px, rec.at.py, rec.at.pz}, v) - head.v) / head.cell;
                 if (plant.empty() || foot < first - tall / head.cell || foot > last + tall / head.cell) continue;
                 const auto at = seen(rec.at);

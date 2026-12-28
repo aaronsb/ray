@@ -41,7 +41,11 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD
     if (manyInstances && (!hasLand || bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) {
         fieldSure = 1.;
-        return landscapeLight(p,n);
+        vec3 ambient = landscapeLight(p,n);
+        if (hasLand && explicitCover != 0u && (surface & 0x80000000u) != 0u &&
+            (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u && distance(p,pc.camPos) < 120.)
+            ambient *= lowSkyShare(p);
+        return ambient;
     }
 #endif
     // A rotated box still has six flat faces. Give each its own 2D lattice

@@ -155,17 +155,17 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         }
         if (const auto* patch = planet->scatter()) {
             // Active placements before visibility tests, without a GPU readback.
-            int trees = 0, small = 0, sketched = 0;
+            int trees = 0, small = 0, sketched = 0, fields = 0;
             for (const auto* n : shown[Forest]) {
                 trees += n->trees;
                 if (n->small >= 0) small += int(n->plants.size() - n->trees);
-                if (!n->splats.levels.empty()) sketched += n->sketched;
+                if (!n->splats.levels.empty()) sketched += n->sketched, fields += n->fieldPieces;
             }
-            out["scatter"] = QJsonObject{{"secondarySupplied", int(patch->secondarySupplied)},
+            out["scatter"] = QJsonObject{{"fieldGaussians", fields}, {"steadyTipLean", tipLean}, {"secondarySupplied", int(patch->secondarySupplied)},
                                          {"secondaryAccepted", int(patch->secondaryAccepted)}, {"id", QString::fromStdString(patch->id)}, {"supplied", int(patch->supplied)},
                                          {"accepted", int(patch->accepted)}, {"capacityDropped", int(patch->capacityDropped)},
                                          {"submitted", trees + small + sketched},
-                                         {"trees", trees}, {"small", small}, {"sketched", sketched}, {"distant", false}};
+                                         {"trees", trees}, {"small", small}, {"sketched", sketched}, {"distant", patch->meadow}};
         }
         if (solidFacets)
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};

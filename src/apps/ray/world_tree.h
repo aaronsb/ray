@@ -32,7 +32,7 @@ struct RayRenderer::WorldTree {
     // Up for the maps seen from the sun, a little off so that a sun straight
     // above has a side too. As in field/landscape.glsl and field/clouds.glsl.
     static constexpr QVector3D above{1e-4f, 1, 0};
-    struct Placed { uint32_t mesh; parametric::Transform at; };
+    struct Placed { uint32_t mesh; parametric::Transform at; bool low = false; };
     std::vector<Placed> standing() const;
     struct Crown { double area = 0, x[3]{}, xx[3]{}; };
     std::vector<Crown> crowns;                       // of each mesh

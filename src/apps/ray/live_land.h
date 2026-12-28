@@ -53,7 +53,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
-        uint32_t trees = 0, sketched = 0;
+        uint32_t trees = 0, sketched = 0, fieldPieces = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
         SplatLevels splats;
         LevelAsset asset;                 // its center is in the scene
@@ -147,6 +147,7 @@ struct RayRenderer::LiveLand {
     bool vegetated() const { return !models.empty(); }
     QVector3D heading() const { return soon.forward; } // where the view is turning to
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
+    bool smallInstance(uint32_t i) const { return i >= firstSmall && i - firstSmall < smallCapacity; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
     // Gaussians of a tile move with an instance that no ray meets.
     uint32_t anchor(const Node& n) const { return firstAnchor + uint32_t(n.slot); }
@@ -207,6 +208,9 @@ struct RayRenderer::LiveLand {
     void buildFragments();
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;
+    Vec standWind{};
+    float tipLean = 0;
+    void prepareBlades();
     std::unordered_set<uint64_t> occupiedForest; // explicit patch leaves and ancestors
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
     uint32_t firstAnchor = 0, firstSky = 0;

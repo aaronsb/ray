@@ -82,7 +82,7 @@ SPECIES = {
                      ((.34, .40, .10), (.60, .48, .07), (.64, .43, .05)), wander=.22, keeps=.2),
 }
 # Dead trees, and what grows below the living ones: how many models of each.
-OTHERS = {"snag": 2, "bush": 3, "fern": 2, "grass": 3, "sward": 3}
+OTHERS = {"snag": 2, "bush": 3, "fern": 2, "grass": 3, "sward": 3, "meadow": 3, "tall-grass": 3}
 COLORS = {"snag": ((.36, .34, .31), ((0, 0, 0),)), "bush": ((.22, .16, .11), ((.15, .25, .07), (.42, .17, .06), (.26, .29, .08))),
           "fern": ((.2, .2, .1), ((.16, .28, .06), (.36, .28, .08))), "grass": ((.2, .2, .1), ((.38, .36, .14), (.46, .40, .20), (.26, .31, .11)))}
 
@@ -346,24 +346,30 @@ def fern(rng):
     return mesh
 
 
-def grass(rng, loose=False):
+def grass(rng, loose=False, dense=False, tall=False):
     """A tuft of bent blades, about as wide as a step."""
     mesh = Mesh()
     # A short, open stand distributes individual blades between dense tufts.
-    n = 96 if loose else 160
+    n = 480 if dense else 96 if loose else 160
     around = rng.uniform(0, 2 * np.pi, n)
     out = np.stack([np.cos(around), 0 * around, np.sin(around)], 1)
     across = np.stack([-np.sin(around), 0 * around, np.cos(around)], 1)
-    p = rng.normal(0, .27 if loose else .16, (n, 3)) * (1, 0, 1) - UP * .02
+    spread = .32 if dense else .27 if loose else .16
+    p = rng.normal(0, spread, (n, 3)) * (1, 0, 1) - UP * .02
     angle, bend, length = rng.uniform(1.1, 1.55, n), rng.uniform(.3, 1.2, n), rng.uniform(.3, .75, n)
-    if loose:
+    if dense:
+        # Vary each blade within a stand. Retain the root spread at both
+        # heights so taller stands do not automatically occupy more soil.
+        length = rng.uniform(.42, .77, n) * (1.03 if tall else .48)
+        bend *= .82
+    elif loose:
         length *= .48
     points = [p]
     for k in range(3):
         a = angle - bend * k / 2
         points.append(points[-1] + (np.cos(a)[:, None] * out + np.sin(a)[:, None] * UP) * length[:, None] / 3)
     for k in range(3):
-        w = .004 * np.array([1, .85, .55, .08])[[k, k + 1]]
+        w = (.007 if dense else .004) * np.array([1, .85, .55, .08])[[k, k + 1]]
         corners = np.stack([points[k] - across * w[0], points[k] + across * w[0], points[k + 1] + across * w[1], points[k + 1] - across * w[1]], 1)
         mesh.add(mesh.leaves, corners.reshape(-1, 3), np.arange(4 * n).reshape(-1, 4))
     return mesh
@@ -375,7 +381,7 @@ def models():
 
 
 def colors(name, variant):
-    if name == "sward":
+    if name in ("sward", "meadow", "tall-grass"):
         name = "grass"
     bark, greens = (SPECIES[name].bark, SPECIES[name].greens) if name in SPECIES else COLORS[name]
     return bark, greens[variant % len(greens)]
@@ -386,6 +392,8 @@ def plant(name, variant, seed=1):
     seed = [seed, variant, *name.encode()]
     if name in SPECIES:
         return tree(name, variant, seed).done()
+    if name in ("meadow", "tall-grass"):
+        return grass(np.random.default_rng(seed), loose=True, dense=True, tall=name == "tall-grass").done()
     if name == "sward":
         return grass(np.random.default_rng(seed), loose=True).done()
     return {"snag": snag, "bush": bush, "fern": fern, "grass": grass}[name](np.random.default_rng(seed)).done()

@@ -698,6 +698,8 @@ struct RayRenderer::LevelPass {
                    std::abs(QVector3D::dotProduct(d, down)) <= high * z + radius * sy;
         };
         float closest = 1e9f; // to a tree
+        uint32_t smallSplats = 0, smallMeshes = 0;
+        const bool meadow = r.m_land && r.m_land->planet && r.m_land->planet->scatter() && r.m_land->planet->scatter()->meadow;
         const auto consider = [&](Spot &spot) {
             const uint32_t i = spot.instance;
             if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
@@ -706,7 +708,13 @@ struct RayRenderer::LevelPass {
             const auto d = spot.at - eye;
             closest = std::min(closest, d.length());
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
-            const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
+            // Fine repeated blades can merge sooner than trunks. Leave the
+            // near geometry and the global splat budget intact.
+            const bool low = meadow && r.m_land->smallInstance(i);
+            const float projected = pixels * vary * (low ? .65f : 1.f);
+            const bool far = a.levels[0].sigma * projected < r.m_levelNear;
+            const bool visibleHere = (low || far) && inView(d, radius);
+            if (low && visibleHere) ++(far ? smallSplats : smallMeshes);
             changed |= bool(asSplats[i]) != far;
             asSplats[i] = far;
             if (trim) {
@@ -724,7 +732,7 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, focus.at(d, radius), i});
+            if (far && visibleHere) ++plants, visible.push_back({i, &a, projected, r.m_levelMargin * radius, focus.at(d, radius), i});
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
@@ -786,6 +794,8 @@ struct RayRenderer::LevelPass {
         }
         // Coarsen all trees when the splats do not fit, those toward the edges
         // of the picture first. With room for everything all are alike.
+        r.m_frameLog.count("small-splats", smallSplats);
+        r.m_frameLog.count("small-meshes", smallMeshes);
         const float finest = r.m_levelPixels, least = finest * focus.edge;
         const auto pickFor = [finest](const Visible &v, float middle) {
             const float width = std::max(finest, middle / v.focus);

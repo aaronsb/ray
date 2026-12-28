@@ -367,7 +367,7 @@ public:
             }
             if (spec.scatter) {
                 if (spec.bare || !data.ground) throw std::runtime_error("scatter needs planted ground");
-                for (const auto& model : Land::models(spec.scatter->layered)) {
+                for (const auto& model : Land::models(spec.scatter->layered, spec.scatter->meadow)) {
                     const auto name = model.name + std::to_string(model.variant);
                     if (!data.objMeshes.count(name)) throw std::runtime_error("scatter needs plants.inc, missing " + name);
                 }

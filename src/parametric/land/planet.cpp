@@ -1588,6 +1588,7 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     accepted->supplied = supplied->supplied;
     accepted->sampleSmall = supplied->sampleSmall;
     accepted->layered = supplied->layered;
+    accepted->meadow = supplied->meadow;
     accepted->secondarySupplied = supplied->secondarySupplied;
     if (!filter) *accepted = *supplied;
     else if (!fullSea()) {
@@ -1696,7 +1697,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
 std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     const Tile& tile = ground.tile;
     std::vector<Plant> out;
-    if (fullSea() || tile.level > 2) return out;
+    if (fullSea() || tile.level > (patch && patch->meadow ? ScatterPatch::fieldLevel : 2)) return out;
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const auto add = [&](uint32_t model, double x, double z, double scale, double turn) {
         Vec p;
