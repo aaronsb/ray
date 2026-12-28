@@ -55,7 +55,13 @@ def motion(events, lines):
                 if e.get("kind") == "frame" and "sceneSerial" in e}
     gpu, draw, batches = {}, {}, {}
     origin = "accepted pointer"
+    no_turn = 0
     for line in lines:
+        if line.startswith("pointer frame "):
+            # A reversal can sum to zero within one batch.
+            parts = line.split()
+            if len(parts) >= 7 and parts[3] == "events" and parts[5:7] == ["turns", "0"]:
+                no_turn += int(parts[4])
         if line.startswith("motion-probe synthetic backend "):
             origin = line.strip()
         if not line.startswith("frame "):
@@ -108,7 +114,11 @@ def motion(events, lines):
         samples["firstToSurfaceEstimate"].append((local - first + surface) / 1e6)
         samples["lastToSurfaceEstimate"].append((local - last + surface) / 1e6)
 
-    result = dict(origin=origin, batches=len(batches), events=count, surface=status)
+    result = dict(origin=origin, batches=len(batches), events=count, noTurnEvents=no_turn, surface=status)
+    if batches:
+        start = min(int(row["pointer-first-ns"]) for row in batches.values())
+        end = max(int(row["pointer-last-ns"]) for row in batches.values())
+        result["changedSpanMs"] = (end - start) / 1e6
     result["ms"] = {name: dict(n=len(values), median=statistics.median(values),
                                p95=sorted(values)[math.ceil(.95 * len(values)) - 1], maximum=max(values))
                     for name, values in samples.items()}

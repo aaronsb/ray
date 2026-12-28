@@ -29,13 +29,15 @@ def batch(frame, serial=1):
             "pointer-sample-ns 110000000 handoff-ns 112000000")
 
 
-frame_log = ["motion-probe synthetic backend wayland", batch(1), batch(2), batch(3), batch(4), batch(5),
+frame_log = ["motion-probe synthetic backend wayland", "pointer frame 0 events 2 turns 0 reset 0 ageMs 15",
+             batch(1), batch(2), batch(3), batch(4), batch(5),
              "frame 16 1 2 3 44.00 gpu-present 0.14 | at 120 | scene-serial 1 recorded-frame 6 "
              "gpu-frame 1 gpu-us 3625 gpu-mark-frame 1"]
 feedback = [dict(event(i, stamp), sceneSerial=1, requestNs=20000000, requestMonoNs=115000000)
             for i, stamp in enumerate((29, 0, 30, 30, 17), 1)]
 report = motion(reversed(feedback), frame_log)
 assert report["events"] == 15 and report["origin"].endswith("synthetic backend wayland")
+assert report["changedSpanMs"] == 4 and report["noTurnEvents"] == 2
 assert report["surface"] == {"matched": 1, "discarded": 1, "ambiguous": 2, "invalidTiming": 1}
 for name, ms in (("firstToSurfaceEstimate", 24), ("lastToSurfaceEstimate", 20), ("requestToSurface", 9),
                  ("gpuRender", 3.625), ("gpuSwapchainPass", .14)):

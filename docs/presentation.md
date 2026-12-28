@@ -91,7 +91,12 @@ For an X11 or Xwayland comparison run the same command with
 The surface measurement will be marked unsupported.
 
 The `motion` section counts fresh input batches that changed the camera.
-It skips easing-only frames. Read the sample count `n` for each duration.
+It skips easing-only frames. A reversal can cancel out in one batch.
+The summary counts those deltas separately in `noTurnEvents`.
+Check `changedSpanMs`, the elapsed time from first to last input across
+the changed batches, including pauses. GUI thread scheduling can delay
+the test timer and stretch the sweep. Compare the observed duration and
+batch count before comparing latency. Read the sample count `n` for each duration.
 Only unique presentations with valid timing contribute to surface estimates.
 
 | Duration in milliseconds | Measurement |
