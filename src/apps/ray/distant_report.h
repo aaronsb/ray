@@ -25,6 +25,14 @@ struct Surface {
     }
 };
 
+// Camera positions and these bounds share world axes and scene units.
+inline void describeFocus(QJsonObject& camera, const parametric::Distant& focus) {
+    camera["body"] = QString::fromStdString(focus.name);
+    camera["bodyCenter"] = QJsonArray{focus.at[0],focus.at[1],focus.at[2]};
+    camera["bodyRadius"] = focus.radius;
+    camera["metresPerUnit"] = focus.focus;
+}
+
 // Keep the explicit focus even when it comes after many siblings. Scene
 // order otherwise stays stable through camera movement and culling.
 inline std::vector<size_t> reportOrder(const std::vector<parametric::Distant>& bodies) {

@@ -98,7 +98,8 @@ bool RayRenderer::restoreView(const QString& token, QString& reason) {
         return refuse("navigation.");
     next.walking = nav != "camera";
     next.flying = nav == "flight";
-    next.cartesian = o["cartesian"].toBool();
+    // A saved view predating the canonical-frame flag still carries XYZ.
+    next.cartesian = (m_land && m_land->canonicalFrame) || o["cartesian"].toBool();
     if ((o.contains("cartesian") && !o["cartesian"].isBool()) ||
         (next.cartesian && (!world || m_ground))) return refuse("Cartesian frame.");
 

@@ -126,7 +126,8 @@ struct RayRenderer::LiveLand {
     bool go(const Place& to, std::string* remark, bool ease = false, bool surface = false);
     std::optional<Journey> journey;
     std::optional<CartesianFlight> crossing;
-    bool cartesian = false;
+    bool canonicalFrame = false; // the scene has no geographic datum
+    bool cartesian = false; // also true for an explicit Cartesian flight
     void begin(CartesianFlight flight);
     void fly(double seconds);
     void sunFromStart();

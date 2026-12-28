@@ -137,6 +137,11 @@ int main(int count, char** argument) {
               first["center"].toArray() == QJsonArray{1e14,-2,3} && first["radius"] == 1234.25 &&
               first["axis"].toArray() == QJsonArray{1,0,0} && std::abs(first["turnDeg"].toDouble()+60) < 1e-9,
               "focus survives truncation with its actual pose and scale",0);
+        QJsonObject camera;
+        distant::describeFocus(camera,focus);
+        check(camera["body"] == first["id"] && camera["bodyRadius"] == first["radius"] &&
+              camera["metresPerUnit"] == report["metresPerUnit"] && camera["bodyCenter"] == first["center"],
+              "camera bounds agree with the applied sphere in scene units",0);
         const auto picture = first["picture"].toObject();
         check(picture["status"] == "loaded" && picture["width"] == 2 && picture["height"] == 2 &&
               picture["rgbaSha256"] == "be45cb2605bf36bebde684841a28f0fd43c69850a3dce5fedba69928ee3a8991" &&

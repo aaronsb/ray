@@ -3,6 +3,7 @@
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
 #include "live_fall.h"
+#include "distant_report.h"
 #include "hud.h"
 #include "standpoint.h"
 #include "show.h"
@@ -229,11 +230,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
     }
     if (!rendered && m_picked && *m_picked < guideBodies().size())
         result["picked"] = QString::fromStdString(guideBodies()[*m_picked].name);
-    if (const auto* focus = guides::reference(guideBodies())) {
-        result["body"] = QString::fromStdString(focus->name);
-        result["bodyCenter"] = array(focus->at);
-        result["metresPerUnit"] = focus->focus;
-    }
+    if (const auto* focus = guides::reference(guideBodies())) distant::describeFocus(result,*focus);
     return result;
 }
 
@@ -250,6 +247,7 @@ QByteArray RayRenderer::observerReport() const {
     if (live["scene"].toString().isEmpty()) return {};
     QJsonObject pose;
     for (auto k : {"sample","scene","frame","epochSeconds","position","forward","up","focalLengthMm","address","navigation",
+                   "cartesian","body","bodyCenter","bodyRadius","metresPerUnit",
                    "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];
     return QJsonDocument(pose).toJson(QJsonDocument::Compact);

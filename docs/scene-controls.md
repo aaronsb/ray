@@ -500,6 +500,14 @@ scene reports zero and true. The session host supplies reality identity,
 revision, saved location and the appropriate scene. A temporary scene
 filename cannot identify the same resources after restart.
 
+A groundless `(frame canonical)` scene reports `frame: "world"` and
+`cartesian: true`. It has no terrain address or geodetic angles and height.
+With a focused sphere, the camera reports `body`, `bodyCenter`, `bodyRadius`
+and `metresPerUnit`. Position, centre and radius share scene units.
+For the height above that sphere in metres, compute
+`(length(position - bodyCenter) - bodyRadius) * metresPerUnit`.
+The session observer and movie use the same coordinates.
+
 Once the same scene is open, replay the sample as URL-safe base64 of its
 UTF-8 JSON. Ray ignores the old filename. For a Python host with the decoded
 object in `sample` and Ray's input pipe in `ray.stdin`, use

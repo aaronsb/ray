@@ -59,6 +59,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         radiusExplicit = ball->radiusM.has_value();
         const Vec home = planet->home();
         body = ball->name();
+        cartesian = canonicalFrame = ball->canonicalFrame;
         frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
@@ -632,7 +633,7 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
     journey.reset();
     crossing.reset();
-    cartesian = false;
+    cartesian = canonicalFrame;
     if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
     if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
@@ -711,6 +712,7 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         return false;
     };
     if (!planet) return no("This scene has no planet.");
+    if (canonicalFrame) return no("This frame has no geographic addresses. Use a Cartesian pose.");
     if (to.body != body) return no("This planet is not the one in the address.");
     if (surface) {
         if (!r.m_ground) return no("This view has no ground to land on.");
