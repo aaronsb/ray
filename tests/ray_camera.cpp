@@ -3,6 +3,8 @@
 #include "../src/apps/ray/place.h"
 #include "../src/apps/ray/cartesian_flight.h"
 #include "../src/apps/ray/ray_camera.h"
+#include "../src/apps/ray/pointer_motion.h"
+#include "../src/apps/ray/pointer_controls.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -60,6 +62,59 @@ Vec levelledIn(double heading, double down) { return {std::cos(down) * std::sin(
 
 int main() {
 #ifndef OTHER_RIG
+    {
+        using Motion = pointer::Motion;
+        check(pointer::Controls::read({}).easeMs == 0 &&
+              pointer::Controls::read({{"easeMs", 6}}).easeMs == 6, "pointer easing is opt-in");
+        // Same horizontal pan at two input rates and two frame rates.
+        for (int hz : {60,120}) for (int rate : {120,1200}) for (int ease : {0,6}) {
+            Motion motion;
+            RayCamera camera;
+            const Vec pivot{1.2e9, 4e7, -2e8};
+            camera.stand(LandFrame::above({0,1,0}),sum(pivot,1.,{0.,0.,1000.}),{0,0,-1},{1,0,0});
+            const auto initial = camera.worldForward();
+            int frames = 0, events = 0;
+            double applied = 0;
+            auto orbit = [&](Motion::Turn t) {
+                applied += t.x;
+                camera.orbitAround(*t.pivot, -t.x * .0025, 0.);
+                check(std::abs(length(sum(camera.world(),-1.,pivot))-1000.) < 1e-4, "orbit radius");
+            };
+            for (int i = 0; i < hz; ++i) {
+                for (int n = 0; n < rate / hz; ++n) motion.add(240./rate, 0, pivot);
+                events += motion.events();
+                frames += motion.sample(1000./hz, ease, orbit);
+                const double target = 240. * (i+1) / hz;
+                check(applied > target - 240./hz && applied <= target + 1e-8, "prompt turn without overshoot");
+            }
+            check(events == rate && frames == hz, "one orbit update per rendered frame");
+            check(motion.sample(1000./hz, ease, orbit) == unsigned(ease != 0) && !motion.pending(), "bounded stop");
+            check(std::abs(applied-240.) < 1e-7 && std::abs(between(camera.worldForward(),initial)-.6) < 1e-7,
+                  "aim independent of input rate, display rate and easing");
+        }
+        Motion motion;
+        std::vector<Motion::Turn> result;
+        auto take = [&](Motion::Turn turn) { result.push_back(turn); };
+        motion.add(16, 0, {});
+        motion.sample(8, 6, take);
+        motion.add(-16, 0, {});
+        motion.sample(8, 6, take);
+        check(result.size() == 2 && result[0].x < 16 && result[0].x == -result[1].x && !motion.pending(),
+              "reversal leaves no residual drift");
+        result.clear();
+        const Vec pivot{0,0,1};
+        motion.add(4, 5, pivot);
+        motion.finishGesture();
+        motion.add(6, 7, {});
+        motion.sample(8, 6, take);
+        check(result.size() == 2 && result[0].pivot == pivot && result[0].x == 4 && !result[1].pivot &&
+              result[1].y == 7 && !motion.pending(), "fast orbit release and look retain order and pivot");
+        motion.add(1, 1, {});
+        motion.sample(8, 6, take);
+        motion.add(3, 2, pivot);
+        motion.clear();
+        check(motion.sample(8, 6, take) == 0 && !motion.pending(), "capture loss clears pending and eased motion");
+    }
     {
         using Pose = CartesianFlight::Pose;
         const Vec from{0, 9e7, 0}, to{0, 9e7, -5e12};

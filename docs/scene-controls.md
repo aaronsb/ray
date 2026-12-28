@@ -341,10 +341,12 @@ Land views start with mouse look. Hold the left button away from a marked target
 Ray reads the optional global profile at `$SPLATIVERSE_SETTINGS/config.json`, normally `~/.config/splativerse/config.json`, when it creates a window. Each module reads its own section. The defaults are
 
 ```json
-{"ray":{"pointer":{"start":"look","button":"left","holdMs":2000}}}
+{"ray":{"pointer":{"start":"look","button":"left","holdMs":2000,"easeMs":0}}}
 ```
 
 Choose `look` or `picker` for the initial mode. The same button handles selection and holding. Choose `left`, `right` or `middle` and a duration from 300 through 10000 milliseconds. Esc always frees the pointer.
+
+During mouse look and right-drag orbit, Ray sums pointer movement until the next frame. `easeMs` defaults to 0, so the whole movement applies in that frame. Try 6 for slight smoothing. Values from 1 through 20 set the decay time in milliseconds. At most half of each new movement carries into the next frame. Releasing the button or reversing direction settles the turn without further easing.
 
 ## Walk through a scene
 

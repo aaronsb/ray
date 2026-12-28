@@ -89,6 +89,7 @@ bool RayRenderer::goPose(const RayCamera::Vec& at, const RayCamera::Vec& forward
     if (!m_walking) m_tracksPaused = true;
     m_walkWaits.reset();
     m_waitToHover = false;
+    clearPointer();
     m_land->begin(*flight);
     m_window->requestUpdate();
     return true;
@@ -100,6 +101,7 @@ bool RayRenderer::goTo(const Place& to, std::string* remark, bool ease, bool sur
         return false;
     }
     if (!m_land->go(to, remark, ease, surface)) return false;
+    clearPointer();
     setOrbitSpeed(0);
     if (!m_walking) m_tracksPaused = true; // a path would pull the camera back
     m_window->requestUpdate();
@@ -308,9 +310,32 @@ void RayRenderer::advanceWalk(double seconds) {
     m_walkCamera = m_camera;
 }
 
+void RayRenderer::queuePointer(PointerHold::Point delta, const pointer::Motion::Pivot& pivot) {
+    if (exporting() || m_capturePending || m_bakeView || m_restore) return;
+    // Stopping a journey must not wait for the next image.
+    if (travelling()) cancelJourney();
+    if (m_frameLog && !m_motion.events()) m_firstPointerNs = m_frameTimer.nsecsElapsed();
+    const bool wake = !m_motion.pending();
+    m_motion.add(delta.x, delta.y, pivot);
+    if (wake) m_window->requestUpdate();
+}
+
+void RayRenderer::samplePointer(double intervalMs) {
+    if (!m_walking || travelling() || exporting() || m_capturePending || m_bakeView || m_restore) return clearPointer();
+    const auto count = m_motion.events();
+    const auto ease = static_cast<RayWindow*>(m_window)->gesture().controls.easeMs;
+    const auto turns = m_motion.sample(intervalMs, ease, [this](const pointer::Motion::Turn& turn) {
+        const float left = float(-turn.x * .0025), down = float(turn.y * .0025);
+        if (turn.pivot) circleTarget(*turn.pivot, left, -down);
+        else turnHead(left, down);
+    });
+    if (turns) markCameraMotion();
+    if (m_frameLog)
+        printf("pointer frame %u events %u turns %u reset %d ageMs %.3f\n", m_totalFrames + 1, count, turns,
+               int(turns != 0), count ? (m_frameTimer.nsecsElapsed() - m_firstPointerNs) * 1e-6 : 0.);
+}
+
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
-    if (exporting() || m_capturePending || m_bakeView) return;
-    cancelJourney();
     if (m_camera.frame()) {
         const float lent = m_leant;
         leanHead(0), m_camera.look(dAzimuth, dElevation), leanHead(lent);
@@ -321,7 +346,6 @@ void RayRenderer::turnHead(float dAzimuth, float dElevation) {
         m_camera.standAt({eye.x, eye.y, eye.z});
     }
     m_walkCamera = m_camera;
-    markCameraMotion();
 }
 
 std::optional<RayCamera::Vec> RayRenderer::orbitPivot() const {
@@ -337,8 +361,6 @@ std::optional<RayCamera::Vec> RayRenderer::orbitPivot() const {
 }
 
 void RayRenderer::circleTarget(const RayCamera::Vec& pivot, float left, float down) {
-    if (exporting() || m_capturePending || m_bakeView) return;
-    cancelJourney();
     m_camera.orbitAround(pivot,left,down);
     keepOutside();
     // A mouse turn alone normally leaves the walker at its old position.
@@ -346,7 +368,6 @@ void RayRenderer::circleTarget(const RayCamera::Vec& pivot, float left, float do
     m_walkSpeed = {};
     m_walker->start(eyeOf(m_camera));
     walkFromHere();
-    markCameraMotion();
 }
 
 void RayRenderer::setRoll(float left) {
@@ -456,6 +477,7 @@ void RayWindow::hideCursor(bool hide) {
 void RayWindow::holdPointer(bool on) {
     m_gesture.cancel();
     m_dragPivot.reset();
+    if (m_renderer) m_renderer->clearPointer();
     m_holding = on;
     hideCursor(on);
     if (!on) return;
@@ -478,11 +500,8 @@ void RayWindow::walkMouse(QMouseEvent* event) {
         hideCursor(false);
         if (event->buttons() == Qt::NoButton) return;
     }
-    if (moved.x || moved.y) {
-        if (m_dragPivot && event->buttons() == Qt::RightButton)
-            m_renderer->circleTarget(*m_dragPivot,-moved.x * .0025f,-moved.y * .0025f);
-        else m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);
-    }
+    if (moved.x || moved.y)
+        m_renderer->queuePointer(moved, event->buttons() == Qt::RightButton ? m_dragPivot : std::nullopt);
     if (m_pointer.stray(pointerCenter(), std::min(width(), height()) / 4)) centerPointer();
 }
 

@@ -12,6 +12,12 @@ times in milliseconds. The GPU measurement is for an earlier frame.
 A long submission or a long wait between frames can affect motion even
 when GPU work is short.
 
+For captured mouse motion the same log includes a `pointer` line with the
+upcoming frame number, accepted movement events, camera turns, and whether
+mouse input restarted refinement. `ageMs` runs from the first accepted event
+in that batch to the camera update. A frame settling [optional easing](scene-controls.md)
+alone has zero events and reports zero age. Display latency is separate.
+
 In a Splativerse session, try `go giant moons` in the `kinds` system.
 Use `ray hud maximum` to see the paths. Press Esc to release mouse look,
 then click a moon or its label. The orange brackets identify the selection.

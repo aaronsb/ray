@@ -978,6 +978,7 @@ void RayRenderer::startNextFrame() {
     if (advance && m_ground && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
     if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (bodiesShow()) m_bodyShaders.inFlight |= 1u << m_window->currentFrame();
+    if (m_motion.pending()) samplePointer(interval);
     if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
     else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
@@ -4376,6 +4377,7 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
     if (!m_renderer || drag != Drag::None)
         return;
     if (walking()) {
+        m_renderer->finishGesture();
         m_gesture.cancel();
         if (m_holding && event->buttons() == Qt::RightButton && m_gesture.controls.button != Qt::RightButton) {
             m_dragPivot = m_renderer->orbitPivot();
@@ -4399,6 +4401,7 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
+    if (walking()) m_renderer->finishGesture();
     if (event->button() == Qt::RightButton) m_dragPivot.reset();
     // A target consumes the press, a drag cancels it and a completed hold
     // has already switched modes. A short miss resumes with the same pivot.
@@ -4421,7 +4424,11 @@ void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
 // exposed, QVulkanWindow asks for the next frame itself.
 bool RayWindow::event(QEvent* event) {
     if (event->type() == QEvent::UpdateRequest && !isVisible()) return true;
-    if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse) m_gesture.cancel();
+    if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse) {
+        m_gesture.cancel();
+        m_dragPivot.reset();
+        if (m_renderer) m_renderer->clearPointer();
+    }
     return QVulkanWindow::event(event);
 }
 
@@ -4494,6 +4501,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
         applyCamera(it->second.camera);
         m_camera.filmScale = 24.f / it->second.focalLength;
     }
+    clearPointer();
     jumped();
     markCameraMotion();
     return true;

@@ -11,6 +11,7 @@ namespace guides { struct Standpoint; }
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
+#include "pointer_motion.h"
 #include "pointer_controls.h"
 #include "spot.h"
 #include "gait.h"
@@ -280,9 +281,10 @@ public:
     bool setWalking(bool on);
     void setRoll(float left); // -1 to 1, for as long as it stays
     void setWalkInput(const Walker::Input& input);
-    void turnHead(float dAzimuth, float dElevation);
+    void queuePointer(PointerHold::Point delta, const pointer::Motion::Pivot& pivot);
+    void clearPointer() { m_motion.clear(); }
+    void finishGesture() { m_motion.finishGesture(); }
     std::optional<RayCamera::Vec> orbitPivot() const;
-    void circleTarget(const RayCamera::Vec& pivot, float left, float down);
     void changePace(float steps);
     bool toggleFlight();
     bool setSuperhero(bool on);
@@ -337,6 +339,11 @@ private:
 
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
+    pointer::Motion m_motion;
+    qint64 m_firstPointerNs = 0;
+    void samplePointer(double intervalMs);
+    void turnHead(float dAzimuth, float dElevation);
+    void circleTarget(const RayCamera::Vec& pivot, float left, float down);
     float m_roll = 0;
     // Superhero mode, for all scenes of the program: a touch of the ground lands, and Space held on foot
     // takes off. Q and E lean only while they are down. Walk and flight have a weight and a gait.

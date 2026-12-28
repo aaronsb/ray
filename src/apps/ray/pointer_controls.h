@@ -15,6 +15,7 @@ namespace pointer {
 struct Controls {
     Qt::MouseButton button = Qt::LeftButton;
     int holdMs = 2000;
+    int easeMs = 0;
     bool look = true;
 
     static Controls read(const QJsonObject& section) {
@@ -26,6 +27,9 @@ struct Controls {
         const auto ms = section.value("holdMs").toInt();
         if (ms >= 300 && ms <= 10000) c.holdMs = ms;
         else if (section.contains("holdMs")) qWarning("Invalid ray.pointer.holdMs, using 2000");
+        const int ease = section.value("easeMs").toInt(-1);
+        if (ease >= 0 && ease <= 20) c.easeMs = ease;
+        else if (section.contains("easeMs")) qWarning("Invalid ray.pointer.easeMs, using 0");
         const auto start = section.value("start").toString();
         if (start == "picker") c.look = false;
         else if (section.contains("start") && start != "look") qWarning("Invalid ray.pointer.start, using look");
