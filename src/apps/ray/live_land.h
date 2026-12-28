@@ -135,6 +135,7 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::optional<Planet> planet; // instead of the flat land
+    bool cloudless = false; // explicit zero cover excludes file clouds as well
     std::optional<Weather> weather;
     std::optional<parametric::HighClouds> high; // where the weather has all kinds
     std::array<uint32_t, Weather::substances> rows{}; // of its substances in the table of suspensions

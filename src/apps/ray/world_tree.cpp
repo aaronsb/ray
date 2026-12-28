@@ -413,7 +413,16 @@ void RayRenderer::WorldTree::loadGaussians(const std::string& path) {
             far.pop_back();
             break;
         }
-        total += n;
+        // A cloudless planet can still use distant forest from the same file.
+        // Remove cloud samples before building both the splats and their shade.
+        if (r.m_land && r.m_land->cloudless) {
+            group.erase(std::remove_if(group.begin(), group.end(), [](const Puff& p) { return p.kind == 0; }), group.end());
+            if (group.empty()) {
+                far.pop_back();
+                continue;
+            }
+        }
+        total += group.size();
     }
     printf("  %zu distant Gaussians in %zu groups\n", total, far.size());
 }

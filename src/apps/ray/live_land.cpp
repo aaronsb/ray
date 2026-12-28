@@ -66,7 +66,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         }
         makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
-        if (r.m_air > 0) { // or there is nothing for a cloud to float in
+        cloudless = look.cover == 0;
+        if (r.m_air > 0 && !cloudless) {
             weather.emplace(seed, look, *planet, home);
             for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
             heaps = rows[look.of.empty() ? 0 : 2];

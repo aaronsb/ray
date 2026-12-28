@@ -160,7 +160,7 @@ void RayRenderer::initResources() {
                 }
             }
             if (missing.empty()) {
-                if (!sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
+                if (sceneData.cloudCover > 0 && !sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
                     printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
                     sceneData.weather = "fair";
                 }

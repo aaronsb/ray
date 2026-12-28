@@ -1,6 +1,7 @@
 // Balls and lights beyond the planet: where they stand in the picture, how large
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
+#include "../src/apps/ray/air_tables.h"
 #include "../src/apps/ray/standpoint.h"
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
@@ -557,6 +558,19 @@ int main(int count, char** argument) {
             const std::string models = " (obj-mesh covers \"covers.obj\")";
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
             check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
+            parametric::SceneData thin, clear, cloudy;
+            check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0.00514) (weather storm) (cover 0))" + models, thin, base) &&
+                  thin.cloudCover == 0 && thin.air == .00514 && thin.ground, "cloudless thin air", thin.air);
+            const AirTables air(.000025, thin.air);
+            const auto through = air.sunlight(.5, 0.);
+            check(through[0] < 1 && through[0] > through[2] && through[2] > .99 && air.sky(.5) > 0,
+                  "thin air scatters sunlight even without clouds", through[2]);
+            check(parametric::SceneLoader::loadString(planet + models + "(planet (cover 0))", clear, base) &&
+                  clear.air == 1 && clear.cloudCover == 0 && some.cloudCover == .6, "clear the default cumulus without removing air", clear.air);
+            check(parametric::SceneLoader::loadString(planet + models + "(planet (cover .05))", cloudy, base) &&
+                  cloudy.cloudCover == .05, "lowest supported positive cloud cover", cloudy.cloudCover);
+            for (const auto bad : {"-1", "0.01", "1", "none", "0 1", ""})
+                check(refused(planet + "(planet (cover " + bad + "))", base, "cover takes 0"), "invalid cloud cover", 0);
             parametric::SceneData example;
             const auto guide = "(planet (seed 1) (ground off))" + models +
                 "(distant planet (at 0 0 10000000) (r 6000) (focus 1000))"
@@ -573,7 +587,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed;
-        bool bareTerrain = false;
+        bool bareTerrain = false, coverZero = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -581,6 +595,10 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "planet" && part == "cover-zero") {
+                    coverZero = true; // advertises an allowed value of cover, tested above
+                    continue;
+                }
                 if (name == "include") {
                     // Try the shipped resource with just a palette, no generated vegetation.
                     const std::filesystem::path scenes = count > 2 ? argument[2] : "scenes";
@@ -606,6 +624,7 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(coverZero, "ray --forms advertises explicit zero cloud cover", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");
         const std::string source{std::istreambuf_iterator<char>(loader), {}};
         const std::regex asks("cmd == \"([a-z-]+)\"");

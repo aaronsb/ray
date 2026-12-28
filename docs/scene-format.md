@@ -374,7 +374,7 @@ of `ray --forms` and for the file in the selected scene directory.
 If either is missing, use [plants.inc](../scenes/planet/plants.inc).
 That still works with `bare`, though the loader reads all the plant files.
 
-`(air 0)` in the same place takes the air away, and with it all clouds and the weather. The sky is black by day, the sun is white at any height, and only the sun, the ground around and the faint light of the night reach a place. A number between 0 and 1 makes the air so many times thinner than that of the Earth, 1 without the word, and keeps the clouds. The sun of the scene keeps its color and intensity as they would arrive at the ground of the Earth where it stands 30 degrees high, so one sun serves for all bodies of a system.
+`(air 0)` in the same place takes the air away, and with it all clouds and the weather. The sky is black by day, the sun is white at any height, and only the sun, the ground around and the faint light of the night reach a place. A positive value up to 1 scales atmospheric density relative to Earth. The default is 1. Cloud cover is independent of this density. The sun of the scene keeps its color and intensity as they would arrive at the ground of the Earth where it stands 30 degrees high, so one sun serves for all bodies of a system.
 
 `(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
 
@@ -456,8 +456,14 @@ With `(planet (seed 1) (ground off))` the planet itself is not there, and neithe
   `storm` and `wisps`, and also `high`, `trades`, `tropics`, `polar`,
   `warm-sector`, `cold-front`, `showers` and `low`. Each puts such weather above
   the start. Without a name, or with `today`, the sky has one layer of cumulus.
-  `cover` is the share of the planet that clouds cover, 0.6 if left out. It has
-  no effect on the sky without a name.
+  Positive `cover` values from 0.05 to 0.95 set the approximate cloud fraction
+  for named weather. The default is 0.6. The original cumulus layer ignores
+  positive values.
+- `(planet (seed 1) (air 0.00514) (cover 0))` keeps a thin atmosphere and
+  removes all clouds, including default cumulus, named weather, cloud shadows
+  and clouds from a Gaussian file. Distant forest in the file remains.
+  Scene writers can check for `cover-zero` on the `planet` line of
+  `ray --forms` before using `(cover 0)` for a clear sky.
 - `(substance rust (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
   is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
   each unit of optical depth does to red, green and blue. `ahead` and `back` are

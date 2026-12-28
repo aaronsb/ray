@@ -910,8 +910,12 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol() || (p[1].asSymbol() != "on" && p[1].asSymbol() != "off")) refuse(p, "ground of a planet is on or off");
                 data_.ground = p[1].asSymbol() == "on";
             } else if (key == "air") data_.air = number(p, "air, its density against that of the Earth,", 0, 1, false);
-            else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
-            else if (key == "weather" || key == "substance") {
+            else if (key == "cover") {
+                if (p.size() != 2 || !p[1].isNumber() ||
+                    !(p[1].asNumber() == 0 || (p[1].asNumber() >= .05 && p[1].asNumber() <= .95)))
+                    refuse(p, "cover takes 0 for no clouds or a share from 0.05 to 0.95");
+                data_.cloudCover = p[1].asNumber();
+            } else if (key == "weather" || key == "substance") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
