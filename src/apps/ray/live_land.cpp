@@ -738,9 +738,8 @@ void RayRenderer::LiveLand::fly(double seconds) {
 
 // The maps of light still show the old place, so they count for nothing until
 // new ones arrive.
-void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
-    const Place to = *std::exchange(going, {});
-    eyeWorld = to.world();
+void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
+    eyeWorld = at;
     r.jumped();
     if (movable()) {
         move(cmd, Frame::above(eyeWorld));
@@ -754,6 +753,11 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
         dropMaps = !maps.empty(), dropNear = !nearWork.empty();
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
+}
+
+void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
+    const Place to = *std::exchange(going, {});
+    relocate(cmd, to.world());
     r.m_camera.stand(frame, eyeWorld, to.forward(), to.right());
     r.m_walkWaits.reset();
     r.m_waitToHover = false;

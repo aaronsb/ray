@@ -64,6 +64,7 @@ class SceneSession : public QMainWindow {
     // A command as typed, such as "exposure -1". Returns why it did nothing.
     QString run(const QString& line);
     void ready();
+    void viewRestored(bool completed);
     void arrived(); // where goto has sent the camera
     std::function<int()> columns; // of the terminal, for lists
     int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that

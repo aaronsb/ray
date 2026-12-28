@@ -530,6 +530,7 @@ void RayRenderer::initSwapChainResources() {
 }
 
 void RayRenderer::releaseSwapChainResources() {
+    m_submitted.reset();
     m_bodyShaders.inFlight = 0; // Qt has drained the old swap chain.
     releaseSplatPassImages();
     m_smooth.reset();
@@ -938,7 +939,8 @@ void RayRenderer::startNextFrame() {
     // spent suspended or compiling when the interactive meter resumes.
     m_meterMicros = m_capturePending || !m_lastFrameTime ? 16667u : uint32_t(std::clamp(interval * 1000., 0., 50000.));
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
-    const bool advance = !m_bakeView && m_exportPath.isEmpty();
+    const bool restoring = m_restore.has_value();
+    const bool advance = !restoring && !m_bakeView && m_exportPath.isEmpty();
     if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
         m_meshInstances.clear();
         const auto bodies = m_physics->instances();
@@ -955,7 +957,7 @@ void RayRenderer::startNextFrame() {
         m_causticsNeedUpdate = true;
         markCameraMotion();
     }
-    if (advance && m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused()))
+    if (advance && trackClockRuns())
         advanceTracks(m_window->currentCommandBuffer(), m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0);
     if (m_lastFrameTime > 0 || m_autoSpin || autoOrbit()) {
         float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
@@ -1057,7 +1059,18 @@ void RayRenderer::startNextFrame() {
 
     const auto recorded = m_frameTimer.nsecsElapsed();
     m_frameLog.step("submit");
+    const auto submitted = view();
     m_window->frameReady();
+    if (!exporting() && m_window->isExposed() && m_window->isValid() &&
+        m_window->swapChainImageSize() == submitted.pixels)
+        m_submitted = submitted;
+    else
+        m_submitted.reset();
+    if (restoring) {
+        m_restore.reset();
+        emit static_cast<RayWindow*>(m_window)->viewRestored(
+            m_submitted && m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) == VK_SUCCESS);
+    }
     m_frameLog.step("between"); // until the next frame, in whose line it shows
     // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU,
     // which is that of an earlier frame. Then the steps of frame_log.h.
@@ -1112,7 +1125,7 @@ void RayRenderer::startNextFrame() {
     const bool refine = (m_displaySlices > 1 && m_frameIndex <= m_displaySlices) ||
         ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
-    if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
+    if (trackClockRuns() ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || travelling() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
         m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
@@ -1308,6 +1321,10 @@ void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
         m_render.focalLength = frame.render.focalLength;
         m_camera.filmScale = 24.f / m_render.focalLength;
     }
+}
+
+bool RayRenderer::trackClockRuns() const {
+    return m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused());
 }
 
 void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
@@ -2963,6 +2980,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                          0, 1, &frameBarrier, 0, nullptr, 0, nullptr);
     }
+
+    // A restored landscape may replace the previous frame's shadow maps.
+    if (m_restore) applyView(cmdBuf);
 
     // GPU frame time: read the pool written TIMESTAMP_RING frames ago, then
     // reuse it for this frame. Both passes are bracketed.

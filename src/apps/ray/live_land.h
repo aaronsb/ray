@@ -97,6 +97,7 @@ struct RayRenderer::LiveLand {
     // On a planet the scene moves along with the camera, so that numbers stay
     // small and up is up.
     void update(VkCommandBuffer cmd, QVector3D eye);
+    void relocate(VkCommandBuffer cmd, const Vec& at);
     // The camera or the sun of the renderer was just set from the scene file.
     void cameraFromStart(const Frame::Vec* eye = nullptr); // eye: its place in the scene file
     // Where the camera is on a planet, and a jump to another place with the next

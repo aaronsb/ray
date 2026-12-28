@@ -263,6 +263,8 @@ public:
     void navigationOverlay(bool on);
     void setMappingRequest(const QString& name);
     QJsonObject cameraReport() const;
+    QString renderedView() const;
+    bool restoreView(const QString& token, QString& reason);
     QString whereAmI() const;
     QString siteSample() const;
     bool standpoint(bool on);
@@ -314,6 +316,20 @@ private:
     QString m_scenePath;  // Scene file path (empty = use default)
 
     RayCamera m_camera;
+    // Value copies only on the hot path. No JSON or queue waits per frame.
+    struct CameraSample {
+        RayCamera camera;
+        QSize pixels;
+        uint32_t frame;
+        double seconds;
+        float aperture, focus, exposure;
+        bool paused, adapts, centered, walking, flying, journey, cartesian, looking;
+    };
+    bool trackClockRuns() const;
+    CameraSample view() const;
+    QJsonObject describeView(const CameraSample&, bool rendered) const;
+    std::optional<CameraSample> m_submitted, m_restore;
+    void applyView(VkCommandBuffer cmd);
     double m_trackTime = 0;
     bool m_tracksPaused = false, m_seeking = false;
     void applyCamera(const parametric::SceneCamera& camera);
@@ -961,6 +977,7 @@ signals:
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void walkChanged(bool on);
     void arrived(); // where goto has sent the camera
+    void viewRestored(bool completed);
     void closeRequested();
 
 public slots:

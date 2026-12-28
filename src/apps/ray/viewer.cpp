@@ -123,6 +123,13 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "view-sample") {
+                session.remark = renderer->renderedView();
+                if (!session.remark.isEmpty()) return true;
+                session.remark = "No rendered view.";
+                return false;
+            }
+            if (args[0] == "restore-view") return renderer->restoreView(args[1].toString(), session.remark);
             if (args[0] == "record") return movie.command(args[1].toString(),session.remark);
             if (args[0] == "barrier") {
                 session.remark = "Ray barrier " + args[1].toString() + (renderer->travelling() ? " busy" : "");
@@ -314,6 +321,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             session.ready();
         });
         // The frame that arrives is still being recorded.
+        QObject::connect(&window, &RayWindow::viewRestored, &session, &SceneSession::viewRestored, Qt::QueuedConnection);
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (!embed) return owner; // the session shows it
         QObject::connect(&window, &QWindow::windowTitleChanged, &session, &SceneSession::reportFrame);

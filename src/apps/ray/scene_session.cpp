@@ -346,14 +346,14 @@ bool SceneSession::command(const QJsonArray& args) {
     remark.clear();
     if (!dispatch || !dispatch(args)) return refuse(!remark.isEmpty() ? remark : commands::noEffect(args, here ? here() : commands::Here{}));
     if (!remark.isEmpty()) say(remark);
-    if (op == "goto") {
+    if (op == "goto" || op == "restore-view") {
         // The camera moves with the next frame, and would undo what other
         // commands do to it before. A hidden window may never draw that frame.
         if (!arrival) {
             arrival = new QTimer(this);
             arrival->setSingleShot(true);
             arrival->callOnTimeout([this] {
-                qWarning("The camera has not arrived yet, so goto may undo the commands that follow. Is the window hidden?");
+                qWarning("The camera has not arrived yet, so the pending move may undo the commands that follow. Is the window hidden?");
                 resumeInput();
             });
         }
@@ -379,6 +379,12 @@ bool SceneSession::command(const QJsonArray& args) {
 
 bool SceneSession::arriving() const { return arrival && arrival->isActive(); }
 bool SceneSession::waiting() const { return arriving() || (window && !accepting); }
+
+void SceneSession::viewRestored(bool completed) {
+    if (completed) say("Ray restored view");
+    else qWarning("Rejected scene command: No rendered view.");
+    arrived();
+}
 
 void SceneSession::arrived() {
     if (!arriving()) return;

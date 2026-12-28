@@ -36,3 +36,10 @@ For Cartesian motion, test the groundless frame with `pose` and
 in the camera log. Keep route identity and persistence in the caller.
 Use `site-sample` for local terrain measurements. Preserve direct scene
 loading when no catalogue, application session or GUI controls are present.
+
+For observer persistence compare `whereami` and `view-sample`. The latter
+waits for the graphics queue only on request. Keep the GPU work out of
+automatic per-frame telemetry. Run `test_view_sample` in tests/live_splats.py
+for geometry, malformed input and paused or advancing tracks. Include an
+interactive world-frame restore in the application journey. The host owns
+scene identity, revisions and private saves. See docs/scene-controls.md.

@@ -204,6 +204,7 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/shader_cache.cpp
     src/apps/ray/stats_plate.cpp
     src/apps/ray/picture_stats.cpp
+    src/apps/ray/view_sample.cpp
     src/apps/ray/viewer.cpp
     src/apps/ray/command_palette.cpp
     src/apps/ray/viewer_link.cpp

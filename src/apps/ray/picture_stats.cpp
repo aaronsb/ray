@@ -56,36 +56,55 @@ void RayRenderer::setMappingRequest(const QString& name) {
     }
 }
 
-// One observation of the live lens. The legacy address omits roll and
+RayRenderer::CameraSample RayRenderer::view() const {
+    return {m_camera, m_window->swapChainImageSize(), m_totalFrames, m_trackTime,
+            m_render.aperture, m_render.focusDistance, m_exposure, !trackClockRuns(), m_eyeAdapts, m_centered,
+            m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking()};
+}
+
+QJsonObject RayRenderer::cameraReport() const { return describeView(view(), false); }
+
+// One observation of the lens. The legacy address omits roll and
 // cannot by itself distinguish two scaled scenes using the same carrier.
-QJsonObject RayRenderer::cameraReport() const {
+QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) const {
     using namespace land_math;
-    const auto size = m_window->swapChainImageSize();
+    const auto size = v.pixels;
     const auto xyz = [](const QVector3D& a) { return Vec{a.x(),a.y(),a.z()}; };
     const auto array = [](const Vec& a) { return QJsonArray{a[0],a[1],a[2]}; };
-    const bool world = m_camera.frame() != nullptr;
-    const auto eye = world ? m_camera.world() : xyz(m_camera.position());
-    const auto forward = world ? m_camera.worldForward() : xyz(m_camera.forward());
-    const auto up = world ? m_camera.worldUp() : xyz(m_camera.up());
-    const double film = m_camera.filmScale;
+    const bool world = v.camera.frame() != nullptr;
+    const auto eye = world ? v.camera.world() : xyz(v.camera.position());
+    const auto forward = world ? v.camera.worldForward() : xyz(v.camera.forward());
+    const auto up = world ? v.camera.worldUp() : xyz(v.camera.up());
+    const double film = v.camera.filmScale;
     const auto fov = [](double span) { return 2*std::atan(.5*span)/place_math::degree; };
-    QJsonObject result{{"sample","live"}, {"lastRecordedFrame",qint64(m_totalFrames)}, {"scene",m_scenePath}, {"pointer",static_cast<RayWindow*>(m_window)->looking() ? "look" : "picker"}, {"frame",world ? "world" : "scene"}, {"position",array(eye)},
-        {"forward",array(forward)}, {"up",array(up)}, {"target",array(world ? m_camera.worldTarget() : xyz(m_camera.target()))},
+    QJsonObject result{{"sample",rendered ? "rendered" : "live"}, {"lastRecordedFrame",qint64(v.frame)}, {"scene",m_scenePath}, {"pointer",v.looking ? "look" : "picker"}, {"frame",world ? "world" : "scene"}, {"position",array(eye)},
+        {"forward",array(forward)}, {"up",array(up)}, {"target",array(world ? v.camera.worldTarget() : xyz(v.camera.target()))},
         {"pixels",QJsonArray{size.width(),size.height()}}, {"verticalFovDeg",fov(film)},
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
-        {"aperture",m_render.aperture}, {"focusDistance",m_render.focusDistance}, {"exposureStops",m_exposure},
-        {"navigation",travelling() ? "journey" : m_walking ? (m_flying ? "flight" : "walk") : "camera"}};
+        {"aperture",v.aperture}, {"focusDistance",v.focus}, {"exposureStops",v.exposure},
+        {"navigation",v.journey ? "journey" : v.walking ? (v.flying ? "flight" : "walk") : "camera"}};
+    if (rendered) {
+        result["timeSeconds"] = v.seconds;
+        result["paused"] = v.paused;
+        result["distance"] = v.camera.distance();
+        result["filmScale"] = film;
+        if (world) result["rolled"] = v.camera.rolled();
+        else {
+            result["azimuth"] = v.camera.azimuth();
+            result["elevation"] = v.camera.elevation();
+        }
+    }
     result["spectralMapping"] = spectralMapping();
-    if (!m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
+    if (!rendered && !m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
     if (!exposureWords().isEmpty())
-        result["exposureMode"] = !m_eyeAdapts ? "fixed" : m_centered ? "camera" : "eye";
-    if (m_land && m_land->cartesian) {
+        result["exposureMode"] = !v.adapts ? "fixed" : v.centered ? "camera" : "eye";
+    if (v.cartesian) {
         result["cartesian"] = true;
         // The film scale is a float. Keep both end stops valid when replayed.
         for (const double stop : {5., 500.})
             if (film == float(24./stop)) result["focalLengthMm"] = stop;
-        if (m_land->crossing) result["progress"] = m_land->crossing->progress();
-    } else if (const auto at = place()) {
+        if (!rendered && m_land->crossing) result["progress"] = m_land->crossing->progress();
+    } else if (const auto at = rendered ? m_recordedPlace : place()) {
         result["address"] = QString::fromStdString(at->text());
         result["latitudeDeg"] = at->latitude;
         result["longitudeDeg"] = at->longitude;
@@ -95,7 +114,7 @@ QJsonObject RayRenderer::cameraReport() const {
         const auto level = at->right();
         result["rollDeg"] = std::atan2(dot(up,level),dot(up,cross(level,forward)))/place_math::degree;
     }
-    if (m_picked && *m_picked < guideBodies().size())
+    if (!rendered && m_picked && *m_picked < guideBodies().size())
         result["picked"] = QString::fromStdString(guideBodies()[*m_picked].name);
     if (const auto* focus = guides::reference(guideBodies())) {
         result["body"] = QString::fromStdString(focus->name);

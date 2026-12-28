@@ -357,6 +357,78 @@ def test_background_between_splats(folder):
         assert min(colors) > 50 and max(colors) < 1.06*min(colors), f"{name}: splats dim the background by something else than they cover"
 
 
+def test_view_sample(folder):
+    """Delayed rendering, reload and a malformed token must not mix camera poses."""
+    import base64
+    scene = folder / "observed.scene"
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0))
+(light (at 0 3 2) (intensity 6))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at 0 0 0) (r 0.5)) white)
+""")
+
+    def encode(sample):
+        return base64.urlsafe_b64encode(json.dumps(sample).encode()).rstrip(b'=').decode()
+
+    def samples():
+        return [json.loads(s) for s in viewer.output().splitlines()
+                if s.startswith('{') and '"sample":"rendered"' in s]
+
+    with Viewer(scene) as viewer:
+        viewer.send("lens", 38, 3, .01)
+        viewer.send("turn", 7)
+        before = viewer.save(folder / "before.png")
+        viewer.send("view-sample")
+        viewer.wait(lambda: samples())
+        first = samples()[0]
+        assert first["frame"] == "scene" and abs(first["focalLengthMm"] - 38) < .001
+        viewer.send("reload")
+        changed = viewer.save(folder / "changed.png")
+        assert difference(before, changed) > 1
+        viewer.send("restore-view", encode(dict(first, forward=[0, 0, 0])))
+        viewer.wait(lambda: "Rejected scene command: Invalid view" in viewer.output())
+        viewer.send("view-sample")
+        viewer.wait(lambda: len(samples()) == 2)
+        assert first["forward"] != samples()[1]["forward"]
+        viewer.send("restore-view", encode(first))
+        viewer.send("view-sample")  # held until the restored frame completes
+        viewer.wait(lambda: len(samples()) == 3)
+        assert "Ray restored view" in viewer.output()
+        last = samples()[2]
+        for key in ("position", "forward", "up", "target", "navigation", "timeSeconds",
+                    "focalLengthMm", "aperture", "focusDistance"):
+            assert first[key] == last[key], (key, first[key], last[key])
+        assert difference(before, viewer.save(folder / "restored.png")) < 1
+    print("The completed camera and lens survive a reload.")
+
+    tracks = folder / "clock.scene"
+    tracks.write_text(scene.read_text().replace("(camera (at 0 1 3)",
+        "(track dolly (loop on) (key 0 -1) (key 5 1) (key 10 -1))\n(camera (at $dolly 1 3)"))
+    with Viewer(tracks) as viewer:
+        viewer.send("view-sample")
+        viewer.wait(lambda: len(samples()) == 1)
+        running = samples()[0]
+        assert not running["paused"]
+        viewer.send("seek-tracks", 2.5)
+        viewer.save(folder / "paused.png")
+        viewer.send("view-sample")
+        viewer.wait(lambda: len(samples()) == 2)
+        paused = samples()[1]
+        assert paused["paused"] and paused["timeSeconds"] == 2.5
+        viewer.send("restore-view", encode(running))
+        viewer.send("view-sample")
+        viewer.wait(lambda: len(samples()) == 3)
+        assert not samples()[2]["paused"]
+        viewer.send("restore-view", encode(paused))
+        viewer.send("view-sample")
+        viewer.wait(lambda: len(samples()) == 4)
+        restored = samples()[3]
+        assert restored["paused"] and restored["timeSeconds"] == 2.5
+        assert restored["position"] == paused["position"]
+    print("A restored track can continue or stay at its exact sample time.")
+
+
 def test_reload(folder):
     """A window of its own has to let go of the graphics card before its surface.
 
@@ -475,6 +547,7 @@ if __name__ == "__main__":
         test_bodies_dropped_after_placing(Path(folder))
         test_leaves_without_sun(Path(folder))
         test_background_between_splats(Path(folder))
+        test_view_sample(Path(folder))
         test_reload(Path(folder))
         test_hidden_window(Path(folder))
         test_stats_on_the_window_alone(Path(folder))

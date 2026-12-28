@@ -243,6 +243,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `barrier TOKEN` | `["barrier","ready"]` | Echo a token after earlier viewer commands have returned. |
 | `overlay LAYER on/off` | `["overlay","standpoint",true]` | Choose navigation for pose and timecode or standpoint for surface regions. |
 | `whereami` | `["whereami"]` | Print the live camera frame, position, orientation, field of view and lens as JSON. |
+| `view-sample` | `["view-sample"]` | Print the camera of the last completed render as JSON. |
+| `restore-view TOKEN` | `["restore-view","TOKEN"]` | Apply a rendered camera sample in this scene, encoded as URL-safe base64. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
@@ -472,3 +474,52 @@ order. Analytic CSG primitives use variables
 and rebuilds. Physics indices follow creation order and reset on clear.
 A moved dynamic body remains subject to physics. Commands are asynchronous,
 with diagnostics on stderr. Closing the pipe leaves the viewer open.
+
+### Read and restore a completed camera frame
+
+Use `whereami` for live input. It can reflect a turn before the GPU has
+rendered the new direction. Ask for `["view-sample"]` to get the camera
+of the last rendered view. Neither operation touches the clipboard.
+
+Ray copies the pose, navigation mode, track clock and lens when it records
+the frame. For a sample request it waits for the graphics queue after
+Qt's `frameReady()` has returned. A successful JSON reply has
+`"sample":"rendered"`. Its `lastRecordedFrame` belongs to this renderer
+and restarts with the next scene. The counter excludes loading notices
+and held images. The guarantee ends at GPU completion. Qt exposes no
+physical display acknowledgement here. A missing completed frame produces
+`Rejected scene command: No rendered view.` on stderr.
+
+The `frame` field selects scene or world coordinates. Keep the entire
+sample, including `forward` and `up` for orientation with roll, `target`
+and `distance` for the orbit pivot, and `filmScale` for the lens.
+`timeSeconds` and `paused` describe the scene's authored tracks. A static
+scene reports zero and true. The session host supplies reality identity,
+revision, saved location and the appropriate scene. A temporary scene
+filename cannot identify the same resources after restart.
+
+Once the same scene is open, replay the sample as URL-safe base64 of its
+UTF-8 JSON. Ray ignores the old filename. For a Python host with the decoded
+object in `sample` and Ray's input pipe in `ray.stdin`, use
+
+```python
+import base64, json
+data = json.dumps(sample, separators=(",", ":")).encode()
+token = base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+print(json.dumps(["restore-view", token]), file=ray.stdin, flush=True)
+```
+
+Ray validates the frame, lens and pose before changing the camera. Wait
+for `Ray restored view` after the first restored frame completes, or a
+rejection on stderr. A following `view-sample` in the pipe waits for that
+frame under the same five-second timeout as `goto`. For a running track,
+later samples may already be advancing. An active journey requires the
+host to stop the flight and capture a settled pose first. A restore
+excludes pressed keys, velocities, pointer capture preferences, spectral
+profile changes and physics history.
+
+For a direct window with `--control-stdin`, a host may opt into
+`SPLATIVERSE_FINAL_SAMPLE=1`. An ordinary window close then prints
+`Ray final view ` followed by the rendered JSON if the scene has a valid
+sample and no pending arrival. Process termination and an interrupted
+load have no such guarantee. Keep the previous save on a missing sample.

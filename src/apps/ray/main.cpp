@@ -15,8 +15,20 @@
 #include "../../parametric/scene/scene_forms.h"
 #include "scene_files.h"
 #include "console.h"
+#include <QCloseEvent>
 #include <QDir>
 #include <clocale>
+
+// A direct window may close before its host asks for the final pose.
+// Sample before Qt hides the Vulkan child and releases its swapchain.
+class ViewerHost : public QWidget {
+public:
+    std::function<void()> closing;
+    void closeEvent(QCloseEvent* event) override {
+        QWidget::closeEvent(event);
+        if (event->isAccepted() && closing) closing();
+    }
+};
 
 int main(int argc, char* argv[]) {
     // For other programs, which may have no display.
@@ -193,9 +205,9 @@ int main(int argc, char* argv[]) {
     // The desktop puts a new window where it likes, also behind others. So the
     // viewer keeps one, even when a scene needs a fresh Vulkan surface.
     // A capture needs no such thing. The session goes first, since it owns them.
-    std::unique_ptr<QWidget> outer;
+    std::unique_ptr<ViewerHost> outer;
     if (direct && !capturing) {
-        outer = std::make_unique<QWidget>();
+        outer = std::make_unique<ViewerHost>();
         outer->setWindowTitle("Ray's Bouncy Castle");
         outer->setStyleSheet("background: black");
         outer->resize(800, 600);
@@ -232,6 +244,13 @@ int main(int argc, char* argv[]) {
     if (!session.open(path))
         return 2;
     if (outer) {
+        if (parser.isSet("control-stdin") && qEnvironmentVariableIntValue("SPLATIVERSE_FINAL_SAMPLE") == 1)
+            outer->closing = [&] {
+                auto* w = viewer.window();
+                if (!w || !w->showingScene() || session.waiting()) return;
+                const auto json = w->renderer()->renderedView();
+                if (!json.isEmpty()) printf("Ray final view %s\n", qPrintable(json)), fflush(stdout);
+            };
         outer->show();
         auto* connection = new ViewerLink(viewer,session);
         installViewerMenu(viewer,*connection);

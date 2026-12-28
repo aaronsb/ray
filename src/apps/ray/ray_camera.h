@@ -83,6 +83,8 @@ class RayCamera {
         getPosition(eye[0], eye[1], eye[2]);
         return eye;
     }
+    float azimuth() const { return m_azimuth; }
+    float elevation() const { return m_elevation; }
     float distance() const { return m_distance; } // to the target
     QVector3D target() const { return m_body ? position() + forward() * m_distance : m_target; }
     // The point that tells the shaders where the camera looks. They subtract
@@ -104,10 +106,10 @@ class RayCamera {
     // The scene moves, and the camera stays where it is.
     void follow(const LandFrame& to) { m_body->frame = to; }
     // Goes to a place, and looks along `forward` with `right` to the right.
-    void stand(const LandFrame& frame, const Vec& at, const Vec& forward, const Vec& right) {
+    void stand(const LandFrame& frame, const Vec& at, const Vec& forward, const Vec& right, bool rolled = false) {
         using namespace land_math;
         const Vec ahead = unit(forward), top = unit(cross(right, ahead));
-        m_body = Body{at, Attitude::to(cross(ahead, top), top, {-ahead[0], -ahead[1], -ahead[2]}), frame};
+        m_body = Body{at, Attitude::to(cross(ahead, top), top, {-ahead[0], -ahead[1], -ahead[2]}), frame, rolled};
     }
     // A camera of the scene file stands in the frame of the start. It looks
     // where the file says, with a level horizon. A view straight up or down has
