@@ -132,7 +132,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     auto& d = *m_distant;
     const LandFrame& scene = *m_camera.frame();
     const double tall = .5 * m_camera.filmScale, across = tall * pc.width / pc.height;
-    const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across)), m_ground};
+    const distant::Eye eye{m_camera.world(), m_camera.worldForward(), double(m_camera.filmScale) / pc.height, std::atan(std::hypot(tall, across)), m_ground, scene.radius};
     QVector3D sun;
     m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     struct Seen { float size, far; distant::Body body; size_t index; };

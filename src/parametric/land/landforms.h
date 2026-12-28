@@ -92,6 +92,7 @@ struct PlanetSpec {
         std::shared_ptr<const WorldMap> read() const;
     };
     std::optional<HeightMap> heightMap;
+    std::optional<int> radiusM; // whole metres, independent of the angular map revision
     struct SeaWind {
         double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres
         double toward = 0, speed = 0; // clockwise from north, metres per second
@@ -102,7 +103,7 @@ struct PlanetSpec {
     std::optional<GasColumn> gas;
     std::string name() const {
         std::string out = std::to_string(seed);
-        if (heightMap) return out + "-map-" + heightMap->id;
+        if (heightMap) return out + "-map-" + heightMap->id + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         const auto number = [](double v) { // the same in every language of the system
             char text[512];
             return std::string(text, std::to_chars(text, text + sizeof text, v, std::chars_format::fixed).ptr);

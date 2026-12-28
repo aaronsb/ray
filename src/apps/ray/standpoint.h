@@ -56,7 +56,7 @@ struct Standpoint {
     }
 
     void draw(Canvas& c, const View& view, int gap) const {
-        constexpr double radius = parametric::Planet::radius;
+        const double radius = view.referenceRadius;
         const auto right = view.right();
         const auto& eye = view.eye;
         // The tangent plane at each boundary point separates the visible

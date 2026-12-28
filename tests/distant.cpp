@@ -592,7 +592,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields;
-        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false, gasForm = false, radiusForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -613,6 +613,7 @@ int main(int count, char** argument) {
                     continue;
                 }
                 if (name == "planet" && part == "thermal") thermalForm = true;
+                if (name == "planet" && part == "radius") radiusForm = true;
                 if (name == "planet" && part == "gas") gasForm = true;
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
@@ -648,6 +649,35 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(radiusForm, "ray --forms advertises numeric ground radius", 0);
+        {
+            using namespace parametric;
+            // Parser checks use a placeholder file. Loading and sampling are tested in landforms.
+            put("relief.map", "");
+            const std::string dry = R"((obj-mesh covers "covers.obj") (planet (seed 1) (height-map "relief.map" test) (air 0) (cover 0) (bare .1 .2 .3) )";
+            const std::string near = "(distant neighbor (at 500000 0 0) (r 2500))";
+            for (int radius : {100000, 4444066, 20000000}) {
+                SceneData loaded;
+                check(SceneLoader::loadString(dry + "(radius " + std::to_string(radius) + "))", loaded, base) &&
+                      loaded.planetSpec.radiusM == radius, "radius in whole metres", radius);
+            }
+            SceneData small;
+            check(SceneLoader::loadString(near + dry + "(radius 100000))", small, base),
+                  "distant before a smaller sphere", 0);
+            for (auto value : {"99999","100000.25","20000001","1e300","100000 200000"}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(dry + "(radius " + value + "))", rejected, base),
+                      "radius must be a bounded whole number",0);
+            }
+            for (auto bad : {dry + "(radius 100000) (radius 100000))", dry + "(radius 100000) (ground off))",
+                             dry + "(radius 100000)) (clear (box 0 0 1 1))", dry + "(radius 100000) (sea 1))",
+                             dry + "(radius 100000)) (lake (at 0 0) (r 100) water)", near + dry + "(radius 500000))",
+                             dry + "(radius 500000))" + near,
+                             std::string(R"((obj-mesh covers "covers.obj") (planet (seed 1) (radius 100000) (air 0) (cover 0) (bare 1 1 1)))")}) {
+                SceneData rejected;
+                check(!SceneLoader::loadString(bad, rejected, base), "incompatible radius accepted",0);
+            }
+        }
         check(gasForm, "ray --forms advertises numeric gas", 0);
         {
             using namespace parametric;

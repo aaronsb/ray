@@ -353,7 +353,7 @@ std::optional<RayCamera::Vec> RayRenderer::orbitPivot() const {
     const auto& bodies = guideBodies();
     if (m_picked && *m_picked < bodies.size()) return bodies[*m_picked].at;
     if (const auto hit = guides::pick(m_camera.world(),m_camera.worldForward(),bodies,m_visibleGuides,
-                                      m_ground ? parametric::Planet::radius : 0.))
+                                      m_ground ? m_camera.frame()->radius : 0.))
         return bodies[*hit].at;
     if (const auto* focus = guides::reference(bodies)) return focus->at;
     if (m_ground && m_flying) return RayCamera::Vec{};

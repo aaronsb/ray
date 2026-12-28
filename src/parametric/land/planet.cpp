@@ -1061,8 +1061,8 @@ Planet::Tile Planet::Tile::neighbor(int to) const {
     return *this;
 }
 
-Planet::Vec Planet::Tile::origin() const {
-    const Vec p = direction(face, west() + size() / 2, north() + size() / 2) * radius;
+Planet::Vec Planet::Tile::origin(double datum) const {
+    const Vec p = direction(face, west() + size() / 2, north() + size() / 2) * datum;
     return {std::nearbyint(p[0]), std::nearbyint(p[1]), std::nearbyint(p[2])};
 }
 
@@ -1176,6 +1176,9 @@ std::optional<Planet::MapSample> Planet::mapSample(const Vec& up) const {
 Planet planetOf(const PlanetSpec& spec) {
     const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
     std::shared_ptr<const Landforms> forms;
+    if (spec.radiusM && (*spec.radiusM < 100000 || *spec.radiusM > 20000000 ||
+                         !spec.heightMap || !spec.bare || !spec.lakes.empty() || spec.ice || spec.gas || spec.seaWind))
+        throw std::invalid_argument("radius needs a dry, bare height-map and 100000 to 20000000 metres");
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
     if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
@@ -1190,7 +1193,8 @@ Planet planetOf(const PlanetSpec& spec) {
         out.source = std::move(source);
         out.mapSpec = spec.heightMap;
         // Use the datum at zero longitude and latitude as the authored frame.
-        out.began = Vec{0, 0, Planet::radius};
+        out.datum = spec.radiusM.value_or(int(Planet::radius));
+        out.began = Vec{0, 0, out.datum};
     }
     out.seaOf = spec.seaOf;
     if (spec.lakes.empty()) return out;
@@ -1324,6 +1328,8 @@ Vec Planet::home() const {
 
 double Planet::height(const Vec& place, double cell) const {
     if (fullSea()) return -assumedDepth;
+    // Noise and chart filtering use nominal metres. External probes specify physical cell widths.
+    cell /= metresPerNominal();
     Sheet at(seed, place);
     return heightsOf(at, Regions(at, cell, forms.get()), cell, level, lakes).y[0];
 }
@@ -1392,7 +1398,7 @@ Small waterColor(double depth) {
 // up to .974. Up leans away from that of the scene, and so do mountains.
 Clearing::Near Planet::clear(const Tile& tile) const {
     if (!clearing) return {};
-    const Vec o = tile.origin();
+    const Vec o = tile.origin(datum);
     const auto [x, z] = clearing->place(o);
     return clearing->around(o, tile.size() + 10 + 5000 * std::hypot(x, z) / radius);
 }
@@ -1425,14 +1431,14 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
         // No quantile search, plate fitting or land cover generation is needed.
         const double y = filled ? level : -assumedDepth;
         h.y.assign(p.size(), y);
-        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + y);
+        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (datum + y);
         covers.kind.assign(cells * cells, Land::Rock1);
         const auto color = filled ? ice.value_or(waterColor(assumedDepth)) : bare.value_or(Land::coverColors[Land::Rock1]);
         covers.color.assign(cells * cells, color);
     } else {
         const Regions regions(at, tile.cell(), forms.get());
         h = heightsOf(at, regions, tile.cell(), level, lakes);
-        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
+        for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (datum + h.y[k]);
         Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
         covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare);
         clearGround(middle, covers);
@@ -1442,13 +1448,16 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
                 if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = ice ? *ice : waterColor(depth);
             }
             for (size_t k = 0; k < p.size(); ++k)
-                if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
+                if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (datum + level);
         }
     }
-    Ground out{tile, tile.origin(), 1e30f, -1e30f, {}, {}, {}, {}, {}};
+    Ground out{tile, tile.origin(datum), 1e30f, -1e30f, {}, {}, {}, {}, {}};
     // Points keep to a grid that all tiles of the level share, fine enough for
     // it and coarse enough for a float to hold them without rounding again.
-    const double grid = std::ldexp(1., std::max(tile.level, 5) - 16);
+    // Larger radii need a wider grid for the same angular extent. Coarse
+    // tiles still fit in 24 bits with integral offsets at the upper limit.
+    const int extra = datum > 2 * radius ? 2 : datum > radius ? 1 : 0;
+    const double grid = std::ldexp(1., std::clamp(tile.level + extra, 5, 16) - 16);
     for (int j = 1; j <= n; ++j)
         for (int i = 1; i <= n; ++i) {
             const size_t k = size_t(j) * wider + i;
@@ -1500,7 +1509,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     const Regions regions(at, c, forms.get());
     const auto h = heightsOf(at, regions, c, level, lakes);
     std::vector<Vec> p(at.size()), slope(at.size());
-    for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
+    for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (datum + h.y[k]);
     for (int j = 1; j <= n + 1; ++j)
         for (int i = 1; i <= n + 1; ++i) {
             const size_t k = size_t(j) * wider + i;

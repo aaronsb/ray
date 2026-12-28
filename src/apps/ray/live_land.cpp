@@ -50,7 +50,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         planet.emplace(planetOf(*ball));
         const Vec home = planet->home();
         body = ball->name();
-        frame = next = start = sky = nextSky = Frame::above(home);
+        frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
         for (const auto& it : planet->bodies()) {
@@ -61,7 +61,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
                            own == liquids.end() ? 1.333f : r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid};
                 continue;
             }
-            const double from = Planet::radius + it.level;
+            const double from = planet->referenceRadius() + it.level;
             const auto& liquid = liquids.at(it.liquid);
             lakes.push_back({{it.middle[0] * from, it.middle[1] * from, it.middle[2] * from}, float(it.level), float(it.radius * Planet::Body::reach), liquid,
                              r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid});
@@ -92,7 +92,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
         if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
-        windTurn = speed / Planet::radius;
+        windTurn = speed / planet->referenceRadius();
     }
     // A groundless planet supplies a moving frame, but has no tiles, workers,
     // or cover instance. All meshes so far were placed by the scene itself.
@@ -123,7 +123,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const auto vertBase = uint32_t(r.m_meshVertices.size()), triBase = uint32_t(r.m_meshTriangles.size());
         for (uint32_t k = 0; k < vertsEach; ++k) r.m_meshVertices.push_back({float(k % side), 0, float(k / side), 0, 1, 0, 0, 0});
         for (auto f : faces) r.m_meshTriangles.push_back({f.v0 + vertBase, f.v1 + vertBase, f.v2 + vertBase, coverMaterial[0]});
-        const float far = planet ? 1.3f * float(Planet::radius) : float(Land::side);
+        const float far = planet ? 1.3f * float(planet->referenceRadius()) : float(Land::side);
         r.m_meshBounds.push_back({-far, -far, -far, triBase, far, far, far, trisEach});
         r.m_meshRanges.push_back({vertBase, vertsEach, triBase, trisEach});
     }
@@ -271,7 +271,8 @@ void RayRenderer::LiveLand::createBuffers() {
 float RayRenderer::LiveLand::height(float x, float z) const {
     if (!planet) return float(land.height(x, z, 2) - bend(x, z));
     // The ball at this place, then the hill on it.
-    const double down = bend(x, z);
+    const double r = planet->referenceRadius(), side2 = double(x)*x + double(z)*z;
+    const double down = r == Planet::radius ? bend(x, z) : side2 / (r + std::sqrt(std::max(0., r*r - side2)));
     return float(planet->surface(frame.toWorld({x, float(-down), z}), 2) - down);
 }
 
@@ -342,6 +343,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     const auto& t = n.tile;
     if (aloft(n.kind)) return makeSky(n);
     const bool trees = t.level <= 2;
+    const double spacing = t.cell() * (planet ? planet->metresPerNominal() : 1.);
     // What both worlds give, relative to the middle of the tile.
     std::vector<QVector3D> point, normal;
     std::vector<Land::Cover> cover;
@@ -397,12 +399,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
             for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
             float bits;
             memcpy(&bits, &packed, 4);
-            n.vertices.push_back({p.x(), p.y(), p.z(), u.x(), u.y(), u.z(), bits, float(t.cell())});
+            n.vertices.push_back({p.x(), p.y(), p.z(), u.x(), u.y(), u.z(), bits, float(spacing)});
         };
         for (int j = 0; j < side; ++j)
             for (int i = 0; i < side; ++i) add(i, j, 0);
-        // Skirts hide the gaps to a coarser neighbor.
-        const float deep = float(4 * t.cell());
+        // A skirt spans both physical curvature and relief differences.
+        // Bound the relief allowance so small bodies never pierce their opposite side.
+        const float deep = float(std::max(4 * spacing, std::min(4 * t.cell(), 18000.)));
         for (int edge = 0; edge < 4; ++edge)
             for (int i = 0; i < side; ++i) edge < 2 ? add(i, edge ? side - 1 : 0, deep) : add(edge == 3 ? side - 1 : 0, i, deep);
         for (auto c : cover) n.materials.push_back(coverMaterial[c]);
@@ -511,14 +514,15 @@ void RayRenderer::LiveLand::rank(Node& n) const {
     const auto& t = n.tile;
     const auto square = flat(t);
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
-    Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
+    const double width = t.size() * (planet ? planet->metresPerNominal() : 1.);
+    Vec at = planet ? t.origin(planet->referenceRadius()) : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
     const Vec up = planet ? unit(at) : Vec{0, 1, 0};
     for (int k = 0; k < 3; ++k) at[k] += n.height * up[k];
-    const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
+    const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * width;
     // What shows in the middle comes before what is behind the camera.
     const auto d = frameOf(n).toScene(at) - eye;
-    const float look = std::max(focus.at(d, float(.7 * t.size())), soon.at(d, float(.7 * t.size())));
-    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look * magnified(d, float(.7 * t.size())), std::memory_order_relaxed);
+    const float look = std::max(focus.at(d, float(.7 * width)), soon.at(d, float(.7 * width)));
+    n.urgency.store(float(width / std::max(away, .3 * width)) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look * magnified(d, float(.7 * width)), std::memory_order_relaxed);
 }
 
 // A tile gives way to four when its cells, or the Gaussians on them, would
@@ -533,7 +537,8 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     if (n.kind == High) return t.level > HighClouds::closest && n.away < (t.level == HighClouds::finest ? .6f : t.level == HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
-    if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine);
+    if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine,
+                                              planet ? planet->metresPerNominal() : 1.);
     const float near = magnified(n);
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (t.level == 1) return n.away < reach * near;
@@ -570,7 +575,8 @@ std::pair<int, bool> RayRenderer::LiveLand::groundAsked() const {
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind) const {
     // Towers and their anvils show from much further away than mountains.
-    return planet && ground_split::hidden(tile, from, kind == High ? Weather::highest : 9000);
+    return planet && ground_split::hidden(tile, from, kind == High ? Weather::highest : 9000,
+                                          planet->referenceRadius(), planet->fromHeightMap() ? -9000 : -500);
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
@@ -678,7 +684,7 @@ RayRenderer::LiveLand::Vec RayRenderer::LiveLand::camera() const {
 
 std::optional<Place> RayRenderer::LiveLand::place() const {
     if (!planet) return {};
-    return Place::of(body, camera(), r.m_camera.worldForward(), r.m_camera.worldUp());
+    return Place::of(body, camera(), r.m_camera.worldForward(), r.m_camera.worldUp(), frame.radius);
 }
 
 std::optional<Spot> RayRenderer::LiveLand::spot() const {
@@ -697,12 +703,12 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
     if (to.body != body) return no("This planet is not the one in the address.");
     if (surface) {
         if (!r.m_ground) return no("This view has no ground to land on.");
-        const auto up = unit(to.world());
+        const auto up = unit(to.world(frame.radius));
         const auto water = planet->water(up, 2, false);
         const bool frozen = planet->frozenSea() && water.level == planet->seaLevel();
         to.height = water.wet() ? water.level + (frozen ? 2. : 30.) : planet->height(up, 2) + 2.;
     }
-    const Vec at = to.world();
+    const Vec at = to.world(frame.radius);
     if (!movable() && (!start.withinColumn(at) || (ease && !start.withinColumn(camera()))))
         return no("Fixed local geometry permits flight within 50 km sideways and up to one planet radius above the origin.");
     const double ground = planet->height(unit(at), 2), deep = std::max(ground, planet->seaLevel()) - to.height;
@@ -714,7 +720,7 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
         r.m_walkWaits.reset();
         r.m_waitToHover = false;
-        journey.emplace(*place(), to);
+        journey.emplace(*place(), to, frame.radius);
     } else {
         journey.reset();
         going = to;
@@ -742,13 +748,13 @@ void RayRenderer::LiveLand::fly(double seconds) {
     auto p = journey->advance(seconds);
     const bool landed = journey->progress() >= 1;
     if (!landed && r.m_ground && p.height < 15000) {
-        const auto up = unit(p.world());
+        const auto up = unit(p.world(frame.radius));
         const auto water = planet->water(up, 2, false);
         p.height = std::max(p.height, (water.wet() ? water.level : planet->height(up, 2)) + 1.8);
     }
     // Normal movement keeps the tile cache alive. The jump path resets the
     // frame and its shadow maps and belongs only to an instant relocation.
-    r.m_camera.stand(frame, p.world(), p.forward(), p.right());
+    r.m_camera.stand(frame, p.world(frame.radius), p.forward(), p.right());
     r.markCameraMotion();
     if (landed) r.cancelJourney();
     else r.m_window->requestUpdate();
@@ -760,7 +766,7 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
     eyeWorld = at;
     r.jumped();
     if (movable()) {
-        move(cmd, Frame::above(eyeWorld));
+        move(cmd, Frame::above(eyeWorld, planet->referenceRadius()));
         r.m_frameMoved = false;
         const float none = 0, far[4] = {1e9f, 1e9f, 1, 0};
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->shade, 4, &none, 12);
@@ -775,7 +781,7 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
 
 void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
     const Place to = *std::exchange(going, {});
-    relocate(cmd, to.world());
+    relocate(cmd, to.world(frame.radius));
     r.m_camera.stand(frame, eyeWorld, to.forward(), to.right());
     r.m_walkWaits.reset();
     r.m_waitToHover = false;
@@ -1160,7 +1166,7 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
                 at.worldFromLocal(m);
                 // Small cells are taken together, up to half of one here.
                 int step = 1;
-                while (step < Land::cells && 4 * step * tile->tile.cell() < cell) step *= 2;
+                while (step < Land::cells && 4 * step * tile->tile.cell() * (planet ? planet->metresPerNominal() : 1.) < cell) step *= 2;
                 const int across = Land::cells / step + 1;
                 std::vector<QVector3D> p(size_t(across) * across); // column, row and height
                 for (int j = 0; j < across; ++j)
@@ -1546,7 +1552,9 @@ void RayRenderer::LiveLand::refreshNear(VkCommandBuffer cmd) {
 LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
     static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
     const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
-    if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4))) return Frame::above(eyeWorld);
+    const float reach = std::max(std::min(20000.f, float(frame.radius * .01)), eye.y() / 4);
+    if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > reach))
+        return Frame::above(eyeWorld, frame.radius);
     return frame;
 }
 

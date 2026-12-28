@@ -255,6 +255,7 @@ void RayRenderer::WorldTree::createCanopy() {
     auto& medium = head.atmosphere;
     medium.density = float(r.m_air);
     medium.groundless = !r.m_ground;
+    medium.referenceRadius = float(r.m_land && r.m_land->planet ? r.m_land->planet->referenceRadius() : parametric::Planet::radius);
     if (air.gas || thin) {
         const double sine = r.startSun();
         const auto ground = earth.sunlight(sine, 0);

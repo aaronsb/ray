@@ -10,7 +10,7 @@
 
 namespace parametric {
 
-// Any tile of a ball as big as the Earth, as a function of seed and place
+// Any tile of a sphere, as a function of seed and place
 // alone. It follows the rules of Land for plants and stands, but large bands of
 // noise decide where mountains rise, and their valleys branch as if rain had
 // made them.
@@ -22,7 +22,9 @@ namespace parametric {
 // axes of the planet.
 class Planet {
   public:
-    static constexpr double radius = 6371000;
+    static constexpr double radius = 6371000; // nominal radius for angular charts and legacy scenes
+    double referenceRadius() const { return datum; }
+    double metresPerNominal() const { return datum / radius; }
     static constexpr int cells = Land::cells;
     static constexpr int levels = 17; // the last one has a tile for each face
     static constexpr double side = 128. * (1 << (levels - 1)); // of a face, in nominal meters
@@ -31,7 +33,7 @@ class Planet {
 
     // Each face of a cube is a quadtree as in Land. Equal steps across a face
     // are equal angles (the tangent mapping), so a nominal meter is .84 to
-    // 1.19 m long, and a tile of level 0 is 108 to 153 m wide. As in Land,
+    // 1.19 m long at the nominal radius. Physical lengths use metresPerNominal(). As in Land,
     // x cross z points into the ground.
     struct Tile {
         int face = 0, level = 0; // +x, -x, +y, -y, +z, -z
@@ -46,7 +48,7 @@ class Planet {
         // highest z, also on another face, which has its own x and z.
         Tile neighbor(int side) const;
         // The middle of the tile at height 0, in whole meters.
-        Vec origin() const;
+        Vec origin(double datum = radius) const;
         bool operator==(const Tile& o) const { return face == o.face && level == o.level && x == o.x && z == o.z; }
     };
     static Tile under(const Vec& place, int level);
@@ -110,6 +112,7 @@ class Planet {
     double seaLevel() const { return level; } // above the ball, or none
     // Applied coverage target. Partial coverage estimates a quantile.
     double seaFraction() const { return fraction; }
+    bool fromHeightMap() const { return mapSpec.has_value(); }
     bool fullSea() const { return fraction == 1; }
     bool frozenSea() const { return level != none && ice.has_value(); }
     // The datum is the continuous surface. Its assumed deep floor has no shoreline.
@@ -163,6 +166,7 @@ class Planet {
     std::vector<Land::Gaussian> forest(const Ground& ground) const;
 
   private:
+    double datum = radius;
     int64_t seed;
     double level = none, fraction = 0;
     std::shared_ptr<const Landforms> forms;

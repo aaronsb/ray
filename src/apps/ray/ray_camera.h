@@ -133,7 +133,7 @@ class RayCamera {
         for (int k = 0; k < 3; ++k) m_body->at[k] += d[k];
         level(share, 1 - looseness());
     }
-    double height() const { return std::sqrt(land_math::dot(m_body->at, m_body->at)) - parametric::Planet::radius; }
+    double height() const { return std::sqrt(land_math::dot(m_body->at, m_body->at)) - m_body->frame.radius; }
 
     // ---- Turning and moving it
 

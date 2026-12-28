@@ -1,5 +1,6 @@
 // The scene moves around a planet and nothing in the picture may change.
 #include "../src/apps/ray/sea_wind.h"
+#include "../src/apps/ray/journey.h"
 #include <cstdio>
 
 using Vec = LandFrame::Vec;
@@ -15,6 +16,18 @@ double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] -
 } // namespace
 
 int main() {
+    for (double datum : {100000., 4444066., 20000000.}) {
+        const Place from{"dry", 0, 0, 10, 90, 0}, to{"dry", 0, 90, 10, 90, 0};
+        const auto at = from.world(datum);
+        const auto frame = LandFrame::above(at, datum);
+        CHECK(frame.radius == datum && frame.toScene(at).y() == 10);
+        CHECK(frame.withinColumn({0,0,2*datum}) && !frame.withinColumn({0,0,2*datum+2}));
+        const auto restored = Place::of("dry", at, from.forward(), {}, datum);
+        CHECK(apart(restored.world(datum), at) < 1e-6 && restored.height == from.height);
+        const auto half = Journey(from, to, datum).sample(.5);
+        CHECK(std::abs(half.longitude - 45) < 1e-8);
+        CHECK(std::abs(half.height - (10 + .22 * datum * M_PI/2)) < 1e-6);
+    }
     const double r = Planet::radius;
     const LandFrame start = LandFrame::above(Planet::start);
     for (const Vec& place : {Planet::start, Vec{r, 0, 0}, Vec{0, r, 0}, Vec{0, -r, 0}, Vec{3, r, 1}, Vec{-r, r, r}}) {

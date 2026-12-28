@@ -68,17 +68,18 @@ struct LandFrame {
     Vec at{};
     Vec axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; // the scene's x, y and z
     parametric::Quat turn;
+    double radius = parametric::Planet::radius;
     void settle(); // works out the turn from the axes
     // The same scene as seen by the clouds, which the wind has turned around
     // the ball since the start.
     LandFrame blown(const Vec& around, double angle) const;
-    static LandFrame above(const Vec& place);
+    static LandFrame above(const Vec& place, double radius = parametric::Planet::radius);
     // Fixed local objects cannot follow a new origin. Allow climbing over
     // this patch up to one planet radius, while keeping sideways travel
     // and excursions below the tangent plane within the local 50 km budget.
     bool withinColumn(const Vec& world) const {
         const auto p = toScene(world);
-        return p.y() <= parametric::Planet::radius &&
+        return p.y() <= radius &&
                std::hypot(p.x(), std::min(0.f, p.y()), p.z()) <= 50000;
     }
     QVector3D turned(const Vec& v) const;
@@ -87,12 +88,13 @@ struct LandFrame {
     QVector3D fromScene(const LandFrame& other, QVector3D direction) const; // how a direction of another frame reads here
 };
 
-inline LandFrame LandFrame::above(const Vec& place) {
+inline LandFrame LandFrame::above(const Vec& place, double radius) {
     using namespace land_math;
     const Vec up = unit(place), side = cross({0, 1, 0}, up);
     const Vec east = dot(side, side) > 1e-18 ? unit(side) : Vec{1, 0, 0}; // no way leads east at a pole
     LandFrame f;
-    for (int k = 0; k < 3; ++k) f.at[k] = up[k] * parametric::Planet::radius;
+    f.radius = radius;
+    for (int k = 0; k < 3; ++k) f.at[k] = up[k] * radius;
     f.axis[0] = east, f.axis[1] = up, f.axis[2] = cross(east, up);
     f.settle();
     return f;

@@ -13,11 +13,12 @@ constexpr float fine = 2.2f; // a tile splits when it is closer than this many t
 constexpr int room = 1536;   // slots for tiles, those included that have given way
 
 // Below the horizon of a place, also if things on it are as high as `top`.
-inline bool hidden(const Planet::Tile& tile, const Vec& from, double top = 9000) {
+inline bool hidden(const Planet::Tile& tile, const Vec& from, double top = 9000, double datum = Planet::radius, double bottom = -500) {
     using land_math::dot;
-    const Vec to = tile.origin();
+    const Vec to = tile.origin(datum);
     const double far = std::sqrt(dot(from, from)), away = std::acos(std::clamp(dot(to, from) / (far * std::sqrt(dot(to, to))), -1., 1.));
-    const double low = Planet::radius - 500, high = Planet::radius + top;
+    const double low = datum + bottom, high = datum + top;
+    // The angular width of a cube tile is independent of the datum.
     return away - .85 * tile.size() / Planet::radius > std::acos(std::min(1., low / far)) + std::acos(low / high);
 }
 
@@ -82,9 +83,9 @@ struct View {
     // they are. A tile that has just split stays split a little longer.
     float magnified(const QVector3D& middle, float radius) const { return lens > 1 && sees(middle, radius) ? 1 + extra * (lens - 1) : 1; }
     float magnified(const QVector3D& middle, float radius, bool held) const { return lens > 1 ? magnified(middle, radius) * (held ? 1.1f : 1.f) : 1; }
-    bool splits(const Planet::Tile& tile, bool coast, const QVector3D& middle, float radius, float away, bool held, float ground = fine) const {
+    bool splits(const Planet::Tile& tile, bool coast, const QVector3D& middle, float radius, float away, bool held, float ground = fine, double metresPerNominal = 1) const {
         const bool seen = coast && share > 0 && sees(middle, radius);
-        return tile.level && away < reach(tile, coast, seen, away, magnified(middle, radius, held), share, pixel, ground) * float(tile.size());
+        return tile.level && away < reach(tile, coast, seen, away, magnified(middle, radius, held), share, pixel, ground) * float(tile.size() * metresPerNominal);
     }
 };
 } // namespace ground_split

@@ -6,7 +6,7 @@
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 #include "shafts.glsl"
 #include "../air_way.glsl"
-const float airRadius = 6371000., airTop = 100000.;
+const float airTop = 100000.;
 // The density relative to Earth, sky ratio, reference sunlight and
 // ground visibility travel with the tables in the Canopy buffer.
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen

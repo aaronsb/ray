@@ -301,6 +301,24 @@ int main() {
     check(std::abs(scaled->at({sw}, 64, {}).front().height - 750) < .001, "terrain uses scaled elevations");
     const Planet reference(1, 0, scaled);
     check(mapped.height(sw, 64) == reference.height(sw, 64), "scene uses the scaled source plus local detail");
+    // Equal angular samples retain the map and local terrain, with new metric placement.
+    for (int radius : {100000, 4444066, 20000000}) {
+        auto spec = terrain;
+        spec.radiusM = radius;
+        spec.bare = Planet::Small{.15f,.2f,.3f};
+        const auto globe = planetOf(spec);
+        check(spec.name() == "1-map-demo-5-r" + std::to_string(radius) && globe.referenceRadius() == radius &&
+              globe.home() == Vec{0,0,double(radius)}, "radius-specific identity and origin");
+        const auto a = Planet::under(datum, 0);
+        const auto ground = globe.ground(a), neighbor = globe.ground(a.neighbor(1));
+        for (int axis=0; axis<3; ++axis)
+            check(ground.origin[axis] + ground.point[64][axis] == neighbor.origin[axis] + neighbor.point[0][axis],
+                  "metric tile seam");
+        check(std::abs(globe.height(datum,a.cell()*globe.metresPerNominal()) - ground.height[0]) < .002,
+              "probe and mesh agree at equal angular resolution");
+        check(std::abs(ground.origin[2] + ground.point[0][2] - radius - ground.height[0]) < .003,
+              "elevations remain metres above the requested radius");
+    }
     terrain.heightMap->id = "stale";
     bool refused = false;
     try { planetOf(terrain); } catch (const std::runtime_error&) { refused = true; }

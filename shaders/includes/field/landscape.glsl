@@ -11,7 +11,8 @@ layout(std430, binding=30) buffer Canopy {
     uint bodyEnd[8];  // of each group in bodyOrder
     uint bodyOrder[128]; // which bodies, counted from the first
     float airThick, airSkyShare;
-    uint groundless, airReserved;
+    uint groundless;
+    float airRadius; // datum in metres, including vacuum terrain
     vec4 referenceSun;
     vec4 gasScatter; // per metre at the datum, w is scale height in metres or 0 for legacy air
     vec4 gasAbsorb;  // per metre at the datum

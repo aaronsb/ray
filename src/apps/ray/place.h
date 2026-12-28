@@ -17,8 +17,8 @@ struct Place {
     double heading = 0, pitch = 0;                // degrees, clockwise from north, and up from the horizon
 
     // Straight up and down has no heading, so there the top of the picture tells it.
-    static Place of(std::string body, const Vec& world, const Vec& forward, const Vec& top = {});
-    Vec world() const;
+    static Place of(std::string body, const Vec& world, const Vec& forward, const Vec& top = {}, double radius = parametric::Planet::radius);
+    Vec world(double radius = parametric::Planet::radius) const;
     Vec forward() const;
     Vec right() const; // of a level picture
     bool operator==(const Place& o) const {
@@ -42,7 +42,7 @@ struct Axes {
 };
 } // namespace place_math
 
-inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const Vec& top) {
+inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const Vec& top, double radius) {
     using namespace place_math;
     using land_math::dot;
     Place p;
@@ -50,7 +50,7 @@ inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const 
     const double away = std::sqrt(dot(at, at));
     p.latitude = parametric::globe::latitude(at) / degree;
     p.longitude = parametric::globe::longitude(at) / degree;
-    p.height = away - parametric::Planet::radius;
+    p.height = away - radius;
     const Axes axes(p);
     const double east = dot(ahead, axes.east), north = dot(ahead, axes.north), up = dot(ahead, axes.up), level = std::hypot(east, north);
     p.pitch = std::atan2(up, level) / degree;
@@ -60,9 +60,9 @@ inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const 
     return p;
 }
 
-inline Place::Vec Place::world() const {
+inline Place::Vec Place::world(double radius) const {
     auto at = place_math::Axes(*this).up;
-    for (double& v : at) v *= parametric::Planet::radius + height;
+    for (double& v : at) v *= radius + height;
     return at;
 }
 

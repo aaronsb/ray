@@ -103,7 +103,7 @@ LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, do
 std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at) const {
     const auto& source = *impl->source;
     if (!source.density) return {};
-    const double radius = length(at), surface = Planet::radius + source.planet->seaLevel();
+    const double radius = length(at), surface = source.planet->referenceRadius() + source.planet->seaLevel();
     if (!(radius > 0) || radius > surface + 1.) return {}; // all current hulls fit within 1 m
     const Vec up{at[0]/radius, at[1]/radius, at[2]/radius};
     return Fluid{{surface*up[0],surface*up[1],surface*up[2]}, up, *source.density};
@@ -111,7 +111,10 @@ std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at) const {
 LandSolids::~LandSolids() = default;
 
 void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>& out) const {
-    const int level = std::clamp(int(std::floor(std::log2(std::max(size, 1e-3) / 2))), 0, 5);
+    // Collision reach and requested cell width are physical, tile coordinates stay nominal.
+    const auto& planet = impl->source->planet;
+    const double scale = planet ? planet->metresPerNominal() : 1.;
+    const int level = std::clamp(int(std::floor(std::log2(std::max(size, 1e-3) / (2 * scale)))), 0, 5);
     const double cell = 2. * (1 << level), piece = cell * part;
     const auto add = [&](const Tile& t, double x, double z) {
         const int i = std::clamp(int(x / piece), 0, parts - 1), j = std::clamp(int(z / piece), 0, parts - 1);
@@ -120,7 +123,7 @@ void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>
     };
     // Places closer together than a piece is wide, also across the edges of
     // the faces of a planet.
-    const int n = int(std::ceil(reach / (.4 * piece)));
+    const int n = std::max(1, int(std::ceil(reach / (.4 * piece * scale))));
     Vec east{1, 0, 0}, south{0, 0, 1};
     if (impl->source->planet) {
         const double r = length(at);

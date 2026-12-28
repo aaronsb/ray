@@ -51,6 +51,12 @@ bool RayRenderer::restoreView(const QString& token, QString& reason) {
         o["frame"] != (world ? "world" : "scene"))
         return refuse("sample or coordinate frame.");
 
+    // Older projections used the default radius and carried no explicit datum.
+    const auto radius = o["terrain"].toObject().value("referenceRadiusM");
+    if ((!radius.isUndefined() && (!world || !radius.isDouble() || radius.toDouble() != m_camera.frame()->radius)) ||
+        (radius.isUndefined() && world && m_camera.frame()->radius != parametric::Planet::radius))
+        return refuse("terrain reference radius.");
+
     // Construct and validate a full candidate before moving anything.
     CameraSample next{};
     Vec position, target, forward, up;

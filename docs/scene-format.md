@@ -321,7 +321,7 @@ for how it works.
 (planet (seed 1))
 ```
 
-`planet` does the same on a ball as big as the Earth, with weather of its own.
+`planet` does the same on a sphere with its own weather. Its default radius is 6,371 km.
 The scene starts in a valley at 43.7 degrees north, where y is the height
 over the ball in meters and north is -z. The camera can go anywhere, also far
 out into space. The scene then moves along, unless it has solids, meshes, a
@@ -352,8 +352,30 @@ the reference sphere at zero latitude and longitude. Use `goto ADDRESS
 surface` to stand at the local ground, including in a basin below the
 datum. The `site-sample` result includes `terrain.heightMap` with the
 revision ID, interpolated source elevation in metres and render scale.
-Local `groundM` also includes Ray's finer procedural relief. The sphere
-still uses Ray's reference radius.
+Local `groundM` also includes Ray's finer procedural relief.
+
+The default datum has radius 6,371,000 m. For a dry, bare height map in
+vacuum, set a whole number of metres from 100,000 through 20,000,000.
+
+```lisp
+(planet (seed 1) (height-map "relief.map" "ridge-3" 0.5)
+        (radius 4444066) (air 0) (cover 0) (bare 0.25 0.22 0.19))
+```
+
+This changes the address prefix to `1-map-ridge-3-r4444066@`. Ray keeps
+the map and terrain detail at the same angular coordinates. Heights,
+camera offsets and sampling footprints stay in metres. Gravity is an
+independent input. Distant bodies use centre-relative metres. Explicit
+radius requires ground and excludes liquids, ice, clearings and placed
+local geometry or lights. The sun, optional terrain emission and distant
+sky remain available.
+
+Read `terrain.referenceRadiusM` on live, rendered and site samples.
+`terrain.radiusM` describes the site footprint. Camera restoration checks
+the supplied datum before applying a Cartesian position. Older samples
+without a datum assume the default. Camera and tile origins use doubles.
+The shader uses single precision for the reference sphere, so above
+16,777,216 m adjacent whole metre radii can round to the same GPU value.
 
 ### Snow on a planet
 

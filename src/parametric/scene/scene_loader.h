@@ -118,7 +118,7 @@ struct SceneData {
     std::optional<SplatSet> splats;
     std::string gaussians; // file with clouds and distant forest, for landscapes
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
-    bool planet = false;         // and it is a ball as big as the Earth
+    bool planet = false;         // and the terrain is spherical
     std::vector<Clearing::Box> clearing; // where its plants keep off, with the margins
     PlanetSpec planetSpec;       // then this is what the scene says of its ground, sea and lakes, and the sky is below
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
@@ -356,6 +356,17 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
+            const auto& spec = data.planetSpec;
+            if (spec.radiusM && (!data.ground || data.air != 0 || data.cloudCover != 0 || spec.sea ||
+                                 !spec.heightMap || !spec.bare || spec.gas || spec.ice || spec.seaWind || !spec.lakes.empty() ||
+                                 !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
+                                 data.csg.rootCount() || !data.patchInstances.empty() || !data.lights.lamps.empty() ||
+                                 data.lights.pointLightCount() || data.lights.spotLightCount()))
+                throw std::runtime_error("radius needs a bare height-map, ground on, air 0, cover 0, no water, clearings or local objects");
+            // Distant forms may precede the planet declaration.
+            for (const auto& d : data.distant)
+                if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))
+                    throw std::runtime_error("distant " + d.name + " would touch the planet. Its place counts in meters from the center of the planet");
             if (data.planetSpec.gas && (loader.planetKeys_.count("air") || !data.ground || data.cloudCover != 0))
                 throw std::runtime_error("gas needs ground and (cover 0) and replaces the air field");
             if (data.planetSpec.thermal && (!data.ground || data.air != 0 || data.planetSpec.sea != 0 || !data.planetSpec.lakes.empty()))
@@ -896,9 +907,10 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
+            else if (key == "radius") spec.radiusM = int(number(p, "planet radius in metres", 100000, 20000000, true));
             else if (key == "sea") {
                 // The name of the liquid comes last, as in a lake.
                 auto share = p;
@@ -1000,7 +1012,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");
@@ -1138,7 +1150,6 @@ public:
         }
         if (!seen.count("at") || !seen.count("r")) refuse(expr, "distant " + d.name + " needs a place and a radius, such as (at 384400000 0 0) (r 1737400)");
         if (d.rings && !(d.rings->inner >= d.radius && d.rings->outer > d.rings->inner)) refuse(expr, "rings begin outside of the ball, and their outer edge is further out than the inner one");
-        if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + Planet::radius) refuse(expr, "distant " + d.name + " would touch the planet. Its place counts in meters from the center of the planet");
         data_.distant.push_back(std::move(d));
     }
 

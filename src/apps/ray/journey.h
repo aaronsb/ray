@@ -9,6 +9,7 @@
 struct Journey {
     using Vec = Place::Vec;
     Place start, finish;
+    double radius;
     Vec origin, along;
     double arc, seconds, startOffset, endOffset, elapsed = 0;
 
@@ -17,7 +18,7 @@ struct Journey {
         return t*t*t*(10. + t*(-15. + t*6.));
     }
 
-    Journey(const Place& a, const Place& b) : start(a), finish(b) {
+    Journey(const Place& a, const Place& b, double datum = parametric::Planet::radius) : start(a), finish(b), radius(datum) {
         using namespace land_math;
         origin = place_math::Axes(a).up;
         const auto end = place_math::Axes(b).up;
@@ -29,7 +30,7 @@ struct Journey {
         const auto endForward = cross(unit(cross(origin, along)), end);
         startOffset = std::remainder(a.heading - Place::of(a.body, origin, along).heading, 360.);
         endOffset = std::remainder(b.heading - Place::of(b.body, end, endForward).heading, 360.);
-        const double distance = std::hypot(arc * parametric::Planet::radius, b.height - a.height);
+        const double distance = std::hypot(arc * radius, b.height - a.height);
         seconds = std::clamp(1.5 + .95 * std::log1p(distance / 500.), 2., 11.);
     }
 
@@ -44,7 +45,7 @@ struct Journey {
             forward[i] = std::cos(theta)*along[i] - std::sin(theta)*origin[i];
         }
         Place p = Place::of(start.body, up, forward);
-        const double distance = parametric::Planet::radius * arc;
+        const double distance = radius * arc;
         p.height = (1-s)*start.height + s*finish.height + .22*distance*4*s*(1-s);
         // Blend toward the tangent only when there is ground to cross.
         const double enter = ease(t/.38), leave = ease((1-t)/.38);
@@ -56,7 +57,6 @@ struct Journey {
         // The visible limb drops below the local horizontal in orbit.
         // Look into the disc while travelling, preserving both endpoint
         // attitudes and the usual low-altitude and vertical approaches.
-        constexpr double radius = parametric::Planet::radius;
         const double dip = std::acos(radius / (radius + std::max(0., p.height))) / place_math::degree;
         const double cruise = -std::clamp(dip + 12., 24., 89.);
         p.pitch = pitch + weight*(cruise-pitch);

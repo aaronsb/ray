@@ -60,6 +60,7 @@ struct View {
     double w, h, focal, target;
     bool surface;
     double panelWidth = 0, panelHeight = 0;
+    double referenceRadius = parametric::Planet::radius;
     Vec right() const { return cross(forward, top); }
     double depth(const Vec& p) const { return dot(p, forward); }
     Point project(const Vec& p) const {
@@ -194,7 +195,7 @@ inline void draw(Canvas& c, const View& v, const std::vector<Ball>& bodies,
     compass(c,v,focus);
     if (!detail && !c.selected) return;
     const Vec center = delta(focus ? focus->at : Vec{},v.eye);
-    const double radius = focus ? focus->radius : v.surface ? parametric::Planet::radius : 0;
+    const double radius = focus ? focus->radius : v.surface ? v.referenceRadius : 0;
     int tracks = 0;
     for (const auto i : visible) {
         const auto& b = bodies[i];

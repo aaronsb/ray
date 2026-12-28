@@ -57,6 +57,7 @@ struct Eye {
     double pixel;  // the angle of a pixel in the middle of the picture
     double corner; // and from there to a corner
     bool planet = true; // whether there is one to hide things
+    double referenceRadius = parametric::Planet::radius;
 };
 
 // Whether a ray of the camera could meet something there. The planet is a smooth
@@ -66,9 +67,9 @@ inline bool inView(const Eye& eye, const Away& to, double angle) {
     angle += 4 * eye.pixel;
     if (between(to.toward, eye.forward) > eye.corner + angle) return false;
     const double out = std::sqrt(dot(eye.at, eye.at));
-    if (!eye.planet || out <= parametric::Planet::radius) return true;
+    if (!eye.planet || out <= eye.referenceRadius) return true;
     const Vec down{-eye.at[0] / out, -eye.at[1] / out, -eye.at[2] / out};
-    return between(to.toward, down) + angle > std::asin(parametric::Planet::radius / out);
+    return between(to.toward, down) + angle > std::asin(eye.referenceRadius / out);
 }
 
 // Rings seen nearly along their plane get thinner than the rays through a pixel

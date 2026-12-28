@@ -92,6 +92,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     QJsonObject out{{"gravityMps2",gravity}};
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (planet) {
+        out["referenceRadiusM"] = planet->referenceRadius();
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
@@ -284,15 +285,15 @@ QString RayRenderer::siteSample() const {
         constexpr double radius = 100., cell = 2.;
         const auto toward = m_land->primaryToward();
         const auto sample = [&](double east, double north) {
-            const auto angle = std::hypot(east,north) / Planet::radius;
+            const auto angle = std::hypot(east,north) / planet.referenceRadius();
             Planet::Vec point{};
             for (int i = 0; i < 3; ++i)
-                point[i] = Planet::radius * (std::cos(angle) * axes.up[i] +
+                point[i] = planet.referenceRadius() * (std::cos(angle) * axes.up[i] +
                     std::sin(angle) * (east * axes.east[i] + north * axes.north[i]) / radius);
             const auto water = planet.water(point,cell,false);
             QJsonObject value{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
             if (const auto& t = m_land->thermal) {
-                const float incidence = std::clamp(float(land_math::dot(point,toward) / Planet::radius),0.f,1.f);
+                const float incidence = std::clamp(float(land_math::dot(land_math::unit(point),toward)),0.f,1.f);
                 const float flux = t->base + t->normal * incidence, kelvin = thermalKelvin(flux);
                 value["thermal"] = QJsonObject{{"incidence",incidence},{"fluxWm2",flux},{"temperatureK",kelvin},
                                                {"radianceWm2SrNm",thermalBands(kelvin)}};
@@ -303,7 +304,6 @@ QString RayRenderer::siteSample() const {
         if (m_falls) terrain["dynamics"] = m_falls->observations();
         terrain["radiusM"] = radius;
         terrain["cellM"] = cell;
-        terrain["referenceRadiusM"] = Planet::radius;
         const auto center = sample(0,0);
         terrain["center"] = center;
         if (m_land->gas && terrain["primaryEnabled"].toBool()) {
@@ -371,7 +371,7 @@ QString RayRenderer::guideAt(QPointF at) const {
                 ((at.x()-m_window->width()*.5)*right[i] + (m_window->height()*.5-at.y())*up[i]);
         const double length = std::sqrt(land_math::dot(ray,ray));
         for (auto& x : ray) x /= length;
-        hit = guides::pick(m_camera.world(),ray,bodies,m_visibleGuides,m_ground ? parametric::Planet::radius : 0.);
+        hit = guides::pick(m_camera.world(),ray,bodies,m_visibleGuides,m_ground ? m_camera.frame()->radius : 0.);
     }
     return hit && *hit < bodies.size() ? QString::fromStdString(bodies[*hit].name) : QString();
 }
@@ -538,7 +538,8 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
                                 world ? m_camera.worldUp() : xyz(m_camera.up()),
                                 double(width),double(height),double(height)/m_camera.filmScale,
                                 m_camera.distance(),world && m_ground,
-                                double(page.width*scale + 2*margin),double(page.height*scale + 2*margin)};
+                                double(page.width*scale + 2*margin),double(page.height*scale + 2*margin),
+                                world ? m_camera.frame()->radius : 0.};
         auto& canvas = p.canvas;
         canvas.items.clear();
         canvas.selected = m_picked;

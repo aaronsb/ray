@@ -63,7 +63,7 @@ class LampGround {
                 hit->up = lamp_tree::unit({n.x(), n.y(), n.z()});
                 hit->back = g.color[size_t(j) * cells + i];
             }
-            return float(std::sqrt(land_math::dot(world, world)) - Planet::radius - g.heightAt(std::clamp(x, 0., t.size()), std::clamp(z, 0., t.size())));
+            return float(std::sqrt(land_math::dot(world, world)) - planet->referenceRadius() - g.heightAt(std::clamp(x, 0., t.size()), std::clamp(z, 0., t.size())));
         }
         const Land::Tile sized{0, level, 0, 0};
         const auto index = [&](float a) { return int64_t(std::floor((a + Land::side / 2) / sized.size())); };
