@@ -213,12 +213,17 @@ static QJsonObject point(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--forms") {
+        std::cout << R"({"ray.terrain":{"point":["1"],"footprint":["1"]}})" << '\n';
+        return 0;
+    }
     if (argc > 1 && (std::string_view(argv[1]) == "--point" || std::string_view(argv[1]) == "--footprint")) {
         std::cout << QJsonDocument(point(argc, argv)).toJson(QJsonDocument::Compact).constData() << '\n';
         return 0;
     }
     if (argc != 3 && argc != 7)
         throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]\n"
+                                 "    wind_fetch --forms\n"
                                  "    wind_fetch --point TERRAIN LAT LON [CELL_M]\n"
                                  "    wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
     std::string why;
