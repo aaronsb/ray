@@ -107,12 +107,30 @@ int main() {
     // The sum of the shaders follows their names and their content.
     const auto shaders = home.path() + "/shaders";
     QDir().mkpath(shaders);
-    put(shaders + "/a.spv", "1"), put(shaders + "/b.spv", "2"), put(shaders + "/note.txt", "x");
-    const auto sums = PipelineFile::shaderSum(shaders);
+    const auto firstShader = QByteArray::fromHex("0302230700000100000000000100000000000000");
+    const auto nextShader = QByteArray::fromHex("0302230700000100000000000200000000000000");
+    put(shaders + "/a.spv", firstShader), put(shaders + "/b.spv", firstShader), put(shaders + "/note.txt", "x");
+    const ShaderCatalog started(shaders);
+    const auto saved = started.code("a.spv");
+    check(saved == firstShader && saved.constData() == started.code("a.spv").constData(), "shared module storage");
     put(shaders + "/note.txt", "y");
-    check(PipelineFile::shaderSum(shaders) == sums, "only shaders count");
-    put(shaders + "/b.spv", "3");
-    check(PipelineFile::shaderSum(shaders) != sums, "a changed shader changes the sum");
+    check(ShaderCatalog(shaders).sum() == started.sum(), "only shaders count");
+    put(shaders + "/b.spv", nextShader);
+    check(ShaderCatalog(shaders).sum() != started.sum(), "a changed shader changes the sum");
+
+    // Rebuild in place before a later scene needs b for the first time.
+    QFile::remove(shaders + "/a.spv");
+    put(shaders + "/new.spv", nextShader);
+    check(started.code("a.spv") == saved && started.code("b.spv") == firstShader &&
+          started.code("new.spv").isEmpty(), "an active renderer keeps one complete generation");
+    put(shaders + "/short.spv", firstShader.left(8));
+    put(shaders + "/partial.spv", firstShader + "x");
+    put(shaders + "/invalid.spv", QByteArray(20, 'x'));
+    const ShaderCatalog noDiskCache(shaders, false);
+    check(noDiskCache.sum().isEmpty() && noDiskCache.code("b.spv") == nextShader &&
+          noDiskCache.code("a.spv").isEmpty(), "a new renderer reads the new generation with caching off");
+    check(noDiskCache.code("short.spv").isEmpty() && noDiskCache.code("partial.spv").isEmpty() &&
+          noDiskCache.code("invalid.spv").isEmpty(), "incomplete SPIR-V never reaches Vulkan");
 
     printf("%d wrong\n", wrong);
     return wrong ? 1 : 0;

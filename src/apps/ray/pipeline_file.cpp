@@ -24,15 +24,23 @@ QByteArray PipelineFile::Key::sum() const {
 
 QString PipelineFile::defaultFolder() { return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/ray"; }
 
-QByteArray PipelineFile::shaderSum(const QString& folder) {
+ShaderCatalog::ShaderCatalog(const QString& folder, bool fingerprint) {
     QCryptographicHash all(QCryptographicHash::Sha256);
     for (const auto& info : QDir(folder).entryInfoList({"*.spv"}, QDir::Files, QDir::Name)) {
         QFile shader(info.filePath());
         if (!shader.open(QIODevice::ReadOnly)) continue;
-        all.addData(info.fileName().toUtf8());
-        all.addData(sumOf(shader.readAll()));
+        const auto bytes = shader.readAll();
+        // Skip incomplete files. Some shaders are optional for a particular
+        // scene, so diagnose a missing module only when the scene needs it.
+        if (shader.error() != QFile::NoError || bytes.size() != info.size() ||
+            bytes.size() < 20 || bytes.size() % 4 || !bytes.startsWith("\x03\x02\x23\x07")) continue;
+        modules.insert(info.fileName(), bytes);
+        if (fingerprint) {
+            all.addData(info.fileName().toUtf8());
+            all.addData(sumOf(bytes));
+        }
     }
-    return all.result();
+    if (fingerprint) digest = all.result();
 }
 
 PipelineFile::PipelineFile(const Key& k, const QString& folder) : folder(folder), key(k.sum()) { file = folder + "/pipelines-" + QString::fromLatin1(key.left(8).toHex()) + ".bin"; }

@@ -5,14 +5,18 @@
 #include <utility>
 
 namespace {
-const std::shared_future<QByteArray>& fingerprint() {
-    // Warm the OS file cache while the scene and device are being opened.
-    static const auto result = std::async(std::launch::async, [dir=shaderFile({})] {
-        return PipelineFile::shaderSum(dir) + QByteArrayLiteral(RAY_PIPELINE_ABI);
+bool enabled() {
+    static const bool use = qEnvironmentVariable("RAY_PIPELINE_CACHE") != "0";
+    return use;
+}
+const std::shared_future<ShaderCatalog>& catalog() {
+    // A later scene may need a module for the first time after an in-place
+    // rebuild. Use the bytes that produced this process's cache key.
+    static const auto result = std::async(std::launch::async, [dir=shaderFile({}), hash=enabled()] {
+        return ShaderCatalog(dir, hash);
     }).share();
     return result;
 }
-bool enabled() { return qEnvironmentVariable("RAY_PIPELINE_CACHE") != "0"; }
 void report(const char* action, qsizetype bytes) {
     if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
         printf("Shaders: cache %s (%lld bytes)\n",action,static_cast<long long>(bytes)), fflush(stdout);
@@ -20,15 +24,19 @@ void report(const char* action, qsizetype bytes) {
 }
 
 void ShaderCache::prefetch() {
-    if (enabled()) fingerprint();
+    catalog();
+}
+
+QByteArray ShaderCache::bytecode(const QString& path) {
+    return catalog().get().code(QFileInfo(path).fileName());
 }
 
 void ShaderCache::begin(const VkPhysicalDeviceProperties& p) {
     if (handle || !enabled()) return;
     PipelineFile::Key key{p.vendorID,p.deviceID,p.driverVersion,{},{}};
     std::copy_n(p.pipelineCacheUUID,key.cache.size(),key.cache.begin());
-    pending = std::async(std::launch::async, [key, shader=fingerprint()]() mutable {
-        key.shaders = shader.get();
+    pending = std::async(std::launch::async, [key, shaders=catalog()]() mutable {
+        key.shaders = shaders.get().sum() + QByteArrayLiteral(RAY_PIPELINE_ABI);
         PipelineFile file(key);
         return Loaded{file,file.read()};
     });

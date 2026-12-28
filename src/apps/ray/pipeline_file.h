@@ -1,9 +1,23 @@
 #pragma once
 #include <QByteArray>
+#include <QHash>
 #include <QSet>
 #include <QString>
 #include <array>
 #include <cstdint>
+
+// Snapshot the compiled files once. QHash returns implicitly shared bytes,
+// so module creation can hold a copy without duplicating the shader.
+class ShaderCatalog {
+  public:
+    explicit ShaderCatalog(const QString& folder, bool fingerprint = true);
+    QByteArray code(const QString& filename) const { return modules.value(filename); }
+    QByteArray sum() const { return digest; }
+
+  private:
+    QHash<QString, QByteArray> modules;
+    QByteArray digest;
+};
 
 // What the driver has made of Ray's shaders, kept in a file from start to
 // start. It only fits the card, the driver and the shaders it was made with.
@@ -14,7 +28,7 @@ class PipelineFile {
     struct Key {
         uint32_t vendor = 0, device = 0, driver = 0;
         std::array<uint8_t, 16> cache{}; // pipelineCacheUUID
-        QByteArray shaders;              // see shaderSum()
+        QByteArray shaders;              // catalog digest and pipeline ABI
         QByteArray sum() const;
     };
     struct Content {
@@ -40,7 +54,6 @@ class PipelineFile {
     QString path() const { return file; }
 
     static QString defaultFolder(); // $XDG_CACHE_HOME/ray
-    static QByteArray shaderSum(const QString& folder);
     static constexpr qint64 roomForOld = qint64(256) << 20; // for files of other keys, the newest first
 
   private:

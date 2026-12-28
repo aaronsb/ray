@@ -1167,20 +1167,18 @@ void RayRenderer::startNextFrame() {
 }
 
 VkShaderModule RayRenderer::createShaderModule(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qFatal("Failed to open shader file: %s", qPrintable(path));
-    }
-    QByteArray code = file.readAll();
+    const auto code = ShaderCache::bytecode(path);
+    if (code.isEmpty())
+        qFatal("Missing, unreadable or invalid SPIR-V at startup: %s. Finish building shaders and restart Ray.", qPrintable(path));
 
     VkShaderModuleCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     createInfo.codeSize = code.size();
-    createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+    createInfo.pCode = reinterpret_cast<const uint32_t*>(code.constData());
 
     VkShaderModule shaderModule;
     if (m_devFuncs->vkCreateShaderModule(m_window->device(), &createInfo, nullptr, &shaderModule) != VK_SUCCESS) {
-        qFatal("Failed to create shader module");
+        qFatal("Failed to create shader module: %s", qPrintable(path));
     }
     return shaderModule;
 }

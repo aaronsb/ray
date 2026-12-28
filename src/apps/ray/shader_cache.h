@@ -9,6 +9,7 @@
 class ShaderCache {
   public:
     static void prefetch();
+    static QByteArray bytecode(const QString& path);
     void begin(const VkPhysicalDeviceProperties& properties);
     void open(QVulkanDeviceFunctions* vk, VkDevice device);
     void checkpoint(QVulkanDeviceFunctions* vk, VkDevice device);

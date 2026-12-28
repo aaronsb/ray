@@ -2,8 +2,11 @@
 
 [Acceptance and open measurements](https://github.com/splativerse/splativerse/issues/22)
 
-Ray starts reading the compiled SPIR-V files on a worker after
-argument parsing. Those reads warm the OS cache and compute a fingerprint.
+Ray reads the compiled SPIR-V files once on a worker after argument
+parsing. The fingerprint and all Vulkan modules use the same immutable
+bytes for the life of the process, including scene changes and device
+recreation. This costs about 16 MiB of host memory for the current
+shader set. The exact size depends on the build.
 Once Vulkan selects a device, a second task can look up the corresponding
 pipeline cache while Ray prepares the scene. The first pipeline batch waits
 for the result. Ray continues to use the driver's own shader cache.
@@ -15,6 +18,7 @@ flowchart LR
     C --> D[Prepare scene]
     C --> E[Look up per-device cache]
     B --> E
+    B -->|Retained bytes| F
     D --> F[Create visible pipelines]
     E --> F
     F --> G[Record first picture]
@@ -24,6 +28,14 @@ flowchart LR
     I -->|Yes| J[Prepare moving bodies when settled]
     I -->|No| K[Compile on demand]
 ```
+
+Finish building before launch. A rebuild after startup cannot replace
+one shader under a running renderer. This protects shared buffer layouts
+when a scene first requests a shader partway through a session. Restart
+Ray to pick up a new build. The snapshot cannot repair a directory that
+already mixes builds when Ray starts. Missing or unreadable files and
+invalid SPIR-V headers are reported if the renderer requests that module.
+Ray stops with the file path instead of reading a replacement.
 
 ## Admission and release
 
@@ -90,7 +102,7 @@ An unreadable file causes a cold start. Saving skips payloads over 256 MiB.
 - Set `RAY_SHADER_BUDGET_MIB=4096` to lower the scheduling ceiling. The
   physical device and its other allocations remain unchanged.
 - Set `RAY_PIPELINE_CACHE=0` to bypass Ray's cache and fingerprint pass.
-  Worker limits and the driver cache still apply.
+  The in-memory snapshot, worker limits and driver cache still apply.
 - Set `RAY_LOG_DEVICE=1` to distinguish a retained device from a release.
   With shader logs enabled, `Shaders: cache retained on device` identifies
   a live cache carried between scenes in one direct viewer.
