@@ -360,6 +360,7 @@ private:
     double m_trackTime = 0;
     bool m_tracksPaused = false, m_seeking = false;
     void applyCamera(const parametric::SceneCamera& camera);
+    void applyViewpoint(const parametric::SceneData::Viewpoint& view);
     void applyTrackCamera(const parametric::SceneData& frame);
 
     std::unique_ptr<Walker> m_walker; // built on the first use
@@ -979,10 +980,13 @@ public:
     }
 
     // Scene file path (empty = use default scenes/showcase/demo.scene)
-    void setScene(const QString& path, std::unique_ptr<parametric::SceneData> scene) {
+    void setScene(const QString& path, std::unique_ptr<parametric::SceneData> scene,
+                  std::optional<parametric::SceneData::Viewpoint> launch = {}) {
         m_scenePath = path;
         m_scene = std::move(scene);
+        m_launchView = launch;
     }
+    std::optional<parametric::SceneData::Viewpoint> takeLaunchView();
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
     void countFrames() { m_countFrames = true; }
     void showStats(bool on) { m_showStats = on; }
@@ -1053,6 +1057,7 @@ private:
     bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
+    std::optional<parametric::SceneData::Viewpoint> m_launchView;
     bool m_spinOnStart = false;
     bool m_countFrames = false, m_showStats = false;
     bool m_orbitOnStart = false;

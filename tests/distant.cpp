@@ -657,6 +657,7 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "viewpoint" && part == "launch") continue; // viewer option, covered by launch_viewpoint.py
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
                 if (name == "sea-wind") {
                     seaWindFields.insert(part);

@@ -263,6 +263,18 @@ The name `home` is reserved.
 (viewpoint wide (at -7.8 5.5 11.9) (target 1 -1 0) (focal-length 33) (key w))
 ```
 
+Use `ray --viewpoint wide file.scene` to start the viewer at this pose
+and lens before the first frame. Ray prepares terrain for that view.
+**Home** still returns to the authored camera. Reloading or opening
+another scene uses that scene's own camera. A later `viewpoint NAME`
+command works as usual.
+
+Callers can check for `viewpoint launch` in `ray --forms` before passing
+the option. Use one name with a positional scene or `--view --scene FILE`.
+Ray rejects unknown names and conflicts with camera or focal-length
+tracks. Captures and automatic `--orbit` use their own camera controls
+and reject this option.
+
 `(camera (at x y z) (target x y z))` defines a look-at pose. Keep the eye
 and target distinct and avoid looking straight along the Y axis. The
 camera model uses a 24 mm vertical film gate.

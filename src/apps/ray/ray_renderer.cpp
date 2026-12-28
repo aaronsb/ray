@@ -236,6 +236,8 @@ void RayRenderer::initResources() {
         if (sceneData.camera) applyCamera(*sceneData.camera);
         else if (m_land) m_land->cameraFromStart();
         m_initialCamera = m_camera;
+        // Start tile selection at the requested pose. Keep the authored camera for Home.
+        if (auto view = static_cast<RayWindow*>(m_window)->takeLaunchView()) applyViewpoint(*view);
         m_viewpoints = std::move(sceneData.viewpoints);
         m_walkHeight = sceneData.walkHeight;
         if (sceneData.animated.empty())
@@ -4578,6 +4580,15 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
     }
 }
 
+std::optional<parametric::SceneData::Viewpoint> RayWindow::takeLaunchView() {
+    return std::exchange(m_launchView, {});
+}
+
+void RayRenderer::applyViewpoint(const parametric::SceneData::Viewpoint& view) {
+    applyCamera(view.camera);
+    m_camera.filmScale = 24.f / view.focalLength;
+}
+
 bool RayRenderer::viewpoint(const std::string& name) {
     if (name == "home") {
         cancelJourney();
@@ -4587,8 +4598,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
         auto it = m_viewpoints.find(name);
         if (it == m_viewpoints.end()) return false;
         cancelJourney();
-        applyCamera(it->second.camera);
-        m_camera.filmScale = 24.f / it->second.focalLength;
+        applyViewpoint(it->second);
     }
     clearPointer();
     jumped();

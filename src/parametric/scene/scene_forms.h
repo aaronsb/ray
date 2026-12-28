@@ -3,6 +3,7 @@
 // know what this Ray reads. `ray --forms` prints them. After the name come the
 // parts that it takes, for those forms where somebody had to ask so far.
 // For include, list optional resources relative to the scenes directory.
+// For viewpoint, launch advertises --viewpoint NAME on the first scene.
 // tests/distant.cpp holds this against the loader.
 
 namespace parametric {
@@ -19,6 +20,6 @@ inline constexpr const char* sceneForms[] = {
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sea-wind at offset toward speed",
     "sun azimuth elevation direction toward color intensity radius ambient haze",
-    "track", "var", "view", "viewpoint", "walk", "wind speed azimuth speed-zero",
+    "track", "var", "view", "viewpoint launch", "walk", "wind speed azimuth speed-zero",
 };
 } // namespace parametric

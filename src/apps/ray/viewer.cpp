@@ -5,6 +5,7 @@
 #include <QLayout>
 #include <QVulkanFunctions>
 #include <QWidget>
+#include <utility>
 
 Viewer::Viewer(Settings given) : settings(std::move(given)) {
     movie.window = [this] { return window(); };
@@ -41,6 +42,20 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         return true;
     };
     session.createWindow = [this, &session, embed = std::move(embed)](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
+        std::optional<parametric::SceneData::Viewpoint> start;
+        const auto name = std::exchange(settings.launchViewpoint, {});
+        if (!name.isEmpty() && name != "home") {
+            const auto it = scene->viewpoints.find(name.toStdString());
+            if (it == scene->viewpoints.end()) {
+                qWarning("Unknown --viewpoint %s", qPrintable(name));
+                return {};
+            }
+            if (scene->animated.count("camera") || scene->animated.count("focal-length")) {
+                qWarning("--viewpoint requires a scene with no camera or focal-length track.");
+                return {};
+            }
+            start = it->second;
+        }
         if (!instance.isValid() && !instance.create()) {
             qWarning("Failed to create Vulkan instance: %d", instance.errorCode());
             return {};
@@ -84,7 +99,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
 
         // Set scene file if specified
         const float spread = settings.dispersion.value_or(scene->physics.dispersion);
-        window.setScene(session.path, std::move(scene));
+        window.setScene(session.path, std::move(scene), start);
 
         window.setRefinementBudget(settings.budgetMs);
         window.setExposure(session.exposure(), session.adapts(), session.centered());

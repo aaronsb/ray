@@ -25,6 +25,7 @@ class Viewer {
         std::optional<float> dispersion; // for all glass, instead of the scene's
         bool spin = false, orbit = false;
         bool walk = false; // or fly, as the first thing on a land
+        QString launchViewpoint; // requested for the first scene only
         uint32_t causticGrid = 0;
         Capture capture;
     };

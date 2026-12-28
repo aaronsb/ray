@@ -100,6 +100,7 @@ int main(int argc, char* argv[]) {
     parser.addOption(secondsOption);
     parser.addOption({"walk", "Walk or fly from the start on a land or planet. This is so without --control-stdin."});
     parser.addOption({"view", "Open just the scene viewer without an editor."});
+    parser.addOption({"viewpoint", "Start the viewer at a named viewpoint of the first scene. Home keeps the scene camera.", "name"});
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
@@ -173,6 +174,11 @@ int main(int argc, char* argv[]) {
         path = found.file;
     }
     const bool direct = parser.isSet("view") || capturing || !named.isEmpty();
+    if (parser.isSet("viewpoint") && (!direct || capturing || path.isEmpty() || parser.isSet(orbitOption) ||
+            parser.values("viewpoint").size() != 1 || parser.value("viewpoint").isEmpty())) {
+        fprintf(stderr, "Use --viewpoint NAME once with a scene in the viewer, without --orbit or captures.\n");
+        return 2;
+    }
     const QString statsMode = Console::mode(parser.value("stats"), stats::Terminal::possible(), capturing || parser.isSet("control-stdin"));
 
     printf("=== Ray's Bouncy Castle ===\n");
@@ -187,6 +193,7 @@ int main(int argc, char* argv[]) {
 
     Viewer::Settings settings;
     settings.validation = parser.isSet(debugOption);
+    settings.launchViewpoint = parser.value("viewpoint");
     settings.countFrames = bool(console);
     settings.budgetMs = budgetMs;
     if (parser.isSet(dispersionOption)) settings.dispersion = dispersion;
