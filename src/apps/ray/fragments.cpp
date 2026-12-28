@@ -113,6 +113,24 @@ void append(parametric::Mesh& mesh, const FragmentPatch::Item& item, QVector3D f
 }
 } // namespace
 
+FineFrame fineFrame(const Planet& planet, const FragmentPatch::Fines& f) {
+    const double a = f.latitudeDeg * M_PI / 180, b = f.longitudeDeg * M_PI / 180;
+    const Planet::Vec up{std::cos(a) * std::sin(b), std::sin(a), std::cos(a) * std::cos(b)};
+    const Planet::Vec east{std::cos(b), 0, -std::sin(b)}, north = land_math::cross(up, east);
+    const double radius = planet.referenceRadius() + planet.surface(up, 2);
+    FineFrame frame{};
+    for (int k = 0; k < 3; ++k) {
+        frame.origin[k] = std::round(radius * up[k]);
+        frame.fraction[k] = float(radius * up[k] - frame.origin[k]);
+        frame.east[k] = float(east[k]);
+        frame.north[k] = float(north[k]);
+    }
+    frame.east[3] = float(.5 * f.widthM);
+    frame.north[3] = float(f.diameterM);
+    frame.fraction[3] = float(f.share);
+    return frame;
+}
+
 bool Projection::resolves(const Planet::Vec& eye, double pixel, bool held) const {
     if (!(pixel > 0)) return false;
     double distance2 = 0;

@@ -42,8 +42,9 @@ int main() {
     QTemporaryDir dir;
     CHECK(dir.isValid());
     const auto base = dir.path().toStdString() + "/", path = base + "site.json";
-    const auto save = [&](QJsonArray list, const char* support = "ground") {
-        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"support", support}, {"instances", list}})
+    const auto save = [&](QJsonArray list, const char* support = "ground", QJsonValue fines = QJsonValue::Undefined) {
+        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"support", support},
+                                                       {"instances", list}, {"fines", fines}})
             .toJson(QJsonDocument::Compact).toStdString();
     };
     const auto refused = [&](QJsonArray list, const char* support = "ground") {
@@ -62,6 +63,22 @@ int main() {
     CHECK(bad("model","plant") && bad("longitudeDeg",181) && bad("latitudeDeg",-91) && bad("turnDeg",false));
     CHECK(bad("axesM",QJsonArray{1,1,.0299}) && bad("axesM",QJsonArray{9,1,1}) && bad("burialM",.4));
     CHECK(bad("albedo",QJsonArray{.2,1.01,.7}) && bad("albedo",QJsonArray{1,.1}) && bad("burialM",-1));
+    const QJsonObject fines{{"latitudeDeg",0}, {"longitudeDeg",0}, {"widthM",40}, {"diameterM",.0015}, {"share",.2}};
+    const auto invalid = [&](const char* key, QJsonValue value) {
+        auto f = fines;
+        f[key] = value;
+        save({}, "ground", f);
+        try { readFragments(path); } catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    CHECK(invalid("share", -1) && invalid("share", 1.001) && invalid("share", false));
+    CHECK(invalid("widthM", 0) && invalid("widthM", 1025) && invalid("widthM", QJsonValue::Undefined));
+    CHECK(invalid("diameterM", 0) && invalid("diameterM", .031) && invalid("extra", 0));
+    CHECK(invalid("latitudeDeg", 91) && invalid("longitudeDeg", -181));
+    auto noDetail = fines;
+    noDetail["share"] = 0;
+    save({}, "ground", noDetail);
+    CHECK(readFragments(path)->fines->share == 0);
     QJsonArray dense;
     for (int i = 0; i < 801; ++i) {
         auto item = block;
@@ -106,7 +123,7 @@ int main() {
     chip["model"] = "chip";
     chip["axesM"] = QJsonArray{.08,.05,.03};
     chip["burialM"] = .005;
-    save({chip}, "frozen-sea");
+    save({chip}, "frozen-sea", fines);
     SceneData frozen, liquid;
     CHECK(!SceneLoader::loadString(scene + bare + "(planet (sea 1))", liquid, base));
     CHECK(SceneLoader::loadString(scene + bare + ice, frozen, base));
@@ -114,6 +131,27 @@ int main() {
     CHECK(flakes && flakes->frozen);
     save({}); // scene snapshots survive file replacement
     const auto a = planetOf(dry.planetSpec), b = planetOf(frozen.planetSpec);
+    CHECK(!patch->fines && flakes->fines && flakes->fines->diameterM == .0015);
+    const auto sheet = fragments::fineFrame(b, *flakes->fines);
+    CHECK(sheet.origin == b.home());
+    CHECK(sheet.east[0] == 1 && sheet.north[1] == 1 && sheet.east[3] == 20);
+    CHECK(sheet.north[3] == .0015f && sheet.fraction[3] == .2f);
+    const FragmentPatch::Fines coast{-7.3377269,-28.3366886,40,.0015,.2};
+    const auto soil = fragments::fineFrame(a, coast);
+    const double lon = coast.longitudeDeg*M_PI/180, lat = coast.latitudeDeg*M_PI/180;
+    const Planet::Vec normal{std::cos(lat)*std::sin(lon),std::sin(lat),std::cos(lat)*std::cos(lon)};
+    const double radius = a.referenceRadius() + a.surface(normal, 2);
+    for (int k = 0; k < 3; ++k) {
+        CHECK(std::abs(soil.origin[k] + soil.fraction[k] - radius*normal[k]) < 1e-6);
+        // Same support point relative to two tile origins, with a frame change.
+        for (double shift : {-152.125, 211.75}) {
+            const double tile = soil.origin[k] + (shift < 0 ? -64 : 64);
+            const double frame = soil.origin[k] + shift;
+            const float local = float(radius*normal[k] - tile);
+            const float offset = std::round(float(frame-soil.origin[k]) + float(tile-frame));
+            CHECK(std::abs(local + offset - soil.fraction[k]) < .00001f);
+        }
+    }
     const auto material = [](const FragmentPatch::Color& rgb) {
         return rgb == FragmentPatch::Color{.3f,.4f,.6f} ? 7u : 0u;
     };

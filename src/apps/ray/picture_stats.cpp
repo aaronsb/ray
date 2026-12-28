@@ -146,6 +146,12 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
                                             {"unavailable", int(fragmentsWanted) - submitted},
                                             {"tiles", int(fragmentTiles.size())}, {"groups", int(fragmentGroups)},
                                             {"extraSplits", fragmentSplits}, {"distant", false}, {"collision", false}};
+            if (const auto& f = fragmentPatch->fines) {
+                auto info = out.value("fragments").toObject();
+                info["fines"] = QJsonObject{{"latitudeDeg", f->latitudeDeg}, {"longitudeDeg", f->longitudeDeg},
+                                            {"widthM", f->widthM}, {"diameterM", f->diameterM}, {"share", f->share}};
+                out["fragments"] = info;
+            }
         }
         if (const auto* patch = planet->scatter()) {
             // Active placements before visibility tests, without a GPU readback.

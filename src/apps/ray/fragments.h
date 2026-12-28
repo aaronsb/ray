@@ -6,6 +6,14 @@
 
 namespace fragments {
 
+// Split off a whole-metre world origin so adjacent terrain tiles use
+// identical coordinates even for millimetre-scale material detail.
+struct FineFrame {
+    parametric::Planet::Vec origin;
+    std::array<float, 4> east, north, fraction;
+};
+FineFrame fineFrame(const parametric::Planet& planet, const parametric::FragmentPatch::Fines& f);
+
 // Coordinates relative to the same L0 tile origin as the rendered support.
 // Combining a tile's pieces lets each have its own dimensions and material
 // without creating an acceleration structure per pebble.

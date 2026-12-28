@@ -537,7 +537,29 @@ triangles even when the surrounding hills coarsen. Pieces and ground share
 the same transform across frame changes. Each terrain traversal allows 32
 extra splits within the existing tile pool. A group with unavailable support
 waits. This can still cause a visible transition under pressure. There is no
-distant proxy, fine-grain shading, collision or motion for these pieces yet.
+distant proxy, collision or motion for these pieces yet.
+
+If Ray advertises `fragment-fines` under `planet`, the patch can also
+include one optional `fines` object alongside `instances`. For example,
+to cover 20% of a 40 m square with 1.5 mm grains, use this value.
+
+```json
+{"latitudeDeg": 0, "longitudeDeg": 0, "widthM": 40, "diameterM": 0.0015, "share": 0.2}
+```
+
+All five numbers are required. The centre follows the same angular
+limits as the pieces. `widthM` is the full side along local east and
+north (0.1 to 1,024 m). `diameterM` ranges from 0.00001 to 0.03 m.
+`share` is the mean covered area fraction from 0 to 1. The camera
+reports this input in `terrain.fragments.fines` when supplied.
+
+Ray varies colour and surface normals on the selected support. It
+filters two bands, individual grains and groups eight diameters wide,
+using the pixel footprint along the ground. Variance scales with the
+area fraction. Both bands fade at the patch edges and between 32 and
+48 m from the eye. The material stays anchored when the camera frame
+changes. This detail adds no instances, contact geometry or separate
+shadows. Omit the field or set `share` to zero for the base material.
 
 The camera sample’s `terrain.fragments` reports ID, support, tile and group
 counts, `extraSplits`, `supplied` and `accepted`. The accepted pieces divide

@@ -188,6 +188,15 @@ void RayRenderer::WorldTree::createCanopy() {
         head.ground = {flux.base, flux.normal};
     }
     if (r.m_land && r.m_land->planet && r.m_land->planet->scatter()) head.ground.explicitCover = 1;
+    const auto* patch = r.m_land ? r.m_land->surfaceFragments() : nullptr;
+    if (patch && patch->fines && patch->fines->share > 0) {
+        const auto f = fragments::fineFrame(*r.m_land->planet, *patch->fines);
+        fineOrigin = f.origin;
+        head.ground.fineSupport = patch->frozen ? 2 : 1;
+        head.ground.fineEast = f.east;
+        head.ground.fineNorth = f.north;
+        head.ground.fineFraction = f.fraction;
+    }
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
     if (r.m_land && r.m_land->planet) head.color[4][3] = r.startSun(); // above 0 means a planet

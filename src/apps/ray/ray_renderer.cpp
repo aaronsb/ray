@@ -3407,6 +3407,13 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 words[k][3] = float(at - 4096 * std::floor(at / 4096));
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
+            if (const auto& origin = m_worldTree->fineOrigin) {
+                // Subtract before conversion. The shader recovers the exact
+                // tile offset by rounding the difference of two metre origins.
+                float offset[4]{};
+                for (int k = 0; k < 3; ++k) offset[k] = float(m_land->frame.at[k] - (*origin)[k]);
+                updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(offset), offset, WorldTree::canopyHead - sizeof(offset));
+            }
         }
         if (m_land && (!m_land->lakes.empty() || m_land->hasSeaOptics())) {
             const auto& words = m_land->lakeWords({pc.camPosX, pc.camPosY, pc.camPosZ});

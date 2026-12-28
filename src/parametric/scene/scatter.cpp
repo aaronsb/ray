@@ -110,7 +110,8 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
 
 std::shared_ptr<const FragmentPatch> readFragments(const std::string& path) {
     const auto object = readPatch(path, "fragments");
-    if (object.size() != 4 || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool fines = object.contains("fines");
+    if (object.size() != (fines ? 5 : 4) || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id, support and instances array");
     const auto support = object["support"].toString();
     if (support != "ground" && support != "frozen-sea") throw std::runtime_error("expected ground or frozen-sea support");
@@ -119,6 +120,13 @@ std::shared_ptr<const FragmentPatch> readFragments(const std::string& path) {
     auto patch = std::make_shared<FragmentPatch>();
     patch->id = idOf(object);
     patch->frozen = support == "frozen-sea";
+    if (fines) {
+        const auto f = object["fines"].toObject();
+        if (f.size() != 5) throw std::runtime_error("expected a fines object with five fields");
+        patch->fines = FragmentPatch::Fines{number(f, "latitudeDeg", -90, 90), number(f, "longitudeDeg", -180, 180),
+                                               number(f, "widthM", .1, 1024), number(f, "diameterM", .00001, .03),
+                                               number(f, "share", 0, 1)};
+    }
     patch->supplied = uint32_t(instances.size());
     std::set<std::string> ids;
     std::set<FragmentPatch::Color> colors;

@@ -19,7 +19,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 gasAbsorb;  // per metre at the datum
     vec4 referenceDay; // sky calibration for explicit gas
     vec2 groundThermal; // base and normal absorbed flux, W/m²
-    uint explicitCover, groundReserved;
+    uint explicitCover, fineSupport; // 0 absent, 1 land, 2 frozen sea
+    vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -631,7 +632,35 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     }
     color /= max(1.e-6,all);
     // A sea is even. live_land.cpp marks its corners.
-    if (max(corner[0].z,max(corner[1].z,corner[2].z)) < .5) {
+    bool sea = max(corner[0].z,max(corner[1].z,corner[2].z)) < .5;
+    if (first && fineSupport == (sea ? 2u : 1u) && away < 48.) {
+        // Project onto a local square, but vary material in 3D on slopes.
+        // Integer tile origins keep grain phase fixed across rebases.
+        vec3 center = round(fineOrigin.xyz+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w));
+        vec3 delta = center+local-fineFraction.xyz;
+        float edge = max(abs(dot(delta,fineEast.xyz)),abs(dot(delta,fineNorth.xyz)));
+        float radius = fineEast.w, size_ = fineNorth.w;
+        if (edge < radius && dot(delta,delta) < max(1e4,16.*radius*radius) && pixel < 8.*size_) {
+            // Variance scales with covered area. Apply its square root to amplitude.
+            float coverage = sqrt(fineFraction.w)*(1.-smoothstep(.85*radius,radius,edge))*(1.-smoothstep(32.,48.,away));
+            // A grain and a coarser band of grain clusters. Fade each to
+            // its mean independently when the pixel covers the detail.
+            vec4 detail = vec4(0.);
+            for (int k=0; k<2; ++k) {
+                float weight = 1.-smoothstep(.25,1.,pixel/size_);
+                if (weight > 0.) {
+                    vec4 field = worldNoise(delta/size_,1.,331u+uint(k));
+                    field.w -= .5;
+                    detail += field*(weight*(k == 0 ? 1. : .55));
+                }
+                size_ *= 8.;
+            }
+            vec3 slope = detail.xyz*turn;
+            n = normalize(n-.20*coverage*(slope-dot(slope,n)*n));
+            color *= 1.+.85*coverage*detail.w;
+        }
+    }
+    if (sea) {
         if (first) seaDepth = away;
         return color;
     }

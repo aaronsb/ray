@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,10 @@ struct FragmentPatch {
         std::array<double, 3> axes;
         Color albedo;
     };
+    struct Fines {
+        double latitudeDeg, longitudeDeg, widthM, diameterM, share;
+    };
+    std::optional<Fines> fines;
     std::string id;
     bool frozen;
     uint32_t supplied;

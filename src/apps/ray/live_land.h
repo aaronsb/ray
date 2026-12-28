@@ -87,6 +87,7 @@ struct RayRenderer::LiveLand {
     std::vector<Lake> lakes;
     std::optional<parametric::PlanetSpec::SolidFacets> solidFacets;
     bool hasSeaOptics() const { return sea || solidFacets; }
+    const parametric::FragmentPatch* surfaceFragments() const { return fragmentPatch.get(); }
     std::optional<Lake> sea;  // drawn by a pass of its own, see field/sea.glsl
     const double gravity; // surface acceleration shared by liquid waves and solid objects
     double widest = 0;
