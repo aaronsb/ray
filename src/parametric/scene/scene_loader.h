@@ -368,9 +368,24 @@ public:
             }
             if (spec.scatter) {
                 if (spec.bare || !data.ground) throw std::runtime_error("scatter needs planted ground");
-                for (const auto& model : Land::models(spec.scatter->layered, spec.scatter->meadow)) {
+                const auto& palette = spec.scatter->palette();
+                for (size_t i = 0; i < palette.size(); ++i) {
+                    const auto& model = palette[i];
                     const auto name = model.name + std::to_string(model.variant);
-                    if (!data.objMeshes.count(name)) throw std::runtime_error("scatter needs plants.inc, missing " + name);
+                    if (spec.scatter->prototypeCount && loader.duplicateMeshes_.count(name))
+                        throw std::runtime_error("duplicate scatter obj-mesh " + name);
+                    const auto mesh = data.objMeshes.find(name);
+                    if (mesh == data.objMeshes.end()) {
+                        if (spec.scatter->prototypeCount) throw std::runtime_error("scatter missing obj-mesh " + name);
+                        throw std::runtime_error("scatter needs plants.inc, missing " + name);
+                    }
+                    if (i >= spec.scatter->prototypeCount) continue;
+                    for (const auto& vertex : mesh->second.vertices) {
+                        const auto& p = vertex.position;
+                        constexpr double limit = ScatterPatch::maxHeightM;
+                        if (!(std::abs(p.x) <= limit && std::abs(p.z) <= limit && p.y >= -limit && p.y <= model.height + .001))
+                            throw std::runtime_error("scatter mesh outside prototype bounds " + name);
+                    }
                 }
             }
             if (data.localSolid && (!data.planet || !data.ground || (spec.radiusM && spec.sea != 1)))
@@ -462,7 +477,7 @@ public:
     std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
-    std::set<std::string> dynamicNames_, planetKeys_;
+    std::set<std::string> dynamicNames_, planetKeys_, duplicateMeshes_;
 
     void bind(const std::string& name, const SceneTrack& track, double seconds) {
         auto value = track.sample(seconds);
@@ -1771,7 +1786,7 @@ public:
         }
         printf("  OBJ mesh:   %s - %zu verts, %zu tris\n",
                name.c_str(), mesh.vertices.size(), mesh.triangles.size());
-        data_.objMeshes[name] = std::move(mesh);
+        if (!data_.objMeshes.insert_or_assign(name, std::move(mesh)).second) duplicateMeshes_.insert(name);
     }
 
     void processInstance(const SExp& expr) {

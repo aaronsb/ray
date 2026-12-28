@@ -495,6 +495,38 @@ height. This illustrative response saturates at one half. The transformed
 mesh supplies both near geometry and the Gaussian hierarchy. Sway over
 time and contact for every individual blade remain open.
 
+When Ray advertises `scatter-prototypes`, a layered file can supply 1 to
+64 shared models in a top-level `prototypes` array. For example, declare
+`(obj-mesh sprig0 "sprig0.obj")` in the scene and use this JSON file.
+
+```json
+{
+  "version": 1, "id": "bank-1", "smallPolicy": "layered",
+  "prototypes": [
+    {"model":"sprig","variant":0,"heightM":0.34,"trunkRadiusM":0,"flexible":true}
+  ],
+  "instances": [
+    {"id":"root-1","model":"sprig","variant":0,
+     "latitudeDeg":43.7,"longitudeDeg":-10,"scale":1,"turnDeg":11}
+  ]
+}
+```
+
+The model starts with an ASCII letter and uses at most 64 ASCII letters,
+digits, underscores or hyphens. Append the variant (0 through 3) to form
+a unique mesh name. Stock names are reserved. Include a mesh for each
+declaration and each referenced stock model. Bind materials with
+`mtllib` and `usemtl` in the OBJ. A mesh with neither inherits material 0.
+
+Place the contact at the origin with +Y up. Declare a positive height
+in metres at most 54, with the top of the mesh within that height.
+Zero trunk radius selects the small instance budget. A positive radius
+supplies trunk contact. Flexible models share the wind deformation across
+local geometry and splats. The scene keeps the accepted placements while
+tiles and detail can leave memory. Read `terrain.scatter.prototypeCount`
+to count custom shapes. Multiple materials can require separate distant
+Gaussians even in a single spatial cell.
+
 With a scatter file, an empty list leaves the entire planet without plants.
 Omit the field to retain procedural placement. Use ground on and omit
 `bare`. Ray excludes roots in water and clearings at a fixed two-metre

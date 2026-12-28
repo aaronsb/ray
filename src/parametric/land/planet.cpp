@@ -1549,10 +1549,9 @@ uint64_t scatterRank(const ScatterPatch::Item& item) {
     return mixed(h);
 }
 
-uint32_t limitSmall(std::vector<ScatterPatch::Item>& items) {
+uint32_t limitSmall(std::vector<ScatterPatch::Item>& items, const std::vector<Land::Model>& models) {
     if (items.size() <= Land::mostSmall) return 0;
     // The reader sorts trees first, then small meshes. Filtering preserves that order.
-    const auto& models = Land::models();
     const auto first = std::find_if(items.begin(), items.end(), [&](const auto& i) { return models[i.model].small(); });
     // Splitting the budgets preserves the primary subset when secondary
     // detail is added. Select after support tests, even across cell edges.
@@ -1584,14 +1583,18 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     const bool filter = level != none || !lakes.empty() || clearing;
     if (!supplied || (!filter && !supplied->sampleSmall)) return;
     auto accepted = std::make_shared<ScatterPatch>();
-    accepted->id = supplied->id;
-    accepted->supplied = supplied->supplied;
-    accepted->sampleSmall = supplied->sampleSmall;
-    accepted->layered = supplied->layered;
-    accepted->meadow = supplied->meadow;
-    accepted->secondarySupplied = supplied->secondarySupplied;
     if (!filter) *accepted = *supplied;
-    else if (!fullSea()) {
+    else {
+        accepted->id = supplied->id;
+        accepted->supplied = supplied->supplied;
+        accepted->sampleSmall = supplied->sampleSmall;
+        accepted->layered = supplied->layered;
+        accepted->meadow = supplied->meadow;
+        accepted->prototypeCount = supplied->prototypeCount;
+        accepted->models = supplied->models;
+        accepted->secondarySupplied = supplied->secondarySupplied;
+    }
+    if (filter && !fullSea()) {
         for (const auto& [home, items] : supplied->tiles) {
             const Tile tile{int(home[0]), 0, home[1], home[2]};
             const auto around = clear(tile);
@@ -1610,7 +1613,7 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     // Ineligible roots must not use the bounded mesh slots. Keep the
     // original snapshot so changing clearings can restore any skipped ID.
     if (accepted->sampleSmall) {
-        for (auto& tile : accepted->tiles) accepted->capacityDropped += limitSmall(tile.second);
+        for (auto& tile : accepted->tiles) accepted->capacityDropped += limitSmall(tile.second, accepted->palette());
         accepted->accepted -= accepted->capacityDropped;
         if (accepted->layered) {
             accepted->secondaryAccepted = 0;
@@ -1633,7 +1636,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
                 const auto home = patch->tiles.find({tile.face, tile.x * span + x, tile.z * span + z});
                 if (home == patch->tiles.end()) continue;
                 for (const auto& item : home->second) {
-                    if (tile.level && !patch->layered && Land::models()[item.model].small()) break;
+                    if (tile.level && !patch->layered && patch->palette()[item.model].small()) break;
                     out.push_back({item.model, item.x, item.z, item.scale, item.turn});
                 }
             }
@@ -1708,7 +1711,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
             p = hit.point;
             // Small meshes already extend below the root. A second trunk
             // allowance here cuts off much of a short blade.
-            embed = Land::models()[model].small() ? 0. : .1 * std::min(1., scale);
+            embed = patch->palette()[model].small() ? 0. : .1 * std::min(1., scale);
         } else p = ground.at(x - west, z - north);
         const Vec up = unit(p + ground.origin);
         out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
@@ -1745,8 +1748,10 @@ std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
     };
     const double c = tile.cell(), west = tile.west(), north = tile.north();
     if (tile.level <= 2) {
+        const auto& models = patch ? patch->palette() : Land::models();
         for (const auto& t : trees(tile)) {
-            const auto& m = Land::models()[t.model];
+            const auto& m = models[t.model];
+            if (m.leaves <= 0) continue;
             const double high = m.height * t.scale, crown = m.crown * t.scale;
             const Vec foot = ground.at(t.x - west, t.z - north), up = unit(foot + ground.origin);
             if (high > 0)

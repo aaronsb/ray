@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace parametric {
@@ -49,10 +50,10 @@ class Land {
         double at(double x, double z) const;
     };
 
-    // The plants of plants.models(), in that order. Sizes are zero for dead
-    // trees and small plants, which have no Gaussians.
+    // Stock models follow plants.models() order. Scene prototypes carry
+    // their own names and use mesh detail instead of analytic crown data.
     struct Model {
-        const char* name;
+        std::string name;
         int variant;
         double height, crown, leaves; // meters, radius in meters, square meters
         int color;                    // of forestColors

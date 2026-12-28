@@ -32,7 +32,8 @@ struct Source {
         std::vector<Tree> trees;
         // x and z are from the corner of the tile, and tell which piece it is in.
         const auto stands = [&](uint32_t model, double scale, const QVector3D& foot, const QVector3D& up, double x, double z) {
-            const auto& m = Land::models()[model];
+            const auto* patch = planet ? planet->scatter() : nullptr;
+            const auto& m = (patch ? patch->palette() : Land::models())[model];
             const auto home = [&](double x) { return std::clamp(int(x / t.size() * parts), 0, parts - 1); };
             if (m.trunk > 0) trees.push_back({foot, up, float(scale * std::min(14., m.height > 0 ? .6 * m.height : 7.)), float(scale * m.trunk), home(z) * parts + home(x)});
         };

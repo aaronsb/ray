@@ -71,7 +71,7 @@ int main(int count, char** args) {
             for (int k = 0; k < 3; ++k) p[k] = ground.origin[k] + plant.at[k];
             const Vec q = toScene(p);
             if (q[0] < west || q[0] > east || q[2] < north || q[2] > south) continue;
-            const auto& model = Land::models()[plant.model];
-            printf("%s%d %.2f %.2f %.2f %.2f\n", model.name, model.variant, q[0], q[1], q[2], plant.scale);
+            const auto& model = (planet.scatter() ? planet.scatter()->palette() : Land::models())[plant.model];
+            printf("%s%d %.2f %.2f %.2f %.2f\n", model.name.c_str(), model.variant, q[0], q[1], q[2], plant.scale);
         }
 }

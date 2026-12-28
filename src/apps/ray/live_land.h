@@ -209,7 +209,7 @@ struct RayRenderer::LiveLand {
     bool refineForFragments(const Node& n);
     void buildFragments();
     std::vector<uint32_t> models, coverMaterial;
-    std::vector<bool> isSmall;
+    std::vector<bool> isSmall, flexible;
     Vec standWind{};
     float tipLean = 0;
     void prepareBlades();

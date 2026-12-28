@@ -42,6 +42,41 @@ QJsonObject readPatch(const std::string& path, const std::string& kind) {
     return QJsonDocument::fromJson(bytes).object();
 }
 
+void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations, const QJsonArray& instances) {
+    if (!patch.layered || declarations.isEmpty() || declarations.size() > 64)
+        throw std::runtime_error("prototypes requires layered scatter and an array of 1 to 64 models");
+    const auto& stock = Land::models();
+    std::set<std::string> keys;
+    for (const auto& m : stock) keys.insert(m.name + std::to_string(m.variant));
+    for (const auto value : declarations) {
+        const auto entry = value.toObject();
+        const auto name = entry["model"].toString().toStdString();
+        constexpr char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        if (name.empty() || name.size() > 64 || name.find_first_of(letters) != 0 ||
+            name.find_first_not_of(std::string(letters) + "0123456789_-") != std::string::npos)
+            throw std::runtime_error("invalid scatter prototype model name");
+        const double variant = number(entry, "variant", 0, 3);
+        const double height = number(entry, "heightM", 0, ScatterPatch::maxHeightM);
+        const double trunk = number(entry, "trunkRadiusM", 0, height);
+        if (entry.size() != 5 || variant != std::floor(variant) || height == 0 || !entry["flexible"].isBool())
+            throw std::runtime_error("invalid scatter prototype " + name);
+        const auto key = name + std::to_string(int(variant));
+        if (!keys.insert(key).second) throw std::runtime_error("duplicate or reserved scatter mesh " + key);
+        patch.models.push_back({name, int(variant), height, 0, 0, 0, trunk, entry["flexible"].toBool()});
+    }
+    patch.prototypeCount = uint32_t(patch.models.size());
+    patch.meadow = true;
+    // Keep stock indices independent of instance order and avoid demanding
+    // unrelated OBJ files from scenes supplying their own geometry.
+    std::set<std::pair<std::string, int>> used;
+    for (const auto value : instances) {
+        const auto entry = value.toObject();
+        used.emplace(entry["model"].toString().toStdString(), entry["variant"].toInt(-1));
+    }
+    for (const auto& model : stock)
+        if (used.count({model.name, model.variant})) patch.models.push_back(model);
+}
+
 struct Location {
     double lambda;
     Planet::Vec up;
@@ -88,7 +123,8 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     const bool layered = object["smallPolicy"].toString() == "layered";
     if (sample && !layered && object["smallPolicy"].toString() != "sample")
         throw std::runtime_error("smallPolicy must be sample or layered when present");
-    if (object.size() != (sample ? 4 : 3) || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool custom = object.contains("prototypes");
+    if (object.size() != 3 + sample + custom || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
     if (instances.size() > maxItems) throw std::runtime_error("more than 32768 instances");
@@ -97,7 +133,8 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     patch->sampleSmall = sample;
     patch->layered = layered;
     std::set<std::string> ids;
-    const auto& models = Land::models(layered);
+    if (custom) readPrototypes(*patch, object["prototypes"].toArray(), instances);
+    const auto& models = custom ? patch->models : Land::models(layered);
     for (const auto value : instances) {
         const auto entry = value.toObject();
         const auto id = idOf(entry);
@@ -113,7 +150,7 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         const double scale = number(entry, "scale", .01, 2), turn = number(entry, "turnDeg", -360, 360);
         if (secondary && !m->small()) throw std::runtime_error("secondary placement requires a small model");
         // Old layered scenes only require the original palette.
-        if (size_t(m - models.begin()) >= Land::models(true, false).size()) patch->meadow = true;
+        if (!custom && size_t(m - models.begin()) >= Land::models(true, false).size()) patch->meadow = true;
         if (secondary) ++patch->secondarySupplied;
         if (m->height * scale > ScatterPatch::maxHeightM) throw std::runtime_error("scaled model exceeds 54 m for " + id);
         const auto [lambda, up, home, u, v] = locate(entry);

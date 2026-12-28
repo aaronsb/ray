@@ -29,12 +29,12 @@ int main() {
     QTemporaryDir dir;
     CHECK(dir.isValid());
     const auto base = dir.path().toStdString() + "/", path = base + "patch.json";
-    const auto save = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined) {
-        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"instances", list}, {"smallPolicy", policy}})
-            .toJson(QJsonDocument::Compact).toStdString();
+    const auto save = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined, QJsonValue prototypes = QJsonValue::Undefined) {
+        const QJsonObject object{{"version", 1}, {"id", "site"}, {"instances", list}, {"smallPolicy", policy}, {"prototypes", prototypes}};
+        std::ofstream(path) << QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString();
     };
-    const auto refused = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined) {
-        save(list, policy);
+    const auto refused = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined, QJsonValue prototypes = QJsonValue::Undefined) {
+        save(list, policy, prototypes);
         try { readScatter(path); } catch (const std::runtime_error&) { return true; }
         return false;
     };
@@ -122,6 +122,72 @@ int main() {
         const auto& mix = *bare.planetSpec.surfaceMix;
         CHECK(mix.id == "soil-2" && mix.widthM == 176 && mix.latitudeDeg == 23.5 && mix.longitudeDeg == -103.8 && mix.side == 2);
         CHECK(mix.rg8 == std::vector<uint8_t>({0,255,1,2,3,4,9,254}));
+    }
+    {
+        const QJsonObject prototype{{"model","reed-A_2"}, {"variant",1}, {"heightM",1}, {"trunkRadiusM",0}, {"flexible",true}};
+        const QJsonArray declarations{prototype};
+        auto reed = grass;
+        reed["model"] = "reed-A_2";
+        reed["secondary"] = true;
+        const auto reject = [&](const char* key, QJsonValue value) {
+            auto invalid = prototype;
+            invalid[key] = value;
+            return refused({}, "layered", QJsonArray{invalid});
+        };
+        CHECK(reject("model","../reed") && reject("model","7reed") && reject("model","aspen"));
+        CHECK(reject("variant",.5) && reject("variant",4) && reject("heightM",0) && reject("heightM",55));
+        CHECK(reject("trunkRadiusM",-.1) && reject("trunkRadiusM",1.1) && reject("flexible",1));
+        CHECK(reject("biology",true) && reject("heightM",QJsonValue::Undefined));
+        CHECK(refused({}, "sample", declarations) && refused({}, "layered", QJsonArray{}));
+        CHECK(refused({}, "layered", QJsonArray{prototype, prototype}));
+        auto large = prototype;
+        large["trunkRadiusM"] = .05;
+        CHECK(refused({reed}, "layered", QJsonArray{large}));
+        large["heightM"] = 40;
+        auto tall = reed;
+        tall.remove("secondary");
+        tall["scale"] = 2;
+        CHECK(refused({tall}, "layered", QJsonArray{large}));
+
+        // A provider-only scene uses one mesh, with no stock plant library.
+        const auto custom = meshes + R"((obj-mesh reed-A_21 "covers.obj"))";
+        save({reed}, "layered", declarations);
+        SceneData absent, duplicate, supplied;
+        CHECK(!SceneLoader::loadString(scene + meshes, absent, base, &error) && error.find("reed-A_21") != std::string::npos);
+        CHECK(!SceneLoader::loadString(scene + custom + R"((obj-mesh reed-A_21 "covers.obj"))", duplicate, base, &error));
+        CHECK(error.find("duplicate") != std::string::npos);
+        CHECK(SceneLoader::loadString(scene + custom, supplied, base, &error));
+        const auto world = planetOf(supplied.planetSpec);
+        const auto patch = world.scatter();
+        CHECK(patch && patch->meadow && patch->prototypeCount == 1 && patch->palette().size() == 1);
+        CHECK(patch->palette()[0].small() && patch->palette()[0].flexible && patch->secondaryAccepted == 1);
+        for (int level : {0, 3}) {
+            const auto ground = world.surface(Planet::under(up, level), true);
+            const auto items = world.plants(ground);
+            CHECK(items.size() == 1 && items.front().model == 0 && world.forest(ground).empty());
+        }
+        auto tooShort = prototype;
+        tooShort["heightM"] = .98;
+        save({reed}, "layered", QJsonArray{tooShort});
+        SceneData outside;
+        CHECK(!SceneLoader::loadString(scene + custom, outside, base, &error) && error.find("bounds") != std::string::npos);
+
+        // Referenced stock meshes follow declared prototypes. Filtering may
+        // remove roots but must not invalidate the model indices.
+        save({tree, reed}, "layered", declarations);
+        SceneData mixed, noTree;
+        CHECK(!SceneLoader::loadString(scene + custom, noTree, base, &error) && error.find("aspen1") != std::string::npos);
+        CHECK(SceneLoader::loadString(scene + custom + R"((obj-mesh aspen1 "covers.obj"))", mixed, base, &error));
+        const auto together = planetOf(mixed.planetSpec);
+        const auto& palette = together.scatter()->palette();
+        CHECK(palette.size() == 2 && palette[0].name == "reed-A_2" && palette[1].name == "aspen");
+        const auto items = together.plants(together.surface(Planet::under(up, 0), true));
+        CHECK(items.size() == 2 && items[0].model == 1 && items[1].model == 0);
+        mixed.planetSpec.sea = 1;
+        const auto submerged = planetOf(mixed.planetSpec);
+        const auto filtered = submerged.scatter();
+        CHECK(filtered->accepted == 0 && filtered->prototypeCount == 1 && filtered->palette()[1].name == "aspen");
+        save({grass, tree});
     }
     for (const auto& m : Land::models()) meshes += "(obj-mesh " + std::string(m.name) + std::to_string(m.variant) + R"( "covers.obj"))";
     SceneData data;

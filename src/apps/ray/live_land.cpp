@@ -161,8 +161,13 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         buildFragments();
     }
     if (vegetated()) {
-        for (const auto& m : Land::models()) isSmall.push_back(m.small());
-        if (planet && planet->scatter() && planet->scatter()->meadow) prepareBlades();
+        const auto* patch = planet ? planet->scatter() : nullptr;
+        const auto& palette = patch ? patch->palette() : Land::models();
+        for (size_t i = 0; i < models.size(); ++i) {
+            isSmall.push_back(palette[i].small());
+            flexible.push_back(palette[i].flexible);
+        }
+        if (std::find(flexible.begin(), flexible.end(), true) != flexible.end()) prepareBlades();
         firstTree = uint32_t(r.m_meshInstances.size());
         for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
         firstSmall = uint32_t(r.m_meshInstances.size());
@@ -507,7 +512,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
-            if (tipLean > 0 && Land::models()[p.model].flexible) {
+            if (tipLean > 0 && flexible[p.model]) {
                 const Vec across = cross(standWind, up);
                 if (dot(across, across) > 1e-10) {
                     z = unit(across);
@@ -1132,7 +1137,7 @@ void RayRenderer::LiveLand::prepareBlades() {
     // Illustrative steady deflection, limited to half the blade height.
     tipLean = float(.5 * speed * speed / (36. + speed * speed));
     for (size_t i = 0; i < models.size(); ++i) {
-        if (!Land::models()[i].flexible) continue;
+        if (!flexible[i]) continue;
         auto& bounds = r.m_meshBounds[models[i]];
         const auto& range = r.m_meshRanges[models[i]];
         if (bounds.maxY <= 0) continue;

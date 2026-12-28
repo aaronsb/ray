@@ -1,4 +1,5 @@
 #pragma once
+#include "land.h"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -40,6 +41,13 @@ struct ScatterPatch {
     static constexpr uint32_t layerFactor = 4;
     uint32_t secondarySupplied = 0, secondaryAccepted = 0;
     bool sampleSmall = false, layered = false, meadow = false;
+    // Item indices address this scene's prototypes followed by referenced
+    // stock models. Legacy patches keep their original shared catalogue.
+    uint32_t prototypeCount = 0;
+    std::vector<Land::Model> models;
+    const std::vector<Land::Model>& palette() const {
+        return prototypeCount ? models : Land::models(layered, meadow);
+    }
     std::map<Home, std::vector<Item>> tiles;
 };
 
