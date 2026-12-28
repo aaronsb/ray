@@ -3,7 +3,7 @@
 //   commands_test docs/scene-controls.md           compares
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
-#include "../src/apps/ray/epoch_lights.h"
+#include "../src/apps/ray/epoch_blend.h"
 #include "../src/apps/ray/scene_files.h"
 #include <QTemporaryDir>
 #include <QFile>
@@ -187,6 +187,26 @@ int main(int argc, char** argv) {
         };
         auto motion = parseFrame();
         CHECK(motion && motion->sky && motion->sky->spheres.size() == 1);
+        frame["blendMs"] = 201;
+        CHECK(!parseFrame());
+        frame["blendMs"] = 140;
+        CHECK(parseFrame()->blendMs == 140);
+        auto next = *motion;
+        auto& neighbor = next.sky->spheres[0];
+        neighbor.center = {1000*std::cos(.04),1000*std::sin(.04),0};
+        neighbor.turn -= 2*M_PI-.1;
+        neighbor.track->center = {std::cos(.04),std::sin(.04),0};
+        next.sky->columns[0] = {std::sin(.04),0,-std::cos(.04)};
+        next.sky->columns[2] = {std::cos(.04),0,std::sin(.04)};
+        CHECK(epoch_blend::compatible(*motion,next));
+        auto half = epoch_blend::between(*motion,next,.5);
+        const auto& point = half.sky->spheres[0];
+        CHECK(half.sky->valid() && std::abs(point.center[1]-1000*std::sin(.02)) < 1e-9);
+        CHECK(std::abs(point.turn - M_PI/4 - .05) < 1.e-10);
+        CHECK(std::abs(epoch_blend::length(point.track->center) - 1.) < 1.e-12);
+        CHECK(epoch_blend::between(next,*motion,.5).sky->spheres[0].center == point.center);
+        neighbor.center = {-1000,0,0};
+        CHECK(!epoch_blend::compatible(*motion,next));
         motion->sky->spheres[0].apply(body);
         CHECK(body.at[0] == 1000 && body.track->v[2] == 1 && body.light->toward[2] == 1);
         frame["epochSeconds"] = 0;

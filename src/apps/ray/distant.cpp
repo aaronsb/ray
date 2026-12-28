@@ -112,6 +112,11 @@ void RayRenderer::restoreFocusGain(VkCommandBuffer cmd) {
         qInfo("Retained focus exposure gain %.9g",double(previous->gain));
 }
 
+std::optional<EpochLighting> RayRenderer::surfaceStart() const {
+    if (!m_distant || !m_distant->sky || !m_distant->skySubmitted) return {};
+    return EpochLighting{m_lights.sun, m_lights.directional, m_distant->sky};
+}
+
 bool RayRenderer::orientSky(const std::optional<EpochSky>& sky) {
     if (!sky) return !m_distant || !m_distant->sky;
     if (!m_distant || m_distant->lights.lights.empty() || !m_epochSeconds ||
@@ -127,6 +132,7 @@ bool RayRenderer::orientSky(const std::optional<EpochSky>& sky) {
 }
 
 void RayRenderer::reportDistant(QJsonObject& sample) const {
+    if (!m_epochInterval.isEmpty()) sample["epochInterval"] = m_epochInterval;
     if (m_distant && m_distant->sky && m_epochSeconds) {
         QJsonArray axes;
         for (const auto& axis : m_distant->sky->columns)

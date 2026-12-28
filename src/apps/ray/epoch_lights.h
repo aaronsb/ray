@@ -40,6 +40,7 @@ struct EpochLighting {
     parametric::SunLight sun;
     std::optional<parametric::GroundDirectional> extra;
     std::optional<EpochSky> sky;
+    int blendMs = 0; // optional wall duration of a short surface segment
 
     // The shared command table checks count, types, finite values and ranges
     // before dispatch. Validate both directions before publishing either.
@@ -110,6 +111,10 @@ struct EpochLighting {
         if (!commands::refusal(lights).isEmpty()) return {};
         auto result = read(lights,loaded,reason);
         if (!result || !result->sky) return {};
+        if (frame.contains("blendMs")) {
+            result->blendMs = frame["blendMs"].toInt(-1);
+            if (result->blendMs < 0 || result->blendMs > 200) return {};
+        }
         auto& updates = result->sky->spheres;
         updates.resize(bodies.size());
         for (size_t i=0;i<bodies.size();++i)

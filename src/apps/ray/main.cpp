@@ -6,6 +6,7 @@
 #include <QVBoxLayout>
 #include <QCommandLineParser>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "viewer.h"
@@ -32,6 +33,9 @@ public:
 };
 
 int main(int argc, char* argv[]) {
+    // A host can merge stdout with the control replies on stderr. Flush
+    // complete frame rows so a partial buffer cannot swallow a reply.
+    if (std::getenv("RAY_LOG_FRAMES")) std::setvbuf(stdout,nullptr,_IOLBF,0);
     shaderTiming::now(); // Start before Qt initialization when tracing.
     // For other programs, which may have no display.
     for (int i = 1; i < argc; ++i)

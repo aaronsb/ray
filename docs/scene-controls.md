@@ -590,7 +590,7 @@ When `distant` advertises `epoch-spheres`, use
 `epoch-spheres ID SCENE FROM TO TOKEN` to move the loaded distant
 spheres, including their orbit guides, in that same lighting update.
 The token is URL-safe base64 of a compact JSON object, up to 128 KiB
-encoded. It contains three fields.
+encoded. It has three required fields and one optional field.
 
 - `epochSeconds` equals TO.
 - `lighting` is the numeric array after TO from the applicable single
@@ -600,6 +600,26 @@ encoded. It contains three fields.
   `lightStrength`. Use scene units, world directions and the same relative
   strengths as in the scene file. When the original has a track, send
   `track` with its three vectors `center`, `u` and `v`.
+- Optional `blendMs` requests an integer interval from 0 to 200 ms.
+  It defaults to zero. After the first submitted surface sample, Ray
+  can draw intermediate states on the way to the supplied endpoint.
+  It uses monotonic elapsed time, independent of the sign of TO − FROM.
+  It never extrapolates past TO.
+
+The interpolation path accepts short segments of at most 1,000 simulated
+seconds with compatible sky frames, tracks and directional slots. Each
+bearing changes by less than five degrees and each sphere turns at most
+45 degrees by the shortest arc. Larger changes and active local physics
+objects use a single step. The renderer normalizes blended directions,
+restores a rigid sky basis and interpolates distance independently of
+bearing. The result approximates the path between resolved positions.
+
+Check `view.epochSegment` for the start instant, intermediate frame count
+and largest time step in the segment. If a lens or spectrum change
+interrupts an update, the displayed frame can still be partway through.
+A subsequent rendered view identifies this with `epochInterval`, including
+the request ID and both endpoints. Reload the last confirmed scene and
+transfer only the camera before resuming.
 
 After the first update use this form for every tick until reload.
 Changes to identity, radius, track availability, or the loaded roster
@@ -613,7 +633,7 @@ A line starting with `Ray epoch ` contains a JSON object with `requestId`,
 `ok` and either a rendered `view` or a failure `reason`. Malformed commands
 use the usual rejection on stderr. A mismatched scene or previous epoch
 is rejected before applying anything. The next pipe command waits for the
-preview receipt. Ray places a fence after the first updated frame and polls
+preview receipt. Ray places a fence after the endpoint frame and polls
 it every 4 ms while drawing continues. Completion means the graphics queue
 finished that frame. Presentation and shadow refinement can happen later.
 After a timeout, read the current state before retrying.

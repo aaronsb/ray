@@ -360,8 +360,16 @@ private:
         std::variant<EpochLighting, EpochFocus> update;
         QDeadlineTimer deadline;
         QJsonObject view;
+        std::optional<EpochLighting> start;
+        double from = 0;
+        QElapsedTimer segment;
+        unsigned intermediate = 0;
+        double maxStep = 0;
     };
+    std::optional<EpochLighting> surfaceStart() const;
     std::optional<PendingEpoch> m_pendingEpoch;
+    // Retained if a lens change or timeout interrupts a visible segment.
+    QJsonObject m_epochInterval;
     bool focusReady(QString& reason) const;
     void orientFocus(const EpochFocus& focus);
     VkFence m_epochFence = VK_NULL_HANDLE;

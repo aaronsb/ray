@@ -2,6 +2,7 @@
 // knows which reality and generation supplied that scene.
 #include "live_land.h"
 #include "live_fall.h"
+#include "epoch_blend.h"
 #include "show.h"
 #include <QJsonDocument>
 #include <QVulkanFunctions>
@@ -190,6 +191,8 @@ bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason)
     if (!m_epochSeconds || !m_land || !m_land->planet)
         return refuse("A world scene with an explicit epoch is required.");
     if (a[3].toDouble() != *m_epochSeconds) return refuse("Scene epoch changed.");
+    if (!m_epochInterval.isEmpty())
+        return refuse("Interrupted surface segment. Resolve the paused scene before resuming.");
     if (m_pendingEpoch || m_restore || travelling() || m_land->movingToPlace() || exporting() || m_capturePending ||
         m_bakeView || !m_submitted || !m_window->isValid() || !m_window->isExposed())
         return refuse("Wait for a visible, idle scene.");
@@ -220,7 +223,19 @@ bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason)
         if (!distantReady(m_displaySlices, spectralView().emission()))
             return refuse("Sky previews require the distant picture with levels, zero aperture and a visible-light spectrum.");
     }
-    return queue(*lighting);
+    queue(*lighting);
+    // Only a previously submitted surface pose can start a segment. Dynamic
+    // hulls need their own wave acknowledgement at the exact endpoint.
+    const double span = std::abs(m_pendingEpoch->seconds - *m_epochSeconds);
+    if (lighting->blendMs && span > 0 && span <= 1000 && (!m_falls || !m_falls->count())) {
+        auto previous = surfaceStart();
+        if (previous && epoch_blend::compatible(*previous,*lighting)) {
+            m_pendingEpoch->start = std::move(previous);
+            m_pendingEpoch->from = *m_epochSeconds;
+            m_pendingEpoch->segment.start();
+        }
+    }
+    return true;
 }
 
 void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
@@ -252,12 +267,31 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
         return;
     }
 
-    const auto& lighting = std::get<EpochLighting>(m_pendingEpoch->update);
+    auto& pending = *m_pendingEpoch;
+    const auto& target = std::get<EpochLighting>(pending.update);
+    std::optional<EpochLighting> sample;
+    double seconds = pending.seconds;
+    if (pending.start) {
+        const double f = double(pending.segment.nsecsElapsed()) / (1.e6 * target.blendMs);
+        if (f < 1) {
+            sample = epoch_blend::between(*pending.start,target,f);
+            seconds = pending.from + (pending.seconds - pending.from) * f;
+        } else pending.start.reset();
+        pending.maxStep = std::max(pending.maxStep,std::abs(seconds - *m_epochSeconds));
+    }
+    const auto& lighting = sample ? *sample : target;
     // A lens or spectral change can arrive between validation and the frame.
     // Check again before orientSky mutates the loaded spheres or time advances.
     if (lighting.sky && !distantReady(m_displaySlices, spectralView().emission())) return finishEpoch(false);
     if (!orientSky(lighting.sky)) return finishEpoch(false);
-    advance(); // also read by the anchored sea packet on this frame
+    if (!m_sceneEpochSeconds) m_sceneEpochSeconds = m_epochSeconds;
+    // If a later frame fails, the host can still identify this exact
+    // interval and transfer just its camera onto the last confirmed scene.
+    if (sample) {
+        if (m_epochInterval.isEmpty())
+            m_epochInterval = {{"requestId",pending.id},{"from",pending.from},{"to",pending.seconds}};
+    } else m_epochInterval = {};
+    m_epochSeconds = seconds; // also read by the anchored sea packet on this frame
     if (lighting.matches(m_lights)) return;
     m_lights.sun = lighting.sun;
     m_lights.directional = lighting.extra;
@@ -283,6 +317,13 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
 // Later frames may continue rendering without blocking the event loop.
 void RayRenderer::fenceEpoch() {
     if (!m_submitted) return finishEpoch(false);
+    // The final fence covers all preceding submissions on this queue.
+    // An intermediate image never acknowledges a provider endpoint.
+    if (m_pendingEpoch->start) {
+        ++m_pendingEpoch->intermediate;
+        m_window->requestUpdate();
+        return;
+    }
     if (m_falls && m_falls->awaitingWaveStep(m_pendingEpoch->seconds)) {
         m_window->requestUpdate();
         return;
@@ -304,6 +345,9 @@ void RayRenderer::fenceEpoch() {
         m_pendingEpoch->view["terrain"] = terrain;
     }
     reportDistant(m_pendingEpoch->view);
+    if (m_pendingEpoch->segment.isValid())
+        m_pendingEpoch->view["epochSegment"] = QJsonObject{{"from",m_pendingEpoch->from},
+            {"intermediateFrames",int(m_pendingEpoch->intermediate)},{"maxStepSeconds",m_pendingEpoch->maxStep}};
     if (!m_epochPoll.interval()) {
         m_epochPoll.setInterval(4);
         m_epochPoll.callOnTimeout(m_window, [this] {

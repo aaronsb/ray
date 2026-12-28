@@ -50,6 +50,11 @@ the attachment journey. Check the loaded and applied epochs separately
 and match the local light to the new orientation in one receipt. Keep
 mapped textures, ring resources and other lights fixed until reload.
 
+For a surface segment, compare the complete endpoint with the intermediate
+frame count and maximum time step. Exercise reversal, wrapped spin and
+interruption in the command and host clock tests. Keep the renderer
+independent of provider lookup. Use `RAY_LOG_FRAMES=1` for timing.
+
 For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
 Keep authoring coordinates anchored through shader loading and rebasing.
 Report the liquid packet actually sampled by the fixed step. A clock
