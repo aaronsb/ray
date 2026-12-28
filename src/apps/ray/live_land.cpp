@@ -967,7 +967,6 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         changed |= replanted || after[1] != before[k][1];
     }
     r.m_frameLog.step("maps");
-    const auto mapsBefore = mappedAt;
     refreshMaps(cmd, first);
     refreshNear(cmd);
     if (r.m_frameLog) {
@@ -976,7 +975,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         r.m_frameLog.count("waits", pending);
         r.m_frameLog.count("busy", store->working());
         r.m_frameLog.count("drawing", !maps.empty() || !nearWork.empty()); // maps, on threads of their own
-        r.m_frameLog.count("mapped", mappedAt != mapsBefore);
+        r.m_frameLog.count("mapped", mapsPublished());
+        r.m_frameLog.count("replanted", replanted);
         r.m_frameLog.count("moved", r.m_frameMoved);
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
@@ -1680,7 +1680,9 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         moveSky(cmd);
     }
     mappedAt = now;
-    changed = replanted = true;
+    // Maps and cloud anchors are outside the ray tree. A change of
+    // local frame above already dirties its instances in move().
+    changed = true;
     constexpr VkDeviceSize head = WorldTree::canopyHead;
     copyMaps(cmd, tree.shade, {{0, 0, WorldTree::shadeBytes}});
     std::vector<VkBufferCopy> parts{{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells}, {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};

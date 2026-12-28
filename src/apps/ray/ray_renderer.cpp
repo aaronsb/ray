@@ -3164,8 +3164,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_land) {
         uploadMeshInstances(cmdBuf);
         m_land->update(cmdBuf, m_camera.position());
-        m_landChanged = m_land->replanted;
-        m_landMoved |= m_land->replanted;
+        // A fresh visibility map restarts refinement even if all traced
+        // instances are unchanged.
+        m_landChanged = m_land->replanted || m_land->mapsPublished();
+        m_landMoved |= m_landChanged;
         m_treeDirty |= m_land->replanted;
         m_frameLog.step("bodies");
         m_falls->place(cmdBuf);
@@ -3177,7 +3179,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) reopenView(cmdBuf);
     m_frameLog.step("tree");
     const auto picked = part.nsecsElapsed();
-    if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    const bool buildTree = m_worldTree && (m_meshDirty || m_treeDirty);
+    if (m_frameLog) m_frameLog.count("tlas", buildTree);
+    if (buildTree) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
     mark(cmdBuf, "trees");
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);

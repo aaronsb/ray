@@ -14,6 +14,16 @@ when GPU work is short.
 On native Wayland the optional [presentation probe](presentation.md)
 can also report when the compositor presented or discarded surface updates.
 
+For live terrain, `mapped 1` means Ray published new visibility maps.
+This restarts image refinement. `replanted 1` means the land pass requested
+a new ray tree, including the first frame. `moved 1` marks a local frame
+change. `tlas 1` records a top-level acceleration structure build from
+any source, including mesh or level changes. On a stationary view after
+tile streaming settles, look for `mapped 1 replanted 0 moved 0 tlas 0`.
+Match `recorded-frame` to the later `gpu-mark-frame` for `gpu-trees` in
+milliseconds. That interval includes map copies and other work. Match
+`gpu-frame` for whole-frame `gpu-us`.
+
 For captured mouse motion the same log includes a `pointer` line with the
 upcoming frame number, accepted movement events, camera turns, and whether
 mouse input restarted refinement. `ageMs` runs from the first accepted event

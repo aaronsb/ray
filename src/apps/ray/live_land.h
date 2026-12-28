@@ -167,7 +167,8 @@ struct RayRenderer::LiveLand {
     std::vector<Node*> shown[kinds];
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
-    bool changed = false; // other tiles than in the last frame
+    bool mapsPublished() const { return mappedAt && mappedAt == now; }
+    bool changed = false; // other tiles or maps than in the last frame
     bool replanted = false; // among them some that rays meet
     bool late = false; // and some close by that should have been there before
 
