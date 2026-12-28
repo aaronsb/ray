@@ -60,10 +60,11 @@ struct RayRenderer::WorldTree {
     struct Ground {
         float base = 0, normal = 0; // absorbed flux in W/m²
         uint32_t explicitCover = 0, fineSupport = 0;
+        std::array<float, 4> mixEast{}, mixNorth{}, mixFraction{}, mixOrigin{};
         std::array<float, 4> fineEast{}, fineNorth{}, fineFraction{}, fineOrigin{};
     };
-    static_assert(sizeof(Ground) == 80 && offsetof(Ground, fineOrigin) == 64);
-    std::optional<std::array<double, 3>> fineOrigin;
+    static_assert(sizeof(Ground) == 144 && offsetof(Ground, fineOrigin) == 128);
+    std::optional<std::array<double, 3>> fineOrigin, mixOrigin;
     static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups) + sizeof(Atmosphere) + sizeof(Ground); // what comes before the cells of the canopy
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;

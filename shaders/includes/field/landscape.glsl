@@ -19,7 +19,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 gasAbsorb;  // per metre at the datum
     vec4 referenceDay; // sky calibration for explicit gas
     vec2 groundThermal; // base and normal absorbed flux, W/m²
-    uint explicitCover, fineSupport; // cover: 1 placed, 2 meadow. Fines: 1 land, 2 frozen sea
+    uint explicitCover, fineSupport; // 0 absent, 1 land, 2 frozen sea
+    vec4 mixEast, mixNorth, mixFraction, mixOrigin; // w: half width, side, vec4 offset, unused
     vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, low leaf area, then the clouds, then the air
 };
@@ -601,18 +602,32 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
     return tone;
 }
 
-// Resolve the distant meadow colour into exposed grains and a low mat
-// around grass. Blade area estimates local coverage from placements, never
-// a test for whether a new plant can grow here. Keep grain in world axes.
-void meadowSurface(vec3 at, vec3 up, float pixel, float amount, float blades,
-                   inout vec3 color, inout vec3 rise) {
+// Material fractions are supplied independently of any visible instances.
+// Rows run from south to north. The four samples straddle the local hit.
+vec2 mixSample(uint i) {
+    uint v = uint(canopy[uint(mixFraction.w) + i/4u][i%4u]);
+    return vec2(v & 255u, v >> 8u)/255.;
+}
+vec2 surfaceFractions(vec2 uv) {
+    uint side = uint(mixNorth.w);
+    vec2 q = clamp(uv,0.,1.)*float(side-1u);
+    uvec2 edge = min(uvec2(q),uvec2(side-2u));
+    vec2 f = q-vec2(edge);
+    uint i = edge.y*side+edge.x;
+    return mix(mix(mixSample(i),mixSample(i+1u),f.x),
+               mix(mixSample(i+side),mixSample(i+side+1u),f.x),f.y);
+}
+
+void soilSurface(vec3 at, vec3 up, float pixel, float amount, vec2 material,
+                 inout vec3 color, inout vec3 rise) {
     vec4 earth = worldNoise(at,.25,152u);
     vec4 clod = worldNoise(at,.03125,153u);
     float resolved = 1.-smoothstep(.006,.020,pixel);
     float fleck = (clod.w-.5)*resolved;
-    float cover = 1.-exp(-2.4*blades);
+    float fines = material.x, cover = material.y;
     float mat = smoothstep(.04,.88,cover + (.48*(earth.w-.5)+.55*fleck)*cover);
     vec3 soil = mix(vec3(.105,.063,.035),vec3(.265,.187,.108),earth.w);
+    soil = mix(vec3(.239,.186,.133),soil,.3+.7*fines);
     vec3 turf = mix(vec3(.092,.083,.032),vec3(.144,.169,.047),earth.w);
     vec3 base = mix(soil,turf,mat)*(1.+.95*fleck);
     rise += amount*(.115*earth.xyz+.19*resolved*clod.xyz);
@@ -641,7 +656,7 @@ void meadowSurface(vec3 at, vec3 up, float pixel, float amount, float blades,
                 vec2 v = (fract(q)-.5-(.8-2.*r)*offset)*basis*stretch;
                 float edge = length(v)/r;
                 float blur = min(.65,.55*pixel*rate/r);
-                float weight = (1.-smoothstep(.6,2.,pixel*rate/r))*smoothstep(.18,.64,clod.w);
+                float weight = (1.-smoothstep(.6,2.,pixel*rate/r))*smoothstep(.18,.64,clod.w)*(1.-.76*fines);
                 float stone = weight*(1.-smoothstep(.86-blur,1.+blur,edge));
                 float rim = weight*(1.-smoothstep(.95,1.35+blur,edge));
                 vec3 mineral = mix(vec3(.077,.054,.039),vec3(.37,.303,.215),float(seed >> 16)/65535.);
@@ -780,25 +795,31 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         sum += rock*rockTone(at,turn*up,height,1.-smoothstep(.75,.93,level),pixel,own);
         rise += rock*own;
     }
-    float meadow = 0.;
-    if (first && explicitCover == 2u && pixel < .05 && away < 48.) {
-        // Only replace the averaged grass palette. Leave rock, snow,
-        // water and the independent canopy litter pass alone.
-        float grass = smoothstep(.04,.10,color.g-color.b)*(1.-smoothstep(.32,.52,gray));
-        meadow = grass*(1.-smoothstep(.012,.05,pixel))*(1.-smoothstep(24.,48.,away));
-        if (meadow > 0.) meadowSurface(at,turn*up,pixel,meadow,bladeArea(p),color,rise);
+    // The legacy forest palette has to be read before any supplied
+    // material changes the colour. Bare earth may use that same brown.
+    float legacySoil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
+    float soilDetail = 0.;
+    if (first && mixNorth.w > 0. && pixel < .05 && away < 48.) {
+        vec3 center = round(mixOrigin.xyz+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w));
+        vec3 delta = center+local-mixFraction.xyz;
+        vec2 pos = vec2(dot(delta,mixEast.xyz),dot(delta,mixNorth.xyz))/mixEast.w;
+        float edge = max(abs(pos.x),abs(pos.y));
+        if (edge < 1. && dot(delta,delta) < max(1e4,16.*mixEast.w*mixEast.w)) {
+            soilDetail = (1.-smoothstep(.9,1.,edge))*(1.-smoothstep(.012,.05,pixel))*(1.-smoothstep(24.,48.,away));
+            soilSurface(at,turn*up,pixel,soilDetail,surfaceFractions(.5+.5*pos),color,rise);
+        }
     }
     // Resolved grain on all solid ground, in the same wrapped world
     // frame. Each layer fades with its projected footprint. Combine the
     // slopes in planet axes before projecting onto the actual surface.
     if (first && pixel < .6/64.) {
-        for (int k=0; k<(meadow > 0. ? 3 : 2); ++k) {
+        for (int k=0; k<(soilDetail > 0. ? 3 : 2); ++k) {
             float spacing = k == 0 ? 1./64. : k == 1 ? 1./128. : 1./256.;
             float shown = 1.-smoothstep(.15,.6,pixel/spacing);
             if (shown <= 0.) break;
             vec4 grit = worldNoise(at,spacing,117u+uint(k));
-            sum += ((k < 2 ? .24 : 0.)+.51*meadow)*shown*(grit.w-.5);
-            rise += ((k < 2 ? .045 : 0.)+.085*meadow)*shown*grit.xyz;
+            sum += ((k < 2 ? .24 : 0.)+.51*soilDetail)*shown*(grit.w-.5);
+            rise += ((k < 2 ? .045 : 0.)+.085*soilDetail)*shown*grit.xyz;
         }
     }
     if (rise != vec3(0.)) {
@@ -806,7 +827,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         n = normalize(n-(rise-dot(rise,n)*n));
     }
     // Moss and fallen leaves on the soil of a forest.
-    float soil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
+    float soil = legacySoil*(1.-soilDetail);
     // A supplied patch replaces the procedural forest cover. Reuse
     // projected crown area from the shadow map builder at walking range.
     if (explicitCover != 0u) {

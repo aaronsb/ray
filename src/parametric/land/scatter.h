@@ -8,6 +8,18 @@
 
 namespace parametric {
 
+// Body-fixed square centred on the supplied location. Samples include
+// both edges, with columns west to east and rows south to north.
+// Each pair gives fine soil and organic mat area fractions in UNORM8.
+struct SurfaceMix {
+    std::string id;
+    double latitudeDeg, longitudeDeg, widthM;
+    uint32_t side;
+    std::vector<uint8_t> rg8;
+};
+
+std::shared_ptr<const SurfaceMix> readSurfaceMix(const std::string& path);
+
 // Loaded once by the scene reader. Keys are the face and L0 tile indices.
 // x and z stay in double precision in nominal metres on that face.
 struct ScatterPatch {

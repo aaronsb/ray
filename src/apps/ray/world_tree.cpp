@@ -191,8 +191,7 @@ void RayRenderer::WorldTree::createCanopy() {
         const auto flux = *r.m_land->thermal;
         head.ground = {flux.base, flux.normal};
     }
-    if (r.m_land && r.m_land->planet)
-        if (const auto& patch = r.m_land->planet->scatter()) head.ground.explicitCover = patch->meadow ? 2 : 1;
+    if (r.m_land && r.m_land->planet && r.m_land->planet->scatter()) head.ground.explicitCover = 1;
     const auto* patch = r.m_land ? r.m_land->surfaceFragments() : nullptr;
     if (patch && patch->fines && patch->fines->share > 0) {
         const auto f = fragments::fineFrame(*r.m_land->planet, *patch->fines);
@@ -296,10 +295,32 @@ void RayRenderer::WorldTree::createCanopy() {
     constexpr VkDeviceSize blocks = 480 * 271 * 24 * 16, map = 192 * 108 * 16, shafts = shaftLines * 513 * 32;
     nearStart = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16 + farBytes; // after the local and distant cloud shadows
     const VkDeviceSize clouded = nearStart + nearBytes;
-    r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    // A static material grid follows the mutable lighting storage. Pack
+    // each byte pair as one exact integer-valued float (four nodes per vec4).
+    const auto mixStart = clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts;
+    const auto* mix = r.m_land ? r.m_land->surfaceMix.get() : nullptr;
+    VkDeviceSize mixBytes = 0;
+    if (mix) {
+        const auto frame = fragments::fineFrame(*r.m_land->planet,
+            {mix->latitudeDeg, mix->longitudeDeg, mix->widthM, 0., 0.});
+        mixOrigin = frame.origin;
+        head.ground.mixEast = frame.east;
+        head.ground.mixNorth = frame.north;
+        head.ground.mixNorth[3] = float(mix->side);
+        head.ground.mixFraction = frame.fraction;
+        head.ground.mixFraction[3] = float((mixStart - sizeof(head)) / 16);
+        mixBytes = ((mix->rg8.size()/2 + 3) / 4) * 16;
+    }
+    r.createBuffer(mixStart + mixBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
     memcpy(data, &head, sizeof(head));
+    if (mix) {
+        auto* pixels = reinterpret_cast<float*>(static_cast<char*>(data) + mixStart);
+        std::memset(pixels, 0, mixBytes);
+        for (size_t i = 0; i < mix->rg8.size(); i += 2)
+            pixels[i/2] = float(mix->rg8[i] + 256u * mix->rg8[i+1]);
+    }
     memcpy(static_cast<char*>(data) + sizeof(head), cells.data(), cells.size() * sizeof(cells[0]));
     memcpy(static_cast<char*>(data) + clouded + blocks, air.cells.data(), air.cells.size() * 16);
     zenith = OpticalSample{air.sunlight(1,0), {air.sky(1,0),air.sky(1,1),air.sky(1,2)}};

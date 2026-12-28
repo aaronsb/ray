@@ -155,6 +155,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
+    if (ball) surfaceMix = ball->surfaceMix;
     if (ball && ball->fragments) {
         fragmentPatch = ball->fragments;
         buildFragments();

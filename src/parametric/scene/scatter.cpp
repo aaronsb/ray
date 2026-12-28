@@ -61,6 +61,26 @@ Location locate(const QJsonObject& entry) {
 
 } // namespace
 
+std::shared_ptr<const SurfaceMix> readSurfaceMix(const std::string& path) {
+    const auto object = readPatch(path, "surface-mix");
+    if (object.size() != 7 || object["version"].toDouble() != 1)
+        throw std::runtime_error("expected surface-mix version 1, id, latitudeDeg, longitudeDeg, widthM, side and rg8");
+    auto mix = std::make_shared<SurfaceMix>();
+    mix->id = idOf(object);
+    mix->latitudeDeg = number(object, "latitudeDeg", -90, 90);
+    mix->longitudeDeg = number(object, "longitudeDeg", -180, 180);
+    mix->widthM = number(object, "widthM", 1, 1024);
+    const double side = number(object, "side", 2, 1025);
+    if (std::floor(side) != side) throw std::runtime_error("surface-mix side must be a whole number");
+    mix->side = uint32_t(side);
+    const auto encoded = object["rg8"].toString().toLatin1();
+    const auto bytes = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+    if (bytes.size() != 2 * mix->side * mix->side || bytes.toBase64() != encoded)
+        throw std::runtime_error("surface-mix rg8 needs two bytes per sample in canonical base64");
+    mix->rg8.assign(bytes.begin(), bytes.end());
+    return mix;
+}
+
 std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     constexpr int maxItems = 32768;
     const auto object = readPatch(path, "scatter");

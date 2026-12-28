@@ -517,17 +517,6 @@ A separate low leaf area channel in the canopy map reduces diffuse
 sky light on the ground under nearby groups. It fades from 45 m to
 120 m and leaves direct sunlight and lamp intensity alone.
 
-At walking range the meadow path resolves the averaged grass palette
-into earth, mineral grains, turf and fallen blades. The low leaf area
-channel determines the local mix. A thin stand exposes more earth.
-World coordinates keep the marks anchored and the projected pixel
-footprint filters them. The effect fades between 24 and 48 m and
-vanishes at a footprint of 5 cm. It adds no collision shapes or roots.
-
-This is an appearance estimate. A gap can reflect the placement budget
-or the finite survey. Use the provider observations to assess habitat
-suitability. The shading carries no evidence about soil composition.
-
 Small meshes rest at their authored roots while
 trunks extend into the ground by up to 10 cm. The underlying palette
 remains procedural. At walking range, Ray shades fallen leaves under
@@ -541,6 +530,34 @@ Ray reports `submitted` as the sum of `trees`, `small` and
 `sketched` in active tiles before visibility tests. These counts include
 offscreen placements. `distant` reports support for stands beyond level two.
 A terrain address alone does not identify the patch.
+
+### Local material on a solid surface
+
+Add `(surface-mix "ground.json")` to a planet with ground enabled.
+It accepts a bare surface or any placement policy, including no scatter.
+A renderer advertises this independently as `surface-mix` under `planet`.
+
+```json
+{"version":1,"id":"sample-1","latitudeDeg":0,"longitudeDeg":0,
+ "widthM":8,"side":2,"rg8":"AAD/AP+A//8="}
+```
+
+The centre anchors a tangent square. Width is 1–1,024 m and side is
+2–1,025 nodes including both edges. The bottom row runs west to east
+and rows advance north. Encode exactly two bytes per node in standard
+padded base64. The first channel is the area fraction of fine soil,
+the second the organic mat fraction. Each ranges from 0 to 255. They
+can overlap. The example runs from coarse mineral at the southwest
+corner to full fine soil and organic cover at the northeast corner.
+
+Ray bilinearly samples the static grid, then adds world-fixed surface
+detail. The effect fades over the outer tenth of the half-width, from
+24 to 48 m of view distance and up to a 5 cm pixel footprint.
+`terrain.surfaceMix` reports the resource ID and frame. The material
+remains the same as instances switch between meshes and splats.
+Without a supplied grid the ordinary terrain palette applies. Plant
+shadows and tree litter remain separate. The grid has no collision
+geometry, species labels or growth rules.
 
 ### Inert fragments
 

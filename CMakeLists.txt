@@ -254,7 +254,7 @@ add_dependencies(rbc shaders)
 target_include_directories(rbc PUBLIC ${CMAKE_SOURCE_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
 # Invalidate on pipeline layout or specialization code changes too.
 set(pipeline_abi "Ray-cache-v2")
-foreach(source ray_renderer.cpp ray_renderer.h splat.cpp smooth.cpp mirror.cpp picture_stats.cpp body_groups.h)
+foreach(source ray_renderer.cpp ray_renderer.h splat.cpp smooth.cpp mirror.cpp picture_stats.cpp body_groups.h world_tree.h)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/apps/ray/${source}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     file(SHA256 "${path}" digest)

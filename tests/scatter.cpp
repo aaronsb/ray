@@ -94,6 +94,35 @@ int main() {
     std::ofstream(base + "covers.mtl") << "newmtl plain\nKd 1 1 1\n";
     std::ofstream(base + "covers.obj") << "mtllib covers.mtl\nusemtl plain\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     std::string meshes = R"((obj-mesh covers "covers.obj"))";
+    {
+        const auto mixPath = base + "surface.json";
+        const auto saveMix = [&](const QJsonObject& mix) {
+            std::ofstream(mixPath) << QJsonDocument(mix).toJson(QJsonDocument::Compact).toStdString();
+        };
+        const QJsonObject field{{"version",1}, {"id","soil-2"}, {"latitudeDeg",23.5}, {"longitudeDeg",-103.8},
+                                {"widthM",176}, {"side",2}, {"rg8","AP8BAgMECf4="}};
+        saveMix(field);
+        SceneData bare, invalidGround;
+        CHECK(SceneLoader::loadString(meshes + R"((planet (seed 1) (bare .2 .2 .2) (surface-mix "surface.json")))", bare, base, &error));
+        CHECK(!bare.planetSpec.scatter && !bare.planetSpec.fragments && bare.planetSpec.surfaceMix);
+        CHECK(!SceneLoader::loadString(R"((planet (seed 1) (ground off) (surface-mix "surface.json")))", invalidGround, base, &error));
+        CHECK(error.find("surface-mix needs ground") != std::string::npos);
+        const auto reject = [&](const char* key, QJsonValue value) {
+            auto object = field;
+            object[key] = value;
+            saveMix(object);
+            try { readSurfaceMix(mixPath); } catch (const std::runtime_error&) { return true; }
+            return false;
+        };
+        CHECK(reject("version",2) && reject("extra",1) && reject("id","") && reject("widthM",0) && reject("widthM",1025));
+        CHECK(reject("latitudeDeg",91) && reject("longitudeDeg",-181) && reject("side",1) && reject("side",2.5));
+        CHECK(reject("side",3) && reject("side",1026) && reject("rg8","AP8BAgMECf4") && reject("rg8","AP8BAgMECf5="));
+        CHECK(reject("rg8","AP8B AgMECf4=") && reject("rg8","AP8BAgMECf4=????") && reject("rg8",QJsonValue::Undefined));
+        // The resource persists with the loaded scene after unrelated file changes.
+        const auto& mix = *bare.planetSpec.surfaceMix;
+        CHECK(mix.id == "soil-2" && mix.widthM == 176 && mix.latitudeDeg == 23.5 && mix.longitudeDeg == -103.8 && mix.side == 2);
+        CHECK(mix.rg8 == std::vector<uint8_t>({0,255,1,2,3,4,9,254}));
+    }
     for (const auto& m : Land::models()) meshes += "(obj-mesh " + std::string(m.name) + std::to_string(m.variant) + R"( "covers.obj"))";
     SceneData data;
     CHECK(SceneLoader::loadString(scene + meshes, data, base, &error));

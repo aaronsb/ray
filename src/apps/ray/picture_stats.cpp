@@ -132,6 +132,11 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
+        if (surfaceMix) {
+            out["surfaceMix"] = QJsonObject{{"id", QString::fromStdString(surfaceMix->id)},
+                                            {"side", int(surfaceMix->side)}, {"widthM", surfaceMix->widthM},
+                                            {"latitudeDeg", surfaceMix->latitudeDeg}, {"longitudeDeg", surfaceMix->longitudeDeg}};
+        }
         if (fragmentPatch) {
             int submitted = 0;
             for (const auto* n : shown[Ground])

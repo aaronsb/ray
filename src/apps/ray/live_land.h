@@ -4,6 +4,7 @@
 #include "cloud_map.h"
 #include "ground_split.h"
 #include "fragments.h"
+#include "../../parametric/land/scatter.h"
 #include "land_frame.h"
 #include "sea_sample.h"
 #include "journey.h"
@@ -90,6 +91,7 @@ struct RayRenderer::LiveLand {
     std::vector<Lake> lakes;
     std::optional<parametric::PlanetSpec::SolidFacets> solidFacets;
     bool hasSeaOptics() const { return sea || solidFacets; }
+    std::shared_ptr<const parametric::SurfaceMix> surfaceMix;
     const parametric::FragmentPatch* surfaceFragments() const { return fragmentPatch.get(); }
     std::optional<Lake> sea;  // drawn by a pass of its own, see field/sea.glsl
     const double gravity; // surface acceleration shared by liquid waves and solid objects
