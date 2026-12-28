@@ -76,6 +76,12 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
         out["densityKgM3"] = sea->liquid.density;
         out["tensionNPerM"] = sea->liquid.tension;
         out["refractiveIndex"] = sea->ior;
+        out["fetchM"] = seaFetchM;
+        out["windFrame"] = "scene-xz";
+        out["windXMps"] = seaWind[0];
+        out["windZMps"] = seaWind[1];
+        out["windSpeedMps"] = std::hypot(seaWind[0], seaWind[1]);
+        out["windDefaulted"] = defaultSeaWind;
     }
     return out;
 }

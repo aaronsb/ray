@@ -496,6 +496,15 @@ With `(planet (seed 1) (ground off))` the planet itself is not there, and neithe
   then also roll and change, and the view never comes to rest.
   `(blown 62)` starts the scene as if the wind had blown for 62 seconds,
   which gives other clouds. A second `wind` replaces the first.
+  Use `(wind (speed 0) (azimuth 0))` for a calm sea. Engines advertising
+  `wind speed-zero` keep this distinct from a missing speed. Omitting the
+  speed retains the open-sea default of 6 m/s east and leaves lakes calm.
+  The open-sea spectrum assumes 500 km of fetch.
+  Camera and site reports expose `terrain.fetchM`, `windSpeedMps` and
+  `windDefaulted`. The components `windXMps` and `windZMps` describe motion
+  toward positive x (east) and z (south) at the scene origin in the
+  `scene-xz` frame. Azimuth is measured from +z toward +x. These inputs
+  drive the sea spectrum independently of local cloud drift.
 - `(bounce 0.7)` sets how much of its speed a body keeps when it hits the
   ground of a land, from 0 to 1. See [bodies on a land](physics.md#bodies-on-a-land).
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.

@@ -39,8 +39,10 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, const std::vector<uint32_t>& meshes, uint32_t covers)
-    : gravity(renderer.m_surfaceGravity.value_or(9.81)), r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& meshes, uint32_t covers)
+    : gravity(renderer.m_surfaceGravity.value_or(9.81)),
+      seaWind(windSpeedSet ? renderer.m_wind : std::array<float, 2>{6, 0}), defaultSeaWind(!windSpeedSet),
+      r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
     if (ball) {
         QElapsedTimer spent;
         spent.start();
@@ -172,10 +174,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
 }
 
 void RayRenderer::LiveLand::makeWaves() {
-    // A scene without wind has some at sea all the same, 6 m/s as on an
-    // ordinary day there. Chosen by eye.
-    const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
-    if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, gravity, sea->liquid, mostWaves);
+    if (sea) seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves);
     // Hills around a lake keep about half of the wind away.
     if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
     wavesFrom = {};

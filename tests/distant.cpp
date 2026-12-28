@@ -586,7 +586,7 @@ int main(int count, char** argument) {
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
-        std::set<std::string> listed, materialFields;
+        std::set<std::string> listed, materialFields, windFields;
         bool bareTerrain = false, coverZero = false, fullSea = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
@@ -595,6 +595,10 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "wind") {
+                    windFields.insert(part);
+                    continue;
+                }
                 if (name == "material") {
                     materialFields.insert(part);
                     continue;
@@ -633,6 +637,13 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        for (const auto field : {"speed", "azimuth", "speed-zero"})
+            check(windFields.count(field), std::string("missing wind field ") + field, 0);
+        {
+            parametric::SceneData calm;
+            check(parametric::SceneLoader::loadString("(wind (speed 9) (azimuth 0)) (wind (speed 0) (azimuth 90))", calm, base) &&
+                  calm.windSpeedSet && calm.wind[0] == 0 && calm.wind[1] == 0, "explicit calm replaces wind", 0);
+        }
         for (const auto field : {"liquid", "density", "tension", "ior"})
             check(materialFields.count(field), std::string("missing material field ") + field, 0);
         {
@@ -640,7 +651,7 @@ int main(int count, char** argument) {
             const auto text = "(material sample (type liquid) (density 450) (tension 0.02) (ior 1.27))"
                               " (surface-gravity 1.6) (planet (seed 5) (sea 1 sample)) (obj-mesh covers \"covers.obj\")";
             const bool read = parametric::SceneLoader::loadString(text, sea, base);
-            check(read && sea.surfaceGravity && sea.liquids.count(sea.planetSpec.seaOf), "a registered liquid surface", 0);
+            check(read && !sea.windSpeedSet && sea.surfaceGravity && sea.liquids.count(sea.planetSpec.seaOf), "a registered liquid surface", 0);
             if (read && sea.surfaceGravity && sea.liquids.count(sea.planetSpec.seaOf)) {
                 const auto& fluid = sea.liquids.at(sea.planetSpec.seaOf);
                 const auto material = sea.materials.find(sea.planetSpec.seaOf);

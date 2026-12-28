@@ -122,6 +122,7 @@ struct SceneData {
     PlanetSpec planetSpec;       // then this is what the scene says of its ground, sea and lakes, and the sky is below
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
+    bool windSpeedSet = false; // explicit calm differs from the open-sea default
     double windBlown = 0;        // seconds before the scene starts
     std::string weather;         // by name, for a planet. Empty is the sky of before
     double cloudCover = .6;      // of the whole planet
@@ -786,10 +787,14 @@ public:
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;
+            data_.windSpeedSet = false;
             for (size_t i = 1; i < expr.size(); ++i) {
                 PhysicsScene::arity(expr[i], 1);
                 const auto& key = expr[i].head();
-                if (key == "speed") speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
+                if (key == "speed") {
+                    speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
+                    data_.windSpeedSet = true;
+                }
                 else if (key == "azimuth") azimuth = PhysicsScene::number(expr[i][1], -360, 360, "wind azimuth") * M_PI / 180;
                 else if (key == "blown") blown = PhysicsScene::number(expr[i][1], 0, 1e6, "wind blown");
                 else throw std::runtime_error("Unknown wind property " + key);

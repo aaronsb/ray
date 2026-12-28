@@ -73,7 +73,7 @@ struct RayRenderer::LiveLand {
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
     // `ball` describes the planet, and without it the land is flat.
-    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, const std::vector<uint32_t>& models, uint32_t covers);
+    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& models, uint32_t covers);
     // A body of liquid that rays meet: a level surface around the ball, up to
     // `reach` from its middle, or all around for 0. Its shore is where the
     // ground rises above the level. A sea is not among them, because it is
@@ -83,6 +83,11 @@ struct RayRenderer::LiveLand {
     std::optional<Lake> sea;  // drawn by a pass of its own, see field/sea.glsl
     const double gravity; // surface acceleration shared by liquid waves and solid objects
     double widest = 0;
+    // Cloud drift is reprojected as the eye moves. Keep the wind driving the
+    // sea spectrum in the original scene frame across material changes.
+    static constexpr double seaFetchM = 500000;
+    const std::array<float, 2> seaWind;
+    const bool defaultSeaWind;
     void makeWaves();
     QJsonObject terrainSettings() const;
     parametric::Waves seaWaves;
