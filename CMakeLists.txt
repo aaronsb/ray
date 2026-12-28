@@ -181,6 +181,7 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/workspace.cpp
     src/apps/ray/panel_dock.cpp
     src/apps/ray/ray_renderer.cpp
+    src/apps/ray/presentation.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
     src/apps/ray/blend_rounding.cpp
@@ -226,6 +227,34 @@ string(SHA256 pipeline_abi "${pipeline_abi}")
 set_source_files_properties(src/apps/ray/shader_cache.cpp PROPERTIES COMPILE_DEFINITIONS "RAY_PIPELINE_ABI=\"${pipeline_abi}\"")
 target_compile_definitions(rbc PRIVATE RAY_SHADER_DIR="${SHADER_BINARY_DIR}")
 target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE Qt6::Network raycore ray_physics ray_fall ray_solids ray_land)
+
+# The optional probe needs Qt's matching private native-window interface.
+# Ordinary builds have no dependency on the Wayland SDK or its scanner.
+option(RAY_WAYLAND_FEEDBACK "Build the Wayland presentation feedback diagnostic" OFF)
+if(RAY_WAYLAND_FEEDBACK)
+    find_package(Qt6GuiPrivate QUIET)
+    find_package(PkgConfig QUIET)
+    find_program(WAYLAND_SCANNER wayland-scanner)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+        pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
+    endif()
+    set(feedback_xml "${WAYLAND_PROTOCOLS}/stable/presentation-time/presentation-time.xml")
+    if(TARGET Qt6::GuiPrivate AND TARGET PkgConfig::WAYLAND_CLIENT AND WAYLAND_SCANNER AND EXISTS "${feedback_xml}")
+        enable_language(C)
+        set(protocol "${CMAKE_CURRENT_BINARY_DIR}/ray-presentation")
+        add_custom_command(OUTPUT "${protocol}.h" "${protocol}.c"
+            COMMAND ${WAYLAND_SCANNER} client-header "${feedback_xml}" "${protocol}.h"
+            COMMAND ${WAYLAND_SCANNER} private-code "${feedback_xml}" "${protocol}.c"
+            DEPENDS "${feedback_xml}" VERBATIM)
+        target_sources(rbc PRIVATE "${protocol}.h" "${protocol}.c")
+        target_include_directories(rbc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        target_link_libraries(rbc PRIVATE Qt6::GuiPrivate PkgConfig::WAYLAND_CLIENT)
+        set_source_files_properties(src/apps/ray/presentation.cpp PROPERTIES COMPILE_DEFINITIONS RAY_WAYLAND_FEEDBACK)
+    else()
+        message(WARNING "Presentation feedback disabled. Install Qt Gui private headers and Wayland client, scanner and protocols.")
+    endif()
+endif()
 
 # The program reads its command line and uses more of the library than others can.
 qt_add_executable(ray src/apps/ray/main.cpp)
@@ -347,6 +376,7 @@ if(BUILD_TESTING)
     # The tests that take longest come first and in a row. GitHub gives every third
     # test to one of three machines, so each gets two of them, whatever is added below.
     if(Python3_FOUND)
+        add_test(NAME presentation COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/presentation.py)
         add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
     endif()
     add_test(NAME weather COMMAND weather_test)

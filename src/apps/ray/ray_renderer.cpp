@@ -30,7 +30,7 @@
 
 RayRenderer::RayRenderer(QVulkanWindow* window,
                                const QString& scenePath, std::unique_ptr<parametric::SceneData> scene)
-    : m_window(window), m_scene(std::move(scene)), m_scenePath(scenePath)
+    : m_window(window), m_presentation(PresentationProbe::create(window)), m_scene(std::move(scene)), m_scenePath(scenePath)
 {
 }
 
@@ -496,6 +496,7 @@ void RayRenderer::showNotice(const QString& text) {
     const VkClearAttachment ink{VK_IMAGE_ASPECT_COLOR_BIT, 0, {{{.85f, .87f, .9f, 1.f}}}};
     if (!marks.empty()) m_devFuncs->vkCmdClearAttachments(cmd, 1, &ink, uint32_t(marks.size()), marks.data());
     m_devFuncs->vkCmdEndRenderPass(cmd);
+    if (m_presentation) m_presentation->request(hold ? "held" : "loading", 0, m_scenePath);
     m_window->frameReady();
     lookAgain();
 }
@@ -1064,6 +1065,10 @@ void RayRenderer::startNextFrame() {
     const auto recorded = m_frameTimer.nsecsElapsed();
     m_frameLog.step("submit");
     const auto submitted = view();
+    if (m_presentation) {
+        m_frameLog.count("recorded-frame", submitted.frame);
+        m_presentation->request("frame", submitted.frame, m_scenePath, cameraReport());
+    }
     m_window->frameReady();
     if (!exporting() && m_window->isExposed() && m_window->isValid() &&
         m_window->swapChainImageSize() == submitted.pixels)

@@ -7,6 +7,7 @@
 namespace guides { struct Standpoint; }
 #include "focus.h"
 #include "frame_log.h"
+#include "presentation.h"
 #include "stats.h"
 #include "physics.h"
 #include "place.h"
@@ -308,6 +309,7 @@ public:
 
 private:
     QVulkanWindow* m_window;
+    std::unique_ptr<PresentationProbe> m_presentation;
     ShaderCache m_cacheFile;
     bool m_checkpointVisible = false;
     std::unique_ptr<QSemaphore> m_compilers;

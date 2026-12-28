@@ -8,6 +8,7 @@
 | Where are the climate zones and coastlines? | [Planet maps](worldmap/README.md) |
 | How do weather fronts and cloud types fit together? | [Weather maps and slices](sky/maps.py) |
 | Where does the frame time go? | [Frame timings and diagrams](explainer/README.md) |
+| How often did Wayland present a surface update? | [Presentation timing](../docs/presentation.md) |
 
 ## Shoreline map
 

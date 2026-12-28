@@ -11,6 +11,8 @@ For uneven motion set `RAY_LOG_FRAMES=1`. The first five numbers after
 times in milliseconds. The GPU measurement is for an earlier frame.
 A long submission or a long wait between frames can affect motion even
 when GPU work is short.
+On native Wayland the optional [presentation probe](presentation.md)
+can also report when the compositor presented or discarded surface updates.
 
 For captured mouse motion the same log includes a `pointer` line with the
 upcoming frame number, accepted movement events, camera turns, and whether
