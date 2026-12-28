@@ -2,6 +2,7 @@
 // The forms that a scene can have, for programs that write scenes and have to
 // know what this Ray reads. `ray --forms` prints them. After the name come the
 // parts that it takes, for those forms where somebody had to ask so far.
+// For include, list optional resources relative to the scenes directory.
 // tests/distant.cpp holds this against the loader.
 
 namespace parametric {
@@ -10,7 +11,7 @@ inline constexpr const char* sceneForms[] = {
     "distant at r axis turn color light picture rings track focus",
     "emitter",
     "far-lights",
-    "floor", "gaussians", "include", "instance", "lake", "lamp", "land", "let", "light", "material", "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
+    "floor", "gaussians", "include planet/bare.inc", "instance", "lake", "lamp", "land", "let", "light", "material", "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
     "planet seed landforms sea snow bare ice air ground weather cover substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sun azimuth elevation direction toward color intensity radius ambient haze",

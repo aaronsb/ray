@@ -158,6 +158,13 @@ surfaces. The camera still evaluates the full CSG expression.
 
 ## Landscape tiles
 
+The scene determines which tiles a view can request. A planet with
+[`bare` ground](scene-format.md#bare-ground) keeps terrain and weather.
+Ray omits the forest quadtree and slots for generated trees and grass.
+The scene writer can omit the plant assets by selecting `planet/bare.inc`.
+A groundless frame omits the entire tile store. These choices leave
+authored meshes, lights and geometry available in each view.
+
 A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_land.h). It takes tiles from a seed to the screen in these steps. The [planet page](planet.md) describes the result, and [How a land grows](how-land-grows.md) the reasons.
 
 1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest, clouds and high clouds and splits what would look too coarse from the camera. It asks [TileStore](../src/apps/ray/tile_store.h) for all tiles that the view needs, and the store puts missing ones on a list.

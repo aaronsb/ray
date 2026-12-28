@@ -348,6 +348,8 @@ def test_no_air(folder):
         with Viewer(scene(folder, name, view, sun, planet), "--stats", "log") as viewer:
             viewer.send("exposure", "fixed", -1)
             shot = settled(viewer, folder / f"{name}.png")
+            # Tile rendering must survive the loss of all repeated plant meshes.
+            assert "Splat levels:" in viewer.output(), f"{name} lost the terrain splat pass"
         sky, land = shot.crop((0, 0, shot.width, shot.height // 6)), shot.crop((0, shot.height * 3 // 4, shot.width, shot.height))
         light = [sum(linear(p[k]) for p in shot.getdata()) for k in range(3)]
         found[name] = mean(sky), mean(land), light[2] / light[0]

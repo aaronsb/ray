@@ -573,6 +573,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed;
+        bool bareTerrain = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -580,12 +581,31 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "include") {
+                    // Try the shipped resource with just a palette, no generated vegetation.
+                    const std::filesystem::path scenes = count > 2 ? argument[2] : "scenes";
+                    check(std::filesystem::is_regular_file(scenes / part), "missing scene resource " + part, 0);
+                    if (part != "planet/bare.inc") continue;
+                    bareTerrain = true;
+                    std::filesystem::create_directories(folder / "planet/models");
+                    for (const auto file : {"planet/frame.inc", "planet/bare.inc"})
+                        std::filesystem::copy_file(scenes / file, folder / file);
+                    for (const auto file : {"covers.obj", "covers.mtl"})
+                        std::filesystem::copy_file(folder / file, folder / "planet/models" / file);
+                    parametric::SceneData rock;
+                    const auto scene = "(include \"" + part + "\") (planet (seed 1) (bare .2 .2 .2))";
+                    check(parametric::SceneLoader::loadString(scene, rock, base) && rock.ground && rock.planetSpec.bare &&
+                          rock.objMeshes.size() == 1 && rock.objMeshes.count(parametric::SceneData::landCovers),
+                          "bare terrain keeps the palette without loading plants", rock.objMeshes.size());
+                    continue;
+                }
                 parametric::SceneData any;
                 std::string why;
                 parametric::SceneLoader::loadString(name == "distant" ? planet + "(distant a (" + part + "))" : "(planet (" + part + "))", any, base, &why);
                 check(why.find("not " + part) == std::string::npos, name + " does not take " + part, 0);
             }
         }
+        check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");
         const std::string source{std::istreambuf_iterator<char>(loader), {}};
         const std::regex asks("cmd == \"([a-z-]+)\"");

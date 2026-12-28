@@ -605,7 +605,7 @@ struct RayRenderer::LevelPass {
             // A Gaussian names those below it with 25 bits.
             const size_t reach = size_t(1) << 25, room = all.size() < reach ? std::min<size_t>(tileSplats, reach - all.size()) : 0;
             r.m_land->lend(static_cast<SplatLevels::Splat *>(p), uint32_t(all.size()), uint32_t(room));
-            blocks.resize(LiveLand::treeSlots);
+            if (r.m_land->vegetated()) blocks.resize(LiveLand::treeSlots);
         } else if (depthOnly)
             view.upload(splats, 16, [](char *p) { memset(p, 0, 16); }); // unused descriptor
         else
@@ -1944,7 +1944,9 @@ bool RayRenderer::showLevels(bool on) {
     }
     // Distant bodies still need the depth and temporal resolve of this pass.
     // With no splats the descriptors stay valid and recordLevels skips the draw.
-    if (assets.empty() && (m_ground || (!m_distant && far.empty()))) return false;
+    // Tiles can supply cloud splats even when no repeated plant mesh exists.
+    const bool tiles = m_land && m_land->tiles();
+    if (assets.empty() && !tiles && (m_ground || (!m_distant && far.empty()))) return false;
     m_levelPass = std::make_shared<LevelPass>(*this, std::move(assets), all);
     m_levelPass->far = std::move(far);
     if (m_land && m_land->gaussianAnchor) m_levelPass->still = *m_land->gaussianAnchor;

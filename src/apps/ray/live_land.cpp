@@ -89,10 +89,6 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     }
     const auto& range = r.m_meshRanges[covers];
     for (uint32_t i = 0; i < range.triCount; ++i) coverMaterial.push_back(r.m_meshTriangles[range.triBase + i].materialId);
-    for (const auto& m : Land::models()) {
-        const std::string name = m.name;
-        isSmall.push_back(name == "bush" || name == "fern" || name == "grass");
-    }
     // Every slot of ground is a mesh from the start, so that its hierarchy
     // and its part of the buffers exist. Flat squares fill them until then.
     firstMesh = uint32_t(r.m_meshRanges.size());
@@ -128,10 +124,16 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
-    firstTree = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
-    firstSmall = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+    if (vegetated()) {
+        for (const auto& m : Land::models()) {
+            const std::string name = m.name;
+            isSmall.push_back(name == "bush" || name == "fern" || name == "grass");
+        }
+        firstTree = uint32_t(r.m_meshInstances.size());
+        for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+        firstSmall = uint32_t(r.m_meshInstances.size());
+        for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+    }
     firstAnchor = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
     firstSky = uint32_t(r.m_meshInstances.size());
@@ -157,7 +159,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
                     }
         }
     TileStore::Setup rooms;
-    rooms[TileStore::Ground] = {groundSlots}, rooms[TileStore::Trees] = {treeSlots}, rooms[TileStore::Clouds] = {skySlots}, rooms[TileStore::Grass] = {smallSlots};
+    rooms[TileStore::Ground] = {groundSlots}, rooms[TileStore::Clouds] = {skySlots};
+    if (vegetated()) rooms[TileStore::Trees] = {treeSlots}, rooms[TileStore::Grass] = {smallSlots};
     rooms[TileStore::Pages] = {tilePages, anchors};
     store = std::make_unique<TileStore>(rooms, [this](TileStore::Tile& t) {
         [[maybe_unused]] static thread_local const bool named = (nameThread("ray tiles"), true);
@@ -834,6 +837,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->walk();
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
+            if (k == Forest && !vegetated()) continue;
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
                 if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;
@@ -874,13 +878,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
     r.m_frameLog.step("list"); // comes again below, and both count together
-    wantGrass();
-    store->askGrass([&](TileStore::Tile& t) {
-        if (t.small >= 0) plantSmall(cmd, node(t));
-        node(t).stamp = ++stamps;
-    });
-    for (auto* n : shown[Forest])
-        if (n->stale) plantAll(cmd, *n);
+    if (vegetated()) {
+        wantGrass();
+        store->askGrass([&](TileStore::Tile& t) {
+            if (t.small >= 0) plantSmall(cmd, node(t));
+            node(t).stamp = ++stamps;
+        });
+        for (auto* n : shown[Forest])
+            if (n->stale) plantAll(cmd, *n);
+    }
     // When there is too much of everything, the focus gives way first. If the
     // Gaussians still do not fit, some tiles stay coarse. If places for whole
     // trees run out, fewer of them show, though some always do. The way back is
@@ -893,9 +899,11 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     const bool full = lacking();
     const int way = std::min(store->balance(extra <= 0), full ? -1 : 1);
     extra = way > 0 ? std::min(1.f, extra + .002f) : way < 0 ? std::max(0.f, extra - .05f) : extra;
-    const bool fits = (!full || extra > 0) && store->left(TileStore::Trees) > treeSlots / 16;
-    static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
-    reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
+    if (vegetated()) {
+        const bool fits = (!full || extra > 0) && store->left(TileStore::Trees) > treeSlots / 16;
+        static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
+        reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
+    }
     const auto grounds = rebuilt.size();
     rebuild(cmd);
     r.m_frameLog.step("list");

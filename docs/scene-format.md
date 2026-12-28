@@ -355,11 +355,24 @@ The first line has the number of latitudes, the number of heights, and the meter
 
 ### Bare ground
 
+From a scene in `scenes/planet`, use the ground palette on its own.
+
 ```lisp
+(include "bare.inc")
 (planet (seed 1) (bare 0.28 0.25 0.23))
 ```
 
-With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it. The scene still has to bring the models of all plants.
+With `bare` nothing grows on the planet. Its ground is rock that sends back about this share of red, green and blue, some of it a little darker and some a little brighter, and snow stays white where it lies. The heights are the same as without it.
+
+[bare.inc](../scenes/planet/bare.inc) supplies the usual frame and the
+`covers` mesh for terrain materials. Ray skips the forest tiles and plant
+instance buffers. Explicitly placed meshes still appear. The `bare` field
+in the planet form controls growth, so keep it when using this include.
+
+Scene generators can check for `planet/bare.inc` on the `include` line
+of `ray --forms` and for the file in the selected scene directory.
+If either is missing, use [plants.inc](../scenes/planet/plants.inc).
+That still works with `bare`, though the loader reads all the plant files.
 
 `(air 0)` in the same place takes the air away, and with it all clouds and the weather. The sky is black by day, the sun is white at any height, and only the sun, the ground around and the faint light of the night reach a place. A number between 0 and 1 makes the air so many times thinner than that of the Earth, 1 without the word, and keeps the clouds. The sun of the scene keeps its color and intensity as they would arrive at the ground of the Earth where it stands 30 degrees high, so one sun serves for all bodies of a system.
 

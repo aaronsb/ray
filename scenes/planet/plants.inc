@@ -1,6 +1,5 @@
 ; The models are written by tools/landscape/generate.py during the build.
-(include "frame.inc")
-(obj-mesh covers "models/covers.obj")
+(include "bare.inc")
 (obj-mesh douglas-fir0 "models/douglas-fir0.obj")
 (obj-mesh douglas-fir1 "models/douglas-fir1.obj")
 (obj-mesh douglas-fir2 "models/douglas-fir2.obj")

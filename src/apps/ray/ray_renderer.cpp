@@ -144,14 +144,19 @@ void RayRenderer::initResources() {
             uint32_t covers = UINT32_MAX;
             std::vector<uint32_t> models;
             if (m_ground) {
-                for (const auto& m : parametric::Land::models())
-                    if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
+                // Bare ground still needs the palette for rock and snow.
+                // Meshes placed explicitly by the scene are already above.
+                const bool grows = !sceneData.planet || !sceneData.planetSpec.bare;
+                if (grows)
+                    for (const auto& m : parametric::Land::models())
+                        if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
                 // An instance that stays at the origin carries all distant forest.
                 covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
                 if (m_meshRanges[covers].triCount < parametric::Land::coverColors.size()) missing = "a triangle for each kind of ground";
                 if (missing.empty()) {
                     m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
-                    for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
+                    if (grows)
+                        for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
                 }
             }
             if (missing.empty()) {
