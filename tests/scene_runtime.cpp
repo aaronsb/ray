@@ -1388,8 +1388,10 @@ int main(int argc, char** argv) {
     double radius = 0;
     QJsonArray last;
     QPointer<QWidget> viewer;
+    QString initialViewToken;
     session.createWindow = [&](std::unique_ptr<SceneSession::Scene> scene) {
         loads++;
+        initialViewToken = session.launchRestore;
         if (scene->variables.count("radius"))
             radius = scene->variables.at("radius").value;
         session.dispatch = [&](const QJsonArray& args) {
@@ -1463,7 +1465,12 @@ int main(int argc, char** argv) {
         CHECK(session.run("scene " + broken).contains("did not open"));
         CHECK(loads == before && session.path.endsWith("planet/cornell-meadow.scene"));
     }
-    CHECK(session.open("scenes/physics/gumballs.scene"));
+    // Only this explicit replacement gets its pose. A rejected or missing
+    // token cannot leak into the next ordinary open.
+    CHECK(!session.command({"scene-view","pendant"}) && !session.command({"scene-view","pendant",""}));
+    CHECK(session.command({"scene-view","pendant","YXNkZg"}) && initialViewToken == "YXNkZg" && session.launchRestore.isEmpty());
+    CHECK(!session.command({"scene-view","qqqqqqqqqq","YXNkZg"}) && session.launchRestore.isEmpty());
+    CHECK(session.open("scenes/physics/gumballs.scene") && initialViewToken.isEmpty());
     auto* project = session.findChild<QTreeWidget*>("projectTree");
     auto* shade = session.findChild<QToolButton*>("projectToggle");
     auto* files = session.findChild<QTreeWidget*>("sceneFilesTree");

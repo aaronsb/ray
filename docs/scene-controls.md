@@ -288,6 +288,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `bodies` | `["bodies"]` | Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop. Works only on a land. |
 | `throw` | `["throw"]` | Throw yourself up and ahead, to fall and land on foot. Starts walking if needed. Works only on a land. |
 | `scene [NAME]` | `["scene","pendant"]` | Open a scene by its name or a part of it, or list the scenes. A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one. |
+| `scene-view FILE TOKEN` | `["scene-view","pendant","TOKEN"]` | Open a scene with a restore-view token applied before the first picture. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
@@ -640,9 +641,18 @@ rotation again would move the camera twice. Verify the new scene serial
 and the absence of `epochScope` before using the scene for saves or
 analysis.
 
+When Ray advertises `scene-view FILE TOKEN`, send the replacement
+scene path and the same URL-safe base64 camera token used by
+`restore-view` in one command. Ray validates the token against the
+replacement scene before the first picture. On success it reports
+`Ray restored view` before processing further input. An invalid file
+keeps the old scene. An invalid pose opens the requested scene at its
+default camera, reports a rejection and sends no restoration receipt.
+Use separate `scene` and `restore-view` commands with older versions.
+
 When a focus preview ends, a retained Vulkan device can carry the last
-completed adaptive exposure into the first `restore-view` in the next
-scene. The restore must arrive within the first 120 frames and match
+completed adaptive exposure into `scene-view` or the first `restore-view`
+in the next scene. The restore must arrive within the first 120 frames and match
 the epoch, world pose, frame, image size, lens, metering mode and stops.
 The submitted focus must match in identity, scale, pose, applied light,
 decoded surface and ring data. Other bodies and the apparent size of

@@ -375,7 +375,9 @@ int main(int argc, char** argv) {
     CHECK(complete("help expos").first == "help exposure" && complete("hel").first == "help " && complete("walk o").first == "walk o" && complete("zz").first == "zz");
 
     // of the names of scenes, from their start or else from any part
-    CHECK(complete("scen").first == "scene " && complete("scene pendant-").first == "scene pendant-tour" && complete("scene pendant-").second.empty());
+    CHECK(complete("scen").first == "scene" && complete("scene").second == (std::vector<std::string>{"scene", "scene-view"}));
+    CHECK(typedAs("scene-view 'orbital view.scene' YmE", {"scene-view","orbital view.scene","YmE"}));
+    CHECK(complete("scene pendant-").first == "scene pendant-tour" && complete("scene pendant-").second.empty());
     CHECK(complete("scene pendant").first == "scene pendant" && complete("scene pendant").second == (std::vector<std::string>{"pendant", "pendant-tour"}));
     CHECK(complete("scene meadow").first == "scene cornell-meadow" && complete("scene zzz").first == "scene zzz" && complete("scene pendant x").first == "scene pendant x");
     CHECK(complete("scene -drop").first == "scene -drop" && complete("scene -drop").second == (std::vector<std::string>{"dragon-drop", "gem-drop"}));

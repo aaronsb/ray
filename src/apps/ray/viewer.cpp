@@ -37,7 +37,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         shown->setDispersion(settings.dispersion.value_or(scene->physics.dispersion));
         shown->setExposure(session.exposure(), session.adapts(), session.centered());
         shown->showStats(session.statsShown());
-        shown->setScene(session.path, std::move(scene));
+        shown->setScene(session.path, std::move(scene), {}, session.launchRestore);
         shown->requestUpdate();
         return true;
     };
@@ -99,7 +99,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
 
         // Set scene file if specified
         const float spread = settings.dispersion.value_or(scene->physics.dispersion);
-        window.setScene(session.path, std::move(scene), start);
+        window.setScene(session.path, std::move(scene), start, session.launchRestore);
         window.setMappingRequest(requestedMapping);
 
         window.setRefinementBudget(settings.budgetMs);
@@ -348,7 +348,10 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             if (navigation) window.renderer()->navigationOverlay(true);
             if (!hudBackground.isEmpty()) window.renderer()->setHud(hudBackground);
             if (!hudMode.isEmpty()) window.renderer()->setHud(hudMode);
-            if (settings.walk && window.renderer()->here().land) {
+            // stdin stays blocked until the first restored frame has its
+            // receipt. The requested navigation mode wins over --walk.
+            if (const auto restored = window.renderer()->openingView()) session.viewRestored(*restored);
+            else if (settings.walk && window.renderer()->here().land) {
                 if (hudMode.isEmpty()) window.renderer()->setHud("full");
                 window.setWalking(true);
             }

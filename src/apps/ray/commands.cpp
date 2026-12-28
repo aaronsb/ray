@@ -255,6 +255,8 @@ const std::vector<Command>& table() {
 
         {"scene", "files", "Change the scene", "Open a scene by its name or a part of it, or list the scenes.", {optional(scene())}, "scene pendant", {}, nullptr,
          "A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one."},
+        {"scene-view", "files", "Open at a saved view", "Open a scene with a restore-view token applied before the first picture.",
+         {word("FILE",1),word("TOKEN",1)}, "scene-view pendant TOKEN"},
         {"set", "files", "Set a variable", "Set a variable of the scene, or a choice by its number from 0, and rebuild the scene.",
          {word("NAME"), number("VALUE")}, "set radius 1.2"},
         {"reload", "files", "Reload from disk", "Load the scene again from its files.", {}, "reload", {{"Ctrl+R", "reload"}}},

@@ -53,7 +53,8 @@ class SceneSession : public QMainWindow {
     bool guest = false; // in the window of another program, whose keys are not for us
     std::function<void(const QString&)> told; // takes what would go to the terminal
     const QString& whyNot() const { return refused; } // the last command or scene did not work
-    bool open(QString file);
+    bool open(QString file, QString token = {});
+    QString launchRestore; // only while creating the requested scene
     bool preview(const Values& overrides = {});
     bool save(bool saveAs = false);
     void reportFrame(const QString& title);

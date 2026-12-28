@@ -282,6 +282,7 @@ public:
     QString renderedView() const;
     bool queueEpoch(const QJsonArray& args, int patience, QString& reason);
     bool restoreView(const QString& token, QString& reason);
+    std::optional<bool> openingView() const { return m_openingView; }
     QString whereAmI() const;
     QString siteSample() const;
     bool standpoint(bool on);
@@ -349,6 +350,7 @@ private:
     CameraSample view() const;
     QJsonObject describeView(const CameraSample&, bool rendered) const;
     std::optional<CameraSample> m_submitted, m_restore;
+    std::optional<bool> m_openingView; // reported before accepting commands
     void applyView(VkCommandBuffer cmd);
     qint64 m_sceneSerial;
     std::optional<double> m_epochSeconds, m_sceneEpochSeconds; // the latter only during preview
@@ -995,11 +997,13 @@ public:
 
     // Scene file path (empty = use default scenes/showcase/demo.scene)
     void setScene(const QString& path, std::unique_ptr<parametric::SceneData> scene,
-                  std::optional<parametric::SceneData::Viewpoint> launch = {}) {
+                  std::optional<parametric::SceneData::Viewpoint> launch = {}, QString token = {}) {
+        m_launchRestore = std::move(token);
         m_scenePath = path;
         m_scene = std::move(scene);
         m_launchView = launch;
     }
+    QString takeLaunchRestore() { return std::exchange(m_launchRestore, {}); }
     std::optional<parametric::SceneData::Viewpoint> takeLaunchView();
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
     void countFrames() { m_countFrames = true; }
@@ -1076,6 +1080,7 @@ private:
     bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
+    QString m_launchRestore;
     std::optional<parametric::SceneData::Viewpoint> m_launchView;
     bool m_spinOnStart = false;
     bool m_countFrames = false, m_showStats = false;

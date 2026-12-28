@@ -977,6 +977,14 @@ void RayRenderer::startNextFrame() {
     // A frame-counted still gets a reproducible 60 Hz clock. Ignore time
     // spent suspended or compiling when the interactive meter resumes.
     m_meterMicros = m_capturePending || !m_lastFrameTime ? 16667u : uint32_t(std::clamp(interval * 1000., 0., 50000.));
+    // A scene-view request supplies the very first camera. A separate
+    // restore-view would have to wait for the opening frame's receipt.
+    if (!m_totalFrames) {
+        const auto token = static_cast<RayWindow*>(m_window)->takeLaunchRestore();
+        QString reason;
+        if (!token.isEmpty() && !restoreView(token, reason))
+            qWarning("Rejected scene command: %s", qPrintable(reason));
+    }
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool restoring = m_restore.has_value();
     const bool advance = !restoring && !m_bakeView && m_exportPath.isEmpty();
@@ -1124,8 +1132,9 @@ void RayRenderer::startNextFrame() {
     }
     if (restoring) {
         m_restore.reset();
-        emit static_cast<RayWindow*>(m_window)->viewRestored(
-            m_submitted && m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) == VK_SUCCESS);
+        const bool completed = m_submitted && m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) == VK_SUCCESS;
+        if (m_totalFrames == 1) m_openingView = completed;
+        else emit static_cast<RayWindow*>(m_window)->viewRestored(completed);
     }
     m_frameLog.step("between"); // until the next frame, in whose line it shows
     // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU,

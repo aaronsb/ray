@@ -19,6 +19,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSocketNotifier>
@@ -83,8 +84,8 @@ bool SceneSession::postpone(std::function<void()> wish) {
     return true;
 }
 
-bool SceneSession::open(QString file) {
-    if (postpone([this, file] { open(file); })) return true;
+bool SceneSession::open(QString file, QString token) {
+    if (postpone([this, file, token] { open(file,token); })) return true;
     if (!confirmDiscard())
         return false;
     QString text = untitledSource;
@@ -95,6 +96,7 @@ bool SceneSession::open(QString file) {
             return error(source.errorString());
         text = QString::fromUtf8(source.readAll());
     }
+    QScopedValueRollback<QString> opening(launchRestore, std::move(token));
     if (!render(file, text, {})) {
         // Keep the source editable when a broken file is opened at startup.
         if (!editor || window)
@@ -327,7 +329,7 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload")
         return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
-    if (op == "scene") {
+    if (op == "scene" || op == "scene-view") {
         const QDir root(QStringLiteral(RAY_SCENE_DIR));
         if (args.size() == 1) {
             const auto list = sceneList(root, path, columns ? columns() : 100);
@@ -340,7 +342,8 @@ bool SceneSession::command(const QJsonArray& args) {
         if (const auto now = here ? here() : commands::Here{}; now.exporting) return refuse(commands::noEffect(args, now));
         const auto found = findScene(args[1].toString(), root, tr("Type scene for the list."));
         if (found.file.isEmpty()) return refuse(found.problem);
-        return open(found.file) || refuse(tr("%1 did not open, and the scene stays as it was.").arg(found.file));
+        const auto token = op == "scene-view" ? args[2].toString() : QString();
+        return open(found.file, token) || refuse(tr("%1 did not open, and the scene stays as it was.").arg(found.file));
     }
     if (op == "copy-address") {
         const auto text = address ? address() : QString();
