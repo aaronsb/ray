@@ -517,6 +517,17 @@ A separate low leaf area channel in the canopy map reduces diffuse
 sky light on the ground under nearby groups. It fades from 45 m to
 120 m and leaves direct sunlight and lamp intensity alone.
 
+At walking range the meadow path resolves the averaged grass palette
+into earth, mineral grains, turf and fallen blades. The low leaf area
+channel determines the local mix. A thin stand exposes more earth.
+World coordinates keep the marks anchored and the projected pixel
+footprint filters them. The effect fades between 24 and 48 m and
+vanishes at a footprint of 5 cm. It adds no collision shapes or roots.
+
+This is an appearance estimate. A gap can reflect the placement budget
+or the finite survey. Use the provider observations to assess habitat
+suitability. The shading carries no evidence about soil composition.
+
 Small meshes rest at their authored roots while
 trunks extend into the ground by up to 10 cm. The underlying palette
 remains procedural. At walking range, Ray shades fallen leaves under
