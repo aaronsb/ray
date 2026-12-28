@@ -1,6 +1,7 @@
 #include "live_land.h"
 #include "land_solids.h"
 #include "forest_density.h"
+#include "fragments.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -155,6 +156,10 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
+    if (ball && ball->fragments) {
+        fragmentPatch = ball->fragments;
+        buildFragments();
+    }
     if (vegetated()) {
         for (const auto& m : Land::models()) isSmall.push_back(m.small());
         firstTree = uint32_t(r.m_meshInstances.size());
@@ -196,6 +201,30 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     }, std::clamp(int(std::thread::hardware_concurrency()) * 3 / 4, 1, 24));
     store->trade(trade = std::max(0.f, qEnvironmentVariable("RAY_TILE_TRADE").toFloat()));
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
+}
+
+// Fixed tile-local meshes live immediately after the ground instances. They
+// have no plant slots, no colliders and no fixed-scene transform to pin the
+// frame. The parent ground slot owns visibility and frame changes.
+void RayRenderer::LiveLand::buildFragments() {
+    using Patch = parametric::FragmentPatch;
+    std::map<Patch::Color, uint32_t> palette;
+    const auto material = [&](const Patch::Color& rgb) {
+        auto [entry, inserted] = palette.emplace(rgb, 0);
+        if (inserted) {
+            Material matte{rgb[0], rgb[1], rgb[2], uint32_t(parametric::MaterialType::Diffuse), 1, 0, 1, 0};
+            entry->second = r.m_materials.add(matte);
+        }
+        return entry->second;
+    };
+    for (const auto& [home, items] : fragmentPatch->tiles) {
+        const auto batch = fragments::build(*planet, home, *fragmentPatch, material);
+        if (!batch.accepted) continue;
+        const auto key = keyOf(Ground, {int(home[0]), 0, home[1], home[2]});
+        fragmentTiles.emplace(key, FragmentTile{uint32_t(r.m_meshInstances.size()), batch.accepted});
+        fragmentsAccepted += batch.accepted;
+        r.m_meshInstances.push_back({"", {}, UINT32_MAX, r.appendLocalMesh(batch.mesh), false});
+    }
 }
 
 WaveClock RayRenderer::LiveLand::seaClock() const {
@@ -681,9 +710,14 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
         r.moveInstances(cmd, first, count);
     }
     if (store) {
-        for (auto* t : store->of(TileStore::Ground))
-            if (t) r.m_meshInstances[groundBase(node(*t))].xform = placed(node(*t), frame);
-        r.moveInstances(cmd, firstGround, groundSlots);
+        for (auto* t : store->of(TileStore::Ground)) {
+            if (!t) continue;
+            const auto& n = node(*t);
+            const auto transform = placed(n, frame);
+            r.m_meshInstances[groundBase(n)].xform = transform;
+            if (const auto* batch = fragmentsOn(n)) r.m_meshInstances[batch->instance].xform = transform;
+        }
+        r.moveInstances(cmd, firstGround, groundSlots + uint32_t(fragmentTiles.size()));
         moveSky(cmd);
         for (auto* t : store->of(TileStore::Trees))
             if (t && t->used + 2 >= now) plantAll(cmd, node(*t));
@@ -1049,6 +1083,10 @@ void RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
     rec.xform = placed(n, frame);
     rec.tile = n.bits();
     r.moveInstances(cmd, groundBase(n), 1);
+    if (const auto* batch = fragmentsOn(n)) {
+        r.m_meshInstances[batch->instance].xform = rec.xform;
+        r.moveInstances(cmd, batch->instance, 1);
+    }
     rebuilt.push_back(&n);
 }
 

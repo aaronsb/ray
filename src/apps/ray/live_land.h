@@ -148,6 +148,12 @@ struct RayRenderer::LiveLand {
     uint32_t skyBase(const Node& n) const { return firstSky + uint32_t(n.slot) * skyEach; }
     const Frame& frameOf(const Node& n) const { return aloft(n.kind) ? sky : frame; }
     uint32_t groundBase(const Node& n) const { return firstGround + uint32_t(n.slot); }
+    struct FragmentTile { uint32_t instance, count; };
+    const FragmentTile* fragmentsOn(const Node& n) const {
+        if (fragmentTiles.empty() || n.tile.level) return nullptr;
+        const auto it = fragmentTiles.find(keyOf(Ground, n.tile));
+        return it == fragmentTiles.end() ? nullptr : &it->second;
+    }
     // The part of a buffer that holds the Gaussians of tiles.
     void lend(SplatLevels::Splat* to, uint32_t first, uint32_t count);
 
@@ -174,6 +180,10 @@ struct RayRenderer::LiveLand {
     bool late = false; // and some close by that should have been there before
 
   private:
+    std::shared_ptr<const parametric::FragmentPatch> fragmentPatch;
+    std::map<uint64_t, FragmentTile> fragmentTiles;
+    uint32_t fragmentsAccepted = 0;
+    void buildFragments();
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;
     std::unordered_set<uint64_t> occupiedForest; // explicit patch leaves and ancestors

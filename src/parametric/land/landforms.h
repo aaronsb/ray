@@ -105,6 +105,7 @@ struct PlanetSpec {
     struct Thermal { float base, normal; }; // absorbed W/m², constant and additional at normal incidence
     std::optional<Thermal> thermal;
     std::optional<GasColumn> gas;
+    std::shared_ptr<const struct FragmentPatch> fragments;
     std::shared_ptr<const struct ScatterPatch> scatter; // placement snapshot, independent of the terrain address
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
     // The angular map and uniform ocean are the two surfaces whose

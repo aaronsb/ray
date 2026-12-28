@@ -1,4 +1,5 @@
 #include "../land/scatter.h"
+#include "../land/fragments.h"
 #include "../land/planet.h"
 #include <QFile>
 #include <QFileInfo>
@@ -22,22 +23,47 @@ std::string idOf(const QJsonObject& object) {
     return id.toStdString();
 }
 
-double number(const QJsonObject& object, const char* key, double lo, double hi) {
-    const auto value = object[key];
+double bounded(const QJsonValue& value, const char* key, double lo, double hi) {
     const auto x = value.toDouble();
     if (!value.isDouble() || !(x >= lo && x <= hi)) throw std::runtime_error(std::string("missing or invalid ") + key);
     return x;
 }
 
+double number(const QJsonObject& object, const char* key, double lo, double hi) {
+    return bounded(object[key], key, lo, hi);
+}
+
+QJsonObject readPatch(const std::string& path, const std::string& kind) {
+    constexpr int maxBytes = 8 * 1024 * 1024;
+    QFile file(QString::fromStdString(path));
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) throw std::runtime_error("cannot open " + kind + " file");
+    const auto bytes = file.read(maxBytes + 1);
+    if (file.error() != QFile::NoError || bytes.size() > maxBytes) throw std::runtime_error("cannot read " + kind + " file within 8 MiB");
+    return QJsonDocument::fromJson(bytes).object();
+}
+
+struct Location {
+    double lambda;
+    Planet::Vec up;
+    Planet::Tile home;
+    double u, v;
+};
+
+Location locate(const QJsonObject& entry) {
+    const double lat = number(entry, "latitudeDeg", -90, 90), lon = number(entry, "longitudeDeg", -180, 180);
+    const double phi = lat * M_PI / 180, lambda = (lon == 180 ? -180 : lon) * M_PI / 180;
+    const double c = std::abs(lat) == 90 ? 0 : std::cos(phi);
+    const Planet::Vec up{c * std::sin(lambda), std::sin(phi), c * std::cos(lambda)};
+    const auto home = Planet::under(up, 0);
+    const auto [u, v] = Planet::within(up, home);
+    return {lambda, up, home, u, v};
+}
+
 } // namespace
 
 std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
-    constexpr int maxBytes = 8 * 1024 * 1024, maxItems = 32768;
-    QFile file(QString::fromStdString(path));
-    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) throw std::runtime_error("cannot open scatter file");
-    const auto bytes = file.read(maxBytes + 1);
-    if (file.error() != QFile::NoError || bytes.size() > maxBytes) throw std::runtime_error("cannot read scatter file within 8 MiB");
-    const auto object = QJsonDocument::fromJson(bytes).object();
+    constexpr int maxItems = 32768;
+    const auto object = readPatch(path, "scatter");
     if (object.size() != 3 || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
@@ -59,12 +85,7 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         if (m == models.end()) throw std::runtime_error("unknown model or variant for " + id);
         const double scale = number(entry, "scale", .01, 2), turn = number(entry, "turnDeg", -360, 360);
         if (m->height * scale > ScatterPatch::maxHeightM) throw std::runtime_error("scaled model exceeds 54 m for " + id);
-        const double lat = number(entry, "latitudeDeg", -90, 90), lon = number(entry, "longitudeDeg", -180, 180);
-        const double phi = lat * M_PI / 180, lambda = (lon == 180 ? -180 : lon) * M_PI / 180;
-        const double c = std::abs(lat) == 90 ? 0 : std::cos(phi);
-        const Planet::Vec up{c * std::sin(lambda), std::sin(phi), c * std::cos(lambda)};
-        const auto home = Planet::under(up, 0);
-        const auto [u, v] = Planet::within(up, home);
+        const auto [lambda, up, home, u, v] = locate(entry);
         auto& tile = patch->tiles[{home.face, home.x, home.z}];
         tile.push_back({id, uint32_t(m - models.begin()), up, home.west() + u, home.north() + v, scale, turn});
     }
@@ -80,6 +101,48 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         });
     }
     patch->supplied = patch->accepted = uint32_t(instances.size());
+    return patch;
+}
+
+std::shared_ptr<const FragmentPatch> readFragments(const std::string& path) {
+    const auto object = readPatch(path, "fragments");
+    if (object.size() != 4 || object["version"].toDouble() != 1 || !object["instances"].isArray())
+        throw std::runtime_error("expected version 1, id, support and instances array");
+    const auto support = object["support"].toString();
+    if (support != "ground" && support != "frozen-sea") throw std::runtime_error("expected ground or frozen-sea support");
+    const auto instances = object["instances"].toArray();
+    if (instances.size() > 4096) throw std::runtime_error("more than 4096 fragments");
+    auto patch = std::make_shared<FragmentPatch>();
+    patch->id = idOf(object);
+    patch->frozen = support == "frozen-sea";
+    patch->supplied = uint32_t(instances.size());
+    std::set<std::string> ids;
+    std::set<FragmentPatch::Color> colors;
+    for (const auto value : instances) {
+        const auto entry = value.toObject();
+        const auto id = idOf(entry);
+        if (!ids.insert(id).second) throw std::runtime_error("duplicate fragment " + id);
+        if (entry.size() != 8) throw std::runtime_error("unexpected field count for " + id);
+        const auto model = entry["model"].toString();
+        if (model != "block" && model != "chip") throw std::runtime_error("unknown fragment model for " + id);
+        const auto [lambda, up, home, u, v] = locate(entry);
+        const auto axes = entry["axesM"].toArray(), color = entry["albedo"].toArray();
+        if (axes.size() != 3 || color.size() != 3) throw std::runtime_error("expected three dimensions and three albedos for " + id);
+        FragmentPatch::Item item{id, model == "chip", up, u, v, lambda, number(entry, "turnDeg", -360, 360),
+                                 number(entry, "burialM", 0, 8)};
+        for (int i = 0; i < 3; ++i) {
+            item.axes[i] = bounded(axes[i], "axesM", .03, 8);
+            item.albedo[i] = float(bounded(color[i], "albedo", 0, 1));
+        }
+        if (item.burial >= item.axes[2]) throw std::runtime_error("burial must be less than height for " + id);
+        colors.insert(item.albedo);
+        if (colors.size() > 64) throw std::runtime_error("more than 64 fragment albedos");
+        auto& tile = patch->tiles[{home.face, home.x, home.z}];
+        if (patch->tiles.size() > 64 || tile.size() >= 800) throw std::runtime_error("fragments exceed 64 tiles or 800 per L0 tile");
+        tile.push_back(item);
+    }
+    for (auto& [home, items] : patch->tiles)
+        std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     return patch;
 }
 

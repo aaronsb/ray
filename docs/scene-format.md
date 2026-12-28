@@ -471,6 +471,54 @@ The camera sample's `terrain.scatter` reports the patch ID, `supplied` and
 offscreen placements. `distant: false` records the absence of coarse stands.
 A terrain address alone does not identify the patch.
 
+### Inert fragments
+
+With `fragment-v1` in the `planet` line of `ray --forms`, a bare scene can
+attach a small, fixed set of pieces without loading plant models.
+
+```lisp
+(include "bare.inc")
+(planet (seed 1) (bare .23 .20 .16) (fragments "site.fragments.json"))
+```
+
+The file lives beside the scene. For example, this block is at the equator
+on the prime meridian.
+
+```json
+{
+  "version": 1, "id": "outcrop", "support": "ground",
+  "instances": [
+    {"id":"b7","model":"block","latitudeDeg":0,"longitudeDeg":0,
+     "axesM":[1.2,0.8,0.6],"turnDeg":25,"burialM":0.18,"albedo":[0.3,0.27,0.21]}
+  ]
+}
+```
+
+The provider chooses every point and linear RGB diffuse albedo. Ray shapes
+a convex `block` or tapered `chip` from the instance ID and model. The three
+dimensions are full lengths in metres along east, north and up before rotation.
+Positive turns run east toward north. The bottom starts `burialM` below the
+rendered triangle at the placement. Only the centre is sampled, so a large
+piece can overhang a slope. `ground` skips wet sites. `frozen-sea` requires
+`ice` and positive sea coverage, and skips sites outside the frozen interface.
+It uses the filled tile, even over a deep bed. Existing radius rules still
+apply, including the nominal radius for frozen seas.
+
+Ray validates the snapshot at load. Use unique instance IDs with the same
+limits as scatter. Latitude is in [−90, 90], longitude in [−180, 180], turn in
+[−360, 360], each axis in [0.03, 8] m, burial in [0, height) and each colour
+channel in [0, 1]. The limits are 8 MiB, 4,096 pieces, 64 distinct float RGB
+triples, 64 occupied level-zero tiles and 800 pieces per tile. A malformed or
+over-budget resource rejects the scene.
+
+Each occupied tile contributes at most one mesh to the local ray tree, with
+up to 32 triangles per piece. Pieces follow their support tile when the frame
+moves. They disappear as a group when the tile coarsens, so ascent can show a
+visible transition. There is no distant representation, fine-grain shading,
+collision or motion for the pieces yet. The camera sample's `terrain.fragments`
+reports the patch ID, support, supplied count, accepted count, count submitted
+with active tiles before visibility tests, and the number of nonempty tiles.
+
 ### Bare ground
 
 From a scene in `scenes/planet`, use the ground palette on its own.

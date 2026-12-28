@@ -2,6 +2,7 @@
 // alone, in the pass that presents the picture. Files are saved from the
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
+#include "../../parametric/land/fragments.h"
 #include "world_tree.h"
 #include "live_fall.h"
 #include "distant_report.h"
@@ -132,6 +133,16 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
+        if (fragmentPatch) {
+            int submitted = 0;
+            for (const auto* n : shown[Ground])
+                if (const auto* batch = fragmentsOn(*n)) submitted += int(batch->count);
+            out["fragments"] = QJsonObject{{"id", QString::fromStdString(fragmentPatch->id)},
+                                            {"support", fragmentPatch->frozen ? "frozen-sea" : "ground"},
+                                            {"supplied", int(fragmentPatch->supplied)}, {"accepted", int(fragmentsAccepted)},
+                                            {"submitted", submitted}, {"tiles", int(fragmentTiles.size())},
+                                            {"distant", false}, {"collision", false}};
+        }
         if (const auto* patch = planet->scatter()) {
             // Active placements before visibility tests, without a GPU readback.
             int trees = 0, small = 0, sketched = 0;

@@ -553,7 +553,10 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         auto add = [&](uint32_t i) { out[count] = t.instances[i], out[count++].mask = mask(i); };
         for (uint32_t i = 0; i < m_land->others; ++i) add(i);
         for (uint32_t i = 0; i < m_falls->count(); ++i) add(m_falls->first + i);
-        for (const auto* n : m_land->shown[LiveLand::Ground]) add(m_land->groundBase(*n));
+        for (const auto* n : m_land->shown[LiveLand::Ground]) {
+            add(m_land->groundBase(*n));
+            if (const auto* batch = m_land->fragmentsOn(*n)) add(batch->instance);
+        }
         if (m_levelPass) for (uint32_t i : t.near) add(i);
         else for (const auto* n : m_land->shown[LiveLand::Forest]) {
             if (n->tile.level) continue;

@@ -18,7 +18,7 @@ inline constexpr const char* sceneForms[] = {
     "local-solid box",
     "material liquid density tension ior",
     "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
-    "planet seed scatter-v1 landforms height-map radius radius-sea-full sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical weather cover cover-zero substance",
+    "planet seed scatter-v1 fragment-v1 landforms height-map radius radius-sea-full sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical weather cover cover-zero substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sea-wind at offset toward speed",
     "spectral-profile emission-wavelength-nm", // live session input

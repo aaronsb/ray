@@ -880,6 +880,7 @@ int main(int count, char** argument) {
                           "canonical frames are explicit and groundless",0);
                     continue;
                 }
+                if (name == "planet" && part == "fragment-v1") part = "fragments";
                 if (name == "planet" && part == "scatter-v1") part = "scatter"; // versioned resource, exercised in scatter_test
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
