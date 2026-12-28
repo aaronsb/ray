@@ -1,6 +1,7 @@
 // The camera on a planet, from the ground to far out: the scene may follow it
 // without a change in the picture, and the mouse turns it the same everywhere.
 #include "../src/apps/ray/place.h"
+#include "../src/apps/ray/cartesian_flight.h"
 #include "../src/apps/ray/ray_camera.h"
 #include <algorithm>
 #include <cstdio>
@@ -59,6 +60,32 @@ Vec levelledIn(double heading, double down) { return {std::cos(down) * std::sin(
 
 int main() {
 #ifndef OTHER_RIG
+    {
+        using Pose = CartesianFlight::Pose;
+        const Vec from{0, 9e7, 0}, to{0, 9e7, -5e12};
+        const auto a = *Pose::from(from, {0, 0, 1}, {1, 0, 0}, 24);
+        const auto b = *Pose::from(to, {1, 0, 0}, {0, 0, 1}, 50);
+        auto path = *CartesianFlight::plan(a, b, 1);
+        RayCamera camera;
+        camera.stand(LandFrame::above(from), from, {0, 0, 1}, {0, 1, 0});
+        for (int i = 0; i < 5; ++i) path.advance(.1).apply(camera);
+        check(camera.world() == Vec{0, 9e7, -2.5e12} && between(camera.worldForward(), {0, 0, -1}) < 1e-12,
+              "midflight faces travel even when leaving backwards");
+        const auto held = *Pose::from(camera.world(), camera.worldForward(), camera.worldUp(), 24./camera.filmScale);
+        RayCamera restored;
+        restored.stand(LandFrame::above(held.position), to, {1, 0, 0}, {0, 1, 0});
+        CartesianFlight::plan(a, held, 0)->advance(0).apply(restored);
+        check(restored.world() == camera.world() && between(restored.worldForward(), camera.worldForward()) < 1e-12 &&
+              between(restored.worldUp(), camera.worldUp()) < 1e-12 && restored.filmScale == camera.filmScale,
+              "restored world pose retains roll and lens across a different local frame");
+        auto resumed = *CartesianFlight::plan(held, b, .5);
+        for (int i = 0; i < 5; ++i) resumed.advance(.1).apply(restored);
+        check(resumed.progress() == 1 && restored.world() == to && between(restored.worldForward(), {1, 0, 0}) < 1e-12 &&
+              between(restored.worldUp(), {0, 0, 1}) < 1e-12, "resumed path reaches the requested pose");
+        const auto opposite = *Pose::from({0, -9e7, 0}, {1, 0, 0}, {0, 0, 1}, 24);
+        check(!CartesianFlight::plan(a, opposite, 2) && CartesianFlight::plan(a, opposite, 0) &&
+              !Pose::from(to, {1, 0, 0}, {-1, 0, 0}, 24), "reject singular routes and degenerate orientations");
+    }
     {
         const Vec pivot{1.2e9, 4e7, -2e8};
         RayCamera camera;

@@ -4300,11 +4300,13 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 
 bool RayRenderer::viewpoint(const std::string& name) {
     if (name == "home") {
+        cancelJourney();
         m_camera = m_initialCamera;
         if (m_land) m_land->cameraFromStart();
     } else {
         auto it = m_viewpoints.find(name);
         if (it == m_viewpoints.end()) return false;
+        cancelJourney();
         applyCamera(it->second.camera);
         m_camera.filmScale = 24.f / it->second.focalLength;
     }

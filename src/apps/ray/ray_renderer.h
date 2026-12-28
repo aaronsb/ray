@@ -203,6 +203,8 @@ public:
     std::optional<Spot> spot() const;
     // The remark says why not, or what to know about the place.
     bool goTo(const Place& to, std::string* remark = nullptr, bool ease = false, bool surface = false);
+    bool goPose(const RayCamera::Vec& at, const RayCamera::Vec& forward, const RayCamera::Vec& up,
+                double focalMm, double seconds, QString& remark);
     bool cancelJourney();
     bool travelling() const;
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
@@ -258,6 +260,7 @@ public:
     void setMappingRequest(const QString& name);
     QJsonObject cameraReport() const;
     QString whereAmI() const;
+    QString siteSample() const;
     bool standpoint(bool on);
     void highlight(const QString& name);
     void selectGuide(const QString& id);

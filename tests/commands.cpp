@@ -192,6 +192,8 @@ int main(int argc, char** argv) {
     // Things to drop have names, or follow each other.
     for (const char* thing : {"ball", "box", "teapot", "lamp", "nothing"}) CHECK(refusal({"drop", thing}).isEmpty());
     for (const char* thing : {"ball", "box", "teapot", "lamp"}) CHECK(refusal({"toss", thing}).isEmpty());
+    CHECK(typedAs("pose 1e9 2 3 0 0 -1 0 1 0 30", {"pose", 1e9, 2, 3, 0, 0, -1, 0, 1, 0, 30}));
+    CHECK(refusedWith("pose 0 1 2 0 0 -1 0 1 0 30 -1", "SECONDS must be"));
     CHECK(typedAs("drop", {"drop"}) && typedAs("drop box", {"drop", "box"}) && typedAs("throw", {"throw"}));
     CHECK(refusedWith("drop moon", "ball, box, teapot, lamp or nothing") && refusedWith("toss nothing", "ball, box, teapot or lamp") && typedAs("toss", {"toss"}) && refusedWith("drop ball box", "no more than 1 value") && refusedWith("throw ball", "takes no values"));
     CHECK(noEffect({"drop"}, {}) == "drop works only on a land." && noEffect({"throw"}, {}) == "throw works only on a land." && noEffect({"bodies"}, {}) == "bodies works only on a land.");
@@ -349,7 +351,7 @@ int main(int argc, char** argv) {
         }
         for (int width : {40, 80, 100})
             for (const auto& text : {everything(width), help("help", width), help("help exposure", width)})
-                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride"));
+                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")));
     }
 
     // The block of keys

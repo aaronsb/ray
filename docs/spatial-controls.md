@@ -120,3 +120,47 @@ Use `whereami` or the JSONL beside a movie to compare `spectralMapping`
 with `requestedSpectralMapping` when present. Check `exposureMode`,
 `exposureStops` and the lens at the same pose before comparing colors.
 A request alone supplies no evidence of an infrared or ultraviolet image.
+
+## Fly through an empty frame
+
+A scene with a planet frame and ground turned off can also carry a free
+Cartesian camera. In Ray's console, try the following sequence one line at
+a time. Issue the stop while the camera is moving.
+
+```text
+pose 0 90000000 0 1 0 0 0 1 0 30
+pose 0 90000000 -1000000000 0 0 -1 0 1 0 30 10
+stop-flight
+whereami
+```
+
+The arguments are world XYZ, the forward vector, the up vector, focal
+length in millimetres and an optional duration in camera seconds. Omit
+the duration to restore a pose immediately. A timed move follows a
+straight line with eased speed, turns to face the path and blends into
+the requested orientation and lens at arrival. Escape stops in place.
+Forward and up must be independent. A timed path must stay at least one
+scene unit from the frame origin because the local drawing frame still
+requires a radial direction.
+
+Use `position`, `forward`, `up` and `focalLengthMm` from `whereami` to
+restore the same view in this scene, including roll. These vectors use
+world axes even as Ray shifts its drawing origin. The host owns the
+conversion to physical coordinates and persistence across scenes. The
+live report marks this frame with `cartesian` and omits the geographic
+address. At the end of a timed move Ray emits `Ray coast` followed by
+that JSON report and an `arrived` flag, false on interruption. The
+ordinary recording and barrier commands observe this same camera.
+
+## Inspect the local ground
+
+On spherical terrain, `site-sample` returns one JSON object containing
+`camera` (the live `whereami` reading) and `terrain`. The center lies
+below the camera. The four other points are 100 metres away along the
+local north, east, south and west directions. Each point carries ground
+height above the reference sphere (`groundM`) and static water depth
+(`depthM`). The terrain record also gives the sampling radius, detail
+scale, reference radius in metres and simulated gravity in m/s². This
+reads the procedural surface once per command with no image readback.
+For a scene without spherical ground, `terrain.none` explains why the
+sample is unavailable.

@@ -4,11 +4,14 @@
 #include "spatial_hud.h"
 #include <QCursor>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QStyleHints>
 #include <algorithm>
 #include <iterator>
+#include <utility>
 #include <map>
 
 // The first-person camera. The walker collides with the scene; this file
@@ -29,14 +32,15 @@ void RayRenderer::turn(float degrees) {
     markCameraMotion();
 }
 
-std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place() : std::nullopt; }
+std::optional<Place> RayRenderer::place() const { return m_land && !m_land->cartesian ? m_land->place() : std::nullopt; }
 
-std::optional<Spot> RayRenderer::spot() const { return m_land ? m_land->spot() : std::nullopt; }
+std::optional<Spot> RayRenderer::spot() const { return m_land && !m_land->cartesian ? m_land->spot() : std::nullopt; }
 
-bool RayRenderer::travelling() const { return m_land && m_land->journey.has_value(); }
+bool RayRenderer::travelling() const { return m_land && (m_land->journey || m_land->crossing); }
 
 bool RayRenderer::cancelJourney() {
     if (!travelling()) return false;
+    const auto crossing = std::exchange(m_land->crossing, {});
     m_land->journey.reset();
     if (m_walking) {
         m_walkInput = {}, m_walkSpeed = {}, m_roll = 0;
@@ -45,7 +49,7 @@ bool RayRenderer::cancelJourney() {
         m_walkWaits.reset();
         const auto eye = m_camera.position();
         // Let the local ground catch up before asking the walker for a floor.
-        if (m_camera.frame() && (std::hypot(eye.x(), eye.z()) > 50000 || eye.y() < -50000) &&
+        if (m_ground && m_camera.frame() && m_land->movable() && (std::hypot(eye.x(), eye.z()) > 50000 || eye.y() < -50000) &&
             !qEnvironmentVariableIsSet("RAY_FIXED_FRAME") && m_bakeViews <= 1) {
             m_walkWaits = m_camera.frame()->at;
             m_waitToHover = true;
@@ -53,6 +57,39 @@ bool RayRenderer::cancelJourney() {
         } else startWalker(true);
     }
     walkFromHere();
+    if (crossing && crossing->seconds > 0) {
+        auto report = cameraReport();
+        report["arrived"] = crossing->progress() >= 1;
+        qInfo("Ray coast %s", QJsonDocument(report).toJson(QJsonDocument::Compact).constData());
+    }
+    m_window->requestUpdate();
+    return true;
+}
+
+bool RayRenderer::goPose(const RayCamera::Vec& at, const RayCamera::Vec& forward, const RayCamera::Vec& up,
+                         double focalMm, double seconds, QString& remark) {
+    if (!m_land || m_ground || !m_camera.frame()) {
+        remark = "A Cartesian pose needs a world frame without ground.";
+        return false;
+    }
+    using Pose = CartesianFlight::Pose;
+    const auto start = Pose::from(m_camera.world(), m_camera.worldForward(), m_camera.worldUp(), 24./m_camera.filmScale);
+    const auto finish = Pose::from(at, forward, up, focalMm);
+    if (!start || !finish) {
+        remark = "Keep one unit from the origin and supply independent forward and up directions.";
+        return false;
+    }
+    const auto flight = CartesianFlight::plan(*start, *finish, seconds);
+    if (!flight) {
+        remark = "A flight must stay at least one unit from the frame origin.";
+        return false;
+    }
+    cancelJourney();
+    setOrbitSpeed(0);
+    if (!m_walking) m_tracksPaused = true;
+    m_walkWaits.reset();
+    m_waitToHover = false;
+    m_land->begin(*flight);
     m_window->requestUpdate();
     return true;
 }
@@ -193,7 +230,9 @@ void RayRenderer::advanceWalk(double seconds) {
         // there is known, and until then that place is far below a floor that
         // would throw the walker out into space.
         const auto eye = m_walker->eye();
-        if (m_camera.frame() && std::hypot(eye.x, eye.z) > 5e4f) m_walkWaits = m_camera.frame()->at;
+        if (m_camera.frame() && m_land && m_land->movable() && std::hypot(eye.x, eye.z) > 5e4f &&
+            !qEnvironmentVariableIsSet("RAY_FIXED_FRAME") && m_bakeViews <= 1)
+            m_walkWaits = m_camera.frame()->at;
         else if (m_land) startWalker(); // in the air or on foot, as one arrives
     }
     if (m_walkWaits) {

@@ -19,6 +19,10 @@ int main() {
     const LandFrame start = LandFrame::above(Planet::start);
     for (const Vec& place : {Planet::start, Vec{r, 0, 0}, Vec{0, r, 0}, Vec{0, -r, 0}, Vec{3, r, 1}, Vec{-r, r, r}}) {
         const auto f = LandFrame::above(place);
+        CHECK(f.withinColumn(f.toWorld({100, 5000000, -100})));
+        CHECK(!f.withinColumn(f.toWorld({40000, 5000000, 40000})));
+        CHECK(!f.withinColumn(f.toWorld({0, -50001, 0})));
+        CHECK(!f.withinColumn(f.toWorld({0, 7000000, 0})));
         // The axes are square to each other, up leads away from the center.
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j) CHECK(std::abs(land_math::dot(f.axis[i], f.axis[j]) - (i == j)) < 1e-12);

@@ -592,6 +592,8 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 // The scene file knows only the frame of the start.
 void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
     journey.reset();
+    crossing.reset();
+    cartesian = false;
     if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
     if (planet) r.m_camera.onPlanet(start, frame, eye);
 }
@@ -673,18 +675,20 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
     };
     if (!planet) return no("This scene has no planet.");
     if (to.body != body) return no("This planet is not the one in the address.");
-    if (ease && !movable()) return no("This scene has fixed local geometry. Use goto for nearby views.");
     if (surface) {
         if (!r.m_ground) return no("This view has no ground to land on.");
         const auto up = unit(to.world());
         const auto water = planet->water(up, 2, false);
         to.height = water.wet() ? water.level + 30. : planet->height(up, 2) + 2.;
     }
-    const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
-    if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
+    const Vec at = to.world();
+    if (!movable() && (!start.withinColumn(at) || (ease && !start.withinColumn(camera()))))
+        return no("Fixed local geometry permits flight within 50 km sideways and up to one planet radius above the origin.");
     const double ground = planet->height(unit(at), 2), deep = std::max(ground, planet->seaLevel()) - to.height;
     if (remark && deep > .05 && ground < planet->seaLevel()) *remark = "This address is " + Spot::length(deep) + " below the surface of the sea, so the view is from under it.";
     else if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
+    if (crossing) r.cancelJourney();
+    cartesian = false;
     if (ease) {
         if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
         r.m_walkWaits.reset();
@@ -697,7 +701,23 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
     return true;
 }
 
+void RayRenderer::LiveLand::begin(CartesianFlight flight) {
+    if (std::exchange(going, {})) emit static_cast<RayWindow*>(r.m_window)->arrived();
+    cartesian = true;
+    crossing = flight;
+    if (!flight.seconds) fly(0);
+}
+
 void RayRenderer::LiveLand::fly(double seconds) {
+    if (crossing) {
+        const auto pose = crossing->advance(seconds);
+        pose.apply(r.m_camera);
+        r.m_render.focalLength = float(pose.focalMm);
+        r.markCameraMotion();
+        if (crossing->progress() >= 1) r.cancelJourney();
+        else r.m_window->requestUpdate();
+        return;
+    }
     auto p = journey->advance(seconds);
     const bool landed = journey->progress() >= 1;
     if (!landed && r.m_ground && p.height < 15000) {

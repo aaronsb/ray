@@ -73,6 +73,14 @@ struct LandFrame {
     // the ball since the start.
     LandFrame blown(const Vec& around, double angle) const;
     static LandFrame above(const Vec& place);
+    // Fixed local objects cannot follow a new origin. Allow climbing over
+    // this patch up to one planet radius, while keeping sideways travel
+    // and excursions below the tangent plane within the local 50 km budget.
+    bool withinColumn(const Vec& world) const {
+        const auto p = toScene(world);
+        return p.y() <= parametric::Planet::radius &&
+               std::hypot(p.x(), std::min(0.f, p.y()), p.z()) <= 50000;
+    }
     QVector3D turned(const Vec& v) const;
     QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
     Vec toWorld(QVector3D scene) const;

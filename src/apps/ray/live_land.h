@@ -1,4 +1,5 @@
 #pragma once
+#include "cartesian_flight.h"
 #include "cloud_map.h"
 #include "ground_split.h"
 #include "land_frame.h"
@@ -101,11 +102,15 @@ struct RayRenderer::LiveLand {
     // Where the camera is on a planet, and a jump to another place with the next
     // frame. False when the scene has to stay where it is. The remark says why, or
     // what to know about the place.
+    bool movable() const; // the origin can follow the camera
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
     Vec camera() const; // on the planet, and it may have moved since the last frame
     bool go(const Place& to, std::string* remark, bool ease = false, bool surface = false);
     std::optional<Journey> journey;
+    std::optional<CartesianFlight> crossing;
+    bool cartesian = false;
+    void begin(CartesianFlight flight);
     void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
@@ -250,7 +255,6 @@ struct RayRenderer::LiveLand {
     bool again = false;        // new maps are due, whatever the camera does
     std::optional<Place> going;
     std::string body;          // its name in an address
-    bool movable() const;      // nothing holds the scene to its start
     void arrive(VkCommandBuffer cmd);
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun, cloudSun;

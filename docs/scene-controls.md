@@ -234,6 +234,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
 | `goto ADDRESS` | `["goto","1@43.6907387,-10.0435876,500.06,7.59,-5.67"]` | Go to a place on the planet and look the same way as there. An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk. Works only on a planet. |
 | `fly-to ADDRESS [LANDING]` | `["fly-to","1@43,-10,500,0,-12"]` | Follow a curved route on this planet. Escape stops here. Append surface to end above the local ground or sea. The route uses camera time and keeps the command line available. Works only on a planet. |
+| `pose X Y Z FX FY FZ UX UY UZ FOCAL [SECONDS]` | `["pose",0,90000000,0,0,0,-1,0,1,0,30,6]` | Set the world position, forward and up vectors and focal length in millimetres. Requires a planet frame without ground. Append a duration to turn and fly there. Escape stops here. X, Y and Z are numbers from -1e+15 to 1e+15. FX, FY, FZ, UX, UY and UZ are numbers from -2 to 2. FOCAL is a number from 5 to 500. SECONDS is a number from 0 to 3600, and may be left out. |
 | `stop-flight` | `["stop-flight"]` | Keep the current camera pose during a flight. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
@@ -242,6 +243,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `barrier TOKEN` | `["barrier","ready"]` | Echo a token after earlier viewer commands have returned. |
 | `overlay LAYER on/off` | `["overlay","standpoint",true]` | Choose navigation for pose and timecode or standpoint for surface regions. |
 | `whereami` | `["whereami"]` | Print the live camera frame, position, orientation, field of view and lens as JSON. |
+| `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
 | `stats [on/off]` | `["stats",true]` | Show the running figures in the upper right corner of the picture, or take them away. Without a value it switches over. Saved pictures never have them. |
@@ -296,7 +298,14 @@ A saved picture is the last frame that was drawn. When a command has come since,
 
 Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the name of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. The name is the seed, such as `1`, and more if the scene says more of its planet, such as `3-plates-count12-sea0.6`, see [continents and seas](landforms.md#what-a-scene-can-say). A PNG that Ray saves on a planet carries the address in its text field `Place`.
 
-`goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. A scene with things of its own, such as spheres, stays at its start, so there `goto` reaches 50 km and no more. An address below the ground is accepted, with a warning.
+`goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. An address below the ground is accepted, with a warning.
+
+When a scene has fixed local geometry, Ray keeps the original tangent frame.
+You can walk outside and use `fly-to` to climb straight into orbit. Keep
+both endpoints within 50 km of the frame origin in the horizontal plane
+and at most one planet radius above it. Below that plane the 50 km limit
+counts vertical distance too. The same limits apply to the destination
+of `goto`. Choose a scene with movable terrain for longer lateral journeys.
 
 ## Show a live scene as splats
 

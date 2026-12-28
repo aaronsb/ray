@@ -13,11 +13,12 @@ inline std::string number(double value, int digits = 1) {
 }
 inline std::vector<stats::Row> rows(Mode mode, const std::optional<Place>& at, const Place::Vec& eye,
                                     const Journey* route, bool walking, bool room,
-                                    const std::vector<stats::Row>& location = {}) {
+                                    const std::vector<stats::Row>& location = {}, std::optional<double> progress = {}) {
     std::vector<stats::Row> out;
     if (mode == Off) return out;
-    if (route) {
-        out.push_back({"Flight", number(route->progress()*100, 0) + "%"});
+    if (route) progress = route->progress();
+    if (progress) {
+        out.push_back({"Flight", number(*progress*100, 0) + "%"});
         out.push_back({"Stop here", "Esc", true});
     }
     if (!location.empty()) out.insert(out.end(),location.begin(),location.end());
@@ -31,7 +32,7 @@ inline std::vector<stats::Row> rows(Mode mode, const std::optional<Place>& at, c
     if (mode >= Full) {
         out.push_back({"Change HUD", "F11", false, true});
         if (!room && !walking) out.push_back({"Walk", "F7"});
-        if (walking && !route) out.push_back({"Move", "W A S D"});
+        if (walking && !progress) out.push_back({"Move", "W A S D"});
         if (at) out.push_back({"Copy address", "F3"});
     }
     if (mode == Maximum) {

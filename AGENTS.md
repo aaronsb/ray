@@ -22,3 +22,9 @@ fallbacks to the caller.
   for automated journeys, recording and clip review. Use a fixed pose and
   light for comparisons. Keep the movie, camera log and clean image together
   outside Git. Update command help and the guide when behavior changes.
+
+For Cartesian motion, test the groundless frame with `pose` and
+`stop-flight`. Check both direction vectors, the lens and the held position
+in the camera log. Keep route identity and persistence in the caller.
+Use `site-sample` for local terrain measurements. Preserve direct scene
+loading when no catalogue, application session or GUI controls are present.

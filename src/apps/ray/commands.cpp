@@ -128,6 +128,13 @@ const std::vector<Command>& table() {
         {"fly-to", "view", "Fly to an address", "Follow a curved route on this planet. Escape stops here.",
          {address(), optional(landing())}, "fly-to 1@43,-10,500,0,-12", {}, &planet,
          "Append surface to end above the local ground or sea. The route uses camera time and keeps the command line available."},
+        {"pose", "view", "Cartesian pose", "Set the world position, forward and up vectors and focal length in millimetres.",
+         {number("X", -1e15, 1e15), number("Y", -1e15, 1e15), number("Z", -1e15, 1e15),
+          number("FX", -2, 2), number("FY", -2, 2), number("FZ", -2, 2),
+          number("UX", -2, 2), number("UY", -2, 2), number("UZ", -2, 2),
+          number("FOCAL", 5, 500), optional(number("SECONDS", 0, 3600))},
+         "pose 0 90000000 0 0 0 -1 0 1 0 30 6", {}, nullptr,
+         "Requires a planet frame without ground. Append a duration to turn and fly there. Escape stops here."},
         {"stop-flight", "view", "Stop here", "Keep the current camera pose during a flight.", {}, "stop-flight", {}, &planet},
         {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
          {}, "copy-address", {{"F3", "copy address"}}, &planet},
@@ -146,6 +153,8 @@ const std::vector<Command>& table() {
          {word("LAYER"),onOff()}, "overlay standpoint on"},
         {"whereami", "view", "Camera pose", "Print the live camera frame, position, orientation, field of view and lens as JSON.",
          {}, "whereami"},
+        {"site-sample", "view", "Terrain sample", "Read camera and five terrain heights within 100 m below the observer as JSON.",
+         {}, "site-sample"},
         {"highlight", "view", "Highlight a body", "Select a named distant body without moving. Omit the name to clear.",
          {optional(word("NAME"))}, "highlight p12"},
         {"hud", "view", "Camera HUD", "Cycle the camera readout and control hints.",
@@ -269,7 +278,7 @@ QString range(const Argument& a) {
     if (a.type == Type::Switch) return "on or off";
     if (a.type == Type::Word) return a.ending ? "a file that ends in " + text(a.ending) : QString();
     const QString kind = a.type == Type::Whole ? "a whole number" : "a number";
-    const bool low = std::isfinite(a.least), high = std::isfinite(a.most) && a.most < maxInt;
+    const bool low = std::isfinite(a.least), high = std::isfinite(a.most) && (a.type != Type::Whole || a.most < maxInt);
     const auto least = a.least == positive ? QString("more than 0") : plain(a.least);
     const auto most = plain(a.most);
     const bool below = high && most.toDouble() > a.most; // the number itself does not belong to it

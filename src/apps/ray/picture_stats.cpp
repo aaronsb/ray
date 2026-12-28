@@ -79,7 +79,13 @@ QJsonObject RayRenderer::cameraReport() const {
     if (!m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
     if (!exposureWords().isEmpty())
         result["exposureMode"] = !m_eyeAdapts ? "fixed" : m_centered ? "camera" : "eye";
-    if (const auto at = place()) {
+    if (m_land && m_land->cartesian) {
+        result["cartesian"] = true;
+        // The film scale is a float. Keep both end stops valid when replayed.
+        for (const double stop : {5., 500.})
+            if (film == float(24./stop)) result["focalLengthMm"] = stop;
+        if (m_land->crossing) result["progress"] = m_land->crossing->progress();
+    } else if (const auto at = place()) {
         result["address"] = QString::fromStdString(at->text());
         result["latitudeDeg"] = at->latitude;
         result["longitudeDeg"] = at->longitude;
@@ -135,6 +141,33 @@ static void drawNavigation(guides::Canvas& canvas, const QJsonObject& pose, qint
     double y = height-12.-11*s*rows.size();
     for (int i=0; i<rows.size(); ++i,y+=11*s)
         canvas.text({12.,y},rows[i].toStdString(),i ? guides::White : guides::Accent);
+}
+
+// Sample the same deterministic source as the walker's floor. Use a local
+// tangent basis so a footprint crosses poles and the date line naturally.
+QString RayRenderer::siteSample() const {
+    using parametric::Planet;
+    QJsonObject terrain;
+    if (const auto here = place(); m_ground && m_land && m_land->planet && here) {
+        const place_math::Axes axes(*here);
+        const auto& planet = *m_land->planet;
+        constexpr double radius = 100., cell = 2.;
+        const auto sample = [&](double east, double north) {
+            const auto angle = std::hypot(east,north) / Planet::radius;
+            Planet::Vec point{};
+            for (int i = 0; i < 3; ++i)
+                point[i] = Planet::radius * (std::cos(angle) * axes.up[i] +
+                    std::sin(angle) * (east * axes.east[i] + north * axes.north[i]) / radius);
+            const auto water = planet.water(point,cell,false);
+            return QJsonObject{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
+        };
+        terrain = {{"radiusM",radius},{"cellM",cell},{"referenceRadiusM",Planet::radius},
+                   {"gravityMps2",m_land->gravity},{"center",sample(0,0)},
+                   {"east",sample(radius,0)},{"west",sample(-radius,0)},
+                   {"north",sample(0,radius)},{"south",sample(0,-radius)}};
+    } else terrain["none"] = "No spherical terrain in this view.";
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"camera",cameraReport()},{"terrain",terrain}})
+                             .toJson(QJsonDocument::Compact));
 }
 
 QString RayRenderer::whereAmI() const {
@@ -252,8 +285,10 @@ void RayRenderer::refreshStats() {
                 {"Altitude",guides::distance((distance-focus->radius)*focus->focus)}};
         }
     }
-    auto rows = hud::rows(hud::Mode(m_hudMode), m_ground ? place() : std::nullopt, {eye.x(), eye.y(), eye.z()},
-                          travelling() ? &*m_land->journey : nullptr, m_walking, m_field.room, location);
+    const auto position = m_land && m_land->cartesian ? m_camera.world() : RayCamera::Vec{eye.x(), eye.y(), eye.z()};
+    auto rows = hud::rows(hud::Mode(m_hudMode), m_ground ? place() : std::nullopt, position,
+                          m_land && m_land->journey ? &*m_land->journey : nullptr, m_walking, m_field.room, location,
+                          m_land && m_land->crossing ? std::optional(m_land->crossing->progress()) : std::nullopt);
     if (m_hudMode) {
         const auto active = spectralMapping();
         rows.push_back({"Spectrum",active.toStdString()});
