@@ -96,7 +96,7 @@ int main() {
     CHECK(short_ && short_->body == "1" && short_->longitude == -10.04 && short_->heading == 0);
     CHECK(Place::read("1@1,2,3;time=5"));
     std::string why;
-    for (const char* wrong : {"", "43.7", "43.7,-10", "91,0,0", "0,400,0", "0,0,x", "0,0,0,0,0,0", "0,,0", "0,0,0,0,91", "0,0,nan", "0,0,-5000", "1@1,2,3;!time=5", "1@1,2,3;a=1;!b"}) {
+    for (const char* wrong : {"", "43.7", "43.7,-10", "91,0,0", "0,400,0", "0,0,x", "0,0,0,0,0,0", "0,,0", "0,0,0,0,91", "0,0,nan", "0,0,-10001", "1@1,2,3;!time=5", "1@1,2,3;a=1;!b"}) {
         why.clear();
         CHECK(!Place::read(wrong, &why) && !why.empty());
     }

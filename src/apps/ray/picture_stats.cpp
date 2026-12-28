@@ -184,6 +184,9 @@ QString RayRenderer::siteSample() const {
                    {"gravityMps2",m_land->gravity},{"center",sample(0,0)},
                    {"east",sample(radius,0)},{"west",sample(-radius,0)},
                    {"north",sample(0,radius)},{"south",sample(0,-radius)}};
+        if (const auto raw = planet.mapSample(axes.up))
+            terrain["heightMap"] = QJsonObject{{"id",QString::fromStdString(raw->revision)},
+                                               {"heightM",raw->heightM},{"renderScale",raw->scale}};
     } else terrain["none"] = "No spherical terrain in this view.";
     return QString::fromUtf8(QJsonDocument(QJsonObject{{"camera",cameraReport()},{"terrain",terrain}})
                              .toJson(QJsonDocument::Compact));

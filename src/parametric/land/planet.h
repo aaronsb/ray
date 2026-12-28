@@ -139,6 +139,8 @@ class Planet {
     // Height above the ball below or above a place, with the detail that a
     // mesh of such cells can show.
     double height(const Vec& place, double cell) const;
+    struct MapSample { std::string revision; double heightM, scale; };
+    std::optional<MapSample> mapSample(const Vec& up) const;
     // With `trees`, forest shows its soil, because whole trees stand on it.
     Ground ground(const Tile& tile, bool trees = false) const { return groundOf(tile, trees, false); }
     // The same as seen from above: where the sea covers the ground, its level
@@ -165,6 +167,8 @@ class Planet {
     Clearing::Near clear(const Tile& tile) const;
     std::string seaOf = "water";
     std::vector<Body> lakes;
+    std::shared_ptr<const class WorldMap> source;
+    std::optional<PlanetSpec::HeightMap> mapSpec;
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face

@@ -132,6 +132,6 @@ inline std::optional<Place> Place::read(std::string_view text, std::string* why)
     if (std::abs(p.latitude) > 90) return no("Latitude goes from -90 to 90 degrees.");
     if (std::abs(p.longitude) > 360 || std::abs(p.heading) > 360) return no("Longitude and heading go from -360 to 360 degrees.");
     if (std::abs(p.pitch) > 90) return no("Pitch goes from -90, straight down, to 90, straight up.");
-    if (p.height < -1000 || p.height > 1e9) return no("Height goes from -1,000 meters to a million kilometers.");
+    if (p.height < -10000 || p.height > 1e9) return no("Height goes from -10,000 meters to a million kilometers.");
     return p;
 }

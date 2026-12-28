@@ -183,9 +183,10 @@ int main(int argc, char** argv) {
         CHECK(typedAs(("goto " + valley).toUtf8(), {"goto", valley}) && typedAs("goto '43.7, -10.04, 500'", {"goto", "43.7, -10.04, 500"}));
         CHECK(refusedWith("goto 43.7,-10.04", "needs latitude, longitude and height") && refusedWith("goto 91,0,0", "Latitude goes from -90 to 90"));
         CHECK(refusedWith("goto 0,0,x", "\"x\" is not a number") && refusedWith("goto 0,0,0,0,91", "Pitch goes from") && refusedWith("goto 1@1,2,3;!time=5", "time"));
-        CHECK(refusedWith("goto", "goto needs more: goto ADDRESS") && refusedWith("goto \"\"", "is not a number") && refusedWith("goto 1 2 3", "no more than 1 value"));
+        CHECK(refusedWith("goto", "goto needs more: goto ADDRESS") && refusedWith("goto \"\"", "is not a number") && refusedWith("goto 1 2 3", "no more than 2 values"));
         CHECK(!refusal({"goto", 5}).isEmpty() && !refusal({"goto", QJsonValue()}).isEmpty() && !refusal({"goto", QJsonArray{43.7, -10, 500}}).isEmpty());
         Here h;
+        CHECK(refusal({"goto", "1-map-ice@12,24,-5500", "surface"}).isEmpty());
         CHECK(noEffect({"goto", valley}, h) == "goto works only on a planet.");
     }
 

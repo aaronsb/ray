@@ -257,13 +257,31 @@ int main() {
     // through the land where that changes.
     {
         std::ofstream out(path, std::ios::binary);
-        out << "ray-map 1\nsize 720 360\nfrom -180 -90\nstep 0.5\nfields height\ndata\n";
+        out << "ray-map 1\nsize 720 360\nfrom -180 -90\nstep 0.5\nfields height\nnote terrain demo-5\ndata\n";
         for (int j = 0; j < 360; ++j)
             for (int i = 0; i < 720; ++i) {
                 const float v = float(1500 + 900 * std::sin(i * .9) * std::cos(j * .7) + 500 * std::sin(i * .37 + j * .53));
                 out.write(reinterpret_cast<const char*>(&v), sizeof v);
             }
     }
+    PlanetSpec terrain;
+    terrain.heightMap = PlanetSpec::HeightMap{path, "demo-5", .5};
+    const Planet mapped = planetOf(terrain);
+    const Vec datum{0, 0, Planet::radius};
+    check(terrain.name() == "1-map-demo-5" && mapped.home() == datum, "stable map identity and frame");
+    const auto sw = at(-89.75, -179.75);
+    const auto raw = mapped.mapSample(sw);
+    check(raw && raw->revision == "demo-5" && raw->scale == .5 && std::abs(raw->heightM - 1500) < .001,
+          "the survey retains the provider height before scaling or detail");
+    // The planet adds local detail. Check the metric input to that stage separately.
+    const auto scaled = landformsFrom(std::make_shared<WorldMap>(path), .5);
+    check(std::abs(scaled->at({sw}, 64, {}).front().height - 750) < .001, "terrain uses scaled elevations");
+    const Planet reference(1, 0, scaled);
+    check(mapped.height(sw, 64) == reference.height(sw, 64), "scene uses the scaled source plus local detail");
+    terrain.heightMap->id = "stale";
+    bool refused = false;
+    try { planetOf(terrain); } catch (const std::runtime_error&) { refused = true; }
+    check(refused, "a stale revision cannot silently substitute another map");
     const Planet hills(1, 0, landformsFrom(std::make_shared<WorldMap>(path)));
     std::filesystem::remove(path);
     double worst = 0;

@@ -17,6 +17,8 @@ class WorldMap {
     explicit WorldMap(const Planet& planet);
     void save(const std::string& path) const; // throws as well
 
+    // A live dry landscape requires complete coverage and bounded relief.
+    void requireTerrain(const std::string& revision, double scale) const;
     bool has(const std::string& field) const { return find(field) != nullptr; }
     // Between the cells of the file, or the mean of a wider cell, in meters.
     // Not a number where the file does not know or does not reach.
@@ -32,6 +34,7 @@ class WorldMap {
     const Field* find(const std::string& name) const;
     double value(const Field& field, int level, const Vec& place, bool smooth) const;
     double west = -180, south = -90, stepX = 1, stepY = 1; // the last two are the size of a cell, all in degrees
+    std::string terrainId;
     bool around = false; // it closes at the back
     std::vector<Field> fields;
     std::string table;
@@ -45,7 +48,7 @@ ClimateAt climateFrom(std::shared_ptr<const WorldMap> map);
 Climate::World worldFrom(std::shared_ptr<const WorldMap> map);
 // The heights of such a file as landforms of a planet, which adds the detail
 // that is finer than its cells. Its sea has to stand at height 0.
-std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map);
+std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map, double scale = 1);
 // The same for a planet. Without a sea, that is Climate::planet().
 Climate::World worldFrom(const Planet& planet);
 

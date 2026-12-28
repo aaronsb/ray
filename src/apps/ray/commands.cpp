@@ -122,9 +122,9 @@ const std::vector<Command>& table() {
         {"target", "view", "Target", "Set the point that the camera looks at and circles.",
          {number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "target 0 1 0"},
         {"goto", "view", "Go to an address", "Go to a place on the planet and look the same way as there.",
-         {address()}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
+         {address(), optional(landing())}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
          "An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. "
-         "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk."},
+         "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. Append surface to land above the local ground or sea. An orbit ends, and all tracks pause unless you walk."},
         {"fly-to", "view", "Fly to an address", "Follow a curved route on this planet. Escape stops here.",
          {address(), optional(landing())}, "fly-to 1@43,-10,500,0,-12", {}, &planet,
          "Append surface to end above the local ground or sea. The route uses camera time and keeps the command line available."},

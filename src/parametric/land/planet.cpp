@@ -1,4 +1,5 @@
 #include "planet.h"
+#include "world_map.h"
 #include "rules.h"
 #include <atomic>
 #include <optional>
@@ -1155,12 +1156,35 @@ std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCo
     return plates(seed, (low + high) / 2, plateCount);
 }
 
+std::shared_ptr<const WorldMap> PlanetSpec::HeightMap::read() const {
+    auto map = std::make_shared<const WorldMap>(path);
+    map->requireTerrain(id, scale);
+    return map;
+}
+
+std::optional<Planet::MapSample> Planet::mapSample(const Vec& up) const {
+    if (!source) return {};
+    return MapSample{mapSpec->id, source->read("height", up), mapSpec->scale};
+}
+
 Planet planetOf(const PlanetSpec& spec) {
     const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
     std::shared_ptr<const Landforms> forms;
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
+    std::shared_ptr<const WorldMap> source;
+    if (const auto& file = spec.heightMap) {
+        if (forms || spec.sea != 0) throw std::invalid_argument("height-map needs a dry surface without other landforms");
+        source = file->loaded ? file->loaded : file->read();
+        forms = landformsFrom(source, file->scale);
+    }
     Planet out = Planet(spec.seed, spec.sea, std::move(forms)).snowed(spec.snow).bared(spec.bare).iced(spec.ice);
+    if (source) {
+        out.source = std::move(source);
+        out.mapSpec = spec.heightMap;
+        // Use the datum at zero longitude and latitude as the authored frame.
+        out.began = Vec{0, 0, Planet::radius};
+    }
     out.seaOf = spec.seaOf;
     if (spec.lakes.empty()) return out;
     // Lakes lie around the start, which stays where it is without them.

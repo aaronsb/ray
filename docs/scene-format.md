@@ -335,6 +335,26 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Dry terrain from a height map
+
+An adapter can supply broad relief in metres with
+`(planet (seed 1) (height-map "relief.map" "ridge-3" 0.5))`.
+The optional scale defaults to 1 and must be positive and at most 1.
+Use a complete [world map](../tools/worldmap/README.md) with a finite
+`height` field, a matching `note terrain ridge-3` header and no sea.
+Ray accepts scaled elevations within ±6,000 m, leaving headroom for
+local detail. Omit other landforms and seas. A changed field needs a new
+revision. The filename is relative to the scene. Ray checks the map
+before replacing the current view and keeps the validated field in memory.
+
+The example address prefix is `1-map-ridge-3@`. The scene origin is on
+the reference sphere at zero latitude and longitude. Use `goto ADDRESS
+surface` to stand at the local ground, including in a basin below the
+datum. The `site-sample` result includes `terrain.heightMap` with the
+revision ID, interpolated source elevation in metres and render scale.
+Local `groundM` also includes Ray's finer procedural relief. The sphere
+still uses Ray's reference radius.
+
 ### Snow on a planet
 
 ```lisp

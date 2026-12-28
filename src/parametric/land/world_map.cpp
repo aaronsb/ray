@@ -41,6 +41,9 @@ WorldMap::WorldMap(const std::string& path) {
                 names.push_back(name);
             }
         } else if (key == "note") {
+            std::string label;
+            if (words >> label && label == "terrain" && (!terrainId.empty() || !(words >> terrainId)))
+                wrong("needs one terrain revision");
         } else if (key == "classes") {
             if (!(words >> table)) wrong("has no path after \"classes\"");
             table = (std::filesystem::path(path).parent_path() / table).string();
@@ -205,15 +208,25 @@ Climate::World worldFrom(std::shared_ptr<const WorldMap> map) {
     return out;
 }
 
-std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map) {
+void WorldMap::requireTerrain(const std::string& revision, double scale) const {
+    if (terrainId != revision || revision.empty()) throw std::runtime_error("height-map revision mismatch");
+    const auto* heights = find("height");
+    if (!heights || !around || south != -90 || std::abs(heights->levels.front().high * stepY - 180) > 1e-8 || has("sea"))
+        throw std::runtime_error("height-map requires full spherical dry coverage");
+    for (const float v : heights->levels.front().value)
+        if (!(std::abs(v * scale) <= 6000.001)) throw std::runtime_error("height-map needs finite elevations within +/-6000 m after scaling");
+}
+
+std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map, double scale) {
     if (!map->has("height")) throw std::runtime_error("the map has no field \"height\"");
     struct Heights : Landforms {
         std::shared_ptr<const WorldMap> map;
+        double scale;
         std::vector<Landform> at(const std::vector<Vec>& up, double cell, const Noise&) const override {
             std::vector<Landform> out;
             for (const Vec& p : up) {
                 const auto high = [&](const Vec& q) {
-                    const double y = map->read("height", q, cell), sea = map->has("sea") ? map->read("sea", q, cell) : 0;
+                    const double y = scale * map->read("height", q, cell), sea = map->has("sea") ? map->read("sea", q, cell) : 0;
                     // A file that knows no depths still has water.
                     return std::isnan(y) ? 0 : sea > 0 && y > -1 ? y * (1 - sea) - 400 * std::max(0., 2 * sea - 1) : y;
                 };
@@ -243,6 +256,7 @@ std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> m
         }
     };
     auto out = std::make_shared<Heights>();
+    out->scale = scale;
     out->map = std::move(map);
     return out;
 }

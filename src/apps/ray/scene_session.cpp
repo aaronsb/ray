@@ -142,6 +142,13 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     std::string reason;
     if (!SceneLoader::loadString(source.toStdString(), *scene, (base + "/").toStdString(), &reason))
         return error(tr("Scene error — %1").arg(QString::fromStdString(reason)));
+    if (auto& map = scene->planetSpec.heightMap) {
+        try {
+            map->loaded = map->read();
+        } catch (const std::exception& e) {
+            return error(tr("Cannot load terrain %1 — %2").arg(QString::fromStdString(map->id), QString::fromUtf8(e.what())));
+        }
+    }
     auto oldPath = path;
     auto oldHandler = std::move(dispatch);
     const bool wasReady = accepting;

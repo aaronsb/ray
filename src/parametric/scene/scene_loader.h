@@ -888,6 +888,19 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
+            } else if (key == "height-map") {
+                if ((p.size() != 3 && p.size() != 4) || !p[1].isSymbol() || !p[2].isSymbol() ||
+                    (p.size() == 4 && !p[3].isNumber()))
+                    refuse(p, "expected (height-map file revision [scale])");
+                const auto& id = p[2].asSymbol();
+                const double scale = p.size() == 4 ? p[3].asNumber() : 1.;
+                if (id.empty() || id.size() > 128 ||
+                    id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != std::string::npos)
+                    refuse(p, "height-map revision needs a short identifier of letters, digits, dashes or underscores");
+                if (!(scale > 0 && scale <= 1)) refuse(p, "height-map scale must be positive and at most one");
+                const auto path = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal();
+                if (!std::filesystem::is_regular_file(path)) refuse(p, "missing height-map file " + path.string());
+                spec.heightMap = PlanetSpec::HeightMap{path.string(), id, scale};
             } else if (key == "snow") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "snow of a planet takes the name of a file");
                 const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p[1].asSymbol()).string();
@@ -921,6 +934,8 @@ public:
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
             } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not " + key);
         }
+        if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
+            refuse(expr, "height-map supplies the landforms of a dry surface");
         if (!data_.ground) data_.air = 0; // there is nothing to hold it
         if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.

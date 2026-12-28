@@ -80,8 +80,17 @@ struct PlanetSpec {
     // For addresses. Two planets that differ, apart from their lakes, have
     // different names, and a planet that sets nothing but its seed is called by
     // that.
+    struct HeightMap {
+        std::string path, id;
+        double scale = 1;
+        std::shared_ptr<const class WorldMap> loaded;
+        // Validate before committing a scene. Keep this exact snapshot for device recreation.
+        std::shared_ptr<const WorldMap> read() const;
+    };
+    std::optional<HeightMap> heightMap;
     std::string name() const {
         std::string out = std::to_string(seed);
+        if (heightMap) return out + "-map-" + heightMap->id;
         const auto number = [](double v) { // the same in every language of the system
             char text[512];
             return std::string(text, std::to_chars(text, text + sizeof text, v, std::chars_format::fixed).ptr);
