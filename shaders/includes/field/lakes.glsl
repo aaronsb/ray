@@ -83,6 +83,8 @@ vec2 aroundPlace(vec3 dir, vec3 up) {
 
 // The share of light that a surface mirrors, met at an angle with this cosine.
 float lakeFresnel(float c, float ior) {
+    // Matched media have no interface. At grazing incidence g + c is zero.
+    if (ior == 1.) return 0.;
     c = clamp(c,0.,1.);
     float g = sqrt(ior*ior-1.+c*c), a = (g-c)/(g+c), b = (c*(g+c)-1.)/(c*(g-c)+1.);
     return .5*a*a*(1.+b*b);
