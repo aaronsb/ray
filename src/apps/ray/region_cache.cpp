@@ -189,6 +189,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
         throw std::runtime_error("Invalid surface records");
     if (reply.contains("facts")) entry.facts.decode(reply["facts"].toObject(),*page);
     entry.supplied=int(count);
+    entry.omitted=reply["omitted"].toInt();
     entry.limited=reply["limited"].toInt();
     for (const auto& item:page->items) entry.secondary+=item.secondary;
     entry.digest=QString::fromLatin1(QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes,
@@ -291,6 +292,7 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
         if (solid) out["fines"]=QJsonObject{{"share",red},{"diameterM",green*.0001}};
         else out["surfaceMix"]=QJsonObject{{"fines",red},{"mat",green/255.}};
         out["supplied"]=e.supplied;
+        out["omitted"]=e.omitted;
         out["accepted"]=int(e.page->resolved.size());
     }
     return out;

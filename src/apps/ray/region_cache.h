@@ -27,7 +27,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
             QJsonObject nearest(const Page&,const std::array<double,2>&) const;
         } facts;
         int secondary=0,limited=0;
-        int supplied=0;
+        int supplied=0,omitted=0;
         bool loading=true;
     };
     std::vector<std::unique_ptr<RegionWorker>> workers;
