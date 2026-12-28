@@ -89,6 +89,12 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     float both = (rest.y-rest.x)*view.x*view.y+rest.z*(view.x*view.x-view.y*view.y);
     o.lean = both/max(1.e-9,wide*wide);
     o.wide = vec2(wide,sqrt(max(0.,rest.x*view.y*view.y+rest.y*view.x*view.x-2.*rest.z*view.x*view.y-both*o.lean)));
+    // With equal indices even the grazing and empty-footprint limits transmit.
+    if (ior == 1.) {
+        o.share = 0.;
+        o.glint = vec3(0.);
+        return o;
+    }
     // Each facet mirrors by its own angle to the view and counts by the area it
     // shows. Rays at a real patch of waves give the same within 2 %, with all
     // the waves that hide others and mirror a second time.
