@@ -4,8 +4,10 @@ In a Splativerse session, try `go giant moons` in the `kinds` system.
 Use `ray hud maximum` to see the paths. Press Esc to release mouse look,
 then click a moon or its label. The orange brackets identify the selection.
 Its diameter describes the object. Range measures from the eye. Neither
-changes where you stand. A short click on empty sky clears your pick.
-Holding there switches pointer mode while preserving the pick.
+changes where you stand. Click empty space to resume mouse look. Your
+selection remains the pivot for right drag. Holding on empty space still
+switches modes once. The HUD shows the current mode as **Mouse look**
+or **Free pointer** above the available actions.
 
 In mouse look, hold the right button and drag to orbit the selected body.
 Without a selection Ray uses the body under the crosshair, the scene’s

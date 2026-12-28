@@ -262,13 +262,18 @@ void RayRenderer::refreshStats() {
         const auto* window = static_cast<RayWindow*>(m_window);
         const auto& gesture = window->gesture();
         const auto look = window->looking();
+        rows.push_back({"Mode",look ? "Mouse look" : "Free pointer"});
         if (gesture.timer.isActive())
-            rows.push_back({look ? "To picker" : "To look", gesture.progress(), true});
+            rows.push_back({look ? "Release pointer" : "Resume look", gesture.progress(), true});
         else if (m_hudMode >= hud::Full && !travelling()) {
-            if (look) rows.push_back({"Free pointer","Esc"});
-            else if (!guideBodies().empty())
-                rows.push_back({"Pick",gesture.controls.name()+" click"});
-            rows.push_back({look ? "Picker" : "Mouse look", "Hold " + gesture.controls.name()});
+            if (look) {
+                rows.push_back({"Free pointer","Esc"});
+                if (gesture.controls.button != Qt::RightButton && orbitPivot())
+                    rows.push_back({"Orbit target","Right drag"});
+            } else {
+                if (!guideBodies().empty()) rows.push_back({"Pick object",gesture.controls.name()+" click"});
+                rows.push_back({"Resume look",gesture.controls.name()+" click empty"});
+            }
         }
         if (m_picked && *m_picked < guideBodies().size()) {
             const auto& body = guideBodies()[*m_picked];

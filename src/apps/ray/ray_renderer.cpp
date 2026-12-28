@@ -4221,9 +4221,11 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
 
 void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::RightButton) m_dragPivot.reset();
-    // Only a short background click clears the pick. A hold changes modes.
-    if (!m_holding && m_renderer && m_gesture.timer.isActive() && event->button() == m_gesture.controls.button)
-        m_renderer->selectGuide({});
+    // A target consumes the press, a drag cancels it and a completed hold
+    // has already switched modes. A short miss resumes with the same pivot.
+    if (!m_holding && walking() && m_gesture.timer.isActive() &&
+        event->button() == m_gesture.controls.button && event->buttons() == Qt::NoButton)
+        resumeLook();
     m_gesture.cancel();
     if (event->buttons() != Qt::NoButton)
         return;
