@@ -474,8 +474,9 @@ private:
     void lookAgain();
     QElapsedTimer m_makingSince;
     bool m_timeFirstSubmit = false;
+    enum class TerrainModules { None, Plain, Mixed };
     void makePipeline(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                      const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool terrain = false);
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep, TerrainModules modules = TerrainModules::None);
     std::function<VkPipeline()> pipelineMaker(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);

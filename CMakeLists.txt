@@ -75,7 +75,7 @@ set(SHADERS
 # Sets COMPILE to the commands that make `to` from ray.comp, with more options for glslc.
 function(compile_ray to)
     set(RAY ${SHADER_SOURCE_DIR}/ray.comp)
-    if("-DPLAIN_TERRAIN" IN_LIST ARGN)
+    if("-DPLAIN_TERRAIN" IN_LIST ARGN OR "-DMIXED_TERRAIN" IN_LIST ARGN)
         list(PREPEND OPTIMIZE --eliminate-dead-branches --eliminate-dead-functions --eliminate-dead-code-aggressive --compact-ids)
     endif()
     set(COMMON ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
@@ -138,6 +138,21 @@ foreach(PASS full 0 2 6 9 25 26 29 30 31 35 36 37)
     add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE}
         DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
         COMMENT "Compiling ray.comp for terrain, pass ${PASS}")
+    list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
+endforeach()
+
+# Static geometry on terrain reuses the distant and sea modules above.
+# A single primary module accepts the existing bare/matte/general choices.
+foreach(PASS full 0 2 6 9)
+    set(SHADER_SPV ${SHADER_BINARY_DIR}/mixed-${PASS}.spv)
+    set(FLAGS -DMIXED_TERRAIN)
+    if(NOT PASS STREQUAL "full")
+        list(APPEND FLAGS -DTERRAIN_PASS=${PASS})
+    endif()
+    compile_ray(${SHADER_SPV} ${FLAGS})
+    add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE}
+        DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
+        COMMENT "Compiling ray.comp for terrain with static geometry, pass ${PASS}")
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
 

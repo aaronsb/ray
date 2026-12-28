@@ -319,14 +319,16 @@ std::function<VkPipeline()> RayRenderer::pipelineMaker(shaderTiming::Pass pass, 
 }
 
 void RayRenderer::makePipeline(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                               const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool terrain) {
+                               const void* constants, size_t size, std::function<void(VkPipeline)> keep, TerrainModules modules) {
     // Keep the original recipe and modules alive until both attempts finish.
     auto make = pipelineMaker(pass, module, layout, entries, constants, size);
-    if (terrain) {
-        const auto name = pass.number < 0 ? QStringLiteral("terrain-full.spv") : QString("terrain-%1.spv").arg(pass.number);
+    if (modules != TerrainModules::None) {
+        const auto* family = modules == TerrainModules::Plain ? "terrain" : "mixed";
+        const auto id = pass.number < 0 ? QStringLiteral("full") : QString::number(pass.number);
+        const auto name = QString("%1-%2.spv").arg(family,id);
         if (const auto fixed = createShaderModule(shaderFile(name), true)) {
             m_makingFrom.push_back(fixed);
-            auto first = pipelineMaker({"terrain",pass.number}, fixed, layout, std::move(entries), constants, size);
+            auto first = pipelineMaker({family,pass.number}, fixed, layout, std::move(entries), constants, size);
             make = [first=std::move(first), fallback=std::move(make), name] {
                 if (auto p = first()) return p;
                 qWarning("Driver rejected %s, retrying the original shader", qPrintable(name));
@@ -1952,19 +1954,22 @@ void RayRenderer::createComputePipeline() {
         (m_land || !m_csgScene.rootCount()) &&
         (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }));
     const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes || lakes);
-    // Match the build-time facts in PLAIN_TERRAIN. Reconsider for every
-    // renderer. Tracks and standalone dynamics can change the visible set.
-    const bool terrain = split && m_land && !shares && !m_scene && !m_physics && !m_field.room &&
+    // Both terrain families require a fixed set of scene geometry and no
+    // lake reflections. Recheck on every scene change. The distant and sea
+    // passes never run the block classifier or trace camera rays.
+    const bool terrain = split && m_land && !lakes && !m_scene && !m_physics && !m_field.room &&
                          qEnvironmentVariable("RAY_TERRAIN_PIPELINES") != "0";
+    const auto plain = terrain ? TerrainModules::Plain : TerrainModules::None;
+    const auto modules = terrain && shares ? TerrainModules::Mixed : plain;
     if (m_field.room) makePipeline({"room"}, shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
-    else makePipeline({lakes ? "lake-full" : "full"}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole, terrain);
+    else makePipeline({lakes ? "lake-full" : "full"}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole, modules);
     if (m_distant) {
         DisplaySettings own = settings;
         own.onlyPass = 36;
         makePipeline({"distant", 36}, shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this, terrain](VkPipeline p) {
             if (p) m_passPipelines[36] = p;
             else if (terrain) qFatal("Failed to create the distant pipeline");
-        }, terrain);
+        }, plain);
     }
     if (split) {
         const auto make = [&](uint32_t pass, bool bare, bool matteShapes, std::function<void(VkPipeline)> keep) {
@@ -1973,11 +1978,11 @@ void RayRenderer::createComputePipeline() {
             own.bare = bare;
             own.shares = shares;
             own.matteShapes = matteShapes;
-            // If the new primary module fails, the full original shader
-            // can still draw the picture using the live push constants.
-            const auto& fallback = terrain && !pass ? settings : own;
+            // A plain camera can fall back to the unsplit shader. A mixed
+            // camera must keep its exact partition, including shared masks.
+            const auto& fallback = terrain && !shares && !pass ? settings : own;
             makePipeline({bare ? "bare" : matteShapes ? "matte" : "field", int(pass)},
-                         bare ? dryModule : shaderModule, m_pipelineLayout, entries, &fallback, sizeof(fallback), std::move(keep), terrain);
+                         bare ? dryModule : shaderModule, m_pipelineLayout, entries, &fallback, sizeof(fallback), std::move(keep), modules);
             if ((!lakes || pass != 0) && std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
         };
         const auto forPass = [this, terrain](uint32_t pass) {
@@ -1990,13 +1995,17 @@ void RayRenderer::createComputePipeline() {
         // The terrain support shader stops before tracing camera rays.
         // Keep the original fallbacks and moving-body recipes unchanged.
         if (terrain) for (uint32_t pass : {2u, 6u, 9u})
-            makePipeline({"field", int(pass)}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), forPass(pass), true);
+            makePipeline({"field", int(pass)}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), forPass(pass), modules);
         // The other passes ask for the shadows of shapes everywhere.
         for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u, 35u})
             if (!shares || onlyLakes || !pass) make(pass, true, false, forPass(pass));
         if (shares) {
-            make(33, false, false, forPass(33)); // who draws which block
-            const auto shape = [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); };
+            // Mixed support retains the dynamic classifier (pass 33).
+            if (!terrain) make(33, false, false, forPass(33));
+            const auto shape = [this,terrain](VkPipeline p) {
+                if (p) m_shapePipelines.push_back(p);
+                else if (terrain) qFatal("Failed to create both shaders for a mixed camera partition");
+            };
             if (onlyLakes) {
                 DisplaySettings own = settings;
                 own.onlyPass = 0;
@@ -2027,7 +2036,7 @@ void RayRenderer::createComputePipeline() {
         makePipeline({"sea", 37}, waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline of the sea");
             m_seaPass = p;
-        }, terrain);
+        }, plain);
     }
 }
 

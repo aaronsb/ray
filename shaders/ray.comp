@@ -38,7 +38,7 @@ vec3 showHue = vec3(-1.); // of this pixel or splat, none below 0
 // The same immutable scene facts used by createComputePipeline let the
 // build discard unreachable geometry before expanding nested shader calls.
 // Keep the dynamic pass for lens, light field, diagnostics and exports.
-#ifdef PLAIN_TERRAIN
+#if defined(PLAIN_TERRAIN) || defined(MIXED_TERRAIN)
 #ifdef TERRAIN_PASS
 const uint onlyPass = uint(TERRAIN_PASS);
 #define thisPass onlyPass
@@ -46,8 +46,19 @@ const uint onlyPass = uint(TERRAIN_PASS);
 const uint onlyPass = 0xffffffffu;
 #define thisPass pc.updateGI
 #endif
+#ifdef MIXED_TERRAIN
+layout(constant_id = 10) const uint ownMeshes = 0u;
+const bool shares = onlyPass == 0u;
+#if defined(TERRAIN_PASS) && TERRAIN_PASS == 0
+layout(constant_id = 7) const bool bare = false;
+layout(constant_id = 9) const bool matteShapes = false;
+#else
+const bool bare = false, matteShapes = false;
+#endif
+#else
 const bool bare = onlyPass != 36u, shares = false, matteShapes = false;
 const uint ownMeshes = 0u;
+#endif
 const bool hasLand = true, shapesMove = false, manyInstances = true;
 #else
 #ifdef BODY_PASS
@@ -74,7 +85,7 @@ layout(constant_id = 21) const bool lakeLooks = false;
 const int matteBounces = 0;
 #define startBounce 0
 #endif
-#ifndef PLAIN_TERRAIN
+#if !defined(PLAIN_TERRAIN) && !defined(MIXED_TERRAIN)
 layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
 layout(constant_id = 11) const bool hasLand = false; // not just many meshes
 layout(constant_id = 12) const bool shapesMove = false;
@@ -98,7 +109,7 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_CUTOUTS
 #define MESH_WORLD_TREE
 layout(binding = 24) uniform accelerationStructureEXT worldTree;
-#ifndef PLAIN_TERRAIN
+#if !defined(PLAIN_TERRAIN) && !defined(MIXED_TERRAIN)
 layout(constant_id = 5) const bool manyInstances = false;
 #endif
 // The light field outlives a frame. A moving mesh would leave its shadow there.
@@ -2590,7 +2601,7 @@ void main() {
         lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),packPrimaryNormal(n),surface,material);
         return;
     }
-#if defined(PLAIN_TERRAIN) && !defined(TERRAIN_PASS)
+#if (defined(PLAIN_TERRAIN) || defined(MIXED_TERRAIN)) && !defined(TERRAIN_PASS)
     // Only passes 0 (camera), 2 (gloss), 6 (pupil) and 9 (AA) reach the
     // path tracer. Each has its own pipeline on plain terrain.
     return;
