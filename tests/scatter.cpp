@@ -1,0 +1,105 @@
+#include "land/planet.h"
+#include "scene/scene_loader.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <cstdio>
+#include <fstream>
+
+using namespace parametric;
+
+#define CHECK(expr) do { if (!(expr)) return fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr), 1; } while (0)
+
+int main() {
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const auto base = dir.path().toStdString() + "/", path = base + "patch.json";
+    const auto save = [&](QJsonArray list) {
+        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"instances", list}})
+            .toJson(QJsonDocument::Compact).toStdString();
+    };
+    const auto refused = [&](QJsonArray list) {
+        save(list);
+        try { readScatter(path); } catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    const auto up = Planet::start;
+    const double latitude = std::atan2(up[1], std::hypot(up[0], up[2])) * 180 / M_PI, longitude = std::atan2(up[0], up[2]) * 180 / M_PI;
+    const QJsonObject tree{{"model","aspen"}, {"variant",1}, {"id","b"}, {"latitudeDeg",latitude},
+                           {"longitudeDeg",longitude}, {"scale",.8}, {"turnDeg",11}};
+    auto grass = tree;
+    grass["id"] = "a";
+    grass["model"] = "grass";
+    CHECK(refused({tree, tree}));
+    const auto bad = [&](const char* key, QJsonValue v) {
+        auto item = tree;
+        item[key] = v;
+        return refused({item});
+    };
+    CHECK(bad("model","unknown") && bad("variant",3) && bad("variant",.5) && bad("id",""));
+    CHECK(bad("latitudeDeg",-91) && bad("longitudeDeg",181) && bad("scale",.001) && bad("turnDeg","0"));
+    QJsonArray dense;
+    for (int i = 0; i <= Land::mostTrees; ++i) {
+        auto item = tree;
+        item["id"] = QString::number(i);
+        dense.push_back(item);
+    }
+    CHECK(refused(dense));
+    save({grass, tree});
+    const std::string scene = R"((planet (seed 1) (scatter "patch.json")))";
+    SceneData missing;
+    std::string error;
+    CHECK(!SceneLoader::loadString(scene, missing, base, &error) && error.find("plants.inc") != std::string::npos);
+    std::ofstream(base + "covers.mtl") << "newmtl plain\nKd 1 1 1\n";
+    std::ofstream(base + "covers.obj") << "mtllib covers.mtl\nusemtl plain\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::string meshes = R"((obj-mesh covers "covers.obj"))";
+    for (const auto& m : Land::models()) meshes += "(obj-mesh " + std::string(m.name) + std::to_string(m.variant) + R"( "covers.obj"))";
+    SceneData data;
+    CHECK(SceneLoader::loadString(scene + meshes, data, base, &error));
+    save({}); // no re-read after scene load
+    auto& spec = data.planetSpec;
+    const auto planet = planetOf(spec);
+    CHECK(planet.scatter() && planet.scatter()->id == "site" && planet.scatter()->accepted == 2);
+    for (int level = 0; level <= 2; ++level) {
+        const auto tile = Planet::under(up, level);
+        const auto ground = planet.surface(tile, true);
+        const auto items = planet.plants(ground);
+        CHECK(items.size() == (level == 0 ? 2 : 1));
+        const auto& p = items[0];
+        CHECK(std::string(Land::models()[p.model].name) == "aspen" && Land::models()[p.model].variant == 1);
+        CHECK(p.scale == .8f && p.turn == 11.f);
+        if (level == 0) CHECK(Land::models()[items[1].model].small());
+        const auto [u, v] = Planet::within(up, tile);
+        const auto point = ground.at(u, v);
+        for (int i = 0; i < 3; ++i) CHECK(std::abs(p.at[i] + p.up[i] * .08 - point[i]) < .001);
+        CHECK(!planet.forest(ground).empty());
+    }
+    const auto& axis = planet.scatter()->tiles.begin()->second.front().up;
+    const auto length = std::hypot(axis[0], axis[2]);
+    const Planet::Vec east{axis[2] / length, 0, -axis[0] / length};
+    const Planet::Vec south{-east[2] * axis[1], -length, east[0] * axis[1]};
+    const auto boxes = std::make_shared<Clearing>(std::vector<Clearing::Box>{{-10, -10, 10, 10}},
+        Planet::start, east, axis, south);
+    CHECK(planet.cleared(boxes).scatter()->accepted == 0);
+    CHECK(planet.cleared(boxes).cleared(nullptr).scatter()->accepted == 2);
+    spec.lakes.push_back({0, 0, 100, 10, 100, "water"});
+    const auto lake = planetOf(spec);
+    CHECK(lake.scatter()->accepted == 0 && lake.scatter()->supplied == 2);
+    spec.lakes.clear();
+    spec.sea = 1;
+    CHECK(planetOf(spec).scatter()->accepted == 0);
+    spec.sea = 0;
+    spec.scatter = readScatter(path);
+    const auto empty = planetOf(spec);
+    for (int level : {0, 2, 3, 6}) {
+        const auto ground = empty.surface(Planet::under(up, level));
+        CHECK(empty.plants(ground).empty() && empty.forest(ground).empty());
+        for (auto cover : ground.cover) CHECK(cover > Land::Forest3);
+    }
+    spec.scatter.reset();
+    const auto original = planetOf(spec);
+    CHECK(!original.scatter());
+    CHECK(!original.forest(original.surface(Planet::under(up, 3))).empty());
+    return 0;
+}

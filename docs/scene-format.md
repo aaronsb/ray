@@ -422,6 +422,55 @@ snow 3 4 2000
 
 The first line has the number of latitudes, the number of heights, and the meters between two heights. A line for each latitude follows, evenly from the south pole to the north, with a share from 0 to 1 for each height, from the sea up. What follows a `#` is left out. Between two latitudes the height of the snow changes evenly. [How the planet uses it](planet.md#snow) is on the page about planets.
 
+### Explicit surface placements
+
+When `ray --forms` lists `scatter-v1` under `planet`, a scene can supply
+the complete set of surface instances. For a scene in `scenes/planet`:
+
+```lisp
+(include "plants.inc")
+(planet (seed 1) (scatter "site.json"))
+```
+
+Ray resolves the JSON path relative to the scene and reads the file once
+at load. For example, `site.json` can place a single tree.
+
+```json
+{
+  "version": 1,
+  "id": "shore-1",
+  "instances": [
+    {"id": "stem-42", "model": "aspen", "variant": 1,
+     "latitudeDeg": 43.7, "longitudeDeg": -10, "scale": 0.8, "turnDeg": 11}
+  ]
+}
+```
+
+Use the model name and zero-based numeric suffix from
+[plants.inc](../scenes/planet/plants.inc) in separate fields. Latitude
+ranges from −90 to 90 degrees, longitude from −180 to 180, scale from
+0.01 to 2 and turn from −360 to 360 degrees around local up, measured
+from the cube face's x axis. Keep nominal scaled tree height within 54 m.
+Each instance needs a unique ID. Use 1–128 printable characters without
+spaces for all IDs. The file can contain at most 8 MiB and 32,768
+instances. Each level-zero terrain tile (128 nominal metres per side)
+holds up to 800 trees and 1,640 small models (grass, bush or fern),
+counted before filtering. Invalid input fails scene loading.
+
+With this field, an empty list leaves the entire planet without plants.
+Omit the field to retain procedural placement. Use ground on and omit
+`bare`. Ray excludes roots in water and clearings at a fixed two-metre
+nominal resolution. Surviving roots attach to the current ground triangles.
+Level zero uses the mesh instances, including small plants. Levels one
+and two use sketches of the same tree models. Coarser tiles have no
+stands in this version. The underlying ground palette remains procedural.
+
+The camera sample's `terrain.scatter` reports the patch ID, `supplied` and
+`accepted` counts, and `submitted` as the sum of `trees`, `small` and
+`sketched` in active tiles before visibility tests. These counts include
+offscreen placements. `distant: false` records the absence of coarse stands.
+A terrain address alone does not identify the patch.
+
 ### Bare ground
 
 From a scene in `scenes/planet`, use the ground palette on its own.

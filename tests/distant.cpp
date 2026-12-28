@@ -820,6 +820,7 @@ int main(int count, char** argument) {
                     rotation = true;
                     continue; // live command, not a scene form
                 }
+                if (name == "far-lights" && part == "epoch-axes") continue; // live command, as above
                 if (name == "viewpoint" && part == "launch") continue; // viewer option, covered by launch_viewpoint.py
                 if (name == "camera" && part == "launch-restore") continue; // likewise
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
@@ -870,6 +871,7 @@ int main(int count, char** argument) {
                           "canonical frames are explicit and groundless",0);
                     continue;
                 }
+                if (name == "planet" && part == "scatter-v1") part = "scatter"; // versioned resource, exercised in scatter_test
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;

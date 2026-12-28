@@ -1,6 +1,7 @@
 #pragma once
 #include "clearing.h"
 #include "land.h"
+#include "scatter.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,6 +101,7 @@ class Planet {
     // and mountains, as the scenes know it. With it and a share below 0, the
     // sea stands at height 0 of that source.
     explicit Planet(int64_t seed = 1, double sea = 0, std::shared_ptr<const Landforms> forms = nullptr);
+    const ScatterPatch* scatter() const { return patch.get(); }
     // The same planet, with plants that stay out of a clearing.
     Planet cleared(std::shared_ptr<const Clearing> clearing) const;
     // The same planet, with snow by latitude and height. It moves no ground.
@@ -173,6 +175,8 @@ class Planet {
     int64_t seed;
     double level = none, fraction = 0;
     std::shared_ptr<const Landforms> forms;
+    std::shared_ptr<const ScatterPatch> sourcePatch, patch;
+    void placeScatter(const std::shared_ptr<const ScatterPatch>& supplied);
     std::shared_ptr<const Snow> snow;
     std::optional<Small> bare, ice;
     Ground groundOf(const Tile& tile, bool trees, bool filled) const;

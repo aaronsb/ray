@@ -15,6 +15,7 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <unordered_set>
 
 // A landscape that grows around the camera. Tiles of ground, whole plants
 // close by and merged Gaussians further away come from a seed. Threads make
@@ -50,7 +51,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
-        uint32_t trees = 0;
+        uint32_t trees = 0, sketched = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
         SplatLevels splats;
         LevelAsset asset;                 // its center is in the scene
@@ -67,7 +68,7 @@ struct RayRenderer::LiveLand {
         float radius() const { return (hi - lo).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
+    static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = Land::mostSmall, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
     static constexpr uint32_t tileSplats = 24000000, tilePages = tileSplats / PageLayout::size; // the Gaussians of all tiles
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
@@ -175,6 +176,7 @@ struct RayRenderer::LiveLand {
   private:
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;
+    std::unordered_set<uint64_t> occupiedForest; // explicit patch leaves and ancestors
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
     uint32_t firstAnchor = 0, firstSky = 0;
     uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;

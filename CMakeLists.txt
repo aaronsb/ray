@@ -170,12 +170,11 @@ list(APPEND SHADER_SPV_FILES ${LAKE_SPV})
 
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
-# ============ CORE LIBRARY (header-only) ============
+# ============ CORE LIBRARY ============
 
 find_package(Threads REQUIRED)
-add_library(ray_scene INTERFACE)
-target_include_directories(ray_scene INTERFACE ${CMAKE_SOURCE_DIR}/src/parametric)
-target_link_libraries(ray_scene INTERFACE Threads::Threads)
+add_library(ray_scene STATIC src/parametric/scene/scatter.cpp)
+target_link_libraries(ray_scene PUBLIC ray_land PRIVATE Qt6::Core)
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)
 
@@ -188,7 +187,8 @@ add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp
     src/parametric/land/storms.cpp
     src/parametric/land/world_map.cpp
     src/parametric/land/plates.cpp)
-target_link_libraries(ray_land PUBLIC ray_scene)
+target_include_directories(ray_land PUBLIC ${CMAKE_SOURCE_DIR}/src/parametric)
+target_link_libraries(ray_land PUBLIC Threads::Threads)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
 target_include_directories(raycore INTERFACE
@@ -551,8 +551,12 @@ if(BUILD_TESTING)
     add_test(NAME shafts COMMAND shafts_test)
     add_executable(sun_disc_test tests/sun_disc.cpp)
     add_test(NAME sun_disc COMMAND sun_disc_test)
+    add_executable(scatter_test tests/scatter.cpp)
+    target_link_libraries(scatter_test PRIVATE ray_scene Qt6::Core)
+    add_test(NAME scatter COMMAND scatter_test)
+
     add_executable(distant_test tests/distant.cpp)
-    target_link_libraries(distant_test PRIVATE ray_land Qt6::Gui)
+    target_link_libraries(distant_test PRIVATE ray_scene Qt6::Gui)
     add_test(NAME distant COMMAND distant_test ${CMAKE_SOURCE_DIR}/src/parametric/scene/scene_loader.h ${CMAKE_SOURCE_DIR}/scenes)
     add_executable(facet_mask_test tests/facet_mask.cpp)
     add_test(NAME facet-mask COMMAND facet_mask_test)
@@ -628,7 +632,7 @@ if(BUILD_TESTING)
     target_link_libraries(tile_pages_test PRIVATE Qt6::Gui Threads::Threads)
     add_test(NAME tile_pages COMMAND tile_pages_test)
     add_executable(clearing_test tests/clearing.cpp)
-    target_link_libraries(clearing_test PRIVATE ray_land)
+    target_link_libraries(clearing_test PRIVATE ray_scene)
     add_test(NAME clearing COMMAND clearing_test)
     add_executable(weather_test tests/weather.cpp)
     target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)

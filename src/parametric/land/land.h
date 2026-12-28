@@ -18,6 +18,7 @@ class Land {
   public:
     static constexpr double side = 131072; // of the square that tiles divide
     static constexpr int cells = 64;       // along a tile, at every level
+    static constexpr int mostSmall = 1640; // separate L0 slots for undergrowth
     static constexpr int mostTrees = 800;  // on a tile of level 0
     static constexpr int levels = 11;      // tiles of 128 m to the whole square
 
@@ -56,6 +57,7 @@ class Land {
         double height, crown, leaves; // meters, radius in meters, square meters
         int color;                    // of forestColors
         double trunk = 0;             // radius in meters at the height of a chest
+        bool small() const { return trunk == 0; }
     };
     static const std::vector<Model>& models();
     struct Plant {

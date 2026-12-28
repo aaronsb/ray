@@ -863,8 +863,13 @@ Land::Cover shoreAt(double above) { return above < -.3 ? Land::Rock1 : Land::Roc
 // mean where no tree stands in the forest, for cells wide enough to have many.
 struct Covers { std::vector<Land::Cover> kind; std::vector<Small> color, bare; };
 // On `barren` ground there is only rock of that color, and snow.
-Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row, const Snow* snow, double sea, const std::optional<Small>& barren) {
-    const auto left = [&](Land::Cover kind, double tone) { return !barren || kind == Land::Snow ? kind : tone > 0 ? Land::Rock1 : Land::Rock0; };
+Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row, const Snow* snow, double sea, const std::optional<Small>& barren, bool scattered = false) {
+    const auto left = [&](Land::Cover kind, double tone) {
+        // Explicit placements replace the procedural canopy at every scale,
+        // including the averaged ground colour and its forest litter.
+        if (scattered && forested(kind)) return Land::Meadow0;
+        return !barren || kind == Land::Snow ? kind : tone > 0 ? Land::Rock1 : Land::Rock0;
+    };
     const auto paint = [&](Land::Cover kind) {
         if (!barren || kind == Land::Snow) return Land::coverColors[kind];
         const float light = kind == Land::Rock1 ? .85f : 1.15f; // as far apart as the two rocks of coverColors
@@ -1201,7 +1206,10 @@ Planet planetOf(const PlanetSpec& spec) {
     // Groundless scenes can explicitly choose a seed-independent origin.
     if (spec.canonicalFrame) out.began = Vec{0, 0, out.datum};
     out.seaOf = spec.seaOf;
-    if (spec.lakes.empty()) return out;
+    if (spec.lakes.empty()) {
+        out.placeScatter(spec.scatter);
+        return out;
+    }
     // Lakes lie around the start, which stays where it is without them.
     const Vec home = out.home(), up = unit(home), side = cross({0, 1, 0}, up);
     const Vec east = dot(side, side) > 1e-18 ? unit(side) : Vec{1, 0, 0}, south = cross(east, up);
@@ -1221,6 +1229,7 @@ Planet planetOf(const PlanetSpec& spec) {
         lakes.push_back(std::move(body));
     }
     out.lakes = std::move(lakes), out.began = home;
+    out.placeScatter(spec.scatter);
     return out;
 }
 
@@ -1234,6 +1243,7 @@ std::vector<Planet::Body> Planet::bodies() const {
 Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
     Planet out = *this;
     out.clearing = std::move(boxes);
+    out.placeScatter(sourcePatch);
     return out;
 }
 
@@ -1455,7 +1465,7 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
         h = heightsOf(at, regions, tile.cell(), level, lakes);
         for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (datum + h.y[k]);
         Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
-        covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare);
+        covers = coversOf(middle, regions, p.data(), h, wider, snow.get(), level == none ? 0 : level, bare, bool(patch));
         clearGround(middle, covers);
         if (filled) {
             for (size_t k = 0; k < covers.color.size(); ++k) {
@@ -1516,9 +1526,49 @@ std::array<Planet::Small, 3> Planet::axes(int face, const Plant& plant) {
 
 // They come from tiles of level 0 and from ground with cells of 8 nominal
 // meters, so that levels 0 to 2 find the same ones.
+// Sample roots at one fixed resolution. Batching within each L0 tile keeps
+// the terrain evaluation local even if two entries lie on opposite faces.
+void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
+    sourcePatch = patch = supplied;
+    if (!supplied || (level == none && lakes.empty() && !clearing)) return;
+    auto accepted = std::make_shared<ScatterPatch>();
+    accepted->id = supplied->id;
+    accepted->supplied = supplied->supplied;
+    if (!fullSea()) {
+        for (const auto& [home, items] : supplied->tiles) {
+            const Tile tile{int(home[0]), 0, home[1], home[2]};
+            const auto around = clear(tile);
+            Sheet at(seed);
+            for (const auto& item : items) at.add(Spot(item.up));
+            const auto h = heightsOf(at, Regions(at, tile.cell(), forms.get()), tile.cell(), level, lakes);
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (!(h.y[i] > h.shore[i])) continue;
+                const auto& item = items[i];
+                if (around && around->holds(clearing->place(item.up * (datum + h.y[i])))) continue;
+                accepted->tiles[home].push_back(item);
+                ++accepted->accepted;
+            }
+        }
+    }
+    patch = std::move(accepted);
+}
+
 std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     constexpr double c = 8, size = 128;
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;
+    if (patch) {
+        std::vector<Tree> out;
+        for (int z = 0; z < span; ++z)
+            for (int x = 0; x < span; ++x) {
+                const auto home = patch->tiles.find({tile.face, tile.x * span + x, tile.z * span + z});
+                if (home == patch->tiles.end()) continue;
+                for (const auto& item : home->second) {
+                    if (tile.level && Land::models()[item.model].small()) break;
+                    out.push_back({item.model, item.x, item.z, item.scale, item.turn});
+                }
+            }
+        return out;
+    }
     const Tile coarse{tile.face, 2, 0, 0};
     Sheet at(seed, coarse, tile.x * n - 1, tile.z * n - 1, wider, false);
     const Regions regions(at, c, forms.get());
@@ -1581,10 +1631,13 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const auto add = [&](uint32_t model, double x, double z, double scale, double turn) {
         const Vec p = ground.at(x - west, z - north), up = unit(p + ground.origin);
-        out.push_back({model, small3(p - up * .1), small3(up), float(scale), float(turn)});
+        // The projected triangle can itself lie below water on a coarse bank.
+        if (patch && level != none && ground.heightAt(x - west, z - north) <= level) return;
+        const double embed = patch ? .1 * std::min(1., scale) : .1;
+        out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
     };
     for (const auto& t : trees(tile)) add(t.model, t.x, t.z, t.scale, t.turn);
-    if (tile.level) return out;
+    if (tile.level || patch) return out;
     const auto around = clear(tile);
     const Patches patches(seed, tile, 0);
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 8})};
@@ -1605,7 +1658,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
 std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
     const Tile& tile = ground.tile;
     std::vector<Land::Gaussian> out;
-    if (fullSea()) return out;
+    if (fullSea() || (patch && tile.level > 2)) return out;
     // `low` is the shape across, a sum over a a^T, and up^2 is added to it.
     const auto add = [&](const Vec& at, const Vec& up, double tall, const std::array<double, 6>& low, double area, int color) {
         const std::array<double, 6> up2{up[0] * up[0], up[0] * up[1], up[0] * up[2], up[1] * up[1], up[1] * up[2], up[2] * up[2]};

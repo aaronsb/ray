@@ -359,6 +359,13 @@ public:
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
             const auto& spec = data.planetSpec;
+            if (spec.scatter) {
+                if (spec.bare || !data.ground) throw std::runtime_error("scatter needs planted ground");
+                for (const auto& model : Land::models()) {
+                    const auto name = model.name + std::to_string(model.variant);
+                    if (!data.objMeshes.count(name)) throw std::runtime_error("scatter needs plants.inc, missing " + name);
+                }
+            }
             if (data.localSolid && (!data.planet || !data.ground || (spec.radiusM && spec.sea != 1)))
                 throw std::runtime_error("local-solid needs a planet with ground on and a supported local frame");
             if (spec.canonicalFrame && data.ground)
@@ -991,6 +998,14 @@ public:
                 const auto path = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal();
                 if (!std::filesystem::is_regular_file(path)) refuse(p, "missing height-map file " + path.string());
                 spec.heightMap = PlanetSpec::HeightMap{path.string(), id, scale};
+            } else if (key == "scatter") {
+                if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "scatter takes a JSON file name");
+                const auto path = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string();
+                try {
+                    spec.scatter = readScatter(path);
+                } catch (const std::exception& e) {
+                    refuse(p, path + ": " + e.what());
+                }
             } else if (key == "snow") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "snow of a planet takes the name of a file");
                 const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p[1].asSymbol()).string();
@@ -1054,7 +1069,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, solid-facets, thermal, air, gas, frame and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, bare, ice, solid-facets, thermal, air, gas, frame and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

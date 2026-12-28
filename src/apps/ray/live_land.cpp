@@ -63,6 +63,14 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
+        // A patch may span just a handful of tiles. Prune empty forest
+        // branches before requesting their terrain, mesh slots or pages.
+        if (const auto* patch = planet->scatter())
+            for (const auto& entry : patch->tiles) {
+                const auto& home = entry.first;
+                for (int l = 0; l < Planet::levels; ++l)
+                    if (!occupiedForest.insert(keyOf(Forest, {int(home[0]), l, home[1] >> l, home[2] >> l})).second) break;
+            }
         for (const auto& it : planet->bodies()) {
             if (!r.m_ground) break;
             if (!it.radius) {
@@ -148,10 +156,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     if (vegetated()) {
-        for (const auto& m : Land::models()) {
-            const std::string name = m.name;
-            isSmall.push_back(name == "bush" || name == "fern" || name == "grass");
-        }
+        for (const auto& m : Land::models()) isSmall.push_back(m.small());
         firstTree = uint32_t(r.m_meshInstances.size());
         for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
         firstSmall = uint32_t(r.m_meshInstances.size());
@@ -430,7 +435,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             }
         return;
     }
-    n.hi[1] += 50;
+    n.hi[1] += planet && planet->scatter() ? parametric::ScatterPatch::maxHeightM : 50;
     if (t.level > topStand && planet) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
     if (planet && trees)
@@ -482,6 +487,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             add(p, g.material);
         }
     }
+    n.sketched = uint32_t(n.plants.size());
     n.plants = {};
     if (!trees)
         for (const auto& g : planet ? planet->forest(*piece) : land.forest(*square)) {
@@ -588,6 +594,7 @@ std::pair<int, bool> RayRenderer::LiveLand::groundAsked() const {
 }
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind) const {
+    if (kind == Forest && planet && planet->scatter() && !occupiedForest.count(keyOf(kind, tile))) return true;
     // Towers and their anvils show from much further away than mountains.
     return planet && ground_split::hidden(tile, from, kind == High ? Weather::highest : 9000,
                                           planet->referenceRadius(), planet->fromHeightMap() ? -9000 : -500);

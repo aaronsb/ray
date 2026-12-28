@@ -132,6 +132,18 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
+        if (const auto* patch = planet->scatter()) {
+            // Active placements before visibility tests, without a GPU readback.
+            int trees = 0, small = 0, sketched = 0;
+            for (const auto* n : shown[Forest]) {
+                trees += n->trees;
+                if (n->small >= 0) small += int(n->plants.size() - n->trees);
+                if (!n->splats.levels.empty()) sketched += n->sketched;
+            }
+            out["scatter"] = QJsonObject{{"id", QString::fromStdString(patch->id)}, {"supplied", int(patch->supplied)},
+                                         {"accepted", int(patch->accepted)}, {"submitted", trees + small + sketched},
+                                         {"trees", trees}, {"small", small}, {"sketched", sketched}, {"distant", false}};
+        }
         if (solidFacets)
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
