@@ -151,8 +151,10 @@ void RayRenderer::initResources() {
                 // Bare ground still needs the palette for rock and snow.
                 // Meshes placed explicitly by the scene are already above.
                 const bool grows = !sceneData.planet || !sceneData.planetSpec.bare;
+                const auto& patch = sceneData.planetSpec.scatter;
+                const auto& palette = parametric::Land::models(patch && patch->layered);
                 if (grows)
-                    for (const auto& m : parametric::Land::models())
+                    for (const auto& m : palette)
                         if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
                 // An instance that stays at the origin carries all distant forest.
                 covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
@@ -160,7 +162,7 @@ void RayRenderer::initResources() {
                 if (missing.empty()) {
                     m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
                     if (grows)
-                        for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
+                        for (const auto& m : palette) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
                 }
             }
             if (missing.empty()) {

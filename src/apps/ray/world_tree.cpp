@@ -573,7 +573,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         else for (const auto* n : m_land->shown[LiveLand::Forest]) {
             if (n->tile.level) continue;
             for (uint32_t i = 0; i < n->trees; ++i) add(m_land->treeBase(*n) + i);
-            for (uint32_t i = 0; n->small >= 0 && i < std::min(uint32_t(n->plants.size()) - n->trees, LiveLand::smallEach); ++i) add(m_land->smallBase(*n) + i);
+            for (uint32_t i = 0; n->small >= 0 && i < std::min(uint32_t(n->plants.size()) - n->trees, m_land->smallEach); ++i) add(m_land->smallBase(*n) + i);
         }
     } else {
         // Most of it stays the same, so only moving meshes are worked out again.

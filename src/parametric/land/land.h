@@ -59,7 +59,7 @@ class Land {
         double trunk = 0;             // radius in meters at the height of a chest
         bool small() const { return trunk == 0; }
     };
-    static const std::vector<Model>& models();
+    static const std::vector<Model>& models(bool layered = true);
     struct Plant {
         uint32_t model;
         float x, y, z, scale, turn; // turn in degrees around y

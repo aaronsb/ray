@@ -17,11 +17,15 @@ struct ScatterPatch {
         uint32_t model;
         std::array<double, 3> up;
         double x, z, scale, turn;
+        bool secondary = false;
     };
     using Home = std::array<int64_t, 3>;
     std::string id;
     uint32_t supplied = 0, accepted = 0, capacityDropped = 0;
-    bool sampleSmall = false;
+    // A bounded, independently sampled layer of additional small instances.
+    static constexpr uint32_t layerFactor = 4;
+    uint32_t secondarySupplied = 0, secondaryAccepted = 0;
+    bool sampleSmall = false, layered = false;
     std::map<Home, std::vector<Item>> tiles;
 };
 

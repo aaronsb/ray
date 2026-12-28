@@ -386,10 +386,12 @@ execute_process(COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_SOURCE_DIR}/scenes/pla
 file(REMOVE ${CMAKE_SOURCE_DIR}/scenes/planet/.writable)
 if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
     file(GLOB GROWERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/landscape/*.py)
-    add_custom_command(OUTPUT ${PLANTS}/covers.obj
+    add_custom_command(OUTPUT ${PLANTS}/covers.obj ${PLANTS}/sward0.obj ${PLANTS}/sward1.obj ${PLANTS}/sward2.obj
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
+    add_custom_target(plant_meshes DEPENDS ${PLANTS}/covers.obj ${PLANTS}/sward0.obj ${PLANTS}/sward1.obj ${PLANTS}/sward2.obj)
+    add_dependencies(ray plant_meshes)
     # The houses of its town take 28 MB more. The files that say where they
     # stand lie beside them. The streets follow the ground, whose heights come
     # from a small program.
@@ -403,7 +405,8 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py ${TOWN} --ground $<TARGET_FILE:town_ground>
         DEPENDS ${MASONS} town_ground ${CMAKE_SOURCE_DIR}/scenes/planet/town-streets.inc ${CMAKE_SOURCE_DIR}/scenes/planet/town-floods.inc
         COMMENT "Building the houses of scenes/planet" VERBATIM)
-    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${TOWN}/town-built.inc)
+    add_custom_target(planet_models ALL DEPENDS ${TOWN}/town-built.inc)
+    add_dependencies(planet_models plant_meshes)
 else()
     message(WARNING "The build leaves out all scenes in scenes/planet, since it cannot grow their plants or build their town. That takes Python 3 with NumPy, and a source folder that can be written to.")
 endif()

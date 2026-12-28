@@ -61,6 +61,15 @@ int main() {
     }
     CHECK(refused(dense) && refused(dense, "sample"));
     CHECK(refused({grass}, "thin") && refused({grass}, true) && refused({grass}, QJsonValue::Null));
+    auto extra = grass;
+    extra["model"] = "sward";
+    extra["secondary"] = true;
+    auto canopy = tree;
+    canopy["secondary"] = true;
+    CHECK(refused({extra}) && refused({extra}, "sample") && refused({canopy}, "layered"));
+    auto invalid = grass;
+    invalid["secondary"] = true;
+    CHECK(refused({invalid}, "sample"));
     save({grass, tree});
     const std::string scene = R"((planet (seed 1) (scatter "patch.json")))";
     SceneData missing;
@@ -156,6 +165,26 @@ int main() {
     const auto flooded = planetOf(spec);
     CHECK(flooded.scatter()->accepted == 0 && flooded.scatter()->capacityDropped == 0);
     spec.sea = 0;
+    // Primary IDs must survive secondary pressure. Filtering and
+    // changing tile resolution must not regenerate the patch.
+    for (uint32_t i = 0; i <= (ScatterPatch::layerFactor - 1) * Land::mostSmall; ++i) {
+        extra["id"] = QString("shoot-%1").arg(i);
+        crowded.append(extra);
+    }
+    save(crowded, "layered");
+    spec.scatter = readScatter(path);
+    const auto layers = planetOf(spec);
+    const auto* both = layers.scatter();
+    CHECK(both->layered && both->secondarySupplied == both->secondaryAccepted + 1);
+    CHECK(both->secondaryAccepted == (ScatterPatch::layerFactor - 1) * Land::mostSmall);
+    CHECK(both->accepted == patch->accepted + both->secondaryAccepted);
+    size_t primary = 0;
+    for (const auto& i : both->tiles.at(key))
+        if (!i.secondary) { CHECK(i.id == kept.at(primary).id); ++primary; }
+    CHECK(primary == kept.size());
+    CHECK(layers.cleared(boxes).scatter()->secondaryAccepted == 0);
+    const auto coarse = layers.surface(Planet::under(up, 1), true);
+    CHECK(layers.plants(coarse).size() == both->tiles.at(key).size());
     spec.scatter.reset();
     const auto original = planetOf(spec);
     CHECK(!original.scatter());

@@ -1554,13 +1554,23 @@ uint32_t limitSmall(std::vector<ScatterPatch::Item>& items) {
     // The reader sorts trees first, then small meshes. Filtering preserves that order.
     const auto& models = Land::models();
     const auto first = std::find_if(items.begin(), items.end(), [&](const auto& i) { return models[i.model].small(); });
-    if (items.end() - first <= Land::mostSmall) return 0;
-    const auto end = first + Land::mostSmall;
+    // Splitting the budgets preserves the primary subset when secondary
+    // detail is added. Select after support tests, even across cell edges.
+    const auto middle = std::partition(first, items.end(), [](const auto& i) { return !i.secondary; });
+    const auto keep = [](auto begin, auto end, int count) {
+        if (end - begin <= count) return end;
+        std::nth_element(begin, begin + count, end, [](const auto& a, const auto& b) {
+            const auto x = scatterRank(a), y = scatterRank(b);
+            return x == y ? a.id < b.id : x < y;
+        });
+        return begin + count;
+    };
+    const auto mainEnd = keep(first, middle, Land::mostSmall);
+    const auto extraEnd = keep(middle, items.end(), (ScatterPatch::layerFactor - 1) * Land::mostSmall);
+    auto end = mainEnd;
+    for (auto i = middle; i != extraEnd; ++i, ++end)
+        if (end != i) *end = std::move(*i);
     const auto dropped = uint32_t(items.end() - end);
-    std::nth_element(first, end, items.end(), [](const auto& a, const auto& b) {
-        const auto x = scatterRank(a), y = scatterRank(b);
-        return x == y ? a.id < b.id : x < y;
-    });
     items.erase(end, items.end());
     std::sort(first, items.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     return dropped;
@@ -1577,6 +1587,8 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     accepted->id = supplied->id;
     accepted->supplied = supplied->supplied;
     accepted->sampleSmall = supplied->sampleSmall;
+    accepted->layered = supplied->layered;
+    accepted->secondarySupplied = supplied->secondarySupplied;
     if (!filter) *accepted = *supplied;
     else if (!fullSea()) {
         for (const auto& [home, items] : supplied->tiles) {
@@ -1599,6 +1611,11 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     if (accepted->sampleSmall) {
         for (auto& tile : accepted->tiles) accepted->capacityDropped += limitSmall(tile.second);
         accepted->accepted -= accepted->capacityDropped;
+        if (accepted->layered) {
+            accepted->secondaryAccepted = 0;
+            for (const auto& [key, items] : accepted->tiles)
+                for (const auto& item : items) accepted->secondaryAccepted += item.secondary;
+        }
     }
     patch = std::move(accepted);
 }
@@ -1615,7 +1632,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
                 const auto home = patch->tiles.find({tile.face, tile.x * span + x, tile.z * span + z});
                 if (home == patch->tiles.end()) continue;
                 for (const auto& item : home->second) {
-                    if (tile.level && Land::models()[item.model].small()) break;
+                    if (tile.level && !patch->layered && Land::models()[item.model].small()) break;
                     out.push_back({item.model, item.x, item.z, item.scale, item.turn});
                 }
             }

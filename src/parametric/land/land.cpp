@@ -84,7 +84,7 @@ const std::array<std::array<float, 3>, 11> Land::coverColors{{{.17f, .13f, .07f}
 const std::array<std::array<float, 3>, 8> Land::forestColors{{{.137f, .165f, .085f}, {.123f, .184f, .081f}, {.093f, .134f, .084f},
     {.185f, .240f, .085f}, {.442f, .288f, .090f}, {.313f, .303f, .088f}, {.167f, .184f, .085f}, {.235f, .215f, .086f}}};
 
-const std::vector<Land::Model>& Land::models() {
+const std::vector<Land::Model>& Land::models(bool layered) {
     static const auto list = [] {
         std::vector<Model> out;
         for (const auto& s : species)
@@ -103,7 +103,13 @@ const std::vector<Land::Model>& Land::models() {
             for (int v = 0; v < s.count; ++v) out.push_back({s.name, v, 0, 0, 0, 0});
         return out;
     }();
-    return list;
+    // Preserve the legacy indices and resource list in ordinary scenes.
+    static const auto extended = [] {
+        auto out = list;
+        for (int v = 0; v < 3; ++v) out.push_back({"sward", v, 0, 0, 0, 0});
+        return out;
+    }();
+    return layered ? extended : list;
 }
 
 double Land::Ground::at(double x, double z) const {

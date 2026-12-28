@@ -70,7 +70,10 @@ struct RayRenderer::LiveLand {
         float radius() const { return (hi - lo).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = Land::mostSmall, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
+    static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
+    // Repartition the same instance buffer for compact, dense patches.
+    uint32_t smallEach = Land::mostSmall;
+    static constexpr uint32_t smallCapacity = smallSlots * Land::mostSmall;
     static constexpr uint32_t tileSplats = 24000000, tilePages = tileSplats / PageLayout::size; // the Gaussians of all tiles
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;

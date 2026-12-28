@@ -754,7 +754,7 @@ struct RayRenderer::LevelPass {
                             if (const auto found = assets.find(r.m_meshInstances[i].meshId); found != assets.end()) block.spots.push_back(place(i, found->second));
                     };
                     add(r.m_land->treeBase(*n), n->trees);
-                    if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, LiveLand::smallEach));
+                    if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, r.m_land->smallEach));
                 }
                 for (auto &spot : block.spots) {
                     consider(spot);

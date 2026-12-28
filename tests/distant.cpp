@@ -881,7 +881,7 @@ int main(int count, char** argument) {
                     continue;
                 }
                 if (name == "planet" && (part == "fragment-v1" || part == "fragment-fines")) part = "fragments";
-                if (name == "planet" && (part == "scatter-v1" || part == "scatter-sample")) part = "scatter"; // versioned resource, exercised in scatter_test
+                if (name == "planet" && (part == "scatter-v1" || part == "scatter-sample" || part == "scatter-layered")) part = "scatter"; // versioned resource, exercised in scatter_test
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;

@@ -459,19 +459,34 @@ counted before filtering. Invalid input fails scene loading.
 
 When `planet` also advertises `scatter-sample`, the JSON object may
 include `"smallPolicy": "sample"` alongside `version`, `id` and
-`instances`. This is the sole supported value. Omit the field for
+`instances`. Omit the field for
 strict validation. With sampling enabled Ray filters out water and
 clearing exclusions first, then selects up to 1,640 eligible small
 meshes per level-zero tile. Each ID has a stable rank from its UTF-8
 bytes, with ties settled by ID. List order and camera motion do not
 affect selection. Tree counts and file-wide limits remain strict.
 
-With this field, an empty list leaves the entire planet without plants.
+When Ray also advertises `scatter-layered`, include
+`scenes/planet/layered.inc` in place of `plants.inc`. Set `smallPolicy`
+to `layered`. The extended palette adds `sward` variants 0, 1 and 2,
+each a short, open group of 96 bent blades. A small instance can carry
+`"secondary": true`. Omit this key for primary instances. Ray rejects
+secondary trees and any secondary field in a strict or sampled file.
+
+The original 1,640 primary slots per level-zero tile retain their own ID
+ranking. Up to 4,920 secondary instances fit beside them. Layered scenes
+use 16 active small-plant tiles instead of 64 within the same total instance
+allocation. `terrain.scatter.secondarySupplied` and `secondaryAccepted`
+are subsets of the corresponding totals. A secondary root passes the
+same water and clearing checks as any primary root. No parent link is required.
+
+With a scatter file, an empty list leaves the entire planet without plants.
 Omit the field to retain procedural placement. Use ground on and omit
 `bare`. Ray excludes roots in water and clearings at a fixed two-metre
 nominal resolution. Surviving roots attach to the current ground triangles.
 Level zero uses the mesh instances, including small plants. Levels one
-and two use sketches of the same tree models. Coarser tiles have no
+and two use sketches of the same tree models. Layered scenes also use
+filtered sketches of their small meshes at both levels. Coarser tiles have no
 stands in this version. Small meshes rest at their authored roots while
 trunks extend into the ground by up to 10 cm. The underlying palette
 remains procedural. At walking range, Ray shades fallen leaves under

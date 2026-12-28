@@ -164,7 +164,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         firstTree = uint32_t(r.m_meshInstances.size());
         for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
         firstSmall = uint32_t(r.m_meshInstances.size());
-        for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+        if (planet && planet->scatter() && planet->scatter()->layered)
+            smallEach *= parametric::ScatterPatch::layerFactor;
+        for (uint32_t i = 0; i < smallCapacity; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
     }
     firstAnchor = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
@@ -192,7 +194,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         }
     TileStore::Setup rooms;
     rooms[TileStore::Ground] = {groundSlots}, rooms[TileStore::Clouds] = {skySlots};
-    if (vegetated()) rooms[TileStore::Trees] = {treeSlots}, rooms[TileStore::Grass] = {smallSlots};
+    if (vegetated()) rooms[TileStore::Trees] = {treeSlots}, rooms[TileStore::Grass] = {smallCapacity / smallEach};
     rooms[TileStore::Pages] = {tilePages, anchors};
     store = std::make_unique<TileStore>(rooms, [this](TileStore::Tile& t) {
         [[maybe_unused]] static thread_local const bool named = (nameThread("ray tiles"), true);
@@ -531,7 +533,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
         float m[9];
         tree.turn.toMatrix(m);
         for (auto& v : m) v *= tree.scale;
-        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][t.level - 1]) {
+        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] ? 1 : t.level - 1]) {
             SplatLevels::Piece p;
             const float *s = g.shape, full[9] = {s[0], s[1], s[2], s[1], s[3], s[4], s[2], s[4], s[5]};
             for (int i = 0, k = 0; i < 3; ++i) {
@@ -1075,7 +1077,9 @@ void RayRenderer::LiveLand::wantGrass() {
     for (auto* n : shown[Forest]) {
         --turn;
         if (n->tile.level || n->plants.size() <= n->trees) continue;
-        if (n->away < smallReach * magnified(*n) + (n->small < 0 ? 0 : 60)) store->wantGrass(*n, trade > 0 ? 1 / (1 + n->away) : turn);
+        // Layered scatter also has filtered cover in the parent forest
+        // tile. Keep its fine placements until that tile takes over.
+        if (smallEach > Land::mostSmall || n->away < smallReach * magnified(*n) + (n->small < 0 ? 0 : 60)) store->wantGrass(*n, trade > 0 ? 1 / (1 + n->away) : turn);
         else if (n->small >= 0) store->mow(*n), n->stamp = ++stamps;
     }
 }

@@ -65,8 +65,9 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     constexpr int maxItems = 32768;
     const auto object = readPatch(path, "scatter");
     const bool sample = object.contains("smallPolicy");
-    if (sample && object["smallPolicy"].toString() != "sample")
-        throw std::runtime_error("smallPolicy must be sample when present");
+    const bool layered = object["smallPolicy"].toString() == "layered";
+    if (sample && !layered && object["smallPolicy"].toString() != "sample")
+        throw std::runtime_error("smallPolicy must be sample or layered when present");
     if (object.size() != (sample ? 4 : 3) || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
@@ -74,13 +75,15 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     auto patch = std::make_shared<ScatterPatch>();
     patch->id = idOf(object);
     patch->sampleSmall = sample;
+    patch->layered = layered;
     std::set<std::string> ids;
-    const auto& models = Land::models();
+    const auto& models = Land::models(layered);
     for (const auto value : instances) {
         const auto entry = value.toObject();
         const auto id = idOf(entry);
         if (!ids.insert(id).second) throw std::runtime_error("duplicate instance " + id);
-        if (entry.size() != 7) throw std::runtime_error("unexpected field count for " + id);
+        const bool secondary = layered && entry["secondary"].toBool();
+        if (entry.size() != (secondary ? 8 : 7)) throw std::runtime_error("unexpected field count for " + id);
         const auto name = entry["model"].toString().toStdString();
         const double variant = number(entry, "variant", 0, 3);
         const auto m = std::find_if(models.begin(), models.end(), [&](const auto& model) {
@@ -88,10 +91,12 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         });
         if (m == models.end()) throw std::runtime_error("unknown model or variant for " + id);
         const double scale = number(entry, "scale", .01, 2), turn = number(entry, "turnDeg", -360, 360);
+        if (secondary && !m->small()) throw std::runtime_error("secondary placement requires a small model");
+        if (secondary) ++patch->secondarySupplied;
         if (m->height * scale > ScatterPatch::maxHeightM) throw std::runtime_error("scaled model exceeds 54 m for " + id);
         const auto [lambda, up, home, u, v] = locate(entry);
         auto& tile = patch->tiles[{home.face, home.x, home.z}];
-        tile.push_back({id, uint32_t(m - models.begin()), up, home.west() + u, home.north() + v, scale, turn});
+        tile.push_back({id, uint32_t(m - models.begin()), up, home.west() + u, home.north() + v, scale, turn, secondary});
     }
     for (auto& [home, items] : patch->tiles) {
         // LiveLand stores the two groups in separate mesh slots. Preserve
@@ -104,6 +109,7 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
             return small(a) == small(b) ? a.id < b.id : small(a) < small(b);
         });
     }
+    patch->secondaryAccepted = patch->secondarySupplied;
     patch->supplied = patch->accepted = uint32_t(instances.size());
     return patch;
 }
