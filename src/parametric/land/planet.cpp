@@ -1336,6 +1336,17 @@ double Planet::height(const Vec& place, double cell) const {
     return heightsOf(at, Regions(at, cell, forms.get()), cell, level, lakes).y[0];
 }
 
+int Planet::lakeAt(const Vec& up, double atLevel) const {
+    for (size_t i = 0; i < lakes.size(); ++i) {
+        const auto& lake = lakes[i];
+        if (lake.level <= level || (atLevel != none && lake.level != atLevel)) continue;
+        const Vec d = (up - lake.middle) * (datum + lake.level);
+        const double reach = lake.radius * Body::reach;
+        if (dot(d,d) <= reach*reach) return int(i);
+    }
+    return -1;
+}
+
 Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
     if (level == none && lakes.empty()) return {};
     // Use the usual no-shore search limit, half the circumference.

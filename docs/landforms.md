@@ -90,10 +90,12 @@ The surface is part of the tiles of ground. Where the ground lies below the sea,
 ### Resolved waves in a survey
 
 `site-sample` includes `terrain.center.waves` for the location beneath the
-observer. `resolved-sea-modes/1` reads the phase, direction and slope of
-each mode in the latest sea packet sent for rendering. The packet retains
-its tangent frame, origin, `clock` and `seconds`. Reading the packet
-does not regenerate the spectrum or change its time.
+observer. `resolved-sea-modes/1` and `resolved-lake-modes/1` read the
+phase, direction and slope of each mode in the latest packet sent for
+rendering. For a lake, `lakeIndex` gives its zero-based position in the
+scene's list of lakes. The packet retains its tangent frame, origin,
+`clock` and `seconds`. Reading the packet does not regenerate the spectrum
+or change its time.
 
 An `available` sample gives `count` (at most 48), `heightM` relative to the
 mean level, and `slopeEast` and `slopeNorth` as dimensionless rise per metre.
@@ -108,7 +110,7 @@ unresolved slope variance supplies no phase. The walker and the survey's
 Calm water can give measured zeros. `unresolved` means no usable packet or
 only unresolved variance. Other statuses include `absent` for a world
 without a sea, `dry` at a land point, `frozen` at a solid layer, and
-`unsupported` on a lake or outside spherical terrain. The `validity`
+`unsupported` outside the local hemisphere or spherical terrain. The `validity`
 note explains each result. Unavailable values have no numeric substitute.
 
 ### Sunlight at low angles
@@ -295,10 +297,10 @@ can differ from the fine collision mesh by over a metre.
 
 ## Floating and sinking objects
 
-On an open sea, `drop ball` and the other local drop commands use the
-seabed as the collision floor. The fluid has the density of the active
-liquid material. The walker keeps its previous supporting surface. On
-a frozen sea, objects collide with the ice.
+On an open sea or lake, `drop ball` and the other local drop commands
+use the submerged terrain as the collision floor. The active liquid
+material supplies the density. The walker keeps its previous supporting
+surface. On a frozen sea, objects collide with the ice.
 
 At each active physics step the local free surface cuts the collision
 hull. Jolt applies buoyancy at the centre of displaced volume using local
@@ -314,19 +316,35 @@ the local immersion plane. Ripples much shorter than the hull contribute
 very little. For the 0.25 m radius ball on a stationary crest of height
 0.12 m at |k| = 0.5 rad/m, the expected rise is 0.11977 m.
 
-Each frame's physics steps hold the most recently submitted sea packet.
+Each frame's physics steps hold the most recently submitted wave packet.
 It can precede the next displayed sample by a frame. The packet's clock
-determines phase. A paused epoch holds that phase while the hull settles.
-Changing phases can wake a floating body. This is a local hydrostatic
-approximation. It supplies no current, wave velocity, breaking wave,
-wake, moving shoreline or displacement of the visible mesh.
+determines phase. A paused epoch holds an anchored sea steady. Lakes
+follow the scene wind clock, so they can keep moving independently.
+Changing phases can wake a floating body in the affected layer. This
+local hydrostatic approximation supplies no current, wave velocity,
+breaking wave, wake, moving shoreline or displacement of the visible mesh.
 
-Only open sea drives this correction. A 2 m terrain filter checks the
-sea mask at quarter-metre grid points near the hull centre, with up to
-512 cached results. On a continuous sea that check is unnecessary.
-Separate lakes have no wave coupling. The existing mean-level solver
-still applies wherever it previously had a liquid surface, including
-when no packet or usable phase is available.
+A 2 m terrain filter checks the sea mask at quarter-metre grid points near
+the hull centre, with up to 512 cached results. A continuous sea skips the
+mask. A lake must reach the hull centre, stand above any sea and have a
+wet bed there at the 2 m filter. Dry banks get no lift. Where a liquid
+exists but the packet has no usable phase, the solver uses mean level.
+
+Each lake supplies its own level and density. Ray currently shares one
+spectrum across lakes, using half the scene wind, the largest lake diameter
+as fetch and the first lake's liquid for dispersion. The simulation reads
+that same spectrum.
+
+To check a floating ball and record the matching `lakeIndex` in site
+and body samples, run these commands from Ray on a Vulkan display with
+Pillow installed. Use a fresh output directory.
+
+```sh
+cmake --build build --target ray planet_models
+python3 tests/lake_buoyancy.py OUTPUT
+```
+
+Set `RAY_BIN` to select a build other than `build/ray`.
 
 `bodies` reports the submerged percentage when available. A
 `site-sample` query on spherical terrain also returns `terrain.dynamics`

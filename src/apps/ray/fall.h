@@ -39,6 +39,7 @@ class Solids {
         double density; // kg/m³
         std::optional<Wave> wave{};
         Vec hullCenter{}; // world-space centre of mass at the immersion step
+        int localIndex = -1; // bounded fluid surface, -1 for the global layer
     };
     virtual std::optional<Fluid> fluid(const Vec&) const { return {}; }
     // Optional footprint-aware interface. The default still uses the mean plane.
@@ -84,7 +85,7 @@ class Fall {
     // Goes on by some time and returns whether anything has moved.
     bool advance(double seconds);
     bool running() const; // or else all is at rest
-    void wakeSurface(); // the external free surface has changed
+    void wakeSurface(std::optional<bool> local = {}); // wake only the changed family of surfaces
     const std::optional<Solids::Fluid>& fluid(size_t number) const; // at the last physics step
 
     struct Body {

@@ -40,7 +40,7 @@ struct RayRenderer::LiveFall {
     using Vec = LandFrame::Vec;
     std::shared_ptr<const LandSolids> solids;
     std::unique_ptr<Fall> fall;
-    std::optional<WaveClock> appliedClock;
+    std::optional<WaveClock> appliedClock, appliedLakeClock;
     std::vector<std::array<float, 3>> pot;
     std::array<uint32_t, 3> meshes{};
     std::optional<std::pair<std::string, bool>> waiting; // for the shaders: what, and whether it is thrown

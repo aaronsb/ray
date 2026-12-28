@@ -131,6 +131,9 @@ class Planet {
         static constexpr double reach = 1.3; // no part of the surface lies further out
     };
     std::vector<Body> bodies() const; // the liquid sea first, if present, then the lakes
+    // A broad-phase reach check at a radial unit vector, as in lakeReaches.
+    // Pass water().level to select the measured layer in overlapping bounds.
+    int lakeAt(const Vec& up, double atLevel = none) const;
 
     // The water at a place, in meters. Depth and shore are below 0 on land.
     struct Water {

@@ -126,6 +126,30 @@ int main() {
         CHECK(read()["status"] == "available" && read()["heightM"] == 0);
         packet.words[SeaPacket::seaAt+16] = .005;
         CHECK(read()["status"] == "unresolved" && !read().contains("heightM"));
+        // A frozen or missing sea leaves the independent lake modes and
+        // wind clock intact. Two lakes share one spectrum at distinct levels.
+        const uint32_t header[]{2,1};
+        auto& words = packet.words;
+        std::memcpy(words.data(),header,sizeof header);
+        words[8+12+11] = 150.f;
+        packet.lakeClock = {WaveClock::Wind, 5.5};
+        packet.frame = home;
+        const auto at = home.toScene({basis.up[0]*(Planet::radius+150.),basis.up[1]*(Planet::radius+150.),basis.up[2]*(Planet::radius+150.)});
+        words[6] = at.x();
+        words[7] = at.z();
+        auto* mode = words.data()+SeaPacket::modesAt;
+        mode[0] = .5f;
+        mode[2] = .06f;
+        mode[3] = float(M_PI_2);
+        const auto lake = [&](int index) { return packet.sample(basis,wet.level,{150.,8.},true,false,index); };
+        const auto local = lake(1);
+        CHECK(local["status"] == "available" && local["method"] == "resolved-lake-modes/1");
+        CHECK(local["lakeIndex"] == 1 && local["clock"] == "wind" && local["seconds"] == 5.5);
+        CHECK(std::abs(local["heightM"].toDouble()-.12) < 1e-6);
+        CHECK(lake(0)["status"] == "unresolved" && lake(2)["status"] == "unresolved");
+        const uint32_t bad = SeaPacket::mostWaves+1;
+        std::memcpy(words.data()+1,&bad,sizeof bad);
+        CHECK(lake(1)["status"] == "unresolved");
         const Planet full(5, 1);
         CHECK(SeaWindSample(request, full, true).fetch.edge);
         CHECK(std::string(SeaWindSample(request, full, false).status) == "ground-off");

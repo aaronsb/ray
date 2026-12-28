@@ -533,9 +533,10 @@ const std::optional<Solids::Fluid>& Fall::fluid(size_t number) const {
     return impl->items.at(number).fluid;
 }
 
-void Fall::wakeSurface() {
+void Fall::wakeSurface(std::optional<bool> local) {
     for (auto& i : impl->items)
         if (!i.hangs && !i.body->IsActive() && i.fluid && i.fluid->wave &&
+            (!local || *local == (i.fluid->localIndex >= 0)) &&
             i.submerged && *i.submerged > 0 && *i.submerged < 1)
             impl->bodies().ActivateBody(i.body->GetID());
 }

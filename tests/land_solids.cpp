@@ -367,6 +367,61 @@ int main() {
         printf("%d of 12 second places lie lower than the first\n", lower);
         check(lower >= 3 && !caught, "no ground stays in the air when the scene has moved");
     }
+    // Bounded lakes use their own density and bed even on a planet with
+    // no sea. The submitted packet carries their shared spectrum.
+    {
+        parametric::PlanetSpec spec;
+        spec.lakes = {{0,0,450,25,150,"a"},{2000,0,200,12,220,"b"}};
+        const auto world = parametric::planetOf(spec);
+        const auto lakes = world.bodies();
+        auto water = std::make_shared<LandSolids>(land,world);
+        water->liquidDensity = [](int lake) { return lake == 0 ? 1000. : 517.; };
+        const auto centre = [&](int lake) {
+            return raised(lakes[lake].middle,Planet::radius+lakes[lake].level-1.);
+        };
+        const Vec at = centre(0);
+        const auto first = water->fluid(at), second = water->fluid(centre(1));
+        check(first && first->localIndex == 0 && first->density == 1000. && !first->wave,
+              "an unresolved lake retains its own mean plane");
+        check(second && second->localIndex == 1 && second->density == 517.,
+              "a second lake has an independent liquid");
+        const auto bank = beside(world,at,580,0);
+        check(world.lakeAt(raised(bank,1.-size(bank))) == 0 && !water->fluid(raised(bank,Planet::radius+150.-size(bank))),
+              "a dry bank within reach gets no lift even at the lake level");
+        check(!water->fluid(beside(world,at,-2000,0)), "lake support ends at the shore");
+        SeaPacket packet;
+        packet.frame = LandFrame::above(at);
+        packet.lakeClock = {WaveClock::Wind,5.5};
+        packet.words.assign(SeaPacket::wordCount,0);
+        const uint32_t header[]{2,1};
+        std::memcpy(packet.words.data(),header,sizeof header);
+        packet.words[8+11] = 150;
+        packet.words[8+12+11] = 220;
+        auto* wave = packet.words.data()+SeaPacket::modesAt;
+        wave[0] = .5f;
+        wave[3] = float(M_PI_2);
+        water->waves = [&](const Vec& up,double sigma,double,int lake) -> std::optional<Solids::Wave> {
+            const auto mode = packet.resolved(up,sigma,lake);
+            if (!mode) return {};
+            return Solids::Wave{mode->height,mode->slope,sigma,packet.lakeClock.name(),packet.lakeClock.seconds};
+        };
+        Fall drift(water);
+        drift.wait = true;
+        drift.drop(Kind::Ball,raised(at,2));
+        run(drift,20);
+        const double equilibrium = size(drift.body(0).at);
+        wave[2] = .06f;
+        drift.wakeSurface(false);
+        check(drift.body(0).rests,"a sea clock change lets a resting lake hull sleep");
+        drift.wakeSurface(true);
+        run(drift,20);
+        const auto& sample = drift.fluid(0);
+        const double rise = size(drift.body(0).at)-equilibrium;
+        printf("Rise of floating lake hull %.6f m\n",rise);
+        check(sample && sample->localIndex == 0 && sample->wave && sample->wave->clock == "wind" &&
+              std::abs(sample->wave->height-.11977)<.001 && std::abs(rise-.11977)<.012,
+              "a lake crest lifts a sleeping hull at its own contact point");
+    }
     // Walkers can stand on the surface. Dropped objects displace a stated liquid.
     {
         const std::optional<Planet> wet(std::in_place, 1, .5);
@@ -395,11 +450,14 @@ int main() {
         packet.frame = LandFrame::above(at);
         packet.clock = {WaveClock::Epoch,-12.5};
         auto ocean = std::make_shared<LandSolids>(land,wet,9.81,1000.);
-        ocean->waves = [&](const Vec& up, double sigma, double) -> std::optional<Solids::Wave> {
+        ocean->waves = [&](const Vec& up, double sigma, double, int) -> std::optional<Solids::Wave> {
             auto mode = packet.resolved(up,sigma);
             if (!mode) return {};
             return Solids::Wave{mode->height,mode->slope,sigma,packet.clock.name(),packet.clock.seconds};
         };
+        const auto dryUp = wet->home();
+        check(!ocean->fluid(raised(dryUp, Planet::radius+wet->seaLevel()-size(dryUp))),
+              "missing wave data does not extend mean sea support under dry ground");
         const auto flat = ocean->fluid(at,.125);
         check(flat && !flat->wave, "missing packet leaves the mean plane");
         packet.words.assign(SeaPacket::wordCount,0);
@@ -416,6 +474,21 @@ int main() {
         auto* w = packet.words.data()+SeaPacket::seaModesAt;
         packet.words[SeaPacket::seaAt+18] = 1;
         w[0] = .5f; w[2] = .06f;
+        // Approach a real shore from both sides. A crest must survive
+        // the sea mask on the wet side and stop at the bank.
+        Vec offshore = at, bank = raised(dryUp, size(at)-size(dryUp));
+        for (int j = 0; j < 30; ++j) {
+            Vec mid{};
+            for (int k = 0; k < 3; ++k) mid[k] = .5*(offshore[k]+bank[k]);
+            mid = raised(mid, size(at)-size(mid));
+            (wet->water(mid,2,false).wet() ? offshore : bank) = mid;
+            if (size({bank[0]-offshore[0],bank[1]-offshore[1],bank[2]-offshore[2]}) < 1.) break;
+        }
+        packet.frame = LandFrame::above(offshore);
+        const auto shallow = ocean->fluid(offshore,.125);
+        check(shallow && shallow->wave && !ocean->fluid(bank,.125),
+              "neighbouring wet and dry contact points respect the shoreline");
+        packet.frame = LandFrame::above(at);
         const auto tilted = ocean->fluid(at,.125);
         check(tilted && tilted->wave && size(tilted->wave->slope) > .059 &&
               std::abs(size(tilted->normal)-1) < 1e-8 &&

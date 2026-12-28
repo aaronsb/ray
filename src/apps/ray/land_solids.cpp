@@ -115,25 +115,44 @@ LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet, do
 
 std::optional<Solids::Fluid> LandSolids::fluid(const Vec& at, double sigma) const {
     const auto& source = *impl->source;
-    if (!source.density) return {};
-    const double radius = length(at), surface = source.planet->referenceRadius() + source.planet->seaLevel();
+    if (!source.planet || (!source.density && !liquidDensity)) return {};
+    const double radius = length(at);
     if (!(radius > 0) || !std::isfinite(radius)) return {};
     const Vec up{at[0]/radius, at[1]/radius, at[2]/radius};
-    Fluid mean{{surface*up[0],surface*up[1],surface*up[2]}, up, *source.density};
-    if (waves) {
-        auto sample = waves(up,sigma,radius-surface);
-        if (sample && std::isfinite(sample->height) && impl->openSea(mean.surface)) {
-            Vec normal;
-            for (int j = 0; j < 3; ++j) normal[j] = up[j]-sample->slope[j];
-            const double n = length(normal);
-            if (n > 0 && std::isfinite(n)) {
-                for (int j = 0; j < 3; ++j) {
-                    mean.normal[j] = normal[j]/n;
-                    mean.surface[j] += sample->height*up[j];
-                }
-                mean.wave = std::move(sample);
-                return mean;
+    const auto& planet = *source.planet;
+    int lake = -1;
+    double level = planet.seaLevel();
+    if (liquidDensity && planet.lakeAt(up) >= 0) {
+        // The reach includes dry banks. Require a wet bed at the actual
+        // contact, then match the level to a lake within its own reach.
+        const auto water = planet.water(up,2,false);
+        if (!water.wet()) return {};
+        if (water.level != level) {
+            lake = planet.lakeAt(up, water.level);
+            if (lake < 0) return {};
+            level = water.level;
+        }
+    }
+    if (lake < 0 && !source.density) return {};
+    const double density = liquidDensity ? liquidDensity(lake) : *source.density;
+    if (!(density > 0) || !std::isfinite(density)) return {};
+    const double surface = planet.referenceRadius() + level;
+    Fluid mean{{surface*up[0],surface*up[1],surface*up[2]}, up, density};
+    mean.localIndex = lake;
+    auto sample = waves ? waves(up,sigma,radius-surface,lake) : std::nullopt;
+    if (!sample && radius > surface + 1.) return {};
+    if (lake < 0 && !impl->openSea(mean.surface)) return {};
+    if (sample && std::isfinite(sample->height)) {
+        Vec normal;
+        for (int j = 0; j < 3; ++j) normal[j] = up[j]-sample->slope[j];
+        const double n = length(normal);
+        if (n > 0 && std::isfinite(n)) {
+            for (int j = 0; j < 3; ++j) {
+                mean.normal[j] = normal[j]/n;
+                mean.surface[j] += sample->height*up[j];
             }
+            mean.wave = std::move(sample);
+            return mean;
         }
     }
     if (radius > surface + 1.) return {}; // all current hulls fit within 1 m

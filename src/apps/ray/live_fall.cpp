@@ -117,18 +117,25 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         // The walker keeps its own surface collision cache. Only moving
         // objects need the submerged terrain of an open sea.
         std::shared_ptr<const LandSolids> ground;
-        if (land.sea && land.planet && !land.planet->frozenSea()) {
-            auto wet = std::make_shared<LandSolids>(land.land, land.planet, land.gravity, land.sea->liquid.density);
-            wet->waves = [this](const Vec& up, double sigma, double above) -> std::optional<Solids::Wave> {
+        if (land.planet && (land.sea || !land.lakes.empty())) {
+            auto wet = std::make_shared<LandSolids>(land.land, land.planet, land.gravity,
+                                                     land.sea ? land.sea->liquid.density : 0.);
+            wet->liquidDensity = [this](int lake) {
+                const auto& land = *r.m_land;
+                return lake < 0 ? land.sea->liquid.density : land.lakes.at(lake).liquid.density;
+            };
+            wet->waves = [this](const Vec& up, double sigma, double above, int lake) -> std::optional<Solids::Wave> {
                 const auto& land = *r.m_land;
                 // Sum of absolute amplitudes <= sqrt(2N) * RMS. All current
                 // collision hulls fit inside the remaining metre.
-                if (std::abs(above) > 1. + std::sqrt(2.*land.seaWaves.list.size())*land.seaStats.heightRmsM)
-                    return {};
+                const auto& waves = lake < 0 ? land.seaWaves : land.waves;
+                const auto& stats = lake < 0 ? land.seaStats : land.lakeStats;
+                if (std::abs(above) > 1. + std::sqrt(2.*waves.list.size())*stats.heightRmsM) return {};
                 const auto& packet = land.packet;
-                const auto wave = packet.resolved(up,sigma);
+                const auto wave = packet.resolved(up,sigma,lake);
                 if (!wave) return {};
-                return Solids::Wave{wave->height,wave->slope,sigma,packet.clock.name(),packet.clock.seconds};
+                const auto clock = lake < 0 ? packet.clock : packet.lakeClock;
+                return Solids::Wave{wave->height,wave->slope,sigma,clock.name(),clock.seconds};
             };
             ground = std::move(wet);
         } else {
@@ -177,9 +184,10 @@ QJsonObject RayRenderer::LiveFall::observations() const {
             waves["hullCenterWorld"] = xyz(fluid->hullCenter);
             waves["normalWorld"] = xyz(fluid->normal);
             waves["densityKgM3"] = fluid->density;
+            if (fluid->localIndex >= 0) waves["lakeIndex"] = fluid->localIndex;
             if (const auto& wave = fluid->wave) {
                 waves["status"] = "available";
-                waves["method"] = "resolved-sea-modes/1";
+                waves["method"] = SeaPacket::method(fluid->localIndex);
                 waves["clock"] = QString::fromStdString(wave->clock);
                 waves["seconds"] = wave->seconds;
                 waves["heightM"] = wave->height;
@@ -237,12 +245,16 @@ void RayRenderer::LiveFall::advance(double seconds) {
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
     // A paused packet should allow the hull to sleep. A frame can
-    // contain several physics steps, all observing the last submitted sea.
-    if (count() && !r.m_land->packet.words.empty() && !r.m_land->seaWaves.list.empty()) {
-        const auto clock = r.m_land->packet.clock;
-        if (!appliedClock || appliedClock->source != clock.source || appliedClock->seconds != clock.seconds)
-            fall->wakeSurface();
-        appliedClock = clock;
+    // contain several physics steps, all observing the last submitted packet.
+    if (count() && !r.m_land->packet.words.empty()) {
+        const auto& land = *r.m_land;
+        const auto wake = [&](std::optional<WaveClock>& previous, WaveClock clock, bool local) {
+            if (!previous || previous->source != clock.source || previous->seconds != clock.seconds)
+                fall->wakeSurface(local);
+            previous = clock;
+        };
+        if (!land.seaWaves.list.empty()) wake(appliedClock, land.packet.clock, false);
+        if (!land.waves.list.empty()) wake(appliedLakeClock, land.packet.lakeClock, true);
     }
     if (!running()) return;
     Vec3 eye;

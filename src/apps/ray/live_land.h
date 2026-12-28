@@ -95,7 +95,7 @@ struct RayRenderer::LiveLand {
     std::optional<SeaWindSample> shoreline;
     bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }
     WaveClock seaClock() const;
-    parametric::Waves::Statistics seaStats;
+    parametric::Waves::Statistics seaStats, lakeStats;
     void makeWaves();
     QJsonObject terrainSettings(const Vec* radial = nullptr) const;
     Vec primaryToward() const;

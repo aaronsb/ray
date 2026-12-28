@@ -23,8 +23,10 @@ class LandSolids : public Solids {
     LandSolids(const parametric::Land& land, const std::optional<parametric::Planet>& planet, double gravity = 9.81,
                std::optional<double> seaDensity = {});
     // Called synchronously on the simulation thread, with radial up, Gaussian
-    // sigma and signed hull height above mean level (metres).
-    std::function<std::optional<Wave>(const Vec&, double, double)> waves;
+    // sigma, signed height above mean level (metres) and the liquid
+    // index (lake in scene order, or -1 for the sea).
+    std::function<std::optional<Wave>(const Vec&, double, double, int)> waves;
+    std::function<double(int)> liquidDensity;
     ~LandSolids() override;
     void near(const Vec& at, double reach, double size, std::vector<Key>& out) const override;
     std::shared_ptr<const Piece> piece(Key key, bool wait, double far) const override;

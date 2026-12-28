@@ -324,8 +324,10 @@ QString RayRenderer::siteSample() const {
             const auto point = axes.displaced(east, north, planet.referenceRadius());
             const auto water = planet.water(point,cell,false);
             QJsonObject value{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
-            if (east == 0 && north == 0)
-                value["waves"] = m_land->packet.sample(axes,planet.seaLevel(),water,planet.frozenSea(),bool(m_land->sea));
+            if (east == 0 && north == 0) {
+                const int lake = water.wet() ? planet.lakeAt(axes.up, water.level) : -1;
+                value["waves"] = m_land->packet.sample(axes,planet.seaLevel(),water,planet.frozenSea(),bool(m_land->sea),lake);
+            }
             if (const auto& t = m_land->thermal) {
                 const float incidence = std::clamp(float(land_math::dot(land_math::unit(point),toward)),0.f,1.f);
                 const float flux = t->base + t->normal * incidence, kelvin = thermalKelvin(flux);

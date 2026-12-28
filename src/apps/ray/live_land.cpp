@@ -203,7 +203,10 @@ void RayRenderer::LiveLand::makeWaves() {
         seaStats = seaWaves.statistics();
     }
     // Hills around a lake keep about half of the wind away.
-    if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
+    if (!lakes.empty()) {
+        waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
+        lakeStats = waves.statistics();
+    }
     wavesFrom = {};
     packet.words.clear();
 }
@@ -1465,12 +1468,14 @@ const std::vector<float>& RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         const float variance = solidFacets->rmsSlope * solidFacets->rmsSlope;
         to[14] = to[15] = to[16] = to[17] = variance;
     }
+    packet.frame = frame;
+    packet.lakeClock = {WaveClock::Wind, r.m_windTime};
+    packet.clock = seaClock();
     to = out.data() + SeaPacket::modesAt;
     for (const auto* list : {&waves.list, &seaWaves.list}) {
         float* next = to;
         const bool ocean = list == &seaWaves.list;
-        const auto clock = ocean ? seaClock() : WaveClock{WaveClock::Wind, r.m_windTime};
-        if (ocean && sea) packet.frame = frame, packet.clock = clock;
+        const auto clock = ocean ? packet.clock : packet.lakeClock;
         for (const auto& w : *list) {
             const auto k = ocean ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
             *next++ = float(k[0]), *next++ = float(k[1]), *next++ = float(w.slope);
