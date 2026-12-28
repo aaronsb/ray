@@ -1988,7 +1988,7 @@ void RayRenderer::createComputePipeline() {
         const auto forPass = [this, terrain](uint32_t pass) {
             return [this, terrain, pass](VkPipeline p) {
                 if (p) m_passPipelines[pass] = p;
-                else if (terrain && (pass == 0 || pass == 2 || pass == 6 || pass == 9))
+                else if (terrain && (pass == 0 || pass == 2 || pass == 6 || pass == 9 || pass == 13))
                     qFatal("Failed to create terrain and original shaders for camera pass %u", pass);
             };
         };
@@ -1996,6 +1996,8 @@ void RayRenderer::createComputePipeline() {
         // Keep the original fallbacks and moving-body recipes unchanged.
         if (terrain) for (uint32_t pass : {2u, 6u, 9u})
             makePipeline({"field", int(pass)}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), forPass(pass), modules);
+        if (modules == TerrainModules::Mixed)
+            makePipeline({"field", 13}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), forPass(13), modules);
         // The other passes ask for the shadows of shapes everywhere.
         for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u, 35u})
             if (!shares || onlyLakes || !pass) make(pass, true, false, forPass(pass));
@@ -4296,7 +4298,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
         auto pc = m_bakePC;
         pc.updateGI = pass;
         pc.sliceIndex = count;
-        m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
+        bindPass(cmdBuf, pass);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
             m_pipelineLayout,0,1,&m_descriptorSet,0,nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);

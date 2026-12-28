@@ -143,7 +143,7 @@ endforeach()
 
 # Static geometry on terrain reuses the distant and sea modules above.
 # A single primary module accepts the existing bare/matte/general choices.
-foreach(PASS full 0 2 6 9)
+foreach(PASS full 0 2 6 9 13)
     set(SHADER_SPV ${SHADER_BINARY_DIR}/mixed-${PASS}.spv)
     set(FLAGS -DMIXED_TERRAIN)
     if(NOT PASS STREQUAL "full")

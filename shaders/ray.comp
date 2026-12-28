@@ -2443,7 +2443,11 @@ void main() {
 #endif
     if (thisPass >= 15u && thisPass != 34u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+#if !defined(MIXED_TERRAIN) || defined(TERRAIN_PASS)
+    // Trace export rays in a separate mixed pipeline. Keeping this call in
+    // dynamic support inlines the entire camera trace beside all field work.
     if (thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+#endif
 
     if (thisPass == 12u) {
         // Equal-area Fibonacci sphere, independent of the capture frustum.
