@@ -1,5 +1,5 @@
 // The scene moves around a planet and nothing in the picture may change.
-#include "../src/apps/ray/land_frame.h"
+#include "../src/apps/ray/sea_wind.h"
 #include <cstdio>
 
 using Vec = LandFrame::Vec;
@@ -37,6 +37,35 @@ int main() {
         const Vec d{.3, -.5, .7};
         const auto a = f.turned(d);
         for (int k = 0; k < 3; ++k) CHECK(std::abs(m[3 * k] * d[0] + m[3 * k + 1] * d[1] + m[3 * k + 2] * d[2] - a[k]) < 1e-6);
+    }
+    {
+        // The same coastal point sampled independently by tests/wind_fetch.py.
+        parametric::PlanetSpec spec;
+        spec.landforms = "plates";
+        spec.sea = .11;
+        const auto coast = parametric::planetOf(spec);
+        const double a = 58.95 * place_math::degree;
+        SeaWindSample::Input request{27.6936909, -86.8752053, 900 * std::sin(a), 900 * std::cos(a), 65, 9};
+        const SeaWindSample sample(request, coast, true);
+        CHECK(sample.fetch.valid && !sample.fetch.edge && sample.fetch.directFetchM == 496);
+        CHECK(std::abs(sample.fetch.fetchM - 572.20433929) < 1e-6);
+        // Verify the inverse of the shader tangent transform after moving frames.
+        const place_math::Axes basis(sample.anchor);
+        for (auto f : {start, LandFrame::above(sample.anchor.world()), LandFrame::above({0,r,0})}) {
+            const auto east = sample.turn(f).apply(1,0);
+            const auto up = f.turned(basis.up);
+            const double bend = (east[0] * up.x() + east[1] * up.z()) / (1 + up.y());
+            CHECK((QVector3D(east[0],0,east[1]) - float(bend) * (up + QVector3D(0,1,0)) - f.turned(basis.east)).length() < 1e-6);
+        }
+        const Planet full(5, 1);
+        CHECK(SeaWindSample(request, full, true).fetch.edge);
+        CHECK(std::string(SeaWindSample(request, full, false).status) == "ground-off");
+        CHECK(std::string(SeaWindSample(request, full.iced(Planet::Small{}), true).status) == "frozen");
+        CHECK(std::string(SeaWindSample(request, Planet{}, true).status) == "no-sea");
+        request.east = request.north = 0;
+        CHECK(std::string(SeaWindSample(request, coast, true).status) == "dry");
+        request.east = 5200;
+        CHECK(std::string(SeaWindSample(request, full, true).status) == "outside");
     }
     // Wind from the west for an hour, seen from the ground.
     const Vec axis = land_math::unit(land_math::cross(start.axis[1], start.axis[0]));

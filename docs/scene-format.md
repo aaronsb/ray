@@ -499,12 +499,17 @@ With `(planet (seed 1) (ground off))` the planet itself is not there, and neithe
   Use `(wind (speed 0) (azimuth 0))` for a calm sea. Engines advertising
   `wind speed-zero` keep this distinct from a missing speed. Omitting the
   speed retains the open-sea default of 6 m/s east and leaves lakes calm.
-  The open-sea spectrum assumes 500 km of fetch.
+  The default open-sea spectrum assumes 500 km of fetch.
   Camera and site reports expose `terrain.fetchM`, `windSpeedMps` and
   `windDefaulted`. The components `windXMps` and `windZMps` describe motion
   toward positive x (east) and z (south) at the scene origin in the
   `scene-xz` frame. Azimuth is measured from +z toward +x. These inputs
   drive the sea spectrum independently of local cloud drift.
+- `(sea-wind (at lat lon) (offset east north) (toward degrees) (speed mps))`
+  sets the ocean wave spectrum from [shoreline fetch](landforms.md#shoreline-fetch)
+  measured once at a wet point. Latitude and longitude are in degrees.
+  The optional offset is in metres. Direction runs clockwise from north.
+  This setting leaves cloud motion and lakes unchanged.
 - `(bounce 0.7)` sets how much of its speed a body keeps when it hits the
   ground of a land, from 0 to 1. See [bodies on a land](physics.md#bodies-on-a-land).
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.

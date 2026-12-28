@@ -586,7 +586,7 @@ int main(int count, char** argument) {
             check(refused("(planet (seed 1) (air 2))", base, "from 0 to 1"), "more air than the Earth has", 0);
         }
         // What `ray --forms` says is what the loader reads.
-        std::set<std::string> listed, materialFields, windFields;
+        std::set<std::string> listed, materialFields, windFields, seaWindFields;
         bool bareTerrain = false, coverZero = false, fullSea = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
@@ -595,6 +595,10 @@ int main(int count, char** argument) {
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
                 if (name == "sun") continue; // it leaves out what it does not know, without a word
+                if (name == "sea-wind") {
+                    seaWindFields.insert(part);
+                    continue;
+                }
                 if (name == "wind") {
                     windFields.insert(part);
                     continue;
@@ -637,6 +641,24 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        for (const auto field : {"at", "offset", "toward", "speed"})
+            check(seaWindFields.count(field), std::string("missing sea-wind field ") + field, 0);
+        {
+            const std::string sea = "(planet (seed 5) (sea 1)) (obj-mesh covers \"covers.obj\")";
+            const std::string wind = "(sea-wind (at 4 -20) (offset 300 -10) (toward 65) (speed 0))";
+            parametric::SceneData scene;
+            check(parametric::SceneLoader::loadString(wind + sea, scene, base) &&
+                  scene.planetSpec.seaWind && scene.planetSpec.seaWind->north == -10 &&
+                  scene.planetSpec.seaWind->speed == 0, "explicit sea wind", 0);
+            for (const auto& bad : {wind, sea + wind + wind, sea + "(sea-wind (at 91 0) (speed 1) (toward 0))",
+                                    sea + "(sea-wind (at 0 0) (speed 1) (toward 360))",
+                                    sea + "(sea-wind (at 0 0) (speed 61) (toward 0))",
+                                    sea + "(sea-wind (at 0 0) (speed 1) (speed 4) (toward 0))",
+                                    sea + "(sea-wind (at 0 0) (speed 4))"}) {
+                parametric::SceneData rejected;
+                check(!parametric::SceneLoader::loadString(bad, rejected, base), "invalid sea-wind accepted", 0);
+            }
+        }
         for (const auto field : {"speed", "azimuth", "speed-zero"})
             check(windFields.count(field), std::string("missing wind field ") + field, 0);
         {

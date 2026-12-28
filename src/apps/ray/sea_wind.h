@@ -1,0 +1,70 @@
+#pragma once
+
+#include "place.h"
+#include "../../parametric/land/fetch.h"
+#include <unordered_map>
+
+// Local forcing at one point in a north-up tangent grid. The terrain samples
+// are taken only when the scene opens. A moving view never resamples the grid.
+struct SeaWindSample {
+    using Input = parametric::PlanetSpec::SeaWind;
+    using Grid = parametric::FetchGrid;
+    Input request;
+    parametric::WindFetch fetch;
+    const char* status = "no-sea";
+    Place anchor;
+
+    SeaWindSample(const Input& input, const parametric::Planet& planet, bool ground) : request(input) {
+        if (!ground) { status = "ground-off"; return; }
+        if (planet.frozenSea()) { status = "frozen"; return; }
+        if (planet.seaLevel() == parametric::Planet::none) return;
+        Place center;
+        center.latitude = input.latitude;
+        center.longitude = input.longitude;
+        const place_math::Axes axes(center);
+        const auto direction = [&](double east, double north) {
+            Place::Vec point;
+            for (int i = 0; i < 3; ++i)
+                point[i] = axes.up[i] * parametric::Planet::radius + axes.east[i] * east + axes.north[i] * north;
+            return land_math::unit(point);
+        };
+        std::unordered_map<int, bool> visited;
+        fetch = Grid::measure(input.toward, input.east, input.north, [&](int col, int row) {
+            auto [it, added] = visited.emplace(row * Grid::side + col, false);
+            if (added) {
+                const auto up = direction(Grid::east(col), Grid::north(row));
+                it->second = planet.height(up, Grid::step * .5) <= planet.seaLevel();
+            }
+            return it->second;
+        });
+        if (!fetch.valid) { status = visited.empty() ? "outside" : "dry"; return; }
+        status = "applied";
+        anchor = center;
+        if (input.east || input.north) {
+            const auto up = direction(input.east, input.north);
+            anchor.latitude = parametric::globe::latitude(up) / place_math::degree;
+            anchor.longitude = parametric::globe::longitude(up) / place_math::degree;
+        }
+    }
+
+    // Rotate from east/south at the anchor to the scene's x/z axes. This is
+    // the inverse of onSurface() in lakes.glsl for a tangent vector. At the
+    // exact antipode the transport is ambiguous and the anchor is out of view.
+    struct Turn {
+        double x = 1, z = 0;
+        std::array<double, 2> apply(double east, double south) const {
+            return {x * east - z * south, z * east + x * south};
+        }
+    };
+    Turn turn(const LandFrame& frame) const {
+        const place_math::Axes axes(anchor);
+        const double pole = 1 + land_math::dot(frame.axis[1], axes.up);
+        if (pole < 1.e-10) return {};
+        const double bend = land_math::dot(frame.axis[1], axes.east) / pole;
+        const auto part = [&](int k) {
+            return land_math::dot(frame.axis[k], axes.east) - bend * land_math::dot(frame.axis[k], axes.up);
+        };
+        const double x = part(0), z = part(2), length = std::hypot(x, z);
+        return {x / length, z / length};
+    }
+};

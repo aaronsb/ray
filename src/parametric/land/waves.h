@@ -54,6 +54,25 @@ struct Waves {
     double alongRest = 0, acrossRest = 0; // slope squared of all that is shorter than these
     double x = 1, z = 0;                  // where the wind goes
 
+    // Resolved wavelengths contribute height variance. Subpixel slopes
+    // remain in the total, including bands outside the resolved spectrum.
+    struct Statistics {
+        double totalSlopeVariance = 0, longWaveSlopeVariance = 0, heightRmsM = 0;
+    };
+    Statistics statistics() const {
+        Statistics result;
+        result.totalSlopeVariance = alongRest + acrossRest;
+        double height = 0;
+        for (const auto& wave : list) {
+            const double k = std::hypot(wave.kx, wave.kz), variance = .5 * wave.slope * wave.slope;
+            result.totalSlopeVariance += variance;
+            if (k < M_PI) result.longWaveSlopeVariance += variance; // wavelengths over two metres
+            height += variance / (k * k);
+        }
+        result.heightRmsM = std::sqrt(height);
+        return result;
+    }
+
     Waves() = default;
     Waves(double windX, double windZ, double fetch, double gravity, const Liquid& liquid, int count = 48, int seed = 5) {
         const double u = std::max(.5, std::hypot(windX, windZ)), g = gravity, stiff = liquid.tension / liquid.density;

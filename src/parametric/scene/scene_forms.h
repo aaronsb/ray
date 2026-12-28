@@ -16,6 +16,7 @@ inline constexpr const char* sceneForms[] = {
     "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
     "planet seed landforms height-map sea sea-full snow bare ice air ground weather cover cover-zero substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
+    "sea-wind at offset toward speed",
     "sun azimuth elevation direction toward color intensity radius ambient haze",
     "track", "var", "view", "viewpoint", "walk", "wind speed azimuth speed-zero",
 };

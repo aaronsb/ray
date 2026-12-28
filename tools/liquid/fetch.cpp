@@ -62,16 +62,10 @@ struct Study {
 
     QJsonArray sample(double fetch) const {
         const Waves waves(speed, 0, fetch, gravity, liquid);
-        double total = waves.alongRest + waves.acrossRest, longWaves = 0, height = 0;
-        for (const auto& wave : waves.list) {
-            const double k = std::hypot(wave.kx, wave.kz), variance = .5 * wave.slope * wave.slope;
-            total += variance;
-            if (k < M_PI) longWaves += variance; // wavelengths over two metres
-            height += variance / (k * k);
-        }
-        if (!std::isfinite(total) || !std::isfinite(height))
+        const auto stats = waves.statistics();
+        if (!std::isfinite(stats.totalSlopeVariance) || !std::isfinite(stats.heightRmsM))
             throw std::runtime_error("Wave spectrum unavailable for these inputs");
-        return {fetch, total, longWaves, std::sqrt(height)};
+        return {fetch, stats.totalSlopeVariance, stats.longWaveSlopeVariance, stats.heightRmsM};
     }
 
     QJsonArray spectrum() const {

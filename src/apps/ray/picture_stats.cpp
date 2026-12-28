@@ -72,12 +72,35 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
         out["frozenSea"] = planet->frozenSea();
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
+    if (shoreline) {
+        using Grid = SeaWindSample::Grid;
+        const auto& q = shoreline->request;
+        QJsonObject sample{{"latitudeDeg",q.latitude},{"longitudeDeg",q.longitude},{"eastM",q.east},{"northM",q.north},
+                           {"towardDeg",q.toward},{"speedMps",q.speed},{"cellM",Grid::step},{"side",Grid::side},
+                           {"maxM",Grid::side * Grid::step * std::sqrt(2.)},{"status",shoreline->status}};
+        if (anchoredWaves()) {
+            const auto& f = shoreline->fetch;
+            sample["anchorLatitudeDeg"] = shoreline->anchor.latitude;
+            sample["anchorLongitudeDeg"] = shoreline->anchor.longitude;
+            sample["edge"] = f.edge;
+            sample["directEdge"] = f.directEdge;
+            sample["directFetchM"] = f.directFetchM;
+        }
+        out["seaWind"] = sample;
+    }
     if (sea) {
         out["densityKgM3"] = sea->liquid.density;
         out["tensionNPerM"] = sea->liquid.tension;
         out["refractiveIndex"] = sea->ior;
         out["fetchM"] = seaFetchM;
-        out["windFrame"] = "scene-xz";
+        out["fetchSource"] = !anchoredWaves() ? "open-sea-default" :
+                             shoreline->fetch.edge ? "shoreline-clipped" : "shoreline";
+        out["waveClock"] = anchoredWaves() ? "track" : "wind";
+        out["waveTimeSeconds"] = seaTime();
+        out["totalSlopeVariance"] = seaStats.totalSlopeVariance;
+        out["longWaveSlopeVariance"] = seaStats.longWaveSlopeVariance;
+        out["heightRmsM"] = seaStats.heightRmsM;
+        out["windFrame"] = anchoredWaves() ? "anchor-east-south" : "scene-xz";
         out["windXMps"] = seaWind[0];
         out["windZMps"] = seaWind[1];
         out["windSpeedMps"] = std::hypot(seaWind[0], seaWind[1]);
@@ -118,7 +141,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
             result["elevation"] = v.camera.elevation();
         }
     }
-    if (m_ground && m_land && m_land->planet)
+    if (m_land && m_land->planet && (m_ground || m_land->shoreline))
         result["terrain"] = m_land->terrainSettings();
     result["spectralMapping"] = spectralMapping();
     if (!rendered && !m_requestedMapping.isEmpty()) result["requestedSpectralMapping"] = m_requestedMapping;
@@ -234,7 +257,10 @@ QString RayRenderer::siteSample() const {
         if (const auto raw = planet.mapSample(axes.up))
             terrain["heightMap"] = QJsonObject{{"id",QString::fromStdString(raw->revision)},
                                                {"heightM",raw->heightM},{"renderScale",raw->scale}};
-    } else terrain["none"] = "No spherical terrain in this view.";
+    } else {
+        if (m_land && m_land->shoreline) terrain = m_land->terrainSettings();
+        terrain["none"] = "No spherical terrain in this view.";
+    }
     return QString::fromUtf8(QJsonDocument(QJsonObject{{"camera",cameraReport()},{"terrain",terrain}})
                              .toJson(QJsonDocument::Compact));
 }

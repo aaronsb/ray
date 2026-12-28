@@ -41,7 +41,7 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
 
 RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& meshes, uint32_t covers)
     : gravity(renderer.m_surfaceGravity.value_or(9.81)),
-      seaWind(windSpeedSet ? renderer.m_wind : std::array<float, 2>{6, 0}), defaultSeaWind(!windSpeedSet),
+      seaWind{windSpeedSet ? renderer.m_wind[0] : 6., renderer.m_wind[1]}, defaultSeaWind(!windSpeedSet),
       r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
     if (ball) {
         QElapsedTimer spent;
@@ -65,6 +65,15 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
             lakes.push_back({{it.middle[0] * from, it.middle[1] * from, it.middle[2] * from}, float(it.level), float(it.radius * Planet::Body::reach), liquid,
                              r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid});
             widest = std::max(widest, 2 * it.radius);
+        }
+        if (const auto& request = ball->seaWind) {
+            shoreline.emplace(*request, *planet, r.m_ground);
+            if (anchoredWaves()) {
+                seaFetchM = shoreline->fetch.fetchM;
+                const double angle = request->toward * place_math::degree;
+                seaWind = {std::sin(angle) * request->speed, -std::cos(angle) * request->speed};
+                defaultSeaWind = false;
+            }
         }
         makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
@@ -173,8 +182,15 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
 }
 
+double RayRenderer::LiveLand::seaTime() const {
+    return anchoredWaves() ? r.m_trackTime : r.m_windTime;
+}
+
 void RayRenderer::LiveLand::makeWaves() {
-    if (sea) seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves);
+    if (sea) {
+        seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves);
+        seaStats = seaWaves.statistics();
+    }
     // Hills around a lake keep about half of the wind away.
     if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, gravity, lakes[0].liquid, mostWaves);
     wavesFrom = {};
@@ -1378,9 +1394,15 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
 std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     // The origin of the waves follows the camera in steps, or their phases
     // would outgrow a float. Each wave keeps its phase at every place.
+    // The spectrum is constant in east/south at its anchor. Rotate both the
+    // resolved waves and the angular distribution as the scene origin moves.
+    const auto turn = anchoredWaves() ? shoreline->turn(frame) : SeaWindSample::Turn{};
     if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
         for (auto* waves : {&this->waves, &seaWaves})
-            for (auto& w : waves->list) w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
+            for (auto& w : waves->list) {
+                const auto k = waves == &seaWaves ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
+                w.phase = std::remainder(w.phase + k[0] * away.x() + k[1] * away.z(), 2 * M_PI);
+            }
         wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
     }
     std::vector<float> out(lakeBytes / 4);
@@ -1407,7 +1429,8 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
             const double part = std::pow(w.kx * seaWaves.x + w.kz * seaWaves.z, 2) / (w.kx * w.kx + w.kz * w.kz);
             along += .5 * w.slope * w.slope * part, across += .5 * w.slope * w.slope * (1 - part);
         }
-        const float wind[] = {float(seaWaves.x), float(seaWaves.z), float(along), float(across)};
+        const auto direction = turn.apply(seaWaves.x, seaWaves.z);
+        const float wind[] = {float(direction[0]), float(direction[1]), float(along), float(across)};
         std::copy(std::begin(wind), std::end(wind), to + 12);
         const float rest[] = {float(seaWaves.alongRest), float(seaWaves.acrossRest), float(seaWaves.list.size()), 0};
         std::copy(std::begin(rest), std::end(rest), to + 16);
@@ -1415,9 +1438,12 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     to += 20;
     for (const auto* list : {&waves.list, &seaWaves.list}) {
         float* next = to;
+        const bool ocean = list == &seaWaves.list;
+        const double seconds = ocean ? seaTime() : r.m_windTime;
         for (const auto& w : *list) {
-            *next++ = float(w.kx), *next++ = float(w.kz), *next++ = float(w.slope);
-            *next++ = float(std::remainder(w.phase - w.speed * r.m_windTime, 2 * M_PI));
+            const auto k = ocean ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
+            *next++ = float(k[0]), *next++ = float(k[1]), *next++ = float(w.slope);
+            *next++ = float(std::remainder(w.phase - w.speed * seconds, 2 * M_PI));
         }
         to += mostWaves * 4;
     }

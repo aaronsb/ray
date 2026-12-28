@@ -91,6 +91,11 @@ struct PlanetSpec {
         std::shared_ptr<const WorldMap> read() const;
     };
     std::optional<HeightMap> heightMap;
+    struct SeaWind {
+        double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres
+        double toward = 0, speed = 0; // clockwise from north, metres per second
+    };
+    std::optional<SeaWind> seaWind;
     std::string name() const {
         std::string out = std::to_string(seed);
         if (heightMap) return out + "-map-" + heightMap->id;

@@ -354,6 +354,7 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
+            if (!data.planet && data.planetSpec.seaWind) throw std::runtime_error("sea-wind needs a planet");
             if (!data.planet && data.farLights) throw std::runtime_error("far-lights needs a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             for (const auto& lake : data.planetSpec.lakes) {
@@ -784,6 +785,30 @@ public:
             PhysicsScene::arity(expr, 1);
             if (data_.surfaceGravity) throw std::runtime_error("Duplicate surface-gravity");
             data_.surfaceGravity = PhysicsScene::number(expr[1], 0.001, 100, "surface-gravity");
+        } else if (cmd == "sea-wind") {
+            if (data_.planetSpec.seaWind) throw std::runtime_error("Duplicate sea-wind");
+            PlanetSpec::SeaWind w;
+            std::unordered_set<std::string> keys;
+            for (size_t i = 1; i < expr.size(); ++i) {
+                const auto& p = expr[i];
+                const auto key = p.head();
+                if (!keys.insert(key).second) throw std::runtime_error("Duplicate sea-wind " + key);
+                PhysicsScene::arity(p, key == "at" || key == "offset" ? 2 : 1);
+                if (key == "at") {
+                    w.latitude = PhysicsScene::number(p[1], -90, 90, "sea-wind latitude");
+                    w.longitude = PhysicsScene::number(p[2], -180, 180, "sea-wind longitude");
+                } else if (key == "offset") {
+                    w.east = PhysicsScene::number(p[1], -1e6, 1e6, "sea-wind east");
+                    w.north = PhysicsScene::number(p[2], -1e6, 1e6, "sea-wind north");
+                } else if (key == "toward") {
+                    w.toward = PhysicsScene::number(p[1], 0, 360, "sea-wind toward");
+                    if (w.toward == 360) throw std::runtime_error("sea-wind toward must be less than 360 degrees");
+                } else if (key == "speed") w.speed = PhysicsScene::number(p[1], 0, 60, "sea-wind speed");
+                else throw std::runtime_error("Unknown sea-wind property " + key);
+            }
+            if (!keys.count("at") || !keys.count("toward") || !keys.count("speed"))
+                throw std::runtime_error("sea-wind needs at, toward and speed");
+            data_.planetSpec.seaWind = w;
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;

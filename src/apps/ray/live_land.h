@@ -3,6 +3,7 @@
 #include "cloud_map.h"
 #include "ground_split.h"
 #include "land_frame.h"
+#include "sea_wind.h"
 #include "journey.h"
 #include "world_tree.h"
 #include "splat_levels.h"
@@ -85,9 +86,13 @@ struct RayRenderer::LiveLand {
     double widest = 0;
     // Cloud drift is reprojected as the eye moves. Keep the wind driving the
     // sea spectrum in the original scene frame across material changes.
-    static constexpr double seaFetchM = 500000;
-    const std::array<float, 2> seaWind;
-    const bool defaultSeaWind;
+    double seaFetchM = 500000;
+    std::array<double, 2> seaWind;
+    bool defaultSeaWind;
+    std::optional<SeaWindSample> shoreline;
+    bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }
+    double seaTime() const;
+    parametric::Waves::Statistics seaStats;
     void makeWaves();
     QJsonObject terrainSettings() const;
     parametric::Waves seaWaves;

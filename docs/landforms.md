@@ -87,6 +87,48 @@ color above. Frozen surfaces have no active liquid optics or waves.
 
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
 
+### Shoreline fetch
+
+The `sea-wind at offset toward speed` capability lets you choose one
+point at which Ray measures how far the wind blows across open water.
+For example, the following excerpt places that point 900 m away
+along a heading of 58.95° from the centre of the survey.
+
+```
+(material fluid (type liquid) (density 600) (tension 0.03) (ior 1.27))
+(surface-gravity 2)
+(planet (seed 1) (landforms plates) (sea 0.11 fluid))
+(sea-wind (at 27.6936909 -86.8752053)
+          (offset 771.0457669785446 464.2073084565427)
+          (toward 65) (speed 9))
+```
+
+`at` centres a north-up grid of 320 × 320 cells, each 32 m across.
+`offset` moves the anchor east and north in metres and defaults to
+zero. `toward` names the direction the wind travels in degrees clockwise
+from north, from 0 up to but excluding 360. Speed ranges from 0 to
+60 m/s, including calm. Ray samples the nearest grid cells along five
+upwind rays at 16 m intervals as the scene opens. This example gives
+496 m directly upwind and a weighted fetch of about 572.2 m. The same
+grid and wave statistics are available in `wind_fetch`.
+
+In camera and site reports, `terrain.seaWind.status` is `applied` for a
+wet anchor. `terrain.fetchM` gives the weighted distance. If any ray
+ends at the grid boundary, `seaWind.edge` is true and `fetchSource` is
+`shoreline-clipped`. The applied value then estimates a lower bound.
+`dry` and `outside` retain the default 500 km fetch and ordinary wind
+settings. `no-sea`, `frozen` and `ground-off` report why no ocean waves
+are active.
+
+One spectrum applies across the scene even when the camera moves.
+For an applied anchor, `windXMps` and `windZMps` are east and south at
+the anchor. The phases follow the scene track clock, which stays at
+zero for a scene without tracks. Default sea waves follow the wind
+clock. Check `waveClock` and `waveTimeSeconds` when comparing captures.
+`heightRmsM` covers resolved waves, `longWaveSlopeVariance` covers
+wavelengths over two metres and `totalSlopeVariance` includes the
+unresolved bands used to spread reflected light.
+
 ## What it costs
 
 Measured on 24 December 2026 on a Ryzen 9 9950X3D and a Radeon RX 7900 XTX, 1833 × 997 pixels, while other programs kept the processor busy at a load of 9 to 17. Seed 1, in one go: today's planet built from main at 9b10e23, plates twice, and today's planet again. A figure is the median of six readings in one run. The heights are those above the start of each planet.
