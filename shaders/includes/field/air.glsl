@@ -363,6 +363,7 @@ void adaptEye() {
     // Lamps make it worth seeing in the dark, whatever the sun does.
     float most = lampLit() ? exposureNight : exposureMost(night), least = lampLit() ? 1.e-7 : exposureLeast(night);
     vec2 sum = vec2(0.), seen = vec2(0.); // of all places, and of those that are not dark
+    float litCells = 0.;
     const ivec2 grid = ivec2(32,18);
     for (int k=0; k<grid.x*grid.y; ++k) {
         vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
@@ -375,6 +376,7 @@ void adaptEye() {
         float bright = dot(c,vec3(.25,.65,.10));
         if (peak > .98 && night > 0. && (!lampLit() || thin > exposureHigh)) bright = max(bright,leastLight(getCameraRay(vec2(at.x,1.-at.y)).direction,height));
         vec2 counts = vec2(1.,exposureWeight(bright));
+        litCells += counts.y; // apparent area before camera metering weights
         // As a camera that gives a circle in the middle, 12 mm of the film's 24,
         // three quarters of the weight.
         if (eyeSet.y < 0.) {
@@ -385,7 +387,8 @@ void adaptEye() {
         seen += counts;
     }
     vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
-    float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,seen.y/seen.x,most,night);
+    float lit = exposureCoverage(seen.y/seen.x,litCells/float(grid.x*grid.y));
+    float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,lit,most,night);
     // Pass 30 has no slices. Its index carries the metering interval in microseconds.
     standColor[0].w = exposureStep(now,want,float(pc.sliceIndex)*1.e-6);
 }

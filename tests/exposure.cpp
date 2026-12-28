@@ -79,6 +79,23 @@ int main() {
     // Out of the air the sun stands above the horizon, and still the sky is black.
     check(nightAt(-30, 1e5f) == 1 && nightAt(-30, 1e8f) == 1, "out of the air the picture tells");
     check(close(exposureWanted(1e6f, 1e-7f, .1f, 0, exposureMost(1), 1), 4000), "it opens for nothing but stars");
+    // Pitching by 0.35 degrees around a sunlit limb can bring another
+    // partial row of the grid into view. The camera's centre is black.
+    // Keep metering the planet through the row change, even though its
+    // weighted share alone would call for a night exposure.
+    {
+        const float wide = 4.f/3.f, circle = 3.14159265f/16.f;
+        const auto meter = [](float weighted, float area) {
+            return exposureWanted(5e6f, 1e-7f, .30f, exposureCoverage(weighted,area), exposureMost(1), 1);
+        };
+        for (int count = 58; count <= 72; ++count) {
+            float area = count/576.f, weighted = area*.25f*wide/(wide-circle);
+            check(weighted < .04f && close(meter(weighted,area), exposureFor(.30f,.13f,7)),
+                  "an off-centre limb stays on the daylight meter");
+        }
+        check(close(meter(.05f,.01f),exposureFor(.30f,.13f,7)), "a small centred subject still counts");
+        check(close(meter(0,0),4000), "an empty field still opens for stars");
+    }
     check(close(exposureWanted(1e6f, 1e-3f, .3f, .04f, exposureMost(1), 1), exposureFor(.3f, .13f, 7)), "a planet in the sun closes it as before");
     // A crescent that grows in the view: no place more that is lit makes a switch of it.
     {

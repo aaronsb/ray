@@ -43,6 +43,12 @@ float exposureWeight(float light) {
     return x*x*(3.f-2.f*x);
 }
 
+// A centred subject can close the iris early. A planet at the edge still
+// fills its true share of the view when deciding whether to expose for stars.
+float exposureCoverage(float weighted, float area) {
+    return max(weighted,area);
+}
+
 // Follow the meter in log light. Response is measured in seconds. A single
 // frame of empty sky or glare must not move the iris by several stops.
 float exposureStep(float now, float want, float seconds) {

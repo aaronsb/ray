@@ -106,11 +106,19 @@ The exposure rises below a dense forest and falls in the glare of snow, as an ey
 The meter samples the preceding picture on a 32 by 18 grid. A sample near
 the boundary of dark space counts gradually as its luminance rises from
 0.02 to 0.04. This matters when a thin atmospheric limb moves across one
-row. The iris follows the target in stops, opening by up to two stops a
+row. In `exposure camera`, the middle of the frame carries three quarters
+of the weight for brightness. To decide when to expose for stars, Ray
+uses the larger of this weighted lit share and the lit area across the
+whole frame. A bright planet covering the bottom tenth of the view
+therefore keeps the camera in daylight even when the centre is black.
+
+The iris follows the target in stops, opening by up to two stops a
 second and closing by up to four. A frame contributes at most 50 ms,
 so a pause cannot produce a large exposure jump. Frame-counted stills use
-a fixed 60 Hz clock. F10 switches to the manual setting. Use
-`exposure fixed -2` to hold a quarter of baseline brightness.
+a fixed 60 Hz clock. F10 switches between automatic and manual exposure.
+It keeps the correction in stops. In manual mode that correction applies
+to ordinary daylight, so the picture can brighten when leaving automatic
+exposure. Use `exposure fixed -2` to hold a quarter of baseline brightness.
 
 ### Glass and mirrors
 
