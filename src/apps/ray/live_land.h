@@ -95,6 +95,7 @@ struct RayRenderer::LiveLand {
     parametric::Waves::Statistics seaStats;
     void makeWaves();
     QJsonObject terrainSettings() const;
+    Vec thermalToward() const;
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
     Vec wavesFrom{};         // their phases count from here, near the camera
@@ -145,6 +146,7 @@ struct RayRenderer::LiveLand {
 
     RayRenderer& r;
     Land land;
+    std::optional<parametric::PlanetSpec::Thermal> thermal;
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well
     std::optional<Weather> weather;

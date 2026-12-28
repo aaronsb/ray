@@ -354,6 +354,8 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
+            if (data.planetSpec.thermal && (!data.ground || data.air != 0 || data.planetSpec.sea != 0 || !data.planetSpec.lakes.empty()))
+                throw std::runtime_error("thermal needs dry ground in a vacuum (ground on, air 0, sea 0, no lakes)");
             if (!data.planet && data.planetSpec.seaWind) throw std::runtime_error("sea-wind needs a planet");
             if (!data.planet && data.farLights) throw std::runtime_error("far-lights needs a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
@@ -884,7 +886,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (air density) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "sea") {
@@ -952,6 +954,11 @@ public:
                     if (!p[k + 1].isNumber() || !(p[k + 1].asNumber() >= 0 && p[k + 1].asNumber() <= 1)) refuse(p, what);
                     color[k] = float(p[k + 1].asNumber());
                 }
+            } else if (key == "thermal") {
+                PhysicsScene::arity(p, 2);
+                spec.thermal = PlanetSpec::Thermal{
+                    float(PhysicsScene::number(p[1], 0, 1.e12, "thermal base")),
+                    float(PhysicsScene::number(p[2], 0, 1.e12, "thermal normal"))};
             } else if (key == "ground") {
                 if (p.size() != 2 || !p[1].isSymbol() || (p[1].asSymbol() != "on" && p[1].asSymbol() != "off")) refuse(p, "ground of a planet is on or off");
                 data_.ground = p[1].asSymbol() == "on";
@@ -965,7 +972,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not " + key);
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

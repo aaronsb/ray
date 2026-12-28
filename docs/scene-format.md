@@ -398,6 +398,43 @@ That still works with `bare`, though the loader reads all the plant files.
 
 `(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
 
+### Thermal emission from dry ground
+
+When `ray --forms` lists `thermal` on the `planet` line, Ray accepts
+`(thermal base normal)` in a vacuum with dry ground and no lakes. Give
+both values in W/m² from 0 to 10¹². Omitting the form disables emission.
+For a hot surface in a file under `scenes/planet`, try
+
+```lisp
+(include "bare.inc")
+(planet (seed 1) (bare 0.28 0.25 0.23) (air 0) (sea 0)
+        (thermal 140.77 1600000))
+(sun (toward 0 0 1) (intensity 3.6))
+```
+
+`base` is constant power. `normal` is additional absorbed power where
+the primary stands overhead. Multiply it by the positive part of the
+cosine between the primary direction and the radial up vector. The
+night side keeps the base term, as does the entire globe if the sun is
+disabled. Reflected sunlight is separate. Emission adds once to the
+ground mesh before camera exposure. Placed objects keep their own
+materials.
+
+The ground emits as a blackbody at the temperature given by
+`T = (power / 5.670374419e-8)^(1/4)`. At normal incidence this example
+reaches about 2305 K. Camera reports include `terrain.thermal` with
+the applied flux terms, primary direction in planetary coordinates,
+normal temperature and Planck radiance at 640, 550 and 440 nm.
+`site-sample` also gives incidence, power, temperature and radiance for
+the centre and each neighbour. These are narrow bands in W/m²/sr/nm.
+The display uses a fixed compression of 10 W/m²/sr/nm per scene unit
+to coexist with relative scene light levels. Reflected light and
+camera output have no absolute radiometric calibration. This model
+assumes instantaneous equilibrium with a single primary and ignores
+terrain shadows and heat transport.
+
+### Clearing vegetation
+
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```

@@ -14,6 +14,11 @@
 using uint = unsigned;
 #include "glsl.h"
 
+namespace thermal {
+using std::exp;
+using std::sqrt;
+#include "../shaders/includes/ground_thermal.glsl"
+}
 namespace glsl {
 struct DistantBody;
 static vec3 paint(1, 1, 1);
@@ -587,7 +592,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields;
-        bool bareTerrain = false, coverZero = false, fullSea = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false, thermalForm = false;
         for (const std::string line : parametric::sceneForms) {
             std::istringstream words(line);
             std::string name, part;
@@ -607,6 +612,7 @@ int main(int count, char** argument) {
                     materialFields.insert(part);
                     continue;
                 }
+                if (name == "planet" && part == "thermal") thermalForm = true;
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
@@ -641,6 +647,33 @@ int main(int count, char** argument) {
             }
         }
         check(bareTerrain, "ray --forms advertises the bare terrain include", 0);
+        check(thermalForm, "ray --forms advertises ground emission", 0);
+        {
+            using namespace thermal;
+            const std::string dry = "(obj-mesh covers \"covers.obj\") (planet (seed 5) (air 0) (sea 0) ";
+            parametric::SceneData scene;
+            check(parametric::SceneLoader::loadString(dry + "(thermal 140.77 1600000))",scene,base)
+                  && scene.planetSpec.thermal && scene.planetSpec.thermal->normal == 1600000,
+                  "thermal absorbs two numeric fluxes", 0);
+            parametric::SceneData cold;
+            check(parametric::SceneLoader::loadString(dry + "(thermal 0 0))",cold,base) && cold.planetSpec.thermal,
+                  "thermal preserves explicit zero flux", 0);
+            for (const auto& bad : {dry + "(thermal -1 0))", dry + "(thermal 1))", dry + "(thermal 0 1000000000001))",
+                                    dry + "(thermal 1 2) (ground off))", dry + "(thermal 1 2) (thermal 3 4))",
+                                    std::string("(planet (seed 5) (sea 1) (air 0) (thermal 1 2)) (obj-mesh covers \"covers.obj\")"),
+                                    std::string("(planet (seed 5) (sea 0) (air 1) (thermal 1 2)) (obj-mesh covers \"covers.obj\")")}) {
+                parametric::SceneData rejected;
+                check(!parametric::SceneLoader::loadString(bad,rejected,base), "invalid thermal ground accepted", 0);
+            }
+            const float kelvin = thermalKelvin(140.77f + 1600000.f);
+            check(std::abs(kelvin - 2304.81788) < .001, "unit emissivity normal temperature", kelvin);
+            check(thermalRadiance(thermalKelvin(0),thermalRed) == 0 && thermalRadiance(thermalKelvin(140.77f),thermalRed) < 1.e-28,
+                  "cold surfaces approach zero radiance", 0);
+            check(std::abs(thermalRadiance(kelvin,thermalRed) - 64.41720) < .001 &&
+                  std::abs(thermalRadiance(kelvin,thermalGreen) - 27.85455) < .001 &&
+                  std::abs(thermalRadiance(kelvin,thermalBlue) - 4.97893) < .001 && thermalRadiancePerUnit == 10,
+                  "RGB Planck radiance and display scale", 0);
+        }
         for (const auto field : {"at", "offset", "toward", "speed"})
             check(seaWindFields.count(field), std::string("missing sea-wind field ") + field, 0);
         {

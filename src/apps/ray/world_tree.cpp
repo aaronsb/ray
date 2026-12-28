@@ -180,8 +180,12 @@ float RayRenderer::startSun() const {
 
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
-    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; Atmosphere atmosphere; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; Atmosphere atmosphere; Thermal thermal{}; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
+    if (r.m_land && r.m_land->thermal) {
+        const auto flux = *r.m_land->thermal;
+        head.thermal = {flux.base, flux.normal};
+    }
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
     if (r.m_land && r.m_land->planet) head.color[4][3] = r.startSun(); // above 0 means a planet

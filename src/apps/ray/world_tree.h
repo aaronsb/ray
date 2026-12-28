@@ -39,7 +39,7 @@ struct RayRenderer::WorldTree {
     void learnPlants();
     static constexpr int canopySide = 512, shadeSide = 4096; // as in field/landscape.glsl
     static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16 + parametric::suspensionRows * sizeof(parametric::Suspension);
-    // Last two vec4s of the Canopy header in field/landscape.glsl. Scene
+    // Atmosphere in the Canopy header in field/landscape.glsl. Scene
     // values can change without invalidating a compatible compute pipeline.
     struct Atmosphere {
         float density = 1, skyShare = 1;
@@ -47,7 +47,8 @@ struct RayRenderer::WorldTree {
         float referenceSun[4] = {1, 1, 1, 0};
     };
     static_assert(sizeof(Atmosphere) == 32 && offsetof(Atmosphere, referenceSun) == 16);
-    static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups) + sizeof(Atmosphere); // what comes before the cells of the canopy
+    using Thermal = std::array<float, 4>; // absorbed flux, base and normal, then two reserved words
+    static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups) + sizeof(Atmosphere) + sizeof(Thermal); // what comes before the cells of the canopy
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     static constexpr uint32_t shaftLines = 1024; // as in field/shafts.glsl

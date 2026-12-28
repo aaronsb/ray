@@ -8,6 +8,7 @@ const float patchSize = .24;
 // Light that a thin leaf lets through from its other side, set by the caller.
 float throughLeaf = 0.;
 #include "field/landscape.glsl"
+#include "ground_thermal.glsl"
 #include "field/lamps.glsl"
 #endif
 
@@ -265,6 +266,19 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     // Live Gaussians cover this pixel. It only asks the field for light here.
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
+#ifndef ROOM_FIELD
+    // Only the planetary ground mesh emits. Incident power here is already
+    // absorbed, independent of the exposure, albedo and reflected illumination.
+    if (hasLand && (groundThermal.x > 0. || groundThermal.y > 0.) &&
+            (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u) {
+        vec3 sun, ignored;
+        vec3 up = normalize(p + vec3(0.,airRadius,0.));
+        float incidence = getSunLight(sun,ignored) ? clamp(dot(up,sun),0.,1.) : 0.;
+        float kelvin = thermalKelvin(groundThermal.x + groundThermal.y * incidence);
+        result += vec3(thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen),
+                       thermalRadiance(kelvin,thermalBlue)) / thermalRadiancePerUnit;
+    }
+#endif
 #if FEATURE_CAUSTIC_MAP
     result += causticLight(p,n,surface)*albedo;
 #endif

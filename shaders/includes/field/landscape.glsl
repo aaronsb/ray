@@ -13,6 +13,7 @@ layout(std430, binding=30) buffer Canopy {
     float airThick, airSkyShare;
     uint groundless, airReserved;
     vec4 referenceSun;
+    vec4 groundThermal; // base and normal absorbed flux, W/m². Last two components reserved.
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;

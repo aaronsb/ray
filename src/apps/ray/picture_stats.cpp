@@ -62,6 +62,28 @@ RayRenderer::CameraSample RayRenderer::view() const {
             m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking()};
 }
 
+namespace {
+using std::exp;
+using std::sqrt;
+#include "../../../shaders/includes/ground_thermal.glsl"
+QJsonArray thermalBands(float kelvin) {
+    return {thermalRadiance(kelvin,thermalRed), thermalRadiance(kelvin,thermalGreen), thermalRadiance(kelvin,thermalBlue)};
+}
+}
+
+// Transform the actual light back from the current rendering frame, including
+// any change of origin or operator rotation. A disabled primary adds no heat.
+RayRenderer::LiveLand::Vec RayRenderer::LiveLand::thermalToward() const {
+    Vec world{};
+    const auto& sun = r.m_lights.sun;
+    if (sun.intensity < .001f) return world;
+    float direction[3];
+    sun.getDirection(direction[0], direction[1], direction[2]);
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j) world[j] += frame.axis[k][j] * direction[k];
+    return land_math::unit(world);
+}
+
 // Read settings from the materialized terrain. This path also runs while
 // recording, so point queries and graph resolution stay outside it.
 QJsonObject RayRenderer::LiveLand::terrainSettings() const {
@@ -71,6 +93,14 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
+    }
+    if (thermal) {
+        const auto toward = thermalToward();
+        const float normalK = thermalKelvin(thermal->base + thermal->normal);
+        out["thermal"] = QJsonObject{{"baseWm2",thermal->base},{"normalWm2",thermal->normal},
+            {"primaryEnabled",r.m_lights.sun.intensity >= .001f},{"towardWorld",QJsonArray{toward[0],toward[1],toward[2]}},
+            {"wavelengthNm",QJsonArray{thermalRed,thermalGreen,thermalBlue}},{"radiancePerSceneUnit",thermalRadiancePerUnit},
+            {"normalTemperatureK",normalK},{"normalRadianceWm2SrNm",thermalBands(normalK)}};
     }
     if (shoreline) {
         using Grid = SeaWindSample::Grid;
@@ -236,6 +266,7 @@ QString RayRenderer::siteSample() const {
         const place_math::Axes axes(*here);
         const auto& planet = *m_land->planet;
         constexpr double radius = 100., cell = 2.;
+        const auto toward = m_land->thermal ? m_land->thermalToward() : Planet::Vec{};
         const auto sample = [&](double east, double north) {
             const auto angle = std::hypot(east,north) / Planet::radius;
             Planet::Vec point{};
@@ -243,7 +274,14 @@ QString RayRenderer::siteSample() const {
                 point[i] = Planet::radius * (std::cos(angle) * axes.up[i] +
                     std::sin(angle) * (east * axes.east[i] + north * axes.north[i]) / radius);
             const auto water = planet.water(point,cell,false);
-            return QJsonObject{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
+            QJsonObject value{{"groundM",planet.height(point,cell)},{"depthM",water.wet() ? water.depth : 0.}};
+            if (const auto& t = m_land->thermal) {
+                const float incidence = std::clamp(float(land_math::dot(point,toward) / Planet::radius),0.f,1.f);
+                const float flux = t->base + t->normal * incidence, kelvin = thermalKelvin(flux);
+                value["thermal"] = QJsonObject{{"incidence",incidence},{"fluxWm2",flux},{"temperatureK",kelvin},
+                                               {"radianceWm2SrNm",thermalBands(kelvin)}};
+            }
+            return value;
         };
         terrain = m_land->terrainSettings();
         terrain["radiusM"] = radius;
