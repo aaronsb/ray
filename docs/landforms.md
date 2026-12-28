@@ -341,7 +341,8 @@ The `waves` object on each entry in `terrain.dynamics.bodies` describes
 the plane actually used by the last physics step. `absent` means no
 sampled fluid, `mean` means the unmodified plane, and `available` means a
 resolved packet, including explicit calm water. The last two supply
-`densityKgM3`, `atWorld` (a point on that plane in metres), and
+`densityKgM3`, `hullCenterWorld` (the collision body's centre of mass
+when the solver evaluated immersion), `atWorld` (a point on that plane in metres), and
 `normalWorld` (the outward unit normal). These XYZ vectors share the
 body-centred world axes of a spherical terrain camera. `atWorld` lies
 on the radial line through the hull centre. It is independent of the

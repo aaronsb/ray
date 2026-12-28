@@ -38,6 +38,7 @@ class Solids {
         Vec surface, normal; // metres, unit vector
         double density; // kg/m³
         std::optional<Wave> wave{};
+        Vec hullCenter{}; // world-space centre of mass at the immersion step
     };
     virtual std::optional<Fluid> fluid(const Vec&) const { return {}; }
     // Optional footprint-aware interface. The default still uses the mean plane.

@@ -368,6 +368,7 @@ struct Fall::Impl {
         i.submerged.reset();
         i.residual = JPH::Vec3::sZero();
         i.fluid = solids->fluid(place(i), i.sigma);
+        if (i.fluid) i.fluid->hullCenter = out(i.body->GetCenterOfMassPosition());
         const auto& liquid = i.fluid;
         if (!liquid || !(liquid->density > 0) || !std::isfinite(liquid->density)) return;
         // Use the same convex shape and mass as contacts. Jolt accepts a

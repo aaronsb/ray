@@ -174,6 +174,7 @@ QJsonObject RayRenderer::LiveFall::observations() const {
         if (fluid) {
             const auto xyz = [](const Vec& v) { return QJsonArray{v[0],v[1],v[2]}; };
             waves["atWorld"] = xyz(fluid->surface);
+            waves["hullCenterWorld"] = xyz(fluid->hullCenter);
             waves["normalWorld"] = xyz(fluid->normal);
             waves["densityKgM3"] = fluid->density;
             if (const auto& wave = fluid->wave) {
