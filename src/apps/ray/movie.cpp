@@ -158,7 +158,7 @@ void Movie::sample() {
         qWarning().noquote() << "Rejected scene command:" << message;
         return;
     }
-    if (!w || !w->isExposed() || !w->renderer() || w->renderer()->preparing() || !w->supportsGrab()) return;
+    if (!w || !w->isExposed() || !w->showingScene() || w->renderer()->preparing() || !w->supportsGrab()) return;
     const auto ms = elapsed.elapsed();
     const auto tick = std::max<qint64>(0,ms/period-1);
     stamp = tick*period;

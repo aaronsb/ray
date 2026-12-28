@@ -7,8 +7,8 @@
 #include <functional>
 #include <optional>
 
-// Makes the windows of a session, each with a renderer for one scene, and
-// passes commands on to it. It has to outlive the session.
+// Hosts the session's view and passes commands to its current renderer.
+// The viewer must outlive the session.
 class Viewer {
   public:
     struct Capture {

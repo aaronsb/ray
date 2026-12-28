@@ -444,28 +444,31 @@ bool RayRenderer::preparing() const {
     return std::any_of(m_making.begin(), m_making.end(), open);
 }
 
-// A frame with a few words, made of nothing but filled rectangles, since there
-// may be no shader yet to draw it with.
+// A notice needs no scene shader. During a switch the display pipeline can
+// keep presenting the previous picture, with a short status strip below.
 void RayRenderer::showNotice(const QString& text) {
     const QSize size = m_window->swapChainImageSize();
+    const bool hold = !m_needsImageTransition && m_presentPipeline;
+    const int strip = hold ? std::min(40, size.height()) : size.height();
+    const int top = size.height() - strip;
     std::vector<VkClearRect> marks;
     if (!text.isEmpty()) {
-        QImage page(size, QImage::Format_Grayscale8);
+        QImage page(size.width(), strip, QImage::Format_Grayscale8);
         page.fill(0);
         QPainter painter(&page);
         QFont font = QGuiApplication::font();
-        font.setPixelSize(std::clamp(size.width() / 34, 12, 40));
+        font.setPixelSize(hold ? 15 : std::clamp(size.width() / 34, 12, 40));
         font.setStyleStrategy(QFont::NoAntialias);
         painter.setFont(font);
         painter.setPen(Qt::white);
         painter.drawText(page.rect().adjusted(size.width() / 20, 0, -size.width() / 20, 0), Qt::AlignCenter | Qt::TextWordWrap, text);
         painter.end();
-        for (int y = 0; y < size.height(); ++y) {
+        for (int y = 0; y < strip; ++y) {
             const uchar* row = page.constScanLine(y);
             for (int x = 0; x < size.width();) {
                 const int from = x;
                 while (x < size.width() && row[x] > 127) ++x;
-                if (x > from) marks.push_back({{{from, y}, {uint32_t(x - from), 1}}, 0, 1});
+                if (x > from) marks.push_back({{{from, top + y}, {uint32_t(x - from), 1}}, 0, 1});
                 else ++x;
             }
         }
@@ -482,6 +485,14 @@ void RayRenderer::showNotice(const QString& text) {
     begin.pClearValues = clear;
     const auto cmd = m_window->currentCommandBuffer();
     m_devFuncs->vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    if (hold) {
+        presentImage(cmd, begin.renderArea);
+        if (!marks.empty()) {
+            const VkClearAttachment background{VK_IMAGE_ASPECT_COLOR_BIT, 0, clear[0]};
+            const VkClearRect bar{{{0, top}, {uint32_t(size.width()), uint32_t(strip)}}, 0, 1};
+            m_devFuncs->vkCmdClearAttachments(cmd, 1, &background, 1, &bar);
+        }
+    }
     const VkClearAttachment ink{VK_IMAGE_ASPECT_COLOR_BIT, 0, {{{.85f, .87f, .9f, 1.f}}}};
     if (!marks.empty()) m_devFuncs->vkCmdClearAttachments(cmd, 1, &ink, uint32_t(marks.size()), marks.data());
     m_devFuncs->vkCmdEndRenderPass(cmd);
@@ -508,12 +519,14 @@ void RayRenderer::mark(VkCommandBuffer cmd, const char* ended) {
 }
 
 void RayRenderer::initSwapChainResources() {
+    const bool retainedImage = m_storageImage != VK_NULL_HANDLE;
     createStorageImage();
     createDescriptorSet();
     initSplatPass();
     m_prevCamValid = false;
     m_frameIndex = 0;
-    m_needsImageTransition = m_outdated = true; // no frame is in the new image yet
+    m_needsImageTransition = !retainedImage;
+    m_outdated = true; // no frame from this scene yet
 }
 
 void RayRenderer::releaseSwapChainResources() {
@@ -548,12 +561,30 @@ void RayRenderer::releaseSwapChainResources() {
     }
 }
 
+void RayRenderer::retireFor(RayRenderer& next) {
+    // Only between frames on a drained device and the same swapchain.
+    // Keep the final RGBA output available while the new scene prepares.
+    if (!m_needsImageTransition) {
+        next.m_storageImage = std::exchange(m_storageImage, VK_NULL_HANDLE);
+        next.m_storageImageMemory = std::exchange(m_storageImageMemory, VK_NULL_HANDLE);
+        next.m_storageImageView = std::exchange(m_storageImageView, VK_NULL_HANDLE);
+    }
+    releaseSwapChainResources();
+    releaseScene(&next);
+}
+
 void RayRenderer::releaseResources() {
+    releaseScene(nullptr);
+}
+
+void RayRenderer::releaseScene(RayRenderer* next) {
     if (preparing()) printf("The driver still compiles shaders. Ray ends when it is done.\n"), fflush(stdout);
     pipelinesReady(-1);
     endBodyShaders();
-    m_cacheFile.close(m_devFuncs,m_window->device());
-    if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
+    if (next) m_cacheFile.transferTo(next->m_cacheFile);
+    else m_cacheFile.close(m_devFuncs, m_window->device());
+    if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE"))
+        printf("Vulkan device %s\n", next ? "retained" : "released"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
     m_levelPass.reset();
@@ -866,10 +897,12 @@ void RayRenderer::cancelExport() {
 void RayRenderer::startNextFrame() {
     if (!pipelinesReady(0)) {
         const int seconds = int(m_makingSince.elapsed() / 1000);
-        if (!seconds) return showNotice({}); // no text for a blink
+        if (!seconds && !m_needsImageTransition) return showNotice({});
         const auto why = QCoreApplication::translate("RayWindow", "Preparing the shaders for this graphics card.\nThis can take minutes the first time a scene of this kind is shown.");
         if (!std::exchange(m_toldPreparing, true)) printf("%s\n", qPrintable(QString(why).replace('\n', ' '))), fflush(stdout);
-        return showNotice(why + QString("\n\n%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+        const auto elapsed = QString("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
+        return showNotice(m_needsImageTransition ? why + "\n\n" + elapsed :
+                          QCoreApplication::translate("RayWindow", "Preparing the next view  %1").arg(elapsed));
     }
     // The first frame of a land takes seconds of its own.
     if (m_land && m_ground && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
@@ -1131,10 +1164,12 @@ void RayRenderer::createStorageImage() {
     QSize sz = m_window->swapChainImageSize();
 
     // Output image (8-bit for display)
-    createImage(sz.width(), sz.height(), VK_FORMAT_R8G8B8A8_UNORM,
-                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                m_storageImage, m_storageImageMemory);
-    m_storageImageView = createImageView(m_storageImage, VK_FORMAT_R8G8B8A8_UNORM);
+    if (!m_storageImage) {
+        createImage(sz.width(), sz.height(), VK_FORMAT_R8G8B8A8_UNORM,
+                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                    m_storageImage, m_storageImageMemory);
+        m_storageImageView = createImageView(m_storageImage, VK_FORMAT_R8G8B8A8_UNORM);
+    }
 
     // The live focus controls can open the aperture without a scene reload.
     // If a viewport exceeds the storage range, keep the physical lens.
@@ -3360,19 +3395,23 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     begin.clearValueCount = 2;
     begin.pClearValues = clear;
     m_devFuncs->vkCmdBeginRenderPass(cmdBuf, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    VkViewport viewport{0, 0, float(pc.width), float(pc.height), 0, 1};
-    m_devFuncs->vkCmdSetViewport(cmdBuf, 0, 1, &viewport);
-    m_devFuncs->vkCmdSetScissor(cmdBuf, 0, 1, &begin.renderArea);
-    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_presentPipeline);
-    m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
-        m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
-    m_devFuncs->vkCmdDraw(cmdBuf, 3, 1, 0, 0);
+    presentImage(cmdBuf, begin.renderArea);
     if (m_frameLog) mark(cmdBuf, "present");
     if (m_statsPlate) {
         drawStats(cmdBuf, pc.width, pc.height);
         if (m_frameLog) mark(cmdBuf, "plate");
     }
     m_devFuncs->vkCmdEndRenderPass(cmdBuf);
+}
+
+void RayRenderer::presentImage(VkCommandBuffer cmd, const VkRect2D& area) {
+    VkViewport viewport{0, 0, float(area.extent.width), float(area.extent.height), 0, 1};
+    m_devFuncs->vkCmdSetViewport(cmd, 0, 1, &viewport);
+    m_devFuncs->vkCmdSetScissor(cmd, 0, 1, &area);
+    m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_presentPipeline);
+    m_devFuncs->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+        m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
+    m_devFuncs->vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
 void RayRenderer::createPresentPipeline() {
@@ -4235,8 +4274,52 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
 // RayWindow implementation
 
+// Qt owns this object and its logical device. A scene owns its renderer.
+class RayWindow::Surface final : public QVulkanWindowRenderer {
+public:
+    explicit Surface(RayWindow& window) : window(window), scene(window.makeRenderer()) {}
+    void initResources() override {
+        if (window.m_scene) scene = window.makeRenderer(); // device loss during a switch
+        scene->initResources();
+    }
+    void initSwapChainResources() override { scene->initSwapChainResources(); }
+    void releaseSwapChainResources() override { scene->releaseSwapChainResources(); }
+    void releaseResources() override { scene->releaseResources(); }
+    void startNextFrame() override {
+        if (window.m_scene) {
+            window.holdPointer(false);
+            window.m_wantsPointer = false;
+            window.m_walkKeys.clear();
+            window.m_lastSpace = 0;
+            window.drag = Drag::None;
+            auto next = window.makeRenderer();
+            scene->retireFor(*next);
+            scene = std::move(next);
+            scene->initResources();
+            scene->initSwapChainResources();
+        }
+        scene->startNextFrame();
+    }
+private:
+    RayWindow& window;
+    std::unique_ptr<RayRenderer> scene;
+};
+
+bool RayWindow::canReplaceScene() const {
+    if (!isExposed() || !isValid() || !showingScene() || m_renderer->exporting() ||
+        qEnvironmentVariable("RAY_RETAIN_DEVICE") == "0" || qEnvironmentVariableIsSet("RAY_TEST_HIDE")) return false;
+    // Session control runs on Qt's GUI thread. No more commands will be
+    // submitted by the old renderer after the next scene has been queued.
+    return vulkanInstance()->deviceFunctions(device())->vkDeviceWaitIdle(device()) == VK_SUCCESS;
+}
+
 QVulkanWindowRenderer* RayWindow::createRenderer() {
-    m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
+    return new Surface(*this);
+}
+
+std::unique_ptr<RayRenderer> RayWindow::makeRenderer() {
+    auto renderer = std::make_unique<RayRenderer>(this, m_scenePath, std::move(m_scene));
+    m_renderer = renderer.get();
     m_renderer->configureFrames(m_budgetMs, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
     if (m_countFrames) m_renderer->countFrames();
     if (m_showStats) m_renderer->showStats(true);
@@ -4245,7 +4328,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
     m_renderer->setInitialExposure(m_exposure, m_eyeAdapts, m_centered);
-    return m_renderer;
+    return renderer;
 }
 
 bool RayWindow::pointerRay(QPointF point, bool pick) {

@@ -51,7 +51,7 @@ them has returned. It retains the recipe to rebuild on demand.
 ## Cache and diagnostics
 
 Recording the first picture can create additional display pipelines.
-Ray starts saving after recording those commands, once per device setup.
+Ray starts saving after recording those commands for each new renderer.
 The write can overlap presentation. A later launch can reuse that work
 even if a session terminates Ray without running normal teardown. A
 normal teardown joins the writer. Moving-body compilation waits until the
@@ -91,10 +91,19 @@ An unreadable file causes a cold start. Saving skips payloads over 256 MiB.
   physical device and its other allocations remain unchanged.
 - Set `RAY_PIPELINE_CACHE=0` to bypass Ray's cache and fingerprint pass.
   Worker limits and the driver cache still apply.
+- Set `RAY_LOG_DEVICE=1` to distinguish a retained device from a release.
+  With shader logs enabled, `Shaders: cache retained on device` identifies
+  a live cache carried between scenes in one direct viewer.
+- Set `RAY_RETAIN_DEVICE=0` to force replacement windows on scene changes.
+  Disk caching remains available. Compare with the same warmed caches,
+  driver and camera positions. [The reload test](../tests/live_splats.py)
+  checks both paths and samples the new picture after each change.
 
 A restored byte count means Vulkan accepted an initial cache. Measure
 first interactive frame and frame cost independently. Compare fresh and
 warm driver directories separately using the [recorded switch
 procedure](https://github.com/splativerse/splativerse/tree/main/programs#record-scene-changes).
 A new scene can require different specializations, terrain and asset
-preparation. A disk hit does not keep a Vulkan device alive between scenes.
+preparation. [Direct viewer handoff](architecture.md#changing-the-scene-in-a-direct-view)
+can preserve the live cache between scenes. Recreating a device always
+starts with a new handle.

@@ -36,6 +36,9 @@ class SceneSession : public QMainWindow {
     explicit SceneSession(bool inspect, bool input, bool direct = false);
     ~SceneSession() override;
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
+    // A direct viewer can enqueue a new scene in its existing window.
+    // Declining leaves the scene untouched for createWindow.
+    std::function<bool(std::unique_ptr<Scene>&)> reuseWindow;
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
     std::function<bool()> busy; // whether the viewer cannot close now without a long wait

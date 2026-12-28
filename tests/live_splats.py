@@ -370,14 +370,31 @@ def test_reload(folder):
 (material white (type diffuse) (rgb 0.7 0.7 0.7))
 (shape (sphere (at 0 0 0) (r 0.5)) white)
 """)
-    with Viewer(scene, RAY_LOG_DEVICE="1") as viewer:
+    with Viewer(scene, RAY_LOG_DEVICE="1", RAY_RETAIN_DEVICE="0") as viewer:
         for turn in range(3):
             viewer.send("reload")
             viewer.save(scene.with_suffix(f".{turn}.png"))
             time.sleep(1)  # the compositor lets go of the old pictures a little later
         assert "still attached" not in viewer.output(), viewer.output()
         viewer.wait(lambda: viewer.output().count("Vulkan device released") == 3, 10)
-    print("A scene loads again three times in its own window.")
+    print("A scene loads again three times with a fresh surface.")
+
+    # The default path keeps the surface. Change what fills the background
+    # to verify that every save sees the new picture after the handoff.
+    scene = folder / "retained.scene"
+    original = (folder / "reload.scene").read_text() + "(sun (intensity 0) (ambient 0))\n"
+    scene.write_text(original)
+    with Viewer(scene, RAY_LOG_DEVICE="1", RAY_LOG_SHADERS="1", RAY_PIPELINE_CACHE="1", RAY_RETAIN_DEVICE="1") as viewer:
+        for turn, rgb in enumerate(("1 0 0", "0 1 0", "0 0 1")):
+            scene.write_text(original + f"(background {rgb})\n")
+            viewer.send("reload")
+            shot = viewer.save(scene.with_suffix(f".{turn}.png"))
+            point = shot.getpixel((2, 2))
+            assert point[turn] > max(point[(turn + 1) % 3], point[(turn + 2) % 3]), point
+        text = viewer.output()
+        assert text.count("Vulkan device retained") == 3 and "Vulkan device released" not in text, text
+        assert text.count("Shaders: cache retained on device") == 3, text
+    print("Three new views reuse one device and its live pipeline cache.")
 
 
 def test_hidden_window(folder):

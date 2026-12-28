@@ -191,7 +191,7 @@ int main(int argc, char* argv[]) {
         };
 
     // The desktop puts a new window where it likes, also behind others. So the
-    // viewer keeps one, and each scene gets a surface of its own inside of it.
+    // viewer keeps one, even when a scene needs a fresh Vulkan surface.
     // A capture needs no such thing. The session goes first, since it owns them.
     std::unique_ptr<QWidget> outer;
     if (direct && !capturing) {

@@ -30,6 +30,15 @@ void Viewer::replace(QLayout& room, QWidget& view) {
 }
 
 void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
+    session.reuseWindow = [this, &session](std::unique_ptr<parametric::SceneData>& scene) {
+        if (!shown || !settings.capture.file.isEmpty() || !shown->canReplaceScene()) return false;
+        shown->setDispersion(settings.dispersion.value_or(scene->physics.dispersion));
+        shown->setExposure(session.exposure(), session.adapts(), session.centered());
+        shown->showStats(session.statsShown());
+        shown->setScene(session.path, std::move(scene));
+        shown->requestUpdate();
+        return true;
+    };
     session.createWindow = [this, &session, embed = std::move(embed)](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
         if (!instance.isValid() && !instance.create()) {
             qWarning("Failed to create Vulkan instance: %d", instance.errorCode());

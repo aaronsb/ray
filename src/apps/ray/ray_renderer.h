@@ -116,6 +116,7 @@ public:
     void initSwapChainResources() override;
     void releaseSwapChainResources() override;
     void releaseResources() override;
+    void retireFor(RayRenderer& next);
     void startNextFrame() override;
 
     // Keys and commands. A key looks up its command in commands.h, which changes
@@ -428,6 +429,7 @@ private:
     std::function<VkPipeline()> pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
+    void releaseScene(RayRenderer* next);
     QTimer m_noticeAgain;
     bool m_toldPreparing = false, m_toldGrowing = false;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
@@ -461,6 +463,7 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
+    void presentImage(VkCommandBuffer cmd, const VkRect2D& area);
     // Splats behind what was traced, in a pass with a depth buffer, are dropped.
     // Wrong draws only these, into nothing, to count what must not be among them.
     // Planted draws the others the same way, to show that the count finds something.
@@ -904,6 +907,8 @@ public:
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }
+    bool showingScene() const { return !m_scene && m_renderer && m_renderer->totalFrames(); }
+    bool canReplaceScene() const;
     bool setWalking(bool on);
     RayWindow();
     void resumeLook() { m_wantsPointer = true; if (isActive()) holdPointer(true); }
@@ -970,6 +975,8 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
+    class Surface;
+    std::unique_ptr<RayRenderer> makeRenderer();
     RayRenderer* m_renderer = nullptr;
     QPointF m_lastMousePos;
     enum class Drag { None, Look, Orbit, Pan, Ground, Grab };

@@ -2,6 +2,7 @@
 #include "shader_files.h"
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace {
 const std::shared_future<QByteArray>& fingerprint() {
@@ -23,7 +24,7 @@ void ShaderCache::prefetch() {
 }
 
 void ShaderCache::begin(const VkPhysicalDeviceProperties& p) {
-    if (!enabled()) return;
+    if (handle || !enabled()) return;
     PipelineFile::Key key{p.vendorID,p.deviceID,p.driverVersion,{},{}};
     std::copy_n(p.pipelineCacheUUID,key.cache.size(),key.cache.begin());
     pending = std::async(std::launch::async, [key, shader=fingerprint()]() mutable {
@@ -113,6 +114,16 @@ void ShaderCache::save(QVulkanDeviceFunctions* vk, VkDevice device) {
     // Peer entries live on disk only. Include them again at the next write.
     loaded->content.sum = joined ? QByteArray{} : committed;
     report(committed.isEmpty() ? "write skipped" : joined ? "merged" : "snapshot",size);
+}
+
+void ShaderCache::transferTo(ShaderCache& next) {
+    if (!handle) return;
+    // The writer captures this. Finish it before moving the snapshot state.
+    if (writer.valid()) writer.get();
+    next.handle = std::exchange(handle, VK_NULL_HANDLE);
+    next.loaded = std::move(loaded);
+    if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+        printf("Shaders: cache retained on device\n"), fflush(stdout);
 }
 
 void ShaderCache::close(QVulkanDeviceFunctions* vk, VkDevice device) {

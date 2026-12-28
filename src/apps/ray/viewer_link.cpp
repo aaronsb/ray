@@ -29,7 +29,7 @@ void ViewerLink::applySettings(const QJsonObject& settings) {
 
 void ViewerLink::publish() {
     auto* w = viewer.window();
-    if (!w || !w->renderer() || socket.state() != QLocalSocket::ConnectedState || socket.bytesToWrite()) return;
+    if (!w || !w->showingScene() || socket.state() != QLocalSocket::ConnectedState || socket.bytesToWrite()) return;
     const auto live = w->renderer()->cameraReport();
     if (live["scene"].toString().isEmpty()) return;
     QJsonObject pose;

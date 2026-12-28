@@ -21,6 +21,9 @@ fallbacks to the caller.
   Run the pipeline_file and shader_budget tests. Measure the first picture
   separately from steady frame cost and teardown. Keep driver and Ray cache
   directories separate for startup comparisons.
+- For direct scene changes, compare the default with `RAY_RETAIN_DEVICE=0`.
+  Check `test_reload` in tests/live_splats.py for device release, retention
+  and fresh pixels. A held image cannot confirm the next camera pose.
 - See [tools](tools/README.md) for standalone diagnostics including
   tools/liquid/fetch.py. Keep these available when adding session commands.
   Follow the [Splativerse programming guide](https://github.com/splativerse/splativerse/tree/main/programs)

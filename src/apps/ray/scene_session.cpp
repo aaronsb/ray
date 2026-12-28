@@ -167,8 +167,11 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     info.render = scene->render;
     info.lights.sun = scene->lights.sun;
     info.planet = scene->planet;
-    auto next = createWindow(std::move(scene));
-    if (!next) {
+    const bool retained = direct && !guest && window && wasReady && reuseWindow && reuseWindow(scene);
+    Window next;
+    if (retained) dispatch = std::move(oldHandler);
+    else next = createWindow(std::move(scene));
+    if (!retained && !next) {
         path = oldPath;
         dispatch = std::move(oldHandler);
         if (wasReady)
@@ -179,6 +182,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     renderedSource = source;
     shownSource = untitledSource, shownFolder = untitledFolder;
     showInspector(info);
+    if (retained) return true;
     if (auto* fresh = direct ? qobject_cast<QWindow*>(next.get()) : nullptr) appear(*fresh);
     window = std::move(next);
     if (!direct) {
@@ -193,7 +197,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     return true;
 }
 
-// Each scene of a bare window has a window of its own. It takes over the size
+// If a direct view needs a replacement window, it takes over the size
 // of the one before, and whether that is maximized or fills the screen. The
 // place on the screen is not included: Wayland does not let a program set it.
 void SceneSession::appear(QWindow& fresh) {

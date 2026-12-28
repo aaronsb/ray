@@ -13,6 +13,8 @@ class ShaderCache {
     void open(QVulkanDeviceFunctions* vk, VkDevice device);
     void checkpoint(QVulkanDeviceFunctions* vk, VkDevice device);
     bool saving() const;
+    // The same logical device may continue with a fresh scene renderer.
+    void transferTo(ShaderCache& next);
     void close(QVulkanDeviceFunctions* vk, VkDevice device);
     VkPipelineCache handle = VK_NULL_HANDLE;
 

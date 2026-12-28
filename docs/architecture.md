@@ -34,10 +34,10 @@ Compare GPU time at the same resolution and settings. A scene with no world prov
 | Stage | Code | Responsibility |
 | --- | --- | --- |
 | Startup | [main.cpp](../src/apps/ray/main.cpp) | Parse the command line and select a scene |
-| Windows | [viewer.cpp](../src/apps/ray/viewer.cpp) | Create the Vulkan instance, configure device features, make a window for each scene and pass commands on to it |
+| Windows | [viewer.cpp](../src/apps/ray/viewer.cpp) | Create the Vulkan instance, configure device features, host a direct view across scene changes and pass commands to its active renderer |
 | Library | [rbc.h](../include/rbc/rbc.h), [view.cpp](../src/apps/ray/view.cpp) | Show a scene inside another program, see [Ray as a library](library.md) |
 | Editing | [workspace.cpp](../src/apps/ray/workspace.cpp), [scene_editor.cpp](../src/apps/ray/scene_editor.cpp), [scene_graph.cpp](../src/apps/ray/scene_graph.cpp) | Manage documents and navigation, expose includes and relationships |
-| Session | [scene_session.cpp](../src/apps/ray/scene_session.cpp) | Preview the root with open buffers, apply control values, route commands and replace the viewer on a successful load |
+| Session | [scene_session.cpp](../src/apps/ray/scene_session.cpp) | Preview the root with open buffers, apply control values, route commands and commit a parsed scene to the active view |
 | Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |
 | Motion | [scene_track.h](../src/parametric/scene/scene_track.h), [physics.cpp](../src/apps/ray/physics.cpp) | Sample authored channels and advance the Bullet world |
 | Landscape | [land.h](../src/parametric/land/land.h) | Make ground, plants and distant forest of any tile from a seed |
@@ -112,8 +112,43 @@ For a repeatable check, run the application's
 Check the descriptor counts in the shader log, then compare p8 and p4 on
 the first visit and on return. The same layout lets the driver reuse
 compatible work. A different shader, material path or topology can still
-require a compile. Each scene still gets a new viewer and device.
-Measure scene preparation separately from compilation and presentation.
+require a compile. Measure scene preparation separately from compilation
+and presentation.
+
+### Changing the scene in a direct view
+
+`SceneSession` parses a requested scene before changing the view. A failed
+parse leaves the current scene in place. A ready, exposed `--view` window
+can keep its logical device, swapchain and live Vulkan pipeline cache. The
+renderer for each scene owns its geometry, physics, acceleration structures,
+descriptors, pipeline handles, light field and camera history.
+
+```mermaid
+flowchart TD
+    A[Parse the scene] --> B{Valid?}
+    B -->|No| C[Keep the current view]
+    B -->|Yes| D{Direct view and device ready?}
+    D -->|No| E[Create a new window and device]
+    D -->|Yes| F[Drain the device before switching scenes]
+    F --> G[At the next frame join workers and retire scene resources]
+    G --> H[Transfer the live pipeline cache and valid output image]
+    E --> I[Prepare the new renderer]
+    H --> I
+    I --> J[Submit first picture and resume commands]
+```
+
+Qt owns the [surface](../src/apps/ray/ray_renderer.cpp) for the life of
+the window. While the destination prepares, the surface can show the last
+RGBA image with a status strip. A resize invalidates that image. A new
+device looks up the compatible disk snapshot again. The launcher, camera
+stream and movie recorder need no knowledge of Vulkan handles. Only a
+newly recorded scene frame can resume observer reports and movie sampling.
+
+The editor, embedded library, command-line screenshot mode and unexposed
+windows use replacement windows. Retaining a device still requires draining
+submitted work. Scene loading and uploads can block the viewer thread.
+See [diagnostic switches](shader-startup.md#cache-and-diagnostics) for
+comparing these paths.
 
 On a cold start of the planet the process peaked at 5.4 GB of system memory,
 and at 4.9 GB when the driver knew the shaders.
