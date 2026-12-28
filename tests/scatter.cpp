@@ -12,6 +12,20 @@ using namespace parametric;
 #define CHECK(expr) do { if (!(expr)) return fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr), 1; } while (0)
 
 int main() {
+    // A raised corner changes the displayed diagonal. Contact must
+    // match both triangles, including where the older sampler cuts a ridge.
+    Planet::Ground ridge{};
+    ridge.origin = {0, Planet::radius, 0};
+    constexpr int c = Planet::cells + 1, d = c + 1;
+    ridge.point.resize(d + 1);
+    ridge.height.resize(d + 1);
+    ridge.point[d][1] = ridge.height[d] = 4;
+    CHECK(ridge.heightAt(.5, .5) == 1);
+    CHECK(ridge.contact(.5, .5).point[1] == 0);
+    CHECK(ridge.contact(1.5, 1.5).height == 2);
+    ridge.point[c][1] = ridge.height[c] = 6;
+    CHECK(ridge.contact(1.5, .5).height == 1);
+    CHECK(ridge.contact(.5, 1.5).point[1] == 4);
     QTemporaryDir dir;
     CHECK(dir.isValid());
     const auto base = dir.path().toStdString() + "/", path = base + "patch.json";
@@ -71,7 +85,9 @@ int main() {
         CHECK(p.scale == .8f && p.turn == 11.f);
         if (level == 0) CHECK(Land::models()[items[1].model].small());
         const auto [u, v] = Planet::within(up, tile);
-        const auto point = ground.at(u, v);
+        const auto point = ground.contact(u, v).point;
+        if (level == 0)
+            for (int i = 0; i < 3; ++i) CHECK(std::abs(items[1].at[i] - point[i]) < .001);
         for (int i = 0; i < 3; ++i) CHECK(std::abs(p.at[i] + p.up[i] * .08 - point[i]) < .001);
         CHECK(!planet.forest(ground).empty());
     }

@@ -8,8 +8,18 @@
 #include <vector>
 #include "landforms.h"
 #include <algorithm>
+#include <cmath>
 
 namespace parametric {
+
+// Choose the more level diagonal for display, collision and contact.
+template<class V>
+inline bool cutOther(const V& a, const V& b, const V& c, const V& d, const V& up) {
+    const auto rise = [&](const V& p, const V& q) {
+        return std::abs((p[0]-q[0])*up[0] + (p[1]-q[1])*up[1] + (p[2]-q[2])*up[2]);
+    };
+    return rise(b, c) < rise(a, d);
+}
 
 // Any tile of a sphere, as a function of seed and place
 // alone. It follows the rules of Land for plants and stands, but large bands of
@@ -79,7 +89,14 @@ class Planet {
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
         std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
-        // On the triangles, at nominal meters from the corner of the tile.
+        // Contact with the displayed triangle, at nominal meters from
+        // the tile corner. The older samplers below use a fixed diagonal.
+        struct Contact {
+            Vec point;
+            double height;
+            std::array<int, 3> corners;
+        };
+        Contact contact(double x, double z) const;
         Vec at(double x, double z) const;
         double heightAt(double x, double z) const;
     };

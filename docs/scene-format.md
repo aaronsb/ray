@@ -463,7 +463,11 @@ Omit the field to retain procedural placement. Use ground on and omit
 nominal resolution. Surviving roots attach to the current ground triangles.
 Level zero uses the mesh instances, including small plants. Levels one
 and two use sketches of the same tree models. Coarser tiles have no
-stands in this version. The underlying ground palette remains procedural.
+stands in this version. Small meshes rest at their authored roots while
+trunks extend into the ground by up to 10 cm. The underlying palette
+remains procedural. At walking range, Ray shades fallen leaves under
+the projected crowns of the supplied trees. Litter fades as the pixel
+footprint grows from 2 to 6 cm. It adds no instances or collision shapes.
 
 The camera sample's `terrain.scatter` reports the patch ID, `supplied` and
 `accepted` counts, and `submitted` as the sum of `trees`, `small` and

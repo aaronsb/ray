@@ -1109,6 +1109,22 @@ template <class Corner> auto onGrid(double x, double z, double c, const Corner& 
 }
 } // namespace
 
+Planet::Ground::Contact Planet::Ground::contact(double x, double z) const {
+    const double u = std::clamp(x / tile.cell(), 0., double(cells));
+    const double v = std::clamp(z / tile.cell(), 0., double(cells));
+    const int i = std::min(int(u), cells - 1), j = std::min(int(v), cells - 1);
+    const double s = u - i, t = v - j;
+    const int a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+    const auto sample = [&](int k, int l, int m, double f, double g) {
+        const auto p = wide(point[k]);
+        return Contact{p + (wide(point[l]) - p) * f + (wide(point[m]) - p) * g,
+                       height[k] + (height[l] - height[k]) * f + (height[m] - height[k]) * g, {k, l, m}};
+    };
+    if (cutOther(point[a], point[b], point[c], point[d], small3(unit(origin))))
+        return s + t <= 1 ? sample(a, b, c, s, t) : sample(d, b, c, 1 - t, 1 - s);
+    return s >= t ? sample(a, b, d, s - t, t) : sample(a, c, d, t - s, s);
+}
+
 Planet::Vec Planet::Ground::at(double x, double z) const {
     return onGrid(x, z, tile.cell(), [&](int i, int j) { return wide(point[size_t(j) * row + i]); });
 }
@@ -1630,10 +1646,17 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     if (fullSea() || tile.level > 2) return out;
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const auto add = [&](uint32_t model, double x, double z, double scale, double turn) {
-        const Vec p = ground.at(x - west, z - north), up = unit(p + ground.origin);
-        // The projected triangle can itself lie below water on a coarse bank.
-        if (patch && level != none && ground.heightAt(x - west, z - north) <= level) return;
-        const double embed = patch ? .1 * std::min(1., scale) : .1;
+        Vec p;
+        double embed = .1;
+        if (patch) {
+            const auto hit = ground.contact(x - west, z - north);
+            if (level != none && hit.height <= level) return;
+            p = hit.point;
+            // Small meshes already extend below the root. A second trunk
+            // allowance here cuts off much of a short blade.
+            embed = Land::models()[model].small() ? 0. : .1 * std::min(1., scale);
+        } else p = ground.at(x - west, z - north);
+        const Vec up = unit(p + ground.origin);
         out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
     };
     for (const auto& t : trees(tile)) add(t.model, t.x, t.z, t.scale, t.turn);

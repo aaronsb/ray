@@ -18,7 +18,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 gasScatter; // per metre at the datum, w is scale height in metres or 0 for legacy air
     vec4 gasAbsorb;  // per metre at the datum
     vec4 referenceDay; // sky calibration for explicit gas
-    vec4 groundThermal; // base and normal absorbed flux, W/m². Last two components reserved.
+    vec2 groundThermal; // base and normal absorbed flux, W/m²
+    uint explicitCover, groundReserved;
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -676,12 +677,28 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     }
     // Moss and fallen leaves on the soil of a forest.
     float soil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
+    // A supplied patch replaces the procedural forest cover. Reuse
+    // projected crown area from the shadow map builder at walking range.
+    if (explicitCover != 0u) {
+        soil = 0.;
+        if (first && pixel < .06) {
+            soil = smoothstep(.04,.7,leafAbove(p))*(1.-smoothstep(.02,.06,pixel));
+            color = mix(color,vec3(.17,.13,.07),.75*soil);
+        }
+    }
     if (soil > 0.) {
         float moss = smoothstep(.52,.75,worldNoise(at,2.,8u).w+.35*(worldNoise(at,.25,9u).w-.5));
         color = mix(color,vec3(.075,.105,.03),.75*soil*moss);
         float near = soil*(1.-smoothstep(.02,.06,pixel));
         for (int k=0; k<2 && near > 0.; ++k) {
             vec2 q = p.xz/(k == 0 ? .16 : .11)+17.*float(k);
+            if (explicitCover != 0u) {
+                // Keep markings fixed across tile changes and camera rebases.
+                // Both spacings divide the wrapped 4096 m world grid exactly.
+                vec3 a = abs(turn*up);
+                vec2 plane = a.y >= max(a.x,a.z) ? at.xz : a.x > a.z ? at.zy : at.xy;
+                q = mod(plane,4096.)*(k == 0 ? 6. : 9.)+17.*float(k);
+            }
             uint h = pcgHash(uint(int(floor(q.x))) ^ pcgHash(uint(int(floor(q.y)))+uint(k)));
             if ((h & 7u) > 3u) continue;
             float turn = float(h >> 3 & 255u)*.02454369, size_ = .22+.13*float(h >> 11 & 7u)/7.;

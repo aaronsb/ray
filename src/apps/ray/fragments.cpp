@@ -15,23 +15,10 @@ using land_math::narrow;
 std::optional<QVector3D> contact(const Planet& planet, const Planet::Ground& tile, const FragmentPatch::Item& item, bool frozen) {
     const auto water = planet.water(item.up, tile.tile.cell(), false);
     if (frozen ? !planet.frozenSea() || !water.wet() || water.level != planet.seaLevel() : water.wet()) return {};
-    const auto u = std::clamp(item.x / tile.tile.cell(), 0., double(Planet::cells));
-    const auto v = std::clamp(item.z / tile.tile.cell(), 0., double(Planet::cells));
-    const int i = std::min(int(u), Planet::cells - 1), j = std::min(int(v), Planet::cells - 1);
-    const float x = float(u - i), z = float(v - j);
-    constexpr int stride = Planet::cells + 1;
-    const int a = j * stride + i, b = a + 1, c = a + stride, d = c + 1;
-    const auto p = [&](int k) { return narrow(tile.point[k]); };
-    int k, l, m;
-    float f, g;
-    if (cutOther(p(a), p(b), p(c), p(d), narrow(land_math::unit(tile.origin)))) {
-        if (x + z <= 1) k = a, l = b, m = c, f = x, g = z;
-        else k = d, l = b, m = c, f = 1 - z, g = 1 - x;
-    } else if (x >= z) k = a, l = b, m = d, f = x - z, g = z;
-    else k = a, l = c, m = d, f = z - x, g = x;
+    const auto hit = tile.contact(item.x, item.z);
     const auto sea = [&](int corner) { return tile.height[corner] == float(planet.seaLevel()); };
-    if (frozen != (sea(k) && sea(l) && sea(m))) return {};
-    return p(k) + f * (p(l) - p(k)) + g * (p(m) - p(k));
+    if (frozen != std::all_of(hit.corners.begin(), hit.corners.end(), sea)) return {};
+    return narrow(hit.point);
 }
 
 // A stable sample of a fractured outline per instance. Three points at

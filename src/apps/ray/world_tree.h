@@ -57,8 +57,12 @@ struct RayRenderer::WorldTree {
     };
     static_assert(sizeof(Atmosphere) == 80 && offsetof(Atmosphere, referenceRadius) == 12 && offsetof(Atmosphere, referenceSun) == 16 &&
                   offsetof(Atmosphere, gasScatter) == 32 && offsetof(Atmosphere, referenceDay) == 64);
-    using Thermal = std::array<float, 4>; // absorbed flux, base and normal, then two reserved words
-    static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups) + sizeof(Atmosphere) + sizeof(Thermal); // what comes before the cells of the canopy
+    struct Ground {
+        float base = 0, normal = 0; // absorbed flux in W/m²
+        uint32_t explicitCover = 0, reserved = 0;
+    };
+    static_assert(sizeof(Ground) == 16);
+    static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups) + sizeof(Atmosphere) + sizeof(Ground); // what comes before the cells of the canopy
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     static constexpr uint32_t shaftLines = 1024; // as in field/shafts.glsl
