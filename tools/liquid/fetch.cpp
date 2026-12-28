@@ -53,10 +53,15 @@ static PlanetSpec terrain(std::string_view name) {
     return spec;
 }
 
-static QJsonArray spectrum(double speed) {
-    QJsonArray table;
-    for (double fetch : {100., 250., 500., 1000., 2000., 4000., 8000., 16000., 64000., 500000.}) {
-        const Waves waves(speed, 0, fetch, 9.81, Liquid{});
+constexpr int side = 320, step = 32;
+constexpr double origin = side / 2.;
+
+struct Study {
+    double speed, gravity = 9.81;
+    Liquid liquid{};
+
+    QJsonArray sample(double fetch) const {
+        const Waves waves(speed, 0, fetch, gravity, liquid);
         double total = waves.alongRest + waves.acrossRest, longWaves = 0, height = 0;
         for (const auto& wave : waves.list) {
             const double k = std::hypot(wave.kx, wave.kz), variance = .5 * wave.slope * wave.slope;
@@ -64,22 +69,103 @@ static QJsonArray spectrum(double speed) {
             if (k < M_PI) longWaves += variance; // wavelengths over two metres
             height += variance / (k * k);
         }
-        table.append(QJsonArray{fetch, total, longWaves, std::sqrt(height)});
+        if (!std::isfinite(total) || !std::isfinite(height))
+            throw std::runtime_error("Wave spectrum unavailable for these inputs");
+        return {fetch, total, longWaves, std::sqrt(height)};
     }
-    return table;
+
+    QJsonArray spectrum() const {
+        QJsonArray table;
+        for (double fetch : {100., 250., 500., 1000., 2000., 4000., 8000., 16000., 64000., 500000.})
+            table.append(sample(fetch));
+        return table;
+    }
+};
+
+// Choose the same point across wind scenarios, without assuming the camera is over water.
+// Distances in the grid are tangent-plane displacements from the copied address.
+static QJsonObject probe(const QByteArray& map, double heading, int toward, const Study& study) {
+    const auto water = [&](double x, double y) {
+        return map.at(std::lround(y) * side + std::lround(x)) == 0;
+    };
+    double x = 0, y = 0;
+    bool found = false;
+    for (double distance : {900., 500., 3000.}) {
+        x = origin + distance / step * std::sin(heading * place_math::degree);
+        y = origin - distance / step * std::cos(heading * place_math::degree);
+        if (water(x, y)) { found = true; break; }
+    }
+    if (!found) {
+        // Central 230 x 212 cells fully visible on the map, in row-major order.
+        int best = side * side;
+        for (int j = -106; j < 106; ++j) {
+            for (int i = -115; i < 115; ++i) {
+                const int d = i * i + j * j;
+                if (d < best && water(origin + i, origin + j)) {
+                    best = d;
+                    x = origin + i;
+                    y = origin + j;
+                    found = true;
+                }
+            }
+        }
+        if (!found) return {{"valid", false}};
+    }
+
+    // Trace upwind in half-cell steps. An edge hit provides a lower bound.
+    double sum = 0, weights = 0, direct = 0;
+    bool edge = false, directEdge = false;
+    for (int i = -2; i <= 2; ++i) {
+        const double angle = (toward + 15 * i) * place_math::degree;
+        const double dx = -std::sin(angle), dy = std::cos(angle);
+        double distance = 0;
+        bool cut = false;
+        for (;;) {
+            distance += .5;
+            const double u = x + distance * dx, v = y + distance * dy;
+            if (u < 0 || v < 0 || u >= side - 1 || v >= side - 1) {
+                cut = edge = true;
+                break;
+            }
+            if (!water(u, v)) break;
+        }
+        const double weight = std::exp(-.5 * i * i);
+        sum += distance * weight;
+        weights += weight;
+        if (i == 0) { direct = distance * step; directEdge = cut; }
+    }
+    const auto stats = study.sample(sum * step / weights);
+    return {{"valid", true}, {"eastM", (x - origin) * step}, {"northM", (origin - y) * step},
+            {"directFetchM", direct}, {"directEdge", directEdge}, {"fetchM", stats[0]}, {"edge", edge},
+            {"totalSlopeVariance", stats[1]}, {"longWaveSlopeVariance", stats[2]}, {"heightRmsM", stats[3]}};
+}
+
+static double number(const char* arg, double lo, double hi, const char* error) {
+    bool ok;
+    const double value = QByteArray(arg).toDouble(&ok);
+    if (!ok || !(value >= lo && value <= hi)) throw std::runtime_error(error);
+    return value;
 }
 
 int main(int argc, char** argv) try {
-    if (argc != 3) throw std::runtime_error("Use tools/liquid/fetch.py ADDRESS");
+    if (argc != 3 && argc != 7)
+        throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]");
     std::string why;
     const auto place = Place::read(argv[1], &why);
     if (!place) throw std::runtime_error(why);
-    bool ok;
-    const double speed = QByteArray(argv[2]).toDouble(&ok);
-    if (!ok || !(speed >= 0 && speed <= 60)) throw std::runtime_error("Wind speed must be between 0 and 60 m/s");
+    Study study{number(argv[2], 0, 60, "Wind speed must be between 0 and 60 m/s")};
+    int toward = 0;
+    if (argc == 7) {
+        // Match the scene reader's supported ranges. Liquid stores floats.
+        study.gravity = number(argv[3], .001, 100, "Gravity must be between 0.001 and 100 m/s²");
+        study.liquid.density = number(argv[4], 10, 30000, "Density must be between 10 and 30000 kg/m³");
+        study.liquid.tension = number(argv[5], .0001, 1, "Surface tension must be between 0.0001 and 1 N/m");
+        bool ok;
+        toward = QByteArray(argv[6]).toInt(&ok);
+        if (!ok || toward < 0 || toward > 359) throw std::runtime_error("Expected a whole compass bearing from 0 to 359");
+    }
     const auto planet = planetOf(terrain(place->body));
     const place_math::Axes axes(*place);
-    constexpr int side = 320, step = 32;
     QByteArray map(side * side, 0);
     char* cells = map.data();
     constexpr int workers = 4;
@@ -100,7 +186,13 @@ int main(int argc, char** argv) try {
     for (int i = 0; i < workers; ++i) rows[i] = std::thread(sample, i);
     for (auto& worker : rows) worker.join();
     QJsonObject data{{"map", QString::fromLatin1(map.toBase64())}, {"side", side}, {"step", step},
-                     {"heading", place->heading}, {"speed", speed}, {"waves", spectrum(speed)}};
+                     {"heading", place->heading}, {"speed", study.speed}, {"waves", study.spectrum()}};
+    if (argc == 7) {
+        data["toward"] = toward;
+        data["model"] = QJsonObject{{"gravityMps2", study.gravity}, {"densityKgM3", study.liquid.density},
+                                     {"tensionNPerM", study.liquid.tension}};
+        data["probe"] = probe(map, place->heading, toward, study);
+    }
     std::cout << QJsonDocument(data).toJson(QJsonDocument::Compact).constData() << '\n';
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
