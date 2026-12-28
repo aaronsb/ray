@@ -117,6 +117,15 @@ int main() {
             CHECK(std::abs(out["heightM"].toDouble() - amplitude*std::sin(angle)) < .0001);
             CHECK(std::abs(out["slopeEast"].toDouble() - 1.37*amplitude*std::cos(angle)) < .0001);
             CHECK(std::abs(out["slopeNorth"].toDouble() - .81*amplitude*std::cos(angle)) < .0001);
+            parametric::Waves spectrum;
+            CHECK(!packet.resolved(basis.up,.125,-1,&spectrum)->normalSpeed);
+            spectrum.list.push_back({1.37,-.81,.2,omega,phase});
+            const auto moving = packet.resolved(basis.up,.125,-1,&spectrum);
+            const double filter = std::exp(-.5*(1.37*1.37+.81*.81)*.125*.125);
+            const double slope = .2*filter*std::cos(angle);
+            const double rise = -omega*amplitude*filter*std::cos(angle);
+            CHECK(moving && moving->normalSpeed &&
+                  std::abs(*moving->normalSpeed - rise/std::sqrt(1.+slope*slope)) < .001);
         }
         CHECK(packet.sample(basis,wet.level,wet,true,false)["status"] == "frozen");
         CHECK(packet.sample(basis,wet.level,{},false,true)["status"] == "dry");
@@ -147,6 +156,13 @@ int main() {
         CHECK(local["lakeIndex"] == 1 && local["clock"] == "wind" && local["seconds"] == 5.5);
         CHECK(std::abs(local["heightM"].toDouble()-.12) < 1e-6);
         CHECK(lake(0)["status"] == "unresolved" && lake(2)["status"] == "unresolved");
+        parametric::Waves lakeSpectrum;
+        lakeSpectrum.list.push_back({.5,0,.06,2.,0});
+        const auto velocity = [&](double sigma) { return packet.resolved(basis.up,sigma,1,&lakeSpectrum)->normalSpeed; };
+        CHECK(std::abs(*velocity(0.)) < 1e-6); // crest
+        mode[3] = 0;
+        CHECK(std::abs(*velocity(0.) + .24/std::sqrt(1.+.06*.06)) < 1e-6);
+        CHECK(std::abs(*velocity(20.)) < 1e-12); // ripples shorter than the footprint
         const uint32_t bad = SeaPacket::mostWaves+1;
         std::memcpy(words.data()+1,&bad,sizeof bad);
         CHECK(lake(1)["status"] == "unresolved");
@@ -183,6 +199,12 @@ int main() {
         const auto zero = WaveClock::select(true, 0., 3., 9.);
         CHECK(zero.source == WaveClock::Epoch && zero.phase(1.,2.) == 1.f);
         const auto held = WaveClock::select(true, -1., 3., 9.);
+        CHECK(zero.rateTo({WaveClock::Epoch,.05},.05,.05) == 0.); // even a plausible interval is a snapshot
+        CHECK(track.rateTo(track,.05,.05) == 0.);
+        CHECK(track.rateTo({WaveClock::Track,100.},.05,.05) == 0.);
+        CHECK(track.rateTo({WaveClock::Wind,3.05},.05,.05) == 0.);
+        CHECK(std::abs(track.rateTo({WaveClock::Track,3.05},.05,.05) - 1.) < 1e-10);
+        CHECK(std::abs(legacy.rateTo({WaveClock::Wind,9.1},.4,1./60) - 6.) < 1e-10);
         CHECK(held.phase(1.,2.) == 3.f && held.phase(1.,2.) == WaveClock::select(true,-1.,30.,90.).phase(1.,2.));
         CHECK(std::isfinite(WaveClock::select(true,1.e12,0.,0.).phase(.2,123.)));
     }

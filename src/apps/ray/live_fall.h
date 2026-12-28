@@ -49,6 +49,7 @@ struct RayRenderer::LiveFall {
     void releaseSolid();
     void added(size_t number);
     std::optional<WaveClock> appliedClock, appliedLakeClock;
+    double seaRate = 0, lakeRate = 0; // wave seconds per simulated second
     std::vector<std::array<float, 3>> pot;
     std::array<uint32_t, 3> meshes{};
     std::optional<std::pair<std::string, bool>> waiting; // for the shaders: what, and whether it is thrown

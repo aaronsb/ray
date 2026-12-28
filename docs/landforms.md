@@ -312,9 +312,8 @@ frozen sheet remains solid terrain.
 
 At each active physics step the local free surface cuts the collision
 hull. Jolt applies buoyancy at the centre of displaced volume using local
-gravity and the ratio of fluid density to hull density. The drag model
-assumes still fluid. A closed convex hull approximates the teapot,
-including its interior.
+gravity and the ratio of fluid density to hull density. A closed convex
+hull approximates the teapot, including its interior.
 
 For a hull with collision volume V, Ray approximates the footprint by a
 disk of radius R = (3V / 4π)^(1/3). A Gaussian with σ = R/2 matches this
@@ -328,9 +327,46 @@ Each frame's physics steps hold the most recently submitted wave packet.
 It can precede the next displayed sample by a frame. The packet's clock
 determines phase. A paused epoch holds an anchored sea steady. Lakes
 follow the scene wind clock, so they can keep moving independently.
-Changing phases can wake a floating body in the affected layer. This
-local hydrostatic approximation supplies no current, wave velocity,
-breaking wave, wake, moving shoreline or displacement of the visible mesh.
+Changing phases can wake a floating body in the affected layer.
+
+**Drag at a moving interface.** Ray can estimate how fast the wave
+surface crosses a hull. The available data leave the velocity of water
+particles and any current unknown. At fixed position x a resolved wave
+has phase φ = k·x − ωt and filtered height A sin φ. Ray sums −ωA cos φ
+over the modes used for immersion. Dividing by √(1 + |slope|²) gives
+the normal speed of that local plane, positive out of the liquid. This
+derivative excludes the hull's own passage across a slope.
+
+For an advancing wind or track, Ray scales that speed by the measured
+wave seconds per physics second. The wave clock must have advanced by
+the expected frame interval, capped at 0.1 s. A fixed 1/60 s capture
+advance can therefore carry up to six wave seconds per physics second.
+Both 1/120 s solver steps in that capture use the same sampled velocity.
+A paused clock, a seek or any explicit epoch, including a preview step,
+produces no velocity estimate. A new wave height can still change the
+hydrostatic force at a snapshot.
+
+For a partially immersed hull let f be the submerged volume fraction.
+The estimated resisting area S = fπR² uses the same equivalent sphere
+as the wave filter and ignores hull orientation. Let u be the hull
+centre's velocity along the outward normal minus the plane speed. The
+normal drag impulse in N·s is −½ρ C S |u|u Δt, where ρ is the fluid
+density in kg/m³ and C = 0.5 is an assumed dimensionless coefficient.
+It acts through the centre of mass. Limiting its magnitude to m|u|
+prevents overshoot and dissipates energy in the moving plane's frame.
+A rising wave can lift a resting hull. This term supplies no lateral
+current or spin. Jolt retains its buoyant torque and angular damping.
+Fully submerged hulls and surfaces without a motion estimate retain
+Jolt's still-fluid drag approximation. No wake, breaking wave or moving
+shoreline is simulated.
+
+Each `terrain.dynamics.bodies[]` entry reports `drag.method` as
+`surface-normal`, `still-fluid` or `none` and `drag.current` as null.
+For `surface-normal`, compare `surfaceNormalMps`, `hullNormalMps` and
+`relativeNormalMps` at the start of the immersion step with `waves.normalWorld`.
+The same receipt supplies `clockRate`, `coefficient`, `areaM2`,
+`stepSeconds` and signed `impulseNs`. The later rendered pose can include
+additional impulses from gravity, buoyancy and contacts.
 
 A 2 m terrain filter checks the sea mask at quarter-metre grid points near
 the hull centre, with up to 512 cached results. A continuous sea skips the

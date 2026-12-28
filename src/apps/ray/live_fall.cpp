@@ -131,10 +131,13 @@ void RayRenderer::LiveFall::prepareFall() {
             const auto& stats = lake < 0 ? land.seaStats : land.lakeStats;
             if (std::abs(above) > 1. + std::sqrt(2.*waves.list.size())*stats.heightRmsM) return {};
             const auto& packet = land.packet;
-            const auto wave = packet.resolved(up,sigma,lake);
+            const auto rate = lake < 0 ? seaRate : lakeRate;
+            const auto wave = packet.resolved(up,sigma,lake, rate > 0 ? &waves : nullptr);
             if (!wave) return {};
             const auto clock = lake < 0 ? packet.clock : packet.lakeClock;
-            return Solids::Wave{wave->height,wave->slope,sigma,clock.name(),clock.seconds};
+            Solids::Wave sample{wave->height,wave->slope,sigma,clock.name(),clock.seconds};
+            if (wave->normalSpeed) sample.motion = Solids::Wave::Motion{*wave->normalSpeed * rate, rate};
+            return sample;
         };
         ground = std::move(wet);
     } else {
@@ -243,6 +246,20 @@ QJsonObject RayRenderer::LiveFall::observations() const {
         QJsonObject item{{"id",QString::number(b.born)}, {"kind",names[size_t(b.kind)]}, {"waves",waves},
             {"ageSeconds",b.age}, {"rests",b.rests}, {"massKg",b.massKg}, {"volumeM3",b.volumeM3},
             {"submergedFraction", b.submerged ? QJsonValue(*b.submerged) : QJsonValue(QJsonValue::Null)}};
+        QJsonObject drag{{"current",QJsonValue::Null},
+                         {"method",b.submerged && *b.submerged > 0 ? "still-fluid" : "none"}};
+        if (const auto& d = fall->drag(k)) {
+            drag["method"] = "surface-normal";
+            drag["surfaceNormalMps"] = d->surfaceNormalMps;
+            drag["hullNormalMps"] = d->hullNormalMps;
+            drag["relativeNormalMps"] = d->hullNormalMps - d->surfaceNormalMps;
+            drag["coefficient"] = d->coefficient;
+            drag["areaM2"] = d->area;
+            drag["impulseNs"] = d->impulse;
+            drag["clockRate"] = d->clockRate;
+            drag["stepSeconds"] = d->step;
+        }
+        item["drag"] = drag;
         if (solid && b.born == solidBorn) {
             item["solidId"] = QString::fromStdString(solid->id);
             item["material"] = QString::fromStdString(solid->material);
@@ -331,7 +348,12 @@ void RayRenderer::LiveFall::advance(double seconds) {
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
     fall->viewer = r.m_land->frame.toWorld({eye.x, eye.y, eye.z});
-    fall->advance(r.m_capturePending ? 1. / 60 : seconds);
+    const double simulated = r.m_capturePending ? 1. / 60 : std::clamp(seconds,0.,.1);
+    const auto& land = *r.m_land;
+    seaRate = land.packet.clock.rateTo(land.seaClock(),seconds,simulated);
+    if (land.packet.clock.source == WaveClock::Track && r.m_tracksPaused) seaRate = 0;
+    lakeRate = land.packet.lakeClock.rateTo({WaveClock::Wind,r.m_windTime},seconds,simulated);
+    fall->advance(simulated);
     r.m_window->requestUpdate();
     // The pixels of the last one that comes to rest still have to settle.
     if (!running()) r.settleLevels();

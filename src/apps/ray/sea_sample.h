@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sea_wind.h"
+#include "../../parametric/land/waves.h"
 #include <QJsonObject>
 #include <cstdint>
 #include <cstring>
@@ -17,7 +18,11 @@ struct SeaPacket {
     LandFrame frame;
     WaveClock clock{WaveClock::Wind,0}, lakeClock{WaveClock::Wind,0};
 
-    struct Surface { double height; LandFrame::Vec slope; };
+    struct Surface {
+        double height;
+        LandFrame::Vec slope;
+        std::optional<double> normalSpeed{}; // metres per wave-clock second, no current inferred
+    };
 
     struct Modes { size_t start, count; float level; bool variance; };
     std::optional<Modes> modes(int lake) const {
@@ -38,7 +43,8 @@ struct SeaPacket {
 
     // Gaussian footprint in metres. A point survey uses sigma = 0.
     // Sampling reads already packed phases, even when time is paused.
-    std::optional<Surface> resolved(const LandFrame::Vec& direction, double sigma, int lake = -1) const {
+    std::optional<Surface> resolved(const LandFrame::Vec& direction, double sigma, int lake = -1,
+                                    const parametric::Waves* spectrum = nullptr) const {
         const auto set = modes(lake);
         if (!set || (!set->count && set->variance) || !(sigma >= 0) || !std::isfinite(sigma)) return {};
         const auto up = frame.turned(direction);
@@ -46,7 +52,8 @@ struct SeaPacket {
         const double r = frame.radius + set->level;
         const auto p = frame.toScene({r*direction[0],r*direction[1],r*direction[2]});
         const float x = p.x()-words[6], z = p.z()-words[7];
-        double height = 0, sx = 0, sz = 0;
+        const bool motion = spectrum && set->count && spectrum->list.size() == set->count;
+        double height = 0, sx = 0, sz = 0, rise = 0;
         // lakeSlope at full resolution sums s cos(phase) along k. Its
         // zero-mean primitive has amplitude s/|k|. Preserve the packet's
         // float coordinates and phase before summing in double.
@@ -59,6 +66,9 @@ struct SeaPacket {
             const double scale = amplitude*std::cos(phase);
             sx += scale*w[0];
             sz += scale*w[1];
+            // The packet's phase is k·x − ωt. Differentiate at fixed x
+            // with the same footprint, never across two moving hull poses.
+            if (motion) rise -= scale*spectrum->list[i].speed;
         }
         // Rotate the gradient into the local tangent plane as in onSurface()
         // in lakes.glsl, then express it in the world frame.
@@ -70,6 +80,8 @@ struct SeaPacket {
                            (sz-bend*up.z())*frame.axis[2][j];
             if (!std::isfinite(out.slope[j])) return {};
         }
+        if (motion && std::isfinite(rise))
+            out.normalSpeed = rise / std::sqrt(1. + sx*sx + sz*sz);
         return out;
     }
 

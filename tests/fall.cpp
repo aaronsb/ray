@@ -72,6 +72,51 @@ int main() {
         check(b.rests && b.submerged && *b.submerged > 0 && *b.submerged < .1,
               "a partially immersed ball can rest on a shallow bottom");
     }
+    {
+        // No provider, terrain or gravity. Measure just the signed normal
+        // drag impulse at a half-submerged sphere in one solver step.
+        struct Surface : Space {
+            double speed = 0.;
+            std::optional<Fluid> fluid(const Vec&) const override {
+                Fluid result{{}, {0,1,0}, 850.};
+                result.wave = Wave{0.,{},.125,"test",0., Wave::Motion{speed,1.}};
+                return result;
+            }
+        };
+        const auto sample = [](double speed, double surface, double offset = 0.) {
+            auto plane = std::make_shared<Surface>();
+            plane->speed = surface;
+            Fall hull(plane);
+            hull.drop(Kind::Ball, {0,offset,0}, {2.,speed,0});
+            hull.advance(1./120);
+            const auto b = hull.body(0);
+            const auto& d = hull.drag(0);
+            if (std::abs(offset) > Fall::ball || !std::isfinite(surface)) {
+                check(!d, "no moving-interface drag outside a valid surface cut");
+                return 0.;
+            }
+            check(d && d->hullNormalMps == speed && d->surfaceNormalMps == surface,
+                  "both normal velocities refer to the same physics step");
+            if (!d) return 0.;
+            const double rel = speed - surface, after = b.velocity[1] - surface;
+            const double area = M_PI * Fall::ball * Fall::ball * .5;
+            const double expected = -std::copysign(std::min(.25*850.*area*rel*rel/120,b.massKg*std::abs(rel)),rel);
+            check(std::abs(d->area - area) < 1e-6 && std::abs(expected - d->impulse) < 1e-5 &&
+                  std::abs(b.velocity[1] - speed - expected/b.massKg) < 1e-5,
+                  "normal drag follows density, projected area, slip squared and elapsed seconds");
+            check(std::abs(after) <= std::abs(rel) && after*rel >= 0 && b.velocity[0] == 2.,
+                  "normal drag dissipates in the interface frame without lateral forcing or overshoot");
+            return d->impulse;
+        };
+        const auto moving = sample(0.,2.);
+        check(moving > 0 && moving == sample(7.,9.) && moving == -sample(0.,-2.),
+              "a moving surface can accelerate a resting hull and a shared velocity shift cancels");
+        check(sample(1.,1.) == 0., "matching velocities give zero impulse");
+        sample(100.,0.);
+        sample(0.,2.,1.);
+        sample(0.,2.,-1.);
+        sample(0.,NAN);
+    }
     // The middle of the world, and places on a ball as big as the Earth.
     const Vec places[] = {{0, 0, 0}, {-803315, 4401634, 4535646}, {4900000, -1200000, -3900000}};
     double rolled[3]{}, bounced[3]{};

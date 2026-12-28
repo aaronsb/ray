@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <future>
 #include <unordered_map>
@@ -172,6 +173,7 @@ struct Fall::Impl {
         JPH::Body* body = nullptr;
         std::optional<float> submerged;
         std::optional<Solids::Fluid> fluid;
+        std::optional<Drag> drag;
         double sigma = 0, kg = 0, across = 0;
         bool supported = false;
         JPH::Vec3 residual = JPH::Vec3::sZero();
@@ -365,8 +367,26 @@ struct Fall::Impl {
         i.due = now + (all ? wait / 2 + number % (wait / 2) : soon);
     }
 
+    // Use the known motion of the interface only while it intersects
+    // the hull. Through the centre of mass this one-axis impulse cannot
+    // impart spin. Its bound prevents crossing the interface velocity.
+    void surfaceDrag(Item& i, const Solids::Fluid& fluid, JPH::Vec3 normal) {
+        if (!fluid.wave || !fluid.wave->motion || *i.submerged >= 1.f) return;
+        const auto& motion = *fluid.wave->motion;
+        if (!(motion.clockRate > 0) || !std::isfinite(motion.clockRate) || !std::isfinite(motion.normalMps)) return;
+        const double hull = i.speed.Dot(normal), relative = hull - motion.normalMps;
+        // Footprint of the volume-equivalent sphere, weighted by immersion.
+        const double area = 4. * M_PI * i.sigma * i.sigma * *i.submerged;
+        const double magnitude = .5 * fluid.density * Drag::coefficient * area * relative * relative * tick;
+        const double impulse = -std::copysign(std::min(magnitude,i.kg*std::abs(relative)),relative);
+        if (!(std::abs(impulse) <= std::numeric_limits<float>::max())) return;
+        i.body->AddImpulse(normal * float(impulse));
+        i.drag = Drag{motion.normalMps,hull,area,float(impulse),motion.clockRate,tick};
+    }
+
     void displace(Item& i, double kg) {
         i.submerged.reset();
+        i.drag.reset();
         i.residual = JPH::Vec3::sZero();
         i.fluid = solids->fluid(place(i), i.sigma);
         if (i.fluid) i.fluid->hullCenter = out(i.body->GetCenterOfMassPosition());
@@ -393,7 +413,11 @@ struct Fall::Impl {
         if (!i.supported && wet < total && i.pull.LengthSq() > 0 && i.speed.LengthSq() < .25f &&
             std::abs(ratio * wet / total - 1.f) > .025f)
             i.body->ResetSleepTimer();
-        i.body->ApplyBuoyancyImpulse(total, wet, center, ratio, .5f, .01f, JPH::Vec3::sZero(), i.pull, float(tick));
+        surfaceDrag(i, *liquid, normal.Normalized());
+        // Keep Jolt's angular damping and buoyant torque. Use its legacy
+        // still-fluid translation drag only when no surface drag was applied.
+        i.body->ApplyBuoyancyImpulse(total, wet, center, ratio, i.drag ? 0.f : float(Drag::coefficient),
+                                     .01f, JPH::Vec3::sZero(), i.pull, float(tick));
     }
 
     void step() {
@@ -536,6 +560,7 @@ size_t Fall::insert(Kind kind, const Vec& at, const Vec& velocity, const Vec& sp
     s.mUserData = number + 1;
     i.body = f.bodies().CreateBody(s);
     i.fluid.reset();
+    i.drag.reset();
     // Match the per-axis variance of a disk with the radius of a sphere
     // enclosing the same volume. This approximation ignores orientation.
     i.sigma = .5 * std::cbrt(i.body->GetShape()->GetVolume() * (3. / (4. * M_PI)));
@@ -550,6 +575,10 @@ bool Fall::running() const { return !impl->hanging.empty() || impl->world.GetNum
 
 const std::optional<Solids::Fluid>& Fall::fluid(size_t number) const {
     return impl->items.at(number).fluid;
+}
+
+const std::optional<Fall::Drag>& Fall::drag(size_t number) const {
+    return impl->items.at(number).drag;
 }
 
 void Fall::wakeSurface(std::optional<bool> local) {

@@ -14,6 +14,17 @@ struct WaveClock {
         if (!anchored) return {Wind, wind};
         return epoch ? WaveClock{Epoch, *epoch} : WaveClock{Track, track};
     }
+    // The last packet and this frame must bracket a normal wind/track
+    // advance. A snapshot or a seek supplies no playback rate. Captures
+    // can step physics by 1/60 s while the wave clock advances in real time.
+    double rateTo(WaveClock next, double elapsed, double physics) const {
+        const double change = next.seconds - seconds;
+        if (source == Epoch || source != next.source || !(change > 0.) || !(physics > 0.) ||
+            !std::isfinite(change) || !(elapsed > 0.) || !std::isfinite(elapsed) ||
+            std::abs(change - std::min(.1, elapsed)) > 1e-8)
+            return 0.;
+        return std::min(6., change / physics);
+    }
     const char* name() const { return source == Epoch ? "epoch" : source == Track ? "track" : "wind"; }
     float phase(double initial, double speed) const {
         // Large signed epochs can otherwise round away the local phase.

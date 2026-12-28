@@ -34,6 +34,10 @@ class Solids {
         double sigma; // footprint standard deviation, metres
         std::string clock;
         double seconds;
+        // Speed of the local free boundary along Fluid::normal. A separate
+        // current would require a fluid velocity field.
+        struct Motion { double normalMps, clockRate; };
+        std::optional<Motion> motion{};
     };
     struct Fluid {
         Vec surface, normal; // metres, unit vector
@@ -90,6 +94,12 @@ class Fall {
     bool running() const; // or else all is at rest
     void wakeSurface(std::optional<bool> local = {}); // wake only the changed family of surfaces
     const std::optional<Solids::Fluid>& fluid(size_t number) const; // at the last physics step
+
+    struct Drag {
+        double surfaceNormalMps, hullNormalMps, area, impulse, clockRate, step;
+        static constexpr double coefficient = .5;
+    };
+    const std::optional<Drag>& drag(size_t number) const; // at the immersion step
 
     struct Body {
         Kind kind;
