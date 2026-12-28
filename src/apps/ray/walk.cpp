@@ -334,7 +334,10 @@ void RayRenderer::queuePointer(PointerHold::Point delta, const pointer::Motion::
     if (exporting() || m_capturePending || m_bakeView || m_restore) return;
     // Stopping a journey must not wait for the next image.
     if (travelling()) cancelJourney();
-    if (m_frameLog && !m_motion.events()) m_firstPointerNs = m_frameTimer.nsecsElapsed();
+    if (m_frameLog) {
+        m_lastPointerNs = FrameLog::monotonicNs();
+        if (!m_motion.events()) m_firstPointerNs = m_lastPointerNs;
+    }
     const bool wake = !m_motion.pending();
     m_motion.add(delta.x, delta.y, pivot);
     if (wake) m_window->requestUpdate();
@@ -350,9 +353,17 @@ void RayRenderer::samplePointer(double intervalMs) {
         else turnHead(left, down);
     });
     if (turns) markCameraMotion();
-    if (m_frameLog)
+    if (m_frameLog) {
+        const auto sample = FrameLog::monotonicNs();
+        if (count && turns) {
+            m_frameLog.count("pointer-events", count);
+            m_frameLog.count("pointer-first-ns", m_firstPointerNs);
+            m_frameLog.count("pointer-last-ns", m_lastPointerNs);
+            m_frameLog.count("pointer-sample-ns", sample);
+        }
         printf("pointer frame %u events %u turns %u reset %d ageMs %.3f\n", m_totalFrames + 1, count, turns,
-               int(turns != 0), count ? (m_frameTimer.nsecsElapsed() - m_firstPointerNs) * 1e-6 : 0.);
+               int(turns != 0), count ? (sample - m_firstPointerNs) * 1e-6 : 0.);
+    }
 }
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {

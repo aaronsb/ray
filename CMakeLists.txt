@@ -395,6 +395,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    # An explicit test target only. No replay controls in the application.
+    add_executable(motion_probe EXCLUDE_FROM_ALL tests/motion_probe.cpp)
+    target_link_libraries(motion_probe PRIVATE Qt6::Network rbc raycore ray_physics ray_land)
     # The tests that take longest come first and in a row. GitHub gives every third
     # test to one of three machines, so each gets two of them, whatever is added below.
     if(Python3_FOUND)

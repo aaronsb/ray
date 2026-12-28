@@ -61,3 +61,53 @@ requests for one commit. Even a unique timestamp cannot certify which
 Vulkan image reached the screen. Use these events to study surface
 cadence. Image identity, physical display latency and input-to-photon
 delay require independent evidence.
+
+## Match a pointer turn to a surface update
+
+For an interactive run, take both logs from the same process and add
+`--frames frames.log` to the summary command. Use a short trace. Record
+the approach to a reversal, the turn itself and the following pause.
+Keep the pointer motion and camera pose comparable between runs.
+
+A separate test target provides a repeatable turn on a private display.
+It sends 200 one-pixel deltas in each direction to Ray's camera input
+queue at a requested 4 ms interval, then waits 700 ms. The test prints
+`motion-probe synthetic` with the Qt backend. It uses a temporary settings
+directory and leaves the desktop pointer alone. Input delivery through
+the mouse, compositor and Qt precedes the start of this measurement.
+
+```sh
+cmake --build build-feedback --target motion_probe --parallel
+QT_QPA_PLATFORM=wayland RAY_LOG_PRESENTATION=1 RAY_LOG_FRAMES=1 \
+  ./build-feedback/motion_probe scenes/showcase/basic.scene \
+  >frames.log 2>surface.log
+python3 tools/presentation.py surface.log --frames frames.log
+```
+
+Optionally pass a second filename containing a single rendered
+`view-sample` JSON object in walk or flight mode for that scene.
+For an X11 or Xwayland comparison run the same command with
+`QT_QPA_PLATFORM=xcb`. Ray still reports pointer and GPU measurements.
+The surface measurement will be marked unsupported.
+
+The `motion` section counts fresh input batches that changed the camera.
+It skips easing-only frames. Read the sample count `n` for each duration.
+Only unique presentations with valid timing contribute to surface estimates.
+
+| Duration in milliseconds | Measurement |
+| --- | --- |
+| `firstToSample`, `lastToSample` | From the oldest and newest accepted deltas in a batch to the camera update |
+| `sampleToHandoff` | From the update through command recording to the point just before the presentation probe and Qt submission |
+| `gpuRender` | GPU timestamp span through scene rendering, excluding the swapchain draw |
+| `gpuSwapchainPass` | GPU interval from smoothing through feedback copies and the swapchain draw, before any stats plate |
+| `requestToSurface` | Compositor time from feedback request to surface presentation |
+| `firstToSurfaceEstimate`, `lastToSurfaceEstimate` | Local input-to-request interval plus the compositor interval for the matching request |
+
+The join uses `scene-serial` and `recorded-frame` in the frame log and
+`sceneSerial` and `recordedFrame` in the surface log. GPU queries return
+several frames later. Only successful reads carry `gpu-frame` and
+`gpu-us`, or `gpu-mark-frame` for the pass breakdown. The original
+five timing columns remain available. An unavailable query contributes no
+new identified measurement. The local monotonic timestamp `requestMonoNs`
+pairs with `requestNs` on the compositor clock. The surface estimates
+include the GPU work, so adding GPU time would double count it.

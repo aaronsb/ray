@@ -1094,10 +1094,12 @@ void RayRenderer::startNextFrame() {
     const auto recorded = m_frameTimer.nsecsElapsed();
     m_frameLog.step("submit");
     const auto submitted = view();
-    if (m_presentation) {
+    if (m_frameLog) {
+        m_frameLog.count("scene-serial", m_sceneSerial);
         m_frameLog.count("recorded-frame", submitted.frame);
-        m_presentation->request("frame", submitted.frame, m_scenePath, cameraReport());
+        m_frameLog.count("handoff-ns", FrameLog::monotonicNs());
     }
+    if (m_presentation) m_presentation->request("frame", submitted.frame, m_scenePath, cameraReport());
     m_window->frameReady();
     if (!exporting() && m_window->isExposed() && m_window->isValid() &&
         m_window->swapChainImageSize() == submitted.pixels)
@@ -3060,6 +3062,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                                               sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] > ts[0]) {
             float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
             m_gpuFrameMs = float(ts[1] - ts[0]) * period / 1.0e6f;
+            // The legacy column keeps the previous value on a miss. Only
+            // attach an identity to a query that actually returned data.
+            if (m_frameLog) {
+                m_frameLog.count("gpu-frame", m_totalFrames + 1 - TIMESTAMP_RING);
+                m_frameLog.count("gpu-us", std::llround(m_gpuFrameMs * 1000.));
+            }
             m_gpuMsSum += m_gpuFrameMs;
             m_gpuMsCount++;
             if (m_stats) m_stats->gpu(m_gpuFrameMs);
@@ -3078,12 +3086,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         uint64_t at[mostMarks];
         const float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
         if (marks.size() > 1 && m_devFuncs->vkGetQueryPoolResults(m_window->device(), m_markPools[slot], 0, uint32_t(marks.size()), sizeof(at), at,
-                                                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                                                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            if (m_frameLog) m_frameLog.count("gpu-mark-frame", m_totalFrames + 1 - TIMESTAMP_RING);
             for (size_t i = 1; i < marks.size(); ++i) {
                 const double ms = (at[i] - at[i - 1]) * period * 1e-6;
                 if (m_stats) m_stats->pass(marks[i], ms);
                 parts += QString(" gpu-%1 %2").arg(marks[i]).arg(ms, 0, 'f', 2);
             }
+        }
         marks.clear();
         m_devFuncs->vkCmdResetQueryPool(cmdBuf, m_markPools[slot], 0, mostMarks);
         mark(cmdBuf, "start");

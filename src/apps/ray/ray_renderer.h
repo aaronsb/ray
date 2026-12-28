@@ -365,7 +365,7 @@ private:
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
     pointer::Motion m_motion;
-    qint64 m_firstPointerNs = 0;
+    qint64 m_firstPointerNs = 0, m_lastPointerNs = 0;
     void samplePointer(double intervalMs);
     void turnHead(float dAzimuth, float dElevation);
     void circleTarget(const RayCamera::Vec& pivot, float left, float down);

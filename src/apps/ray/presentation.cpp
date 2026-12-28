@@ -22,6 +22,7 @@ void unavailable(const char* reason) {
 #include "ray-presentation.h"
 #include <cstring>
 #include <ctime>
+#include "frame_log.h"
 #include <map>
 
 namespace {
@@ -108,7 +109,7 @@ class WaylandProbe final : public PresentationProbe {
         QJsonObject event{{"request",++serial},{"kind",kind},{"scene",scene}};
         if (frame) {
             event["recordedFrame"] = qint64(frame);
-            for (auto key : {"frame","position","forward","up","rollDeg"}) {
+            for (auto key : {"sceneSerial","frame","position","forward","up","rollDeg"}) {
                 if (camera.contains(key)) event[key] = camera[key];
             }
         }
@@ -123,7 +124,11 @@ class WaylandProbe final : public PresentationProbe {
         event["surface"] = qint64(wl_proxy_get_id(reinterpret_cast<wl_proxy*>(surface)));
         event["clockId"] = clock;
         timespec now{};
+        // Local anchor for joining the input log. Only elapsed durations
+        // from requestNs to presentedNs use the compositor clock.
+        const auto local = FrameLog::monotonicNs();
         if (clock_gettime(clock,&now) == 0) {
+            event["requestMonoNs"] = qint64(local);
             if (timeFirst && frame) event["requestUs"] = qint64(shaderTiming::now());
             event["requestNs"] = qint64(now.tv_sec) * 1000000000 + now.tv_nsec;
         }

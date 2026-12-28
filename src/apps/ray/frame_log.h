@@ -45,6 +45,7 @@ class FrameLog {
         m_step = name;
         m_from = at;
     }
+    static int64_t monotonicNs() { return clock(CLOCK_MONOTONIC); }
     // A figure for the line of this frame.
     void count(const char* name, long long value) {
         if (m_on) m_counts += ' ', m_counts += name, m_counts += ' ', m_counts += std::to_string(value);
