@@ -40,6 +40,44 @@ class Fetch(unittest.TestCase):
         self.assertGreater(wet["depthM"], 0)
         self.assertAlmostEqual(wet["depthM"], wet["seaLevelM"] - wet["groundM"])
 
+    def test_terrain_batch(self):
+        forms = sample("--forms")["ray.terrain"]
+        self.assertEqual(forms["footprints"], ["1"])
+        terrain = coast.split("@")[0]
+        sites = [[27.6936909, -86.8752053], [27.697865396337683, -86.86737370363295], [90, 180]]
+        expected = [sample("--footprint", terrain, *site, 25, 2) for site in sites]
+        actual = json.loads(subprocess.check_output([sampler, "--footprints", terrain, "25", "2"],
+                                                   input=json.dumps(sites + sites[:1]).encode(), timeout=30))
+        self.assertEqual(actual, expected + expected[:1])
+        self.assertEqual([p["name"] for p in actual[0]["points"]], ["center", "east", "west", "north", "south"])
+        self.assertEqual([site["points"][0]["seaCovered"] for site in actual[:2]], [False, True])
+        for site in actual:
+            for point in site["points"]:
+                for field in ("groundM", "depthM", "latitudeDeg", "longitudeDeg"):
+                    self.assertTrue(math.isfinite(point[field]))
+        # Exercise both the maximum number of rows and the byte limit.
+        data = json.dumps([[0, 0]] * 1024).encode().ljust(128 * 1024)
+        full = json.loads(subprocess.check_output([sampler, "--footprints", "1", "1", "2"],
+                                                  input=data, timeout=30))
+        self.assertEqual(len(full), 1024)
+        self.assertEqual(full[0], full[-1])
+
+    def test_reject_terrain_batch_without_partial_output(self):
+        def refused(data, *args):
+            result = subprocess.run([sampler, "--footprints", *args], input=data, capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr)
+        for data in [b"", b"{}", b"[]", b"[[0,0]]extra", b"[[0,0],[1]]", b"[[0,0],[0,0,0]]",
+                     b'[[0,"2"]]', b"[[null,0]]", b"[[true,0]]", b"[[1e999,0]]",
+                     b"[[0,0],[-91,0]]", b"[[0,181]]", json.dumps([[0,0]] * 1025).encode(),
+                     b"[[0,0]]".ljust(128 * 1024 + 1)]:
+            refused(data, "1", "25", "2")
+        for args in [(), ("1", "25"), ("1", "25", "2", "3"), ("1", "0", "2"),
+                     ("1", "nan", "2"), ("1", "25", "0.001"), ("1", "25", "inf"),
+                     ("1", "20000000", "2"), ("1-map-unknown", "25", "2")]:
+            refused(b"[[0,0]]", *args)
+
     def test_uniform_and_invalid_points(self):
         land = sample("--point", "1", 0, 0)
         self.assertIsNone(land["seaLevelM"])

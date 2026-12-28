@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <charconv>
+#include <cmath>
+#include <vector>
 #include <thread>
 #include <iostream>
 #include <stdexcept>
@@ -164,22 +166,8 @@ static double number(const char* arg, double lo, double hi, const char* error) {
 
 // An exact radial query on the built-in terrain. Keep the filter scale
 // distinct from the footprint and leave phase and material to the caller.
-static QJsonObject point(int argc, char** argv) {
-    const bool area = std::string_view(argv[1]) == "--footprint";
-    if (area && argc != 7)
-        throw std::runtime_error("Use wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
-    if (!area && argc != 5 && argc != 6)
-        throw std::runtime_error("Use wind_fetch --point TERRAIN LAT LON [CELL_M]");
-    const auto spec = terrain(argv[2]);
-    Place at;
-    at.latitude = number(argv[3], -90, 90, "Latitude must be between -90 and 90 degrees");
-    at.longitude = number(argv[4], -180, 180, "Longitude must be between -180 and 180 degrees");
-    const auto planet = planetOf(spec);
+static QJsonObject point(const Planet& planet, const PlanetSpec& spec, const Place& at, double radius, double cell) {
     const double datum = planet.referenceRadius();
-    const double cell = argc > 5 ? number(argv[argc-1], .01, 100000, "Cell width must be between 0.01 and 100000 m") : step / 2;
-    const double radius = area ? number(argv[5], 0., datum * (90. * place_math::degree),
-                                      "Footprint exceeds a quarter circumference") : 0.;
-    if (area && !(radius > 0.)) throw std::runtime_error("Footprint radius must be positive");
     const place_math::Axes axes(at);
     const QJsonObject base{{"provider", "ray.terrain"}, {"revision", 1}, {"terrain", QString::fromStdString(spec.name())},
                            {"referenceRadiusM", datum}, {"seaFraction", spec.sea}, {"cellM", cell},
@@ -191,41 +179,107 @@ static QJsonObject point(int argc, char** argv) {
         const double level = planet.seaLevel();
         if (!std::isfinite(ground) || !std::isfinite(level)) throw std::runtime_error("Terrain height unavailable");
         const bool sea = level != Planet::none, covered = sea && ground <= level;
+        const double depth = covered ? level - ground : 0.;
         auto data = base;
         if (name) data["name"] = name;
         if (east || north) {
-            data["latitudeDeg"] = globe::latitude(pos) / place_math::degree;
-            data["longitudeDeg"] = globe::longitude(pos) / place_math::degree;
+            const double latitude = globe::latitude(pos) / place_math::degree;
+            const double longitude = globe::longitude(pos) / place_math::degree;
+            if (!std::isfinite(latitude) || !std::isfinite(longitude))
+                throw std::runtime_error("Displaced coordinates unavailable");
+            data["latitudeDeg"] = latitude;
+            data["longitudeDeg"] = longitude;
         }
+        if (!std::isfinite(depth)) throw std::runtime_error("Terrain depth unavailable");
         data["radiusM"] = 0;
         data["groundM"] = ground;
         data["seaLevelM"] = sea ? QJsonValue(level) : QJsonValue::Null;
         data["seaCovered"] = covered;
-        data["depthM"] = covered ? level - ground : 0.;
+        data["depthM"] = depth;
         if (planet.fullSea()) data["assumedDepthM"] = Planet::assumedDepth;
         return data;
     };
-    if (!area) return read(0,0,nullptr);
+    if (radius == 0.) return read(0,0,nullptr);
     auto data = base;
     data["points"] = QJsonArray{read(0,0,"center"), read(radius,0,"east"), read(-radius,0,"west"),
                                 read(0,radius,"north"), read(0,-radius,"south")};
     return data;
 }
 
+// Validate the entire request before building a planet. Read one extra
+// byte so an oversized stream cannot pass by ending with valid JSON.
+static std::vector<Place> sites() {
+    constexpr int limit = 128 * 1024;
+    QByteArray bytes(limit + 1, Qt::Uninitialized);
+    std::cin.read(bytes.data(),bytes.size());
+    if (std::cin.bad()) throw std::runtime_error("Cannot read terrain sites");
+    if (std::cin.gcount() > limit) throw std::runtime_error("Site input exceeds 128 KiB");
+    bytes.resize(std::cin.gcount());
+    const auto rows = QJsonDocument::fromJson(bytes).array();
+    if (rows.isEmpty() || rows.size() > 1024)
+        throw std::runtime_error("Supply a JSON array of 1 to 1024 [latitude, longitude] pairs");
+    std::vector<Place> result;
+    result.reserve(rows.size());
+    for (const auto& row : rows) {
+        const auto pair = row.toArray();
+        if (pair.size() != 2 || !pair[0].isDouble() || !pair[1].isDouble())
+            throw std::runtime_error("Expected a numeric [latitude, longitude] pair in degrees");
+        Place at;
+        at.latitude = pair[0].toDouble();
+        at.longitude = pair[1].toDouble();
+        if (!(std::abs(at.latitude) <= 90 && std::abs(at.longitude) <= 180))
+            throw std::runtime_error("Latitude or longitude out of range");
+        result.push_back(at);
+    }
+    return result;
+}
+
+static QJsonDocument measureTerrain(int argc, char** argv) {
+    const std::string_view mode(argv[1]);
+    const bool batch = mode == "--footprints", area = mode != "--point";
+    if (batch && argc != 5)
+        throw std::runtime_error("Use wind_fetch --footprints TERRAIN RADIUS_M CELL_M");
+    if (!batch && area && argc != 7)
+        throw std::runtime_error("Use wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
+    if (!area && argc != 5 && argc != 6)
+        throw std::runtime_error("Use wind_fetch --point TERRAIN LAT LON [CELL_M]");
+    const auto spec = terrain(argv[2]);
+    const double cell = area || argc > 5 ? number(argv[argc-1], .01, 100000,
+                                                  "Cell width must be between 0.01 and 100000 m") : step / 2;
+    std::vector<Place> places;
+    if (batch) places = sites();
+    else {
+        Place at;
+        at.latitude = number(argv[3], -90, 90, "Latitude must be between -90 and 90 degrees");
+        at.longitude = number(argv[4], -180, 180, "Longitude must be between -180 and 180 degrees");
+        places.push_back(at);
+    }
+    const auto planet = planetOf(spec);
+    const double radius = area ? number(argv[argc-2], 0., planet.referenceRadius() * (90. * place_math::degree),
+                                       "Footprint exceeds a quarter circumference") : 0.;
+    if (area && !(radius > 0.)) throw std::runtime_error("Footprint radius must be positive");
+    if (!batch) return QJsonDocument(point(planet,spec,places.front(),radius,cell));
+    QJsonArray results;
+    for (const auto& at : places) results.append(point(planet,spec,at,radius,cell));
+    return QJsonDocument(results);
+}
+
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--forms") {
-        std::cout << R"({"ray.terrain":{"point":["1"],"footprint":["1"]}})" << '\n';
+        std::cout << R"({"ray.terrain":{"point":["1"],"footprint":["1"],"footprints":["1"]}})" << '\n';
         return 0;
     }
-    if (argc > 1 && (std::string_view(argv[1]) == "--point" || std::string_view(argv[1]) == "--footprint")) {
-        std::cout << QJsonDocument(point(argc, argv)).toJson(QJsonDocument::Compact).constData() << '\n';
+    if (argc > 1 && (std::string_view(argv[1]) == "--point" || std::string_view(argv[1]) == "--footprint" ||
+                    std::string_view(argv[1]) == "--footprints")) {
+        std::cout << measureTerrain(argc, argv).toJson(QJsonDocument::Compact).constData() << '\n';
         return 0;
     }
     if (argc != 3 && argc != 7)
         throw std::runtime_error("Use wind_fetch ADDRESS SPEED [GRAVITY DENSITY TENSION TOWARD]\n"
                                  "    wind_fetch --forms\n"
                                  "    wind_fetch --point TERRAIN LAT LON [CELL_M]\n"
-                                 "    wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M");
+                                 "    wind_fetch --footprint TERRAIN LAT LON RADIUS_M CELL_M\n"
+                                 "    wind_fetch --footprints TERRAIN RADIUS_M CELL_M");
     std::string why;
     const auto place = Place::read(argv[1], &why);
     if (!place) throw std::runtime_error(why);
