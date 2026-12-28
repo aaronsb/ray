@@ -645,17 +645,29 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
             float coverage = sqrt(fineFraction.w)*(1.-smoothstep(.85*radius,radius,edge))*(1.-smoothstep(32.,48.,away));
             // A grain and a coarser band of grain clusters. Fade each to
             // its mean independently when the pixel covers the detail.
+            // Crossing smooth displacements bend the otherwise visible
+            // rows of the value-noise lattice. Stay in patch coordinates
+            // so changing the camera never moves or reseeds the texture.
+            const mat3 basis = mat3(2.,14.,-5., -10.,5.,10., 11.,2.,10.)/15.;
+            vec3 point = basis*delta;
             vec4 detail = vec4(0.);
             for (int k=0; k<2; ++k) {
-                float weight = 1.-smoothstep(.25,1.,pixel/size_);
+                float weight = 1.-smoothstep(.22,.82,pixel/size_);
                 if (weight > 0.) {
-                    vec4 field = worldNoise(delta/size_,1.,331u+uint(k));
+                    vec3 q = point/size_;
+                    vec3 a = .71*q.yzx+.43*q.zxy;
+                    vec3 b = .37*q.yzx-.59*q.zxy;
+                    vec4 field = worldNoise(q+.65*sin(a)+.42*sin(b),1.,331u+uint(k));
+                    // Chain rule for the warped slope. Compensate for
+                    // the extra slope variance before lighting the surface.
+                    vec3 ga = field.xyz*(.65*cos(a)), gb = field.xyz*(.42*cos(b));
+                    field.xyz = .86*(field.xyz+(.71*ga+.37*gb).zxy+(.43*ga-.59*gb).yzx);
                     field.w -= .5;
                     detail += field*(weight*(k == 0 ? 1. : .55));
                 }
                 size_ *= 8.;
             }
-            vec3 slope = detail.xyz*turn;
+            vec3 slope = (detail.xyz*basis)*turn;
             n = normalize(n-.20*coverage*(slope-dot(slope,n)*n));
             color *= 1.+.85*coverage*detail.w;
         }
