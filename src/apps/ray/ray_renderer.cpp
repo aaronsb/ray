@@ -36,6 +36,7 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
+    m_cacheFile.begin(*m_window->physicalDeviceProperties());
     printf("Vulkan device: %s\n", m_window->physicalDeviceProperties()->deviceName);
 
     // Scene preparation consumes the input data once. Qt can initialize
@@ -239,6 +240,13 @@ void RayRenderer::initResources() {
     }
 
     createSceneBuffers();
+    m_cacheFile.open(m_devFuncs,m_window->device());
+    const auto limits = shaderBudget();
+    m_compilers = std::make_unique<QSemaphore>(int(limits.foreground));
+    m_bodyShaders.background = limits.background;
+    if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+        printf("Shaders: %u foreground, %u optional, reserve %llu MiB\n",limits.foreground,limits.background,
+               static_cast<unsigned long long>(limits.reserve >> 20)), fflush(stdout);
     m_makingSince.start();
     createComputePipeline();
     createPresentPipeline();
@@ -273,8 +281,10 @@ void RayRenderer::createMarkPools() {
 std::function<VkPipeline()> RayRenderer::pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
                                                       const void* constants, size_t size) const {
     const auto* bytes = static_cast<const char*>(constants);
-    return [vk = m_devFuncs, dev = m_window->device(), module, layout, entries = std::move(entries),
+    return [vk = m_devFuncs, dev = m_window->device(), cache=m_cacheFile.handle, slots_=m_compilers.get(), module, layout, entries = std::move(entries),
             values = std::vector<char>(bytes, bytes + size)]() -> VkPipeline {
+        slots_->acquire();
+        QSemaphoreReleaser release(slots_);
         // For the tests: a driver that takes its time.
         if (const int delay = qEnvironmentVariableIntValue("RAY_SHADER_DELAY")) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
         const VkSpecializationInfo special{uint32_t(entries.size()), entries.data(), values.size(), values.data()};
@@ -287,7 +297,7 @@ std::function<VkPipeline()> RayRenderer::pipelineMaker(VkShaderModule module, Vk
         if (!entries.empty()) info.stage.pSpecializationInfo = &special;
         info.layout = layout;
         VkPipeline pipeline{};
-        return vk->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
+        return vk->vkCreateComputePipelines(dev, cache, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     };
 }
 
@@ -298,10 +308,49 @@ void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, s
 
 // ---- Shaders that know bodies on a land
 
-void RayRenderer::startBodyShaders(bool urgent) {
+ShaderBudget RayRenderer::shaderBudget() const {
+    stats::Figures memory;
+    readMemory(memory);
+    auto bytes = memory.vramBudget.value_or(0);
+    // A lower ceiling lets a large card exercise the conservative path.
+    const int cap = qEnvironmentVariableIntValue("RAY_SHADER_BUDGET_MIB");
+    if (cap > 0) bytes = std::min(bytes,uint64_t(cap) << 20);
+    return ShaderBudget::forDevice(bytes,memory.vram.value_or(0),std::thread::hardware_concurrency());
+}
+
+void RayRenderer::manageBodyShaders() {
     auto& b = m_bodyShaders;
     if (b.plan.empty()) return;
+    const uint32_t slot = 1u << m_window->currentFrame();
+    b.inFlight &= ~slot; // Qt has waited for this slot's fence.
+    if (m_totalFrames % 30 == 0) b.background = shaderBudget().background;
+    if (!b.workers.empty()) {
+        if (!std::all_of(b.plan.begin(),b.plan.end(),[](const auto& job) { return job->done.load(); })) {
+            lookAgain(); // a still scene may have stopped asking for frames
+            return;
+        }
+        joinBodyWorkers();
+        b.compiled = true;
+        if (!b.checkpointed && std::all_of(b.plan.begin(),b.plan.end(),[](const auto& job) { return job->made != VK_NULL_HANDLE; })) {
+            m_cacheFile.checkpoint(m_devFuncs,m_window->device());
+            b.checkpointed = true;
+        }
+    }
+    if (b.background || !b.compiled || m_falls->count() || m_falls->waits()) return;
+    if (b.inFlight) return lookAgain();
+    // Keep the recipe for a later throw. Never discard an active or pending pass.
+    endBodyShaders(true);
+    if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+        printf("Shaders: released %zu idle body pipelines\n",b.plan.size()), fflush(stdout);
+}
+
+void RayRenderer::startBodyShaders(bool urgent) {
+    auto& b = m_bodyShaders;
+    if (b.plan.empty() || b.compiled || (!urgent && !b.background)) return;
+    if (m_cacheFile.saving()) return lookAgain();
     if (b.modules.empty()) {
+        if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
+            printf("Shaders: building %zu body pipelines %s\n",b.plan.size(),urgent ? "on demand" : "in background"), fflush(stdout);
         for (auto& job : b.plan) {
             auto& module = b.modules[job->pass];
             // With lakes, the camera needs both water and moving meshes in the same ray.
@@ -312,8 +361,8 @@ void RayRenderer::startBodyShaders(bool urgent) {
             job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
         }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
-    // Two at first, beside all else that goes on. When somebody waits, one for each.
-    while (b.workers.size() < (urgent ? b.plan.size() : 2))
+    const auto limit = urgent ? shaderBudget().foreground : b.background;
+    while (b.workers.size() < std::min<size_t>(b.plan.size(), limit))
         b.workers.emplace_back([&b] {
             for (size_t i; !b.stop && (i = b.next++) < b.plan.size();) {
                 QElapsedTimer timer;
@@ -343,15 +392,29 @@ RayRenderer::BodyShaders::State RayRenderer::bodyShaders() {
 }
 
 // Waits for no more than the pieces that a thread has begun.
-void RayRenderer::endBodyShaders() {
+void RayRenderer::joinBodyWorkers() {
     auto& b = m_bodyShaders;
     b.stop = true;
     for (auto& w : b.workers) w.join();
-    for (auto& job : b.plan)
-        if (job->made) m_devFuncs->vkDestroyPipeline(m_window->device(), job->made, nullptr);
+    b.workers.clear();
+    for (auto& job : b.plan) job->make = {};
     for (const auto& [pass, module] : b.modules) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
-    b.plan.clear(), b.workers.clear(), b.pass.clear(), b.shapes.clear(), b.modules.clear();
-    b.next = 0, b.taken = 0, b.stop = false, b.state = BodyShaders::Making;
+    b.modules.clear();
+    b.stop = false;
+}
+
+void RayRenderer::endBodyShaders(bool keepPlan) {
+    auto& b = m_bodyShaders;
+    joinBodyWorkers();
+    for (auto& job : b.plan) {
+        if (job->made) m_devFuncs->vkDestroyPipeline(m_window->device(), job->made, nullptr);
+        job->made = VK_NULL_HANDLE;
+        job->taken = false;
+        job->done = false;
+    }
+    if (!keepPlan) b.plan.clear(), b.checkpointed = false;
+    b.pass.clear(), b.shapes.clear();
+    b.next = 0, b.taken = 0, b.compiled = false, b.state = BodyShaders::Making, b.inFlight = 0;
 }
 
 bool RayRenderer::bodiesShow() const { return m_falls && m_falls->count() && m_bodyShaders.state == BodyShaders::Ready; }
@@ -366,6 +429,7 @@ bool RayRenderer::pipelinesReady(int milliseconds) {
     auto made = std::exchange(m_making, {});
     for (auto& m : made) m.keep(m.pipeline.get());
     for (auto module : std::exchange(m_makingFrom, {})) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
+    m_checkpointVisible = milliseconds >= 0;
     if (m_makingSince.elapsed() > 1000) printf("Shaders are ready after %.0f s\n", m_makingSince.elapsed() * 1e-3), fflush(stdout);
     return true;
 }
@@ -448,6 +512,7 @@ void RayRenderer::initSwapChainResources() {
 }
 
 void RayRenderer::releaseSwapChainResources() {
+    m_bodyShaders.inFlight = 0; // Qt has drained the old swap chain.
     releaseSplatPassImages();
     m_smooth.reset();
     releaseLakePicture();
@@ -482,6 +547,7 @@ void RayRenderer::releaseResources() {
     if (preparing()) printf("The driver still compiles shaders. Ray ends when it is done.\n"), fflush(stdout);
     pipelinesReady(-1);
     endBodyShaders();
+    m_cacheFile.close(m_devFuncs,m_window->device());
     if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
@@ -871,8 +937,10 @@ void RayRenderer::startNextFrame() {
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     // The shaders for bodies wait until the tiles of the land are there, and nobody
     // needs them for a picture from the command line.
-    if (advance && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
+    if (m_falls) manageBodyShaders();
+    if (advance && m_ground && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
     if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
+    if (bodiesShow()) m_bodyShaders.inFlight |= 1u << m_window->currentFrame();
     if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
     else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
@@ -939,6 +1007,10 @@ void RayRenderer::startNextFrame() {
     const auto recording = m_frameTimer.nsecsElapsed();
     m_frameLog.step("begin");
     recordComputeCommands(cmdBuf);
+    // The first picture can create additional display and HUD pipelines.
+    // Keep the flag per device, since the frame counter survives a reset.
+    if (std::exchange(m_checkpointVisible, false))
+        m_cacheFile.checkpoint(m_devFuncs, m_window->device());
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
     m_outdated = false;
 
@@ -3379,7 +3451,7 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     info.renderPass = pass;
     VkPipeline pipeline;
     auto dev = m_window->device();
-    auto result = m_devFuncs->vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+    auto result = m_devFuncs->vkCreateGraphicsPipelines(dev, m_cacheFile.handle, 1, &info, nullptr, &pipeline);
     for (auto& stage : stages) m_devFuncs->vkDestroyShaderModule(dev, stage.module, nullptr);
     if (result != VK_SUCCESS) qFatal("Failed to create graphics pipeline");
     return pipeline;

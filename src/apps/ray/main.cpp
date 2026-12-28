@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "viewer.h"
+#include "shader_cache.h"
 #include "command_palette.h"
 #include "viewer_link.h"
 #include "../../parametric/scene/scene_forms.h"
@@ -106,6 +107,7 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Use --stats live, --stats log or --stats off.\n");
         return 2;
     }
+    ShaderCache::prefetch();
     const bool bake = parser.isSet(splatOut);
     if (bake && (parser.isSet(screenshotOption) || !parser.value(splatOut).endsWith(".ply", Qt::CaseInsensitive))) {
         fprintf(stderr, "Use --splat-out file.ply separately from --screenshot.\n");

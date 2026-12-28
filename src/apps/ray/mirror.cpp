@@ -129,7 +129,7 @@ struct RayRenderer::MirrorPass {
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.pName = "main";
         ci.stage.module = r.createShaderModule(shaderFile("mirror.spv"));
-        check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
+        check(vk->vkCreateComputePipelines(device, r.m_cacheFile.handle, 1, &ci, nullptr, &pipeline));
         vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
     }
     ~MirrorPass() {

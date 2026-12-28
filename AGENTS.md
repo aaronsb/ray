@@ -16,6 +16,11 @@ fallbacks to the caller.
   --parallel. Select relevant checks from ctest --test-dir build -N.
   Try ./build/ray --view --scene scenes/physics/pendant.scene for a
   standalone view. Compare local tracing costs when changing shared paths.
+- When changing pipeline layouts or specialization, check the source list
+  for RAY_PIPELINE_ABI in CMake and the [cache contract](docs/shader-startup.md).
+  Run the pipeline_file and shader_budget tests. Measure the first picture
+  separately from steady frame cost and teardown. Keep driver and Ray cache
+  directories separate for startup comparisons.
 - See [tools](tools/README.md) for standalone diagnostics including
   tools/liquid/fetch.py. Keep these available when adding session commands.
   Follow the [Splativerse programming guide](https://github.com/splativerse/splativerse/tree/main/programs)

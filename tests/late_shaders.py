@@ -92,7 +92,30 @@ def test_lost_card_meanwhile(folder):
     print("A ball that waits while the card is lost follows when it is back.")
 
 
+def test_pressure(folder):
+    """Exercise real pipelines under the conservative scheduler, even on a large GPU."""
+    released = "Shaders: released "
+    building = "Shaders: building "
+    snapshot = "Shaders: cache snapshot"
+    options = dict(RAY_LOG_SHADERS="1", RAY_PIPELINE_CACHE="1", RAY_SHADER_BUDGET_MIB="4096",
+                   XDG_CACHE_HOME=str(folder.resolve() / "cache"))
+    with Viewer(meadow(folder), **options) as viewer:
+        assert "0 optional" in viewer.output() and building not in viewer.output()
+        for i, kind in enumerate(("ball", "box")):
+            viewer.send("drop", kind)
+            viewer.wait(lambda: any(b.kind == kind for b in bodies(viewer)), 600)
+            viewer.save(folder / f"{kind}.png")
+            report = viewer.output()
+            assert report.count(building) == i + 1 and "body pipelines in background" not in report
+            assert report.count(released) == i, "evicted a live pipeline"
+            viewer.send("drop", "nothing")
+            viewer.wait(lambda: viewer.output().count(released) == i + 1)
+            assert not bodies(viewer)
+        viewer.wait(lambda: viewer.output().count(snapshot) == 2)
+    print("Released two idle batches and rebuilt on demand. Saved foreground and body shaders once each.")
+
+
 if __name__ == "__main__":
-    for test in (test_early_throw, test_load_meanwhile, test_close_meanwhile, test_lost_card, test_lost_card_meanwhile):
+    for test in (test_early_throw, test_load_meanwhile, test_close_meanwhile, test_lost_card, test_lost_card_meanwhile, test_pressure):
         with tempfile.TemporaryDirectory() as name:
             test(Path(name))

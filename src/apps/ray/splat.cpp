@@ -390,7 +390,7 @@ struct RayRenderer::SplatPass {
             const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};
             if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
-            check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
+            check(vk->vkCreateComputePipelines(device, r.m_cacheFile.handle, 1, &ci, nullptr, &pipeline));
             vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
         };
         compute("splat_sort", sort);

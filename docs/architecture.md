@@ -79,19 +79,16 @@ allocations. The compiler reported a drop in Cornell scratch size from
 fell from 9.8 to 3.0 ms for Cornell and from 50.9 to 34.1 ms for the dragon.
 Resolution, scene topology and driver compilation all affect these numbers.
 
-A driver compiles a shader when it has not seen it with the same constants.
-Those depend on what is in the scene, so a new version needs that, and so
-does a scene of a new kind. The whole of `ray.comp` takes about a minute on
-one thread, and a planet adds six smaller variants. Ray asks for all
-pipelines of `ray.comp` and `caustics.comp` side by side on threads of their
-own. If they are not there within half a second, the window opens with a line
-of text and a clock, drawn as filled rectangles because there is no shader
-yet. Those frames do not count for `--frames`, and commands wait for the
-first picture of the scene.
+Ray fingerprints compiled shaders during startup and opens a per-device
+Vulkan pipeline cache while preparing the scene. The device budget limits
+parallel compilation. Visible pipelines have priority. A new specialization
+can still require a long driver compile. After half a second the window
+shows a clock drawn with rectangles. Those frames do not count for
+`--frames`. Scene commands wait for the first picture.
 
-No driver stops halfway, and the device has to outlive the work. Another
-scene is therefore opened only when the shaders are ready. Quitting waits
-for them as well.
+The device stays alive until compiler and cache workers finish. See
+[shader preparation](shader-startup.md) for the cache key, writer
+lifetime, memory thresholds and when Ray can release optional passes.
 
 ### Sharing pipelines across views
 

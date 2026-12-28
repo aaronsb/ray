@@ -200,6 +200,8 @@ add_library(rbc STATIC include/rbc/rbc.h
     src/apps/ray/terminal.cpp
     src/apps/ray/console.cpp
     src/apps/ray/frame_stats.cpp
+    src/apps/ray/pipeline_file.cpp
+    src/apps/ray/shader_cache.cpp
     src/apps/ray/stats_plate.cpp
     src/apps/ray/picture_stats.cpp
     src/apps/ray/viewer.cpp
@@ -211,6 +213,16 @@ add_library(rbc STATIC include/rbc/rbc.h
 )
 add_dependencies(rbc shaders)
 target_include_directories(rbc PUBLIC ${CMAKE_SOURCE_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
+# Invalidate on pipeline layout or specialization code changes too.
+set(pipeline_abi "Ray-cache-v2")
+foreach(source ray_renderer.cpp ray_renderer.h splat.cpp smooth.cpp mirror.cpp picture_stats.cpp)
+    set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/apps/ray/${source}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(SHA256 "${path}" digest)
+    string(APPEND pipeline_abi "${digest}")
+endforeach()
+string(SHA256 pipeline_abi "${pipeline_abi}")
+set_source_files_properties(src/apps/ray/shader_cache.cpp PROPERTIES COMPILE_DEFINITIONS "RAY_PIPELINE_ABI=\"${pipeline_abi}\"")
 target_compile_definitions(rbc PRIVATE RAY_SHADER_DIR="${SHADER_BINARY_DIR}")
 target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE Qt6::Network raycore ray_physics ray_fall ray_solids ray_land)
 
@@ -447,6 +459,11 @@ if(BUILD_TESTING)
     add_executable(texture_test tests/texture.cpp)
     target_link_libraries(texture_test PRIVATE Threads::Threads)
     add_test(NAME texture COMMAND texture_test)
+    add_executable(shader_budget_test tests/shader_budget.cpp)
+    add_test(NAME shader_budget COMMAND shader_budget_test)
+    add_executable(pipeline_file_test tests/pipeline_file.cpp src/apps/ray/pipeline_file.cpp)
+    target_link_libraries(pipeline_file_test PRIVATE Qt6::Core Threads::Threads)
+    add_test(NAME pipeline_file COMMAND pipeline_file_test)
     add_executable(splat_precision_test tests/splat_precision.cpp)
     target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
     add_test(NAME splat_precision COMMAND splat_precision_test)
