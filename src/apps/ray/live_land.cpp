@@ -9,6 +9,13 @@
 #include <future>
 
 namespace {
+// Near zenith and nadir the vertical component can round to exactly +/-1.
+// The horizontal components still carry the small angle away from vertical.
+void aimSun(parametric::SunLight& sun, const QVector3D& toward) {
+    sun.elevation = std::atan2(toward.y(), std::hypot(toward.x(), toward.z())) * float(180 / M_PI);
+    sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+}
+
 // The ground bends down with distance from the middle, as on the Earth.
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
 constexpr uint32_t standMaterial = 0xffffff00u, suspended = 0xffffffc0u, heap = 16; // as in field/clouds.glsl
@@ -616,9 +623,7 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
     if (from.at == to.at) return;
     QVector3D toward;
     sun.getDirection(toward[0], toward[1], toward[2]);
-    toward = to.fromScene(from, toward).normalized();
-    sun.elevation = std::asin(toward.y()) * float(180 / M_PI);
-    sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+    aimSun(sun, to.fromScene(from, toward));
 }
 
 // The scene file knows only the frame of the start.
@@ -632,9 +637,7 @@ void RayRenderer::LiveLand::cameraFromStart(const Frame::Vec* eye) {
 void RayRenderer::LiveLand::sunFromStart() {
     if (!planet) return;
     if (auto& sun = r.m_lights.sun; sun.ofPlanet) {
-        const auto toward = start.turned({sun.toward[0], sun.toward[1], sun.toward[2]});
-        sun.elevation = std::asin(std::clamp(toward.y(), -1.f, 1.f)) * float(180 / M_PI);
-        sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+        aimSun(sun, start.turned({sun.toward[0], sun.toward[1], sun.toward[2]}));
     }
     turnSun(start, frame);
 }
