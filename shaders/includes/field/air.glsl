@@ -383,7 +383,7 @@ void adaptEye() {
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
         if (peak > .98 && night > 0. && (!lampLit() || thin > exposureHigh)) bright = max(bright,leastLight(getCameraRay(vec2(at.x,1.-at.y)).direction,height));
-        vec2 counts = vec2(1.,bright < .03 ? 0. : 1.);
+        vec2 counts = vec2(1.,exposureWeight(bright));
         // As a camera that gives a circle in the middle, 12 mm of the film's 24,
         // three quarters of the weight.
         if (eyeSet.y < 0.) {
@@ -395,7 +395,8 @@ void adaptEye() {
     }
     vec2 mean = vec2(exp(sum.x/seen.x),seen.y > 0. ? exp(sum.y/seen.y) : .1);
     float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,seen.y/seen.x,most,night);
-    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
+    // Pass 30 has no slices. Its index carries the metering interval in microseconds.
+    standColor[0].w = exposureStep(now,want,float(pc.sliceIndex)*1.e-6);
 }
 
 // Two slices in one cell, each as its green and two shares of 12 bits.

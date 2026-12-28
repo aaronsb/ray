@@ -35,3 +35,22 @@ float exposureWanted(float height, float all, float bright, float lit, float mos
     float near = log(exposureFor(all,.35f,most)), far = mix(log(exposureFor(bright,.13f,most)),near,night*few*few*(3.f-2.f*few));
     return exp(mix(near,far,x*x*(3.f-2.f*x)));
 }
+
+// A thin limb crossing the meter used to switch an entire sample on or
+// off at .03. Give partially lit samples a continuous weight instead.
+float exposureWeight(float light) {
+    float x = clamp((light-.02f)/.02f,0.f,1.f);
+    return x*x*(3.f-2.f*x);
+}
+
+// Follow the meter in log light. Response is measured in seconds. A single
+// frame of empty sky or glare must not move the iris by several stops.
+float exposureStep(float now, float want, float seconds) {
+    const float stop = .69314718f;
+    float dt = clamp(seconds,0.f,.05f);
+    float error = log(want/now);
+    if (error > -.02f*stop && error < .02f*stop) return now;
+    float response = 1.f-exp(-dt/(error < 0.f ? .22f : .55f));
+    float stepSize = clamp(error*response,-4.f*stop*dt,2.f*stop*dt);
+    return now*exp(stepSize);
+}

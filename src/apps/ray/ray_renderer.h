@@ -828,6 +828,7 @@ private:
     QElapsedTimer m_frameTimer;
     float m_fps = 0.0f;
     qint64 m_lastFrameTime = 0;
+    uint32_t m_meterMicros = 16667;
 
     // Helpers
     VkShaderModule createShaderModule(const QString& path);

@@ -24,6 +24,28 @@ int main() {
     const auto check = [&](bool ok, const char* what) {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
+    // A moving limb can switch the meter between almost empty space and
+    // bright sky. Sweep the cutoff and test a worst case at three rates.
+    check(exposureWeight(.019f) == 0 && exposureWeight(.041f) == 1 &&
+          exposureWeight(.0301f)-exposureWeight(.0299f) < .02f, "soft limb threshold");
+    for (int rate : {30,60,144}) {
+        float opening = 1, closing = 16, steady = 1;
+        float worst = 0;
+        for (int i=0; i<rate; ++i) {
+            opening = exposureStep(opening, exposureNight, 1.f/rate);
+            closing = exposureStep(closing, .02f, 1.f/rate);
+            float wanted = exposureWanted(1.e6f, 1.e-7f, .3f, (i%2 ? 11.f : 12.f)/576.f, exposureNight, 1.f);
+            float next = exposureStep(steady,wanted,1.f/rate);
+            worst = std::max(worst,std::abs(std::log2(next/steady)));
+            steady = next;
+        }
+        printf("%d Hz, after 1 s opened %.3f stops, closed %.3f, limb step at most %.4f stops\n",
+               rate, std::log2(opening), std::log2(16/closing), worst);
+        check(std::abs(opening-4) < .001f && std::abs(closing-1) < .001f, "frame-rate independent stop limits");
+        check(worst <= 4.001f/rate, "no flash from a single sample");
+    }
+    check(exposureStep(1,1.01f,.016f)==1 && exposureStep(1,exposureNight,5.f)<1.08f,
+          "ignore small fluctuations and bound a long frame");
     bool same = true;
     // Whether lamps shine, and how much of the night there is.
     const struct { const char* name; bool lamps; float night; } cases[] = {{"By day", false, 0}, {"At dusk", false, .5f}, {"At night", false, 1}, {"With lamps by day", true, 0}, {"With lamps at night", true, 1}};

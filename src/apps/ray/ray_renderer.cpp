@@ -817,6 +817,9 @@ void RayRenderer::startNextFrame() {
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
     const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
+    // A frame-counted still gets a reproducible 60 Hz clock. Ignore time
+    // spent suspended or compiling when the interactive meter resumes.
+    m_meterMicros = m_capturePending || !m_lastFrameTime ? 16667u : uint32_t(std::clamp(interval * 1000., 0., 50000.));
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
     if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
@@ -3145,6 +3148,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         for (const auto& [pass, groups] : {std::pair(35u, WorldTree::shaftLines), std::pair(30u, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256)}) {
             RayPushConstants air = pc;
             air.updateGI = pass;
+            if (pass == 30) air.sliceIndex = m_meterMicros; // airBlocks covers the entire view
             bindPass(cmdBuf, pass);
             m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
             m_devFuncs->vkCmdDispatch(cmdBuf, groups, 1, 1);

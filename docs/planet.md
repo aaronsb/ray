@@ -103,6 +103,15 @@ A mesh has seven copies at most, because Ray treats a mesh with eight or more as
 
 The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. By day it rises to at most 7 times that of ordinary daylight. While the sun sinks from the horizon to 6 degrees below it, that limit goes up to 4,000 times, so dark land and faint stars show at night. Where a scene has lamps, the limit is always 4,000. It falls to a fiftieth at most. High up, where white clouds fill the view, it falls earlier, and the dark of space does not count. Above the air the exposure also opens up to 4,000 times when almost nothing in the picture is lit. It closes softly as a planet or a moon in the sun fills up to 4 % of it. That rule takes over little by little between 10 and 20 km. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
+The meter samples the preceding picture on a 32 by 18 grid. A sample near
+the boundary of dark space counts gradually as its luminance rises from
+0.02 to 0.04. This matters when a thin atmospheric limb moves across one
+row. The iris follows the target in stops, opening by up to two stops a
+second and closing by up to four. A frame contributes at most 50 ms,
+so a pause cannot produce a large exposure jump. Frame-counted stills use
+a fixed 60 Hz clock. F10 switches to the manual setting. Use
+`exposure fixed -2` to hold a quarter of baseline brightness.
+
 ### Glass and mirrors
 
 [![A glass ball that shows the forest upside down, a mirror ball and a glowing ball among trunks](media/planet-spheres.png)](media/planet-spheres.png)
