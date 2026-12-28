@@ -78,6 +78,8 @@ vec3 lightOf(Overcast o, vec3 spread) {
     return o.hides*light;
 }
 
+#include "facet_mask.glsl"
+
 struct Surface {
     vec3 normal;
     vec2 slope;  // the mean of the facets, along the axes of onSurface()
@@ -123,9 +125,14 @@ vec3 facetLight(Surface s, vec3 p, vec3 d, float lit, float low) {
         vec2 off = -alongSurface(h,s.normal)/steep-s.slope;
         float xx = s.spread.x+least, zz = s.spread.y+least, det = max(1.e-14,xx*zz-s.spread.z*s.spread.z);
         float odds = exp(-.5*(zz*off.x*off.x-2.*s.spread.z*off.x*off.y+xx*off.y*off.y)/det)/(6.2831853*sqrt(det));
-        float level = edge+mean, e = level/along, seen = flat_*(level*(.5+.5*sign(e)*sqrt(1.-exp(-.6366*e*e)))+along*.3989423*exp(-.5*e*e));
+        // Project both directions onto the resolved slope and the
+        // unresolved Gaussian. Their joint visibility is reciprocal.
+        vec2 t = alongSurface(sun,s.normal);
+        float sunWidth = sqrt(max(0.,dot(t*t,s.spread.xy)+2.*t.x*t.y*s.spread.z));
+        float visibility = facetVisibility(slant+flat_*mean,flat_*along,
+                                           dot(sun,s.normal)-dot(t,s.slope),sunWidth);
         // 2.67 turns the light on a matte surface into what falls on it, see lakeSide().
-        light += lit*color*airGain(p,sun)*(2.67*lakeFresnel(dot(h,sun),s.ior)*odds/(4.*max(1.e-3,seen)*steep*steep*steep*steep));
+        light += lit*color*airGain(p,sun)*(2.67*lakeFresnel(dot(h,sun),s.ior)*odds*visibility/(4.*steep*steep*steep*steep));
     }
     return (1.-share)*s.below+light;
 }

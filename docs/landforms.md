@@ -67,7 +67,7 @@ Fractions strictly between 0.95 and 1 are rejected. A continuous sea
 also reports `terrain.assumedDepthM`. Site depth includes the space
 beneath a frozen surface and cannot establish the presence of liquid.
 
-The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. Wind tilts the reflection of the sky, clouds and sun. Waves smaller than a pixel spread the reflected light into glitter. A frozen sea keeps its solid color. The walker can walk on either surface.
+The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. Wind tilts the reflection of the sky, clouds and sun. Waves smaller than a pixel spread the reflected light into glitter. A frozen sea keeps its solid color and can have [static reflections](scene-format.md#static-reflections-on-a-solid-layer). The walker can walk on either surface.
 
 For an open sea, the `material liquid density tension ior` capability
 lets the caller declare a [liquid](scene-format.md#lakes) before the
@@ -86,6 +86,24 @@ sets the Fresnel reflectance. The sea still uses the depth-based background
 color above. Frozen surfaces have no active liquid optics or waves.
 
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
+
+### Sunlight at low angles
+
+A facet can send direct light to the eye only when both paths are visible.
+The sea pass uses [height-correlated Smith masking and shadowing](https://www.pbr-book.org/4ed/Reflection_Models/Roughness_Using_Microfacet_Theory#TheMasking-ShadowingFunction)
+for liquid seas and reflecting solid layers. It projects the unresolved
+Gaussian slopes along the directions to the eye and sun. For projected
+mean cosine μ and standard deviation σ, the visible area before masking
+is A = μΦ(μ/σ) + σφ(μ/σ), using the normal CDF and density. With
+Λ = A/μ − 1, the joint visibility is 1/(1 + Λeye + Λsun).
+
+Run `ctest --test-dir build -V -R '^facet-mask$'` to integrate the direct
+reflection of a collimated beam over the outgoing hemisphere. At a 1° sun
+elevation, index 1.309 and isotropic slope RMS 0.06 per axis, counting
+only the view path predicts 109% of the incoming power. The joint model
+gives 58%. At 10.4° both give about 28%. Bright individual pixels can
+still saturate at high exposure. This check excludes the finite solar disk,
+diffuse substrate, atmosphere and separate lake pass.
 
 ### Shoreline fetch
 
