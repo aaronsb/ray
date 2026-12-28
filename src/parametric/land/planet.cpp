@@ -1540,17 +1540,45 @@ std::array<Planet::Small, 3> Planet::axes(int face, const Plant& plant) {
     return {small3(x * c - z * s), plant.up, small3(z * c + x * s)};
 }
 
-// They come from tiles of level 0 and from ground with cells of 8 nominal
-// meters, so that levels 0 to 2 find the same ones.
+namespace {
+// Stable priority independent of input order, camera and tile load order.
+// Mix FNV-1a over the UTF-8 ID so sequential suffixes spread across ranks.
+uint64_t scatterRank(const ScatterPatch::Item& item) {
+    uint64_t h = 14695981039346656037ULL;
+    for (const unsigned char c : item.id) h = (h ^ c) * 1099511628211ULL;
+    return mixed(h);
+}
+
+uint32_t limitSmall(std::vector<ScatterPatch::Item>& items) {
+    if (items.size() <= Land::mostSmall) return 0;
+    // The reader sorts trees first, then small meshes. Filtering preserves that order.
+    const auto& models = Land::models();
+    const auto first = std::find_if(items.begin(), items.end(), [&](const auto& i) { return models[i.model].small(); });
+    if (items.end() - first <= Land::mostSmall) return 0;
+    const auto end = first + Land::mostSmall;
+    const auto dropped = uint32_t(items.end() - end);
+    std::nth_element(first, end, items.end(), [](const auto& a, const auto& b) {
+        const auto x = scatterRank(a), y = scatterRank(b);
+        return x == y ? a.id < b.id : x < y;
+    });
+    items.erase(end, items.end());
+    std::sort(first, items.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return dropped;
+}
+} // namespace
+
 // Sample roots at one fixed resolution. Batching within each L0 tile keeps
 // the terrain evaluation local even if two entries lie on opposite faces.
 void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     sourcePatch = patch = supplied;
-    if (!supplied || (level == none && lakes.empty() && !clearing)) return;
+    const bool filter = level != none || !lakes.empty() || clearing;
+    if (!supplied || (!filter && !supplied->sampleSmall)) return;
     auto accepted = std::make_shared<ScatterPatch>();
     accepted->id = supplied->id;
     accepted->supplied = supplied->supplied;
-    if (!fullSea()) {
+    accepted->sampleSmall = supplied->sampleSmall;
+    if (!filter) *accepted = *supplied;
+    else if (!fullSea()) {
         for (const auto& [home, items] : supplied->tiles) {
             const Tile tile{int(home[0]), 0, home[1], home[2]};
             const auto around = clear(tile);
@@ -1566,9 +1594,17 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
             }
         }
     }
+    // Ineligible roots must not use the bounded mesh slots. Keep the
+    // original snapshot so changing clearings can restore any skipped ID.
+    if (accepted->sampleSmall) {
+        for (auto& tile : accepted->tiles) accepted->capacityDropped += limitSmall(tile.second);
+        accepted->accepted -= accepted->capacityDropped;
+    }
     patch = std::move(accepted);
 }
 
+// Procedural trees come from tiles of level 0 and from ground with cells
+// of 8 nominal meters, so that levels 0 to 2 find the same ones.
 std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     constexpr double c = 8, size = 128;
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;

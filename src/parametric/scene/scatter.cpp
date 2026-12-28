@@ -64,12 +64,16 @@ Location locate(const QJsonObject& entry) {
 std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     constexpr int maxItems = 32768;
     const auto object = readPatch(path, "scatter");
-    if (object.size() != 3 || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool sample = object.contains("smallPolicy");
+    if (sample && object["smallPolicy"].toString() != "sample")
+        throw std::runtime_error("smallPolicy must be sample when present");
+    if (object.size() != (sample ? 4 : 3) || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
     if (instances.size() > maxItems) throw std::runtime_error("more than 32768 instances");
     auto patch = std::make_shared<ScatterPatch>();
     patch->id = idOf(object);
+    patch->sampleSmall = sample;
     std::set<std::string> ids;
     const auto& models = Land::models();
     for (const auto value : instances) {
@@ -94,7 +98,7 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
         // this order even if a producer changes JSON iteration order.
         const auto small = [&](const auto& item) { return models[item.model].small(); };
         const auto low = std::count_if(items.begin(), items.end(), small);
-        if (low > Land::mostSmall || items.size() - low > Land::mostTrees)
+        if ((!sample && low > Land::mostSmall) || items.size() - low > Land::mostTrees)
             throw std::runtime_error("instance count exceeds L0 tile capacity");
         std::sort(items.begin(), items.end(), [&](const auto& a, const auto& b) {
             return small(a) == small(b) ? a.id < b.id : small(a) < small(b);

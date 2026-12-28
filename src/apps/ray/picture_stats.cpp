@@ -156,7 +156,8 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
                 if (!n->splats.levels.empty()) sketched += n->sketched;
             }
             out["scatter"] = QJsonObject{{"id", QString::fromStdString(patch->id)}, {"supplied", int(patch->supplied)},
-                                         {"accepted", int(patch->accepted)}, {"submitted", trees + small + sketched},
+                                         {"accepted", int(patch->accepted)}, {"capacityDropped", int(patch->capacityDropped)},
+                                         {"submitted", trees + small + sketched},
                                          {"trees", trees}, {"small", small}, {"sketched", sketched}, {"distant", false}};
         }
         if (solidFacets)

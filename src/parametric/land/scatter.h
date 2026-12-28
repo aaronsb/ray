@@ -20,7 +20,8 @@ struct ScatterPatch {
     };
     using Home = std::array<int64_t, 3>;
     std::string id;
-    uint32_t supplied = 0, accepted = 0;
+    uint32_t supplied = 0, accepted = 0, capacityDropped = 0;
+    bool sampleSmall = false;
     std::map<Home, std::vector<Item>> tiles;
 };
 

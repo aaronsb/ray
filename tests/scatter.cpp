@@ -29,12 +29,12 @@ int main() {
     QTemporaryDir dir;
     CHECK(dir.isValid());
     const auto base = dir.path().toStdString() + "/", path = base + "patch.json";
-    const auto save = [&](QJsonArray list) {
-        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"instances", list}})
+    const auto save = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined) {
+        std::ofstream(path) << QJsonDocument(QJsonObject{{"version", 1}, {"id", "site"}, {"instances", list}, {"smallPolicy", policy}})
             .toJson(QJsonDocument::Compact).toStdString();
     };
-    const auto refused = [&](QJsonArray list) {
-        save(list);
+    const auto refused = [&](QJsonArray list, QJsonValue policy = QJsonValue::Undefined) {
+        save(list, policy);
         try { readScatter(path); } catch (const std::runtime_error&) { return true; }
         return false;
     };
@@ -59,7 +59,8 @@ int main() {
         item["id"] = QString::number(i);
         dense.push_back(item);
     }
-    CHECK(refused(dense));
+    CHECK(refused(dense) && refused(dense, "sample"));
+    CHECK(refused({grass}, "thin") && refused({grass}, true) && refused({grass}, QJsonValue::Null));
     save({grass, tree});
     const std::string scene = R"((planet (seed 1) (scatter "patch.json")))";
     SceneData missing;
@@ -113,6 +114,48 @@ int main() {
         CHECK(empty.plants(ground).empty() && empty.forest(ground).empty());
         for (auto cover : ground.cover) CHECK(cover > Land::Forest3);
     }
+    // One crowded tile, a tree sharing it and an independent small root
+    // elsewhere. Even sequential IDs must not select the front of the list.
+    QJsonArray crowded{tree};
+    auto other = grass;
+    other["longitudeDeg"] = longitude + 1;
+    crowded.append(other);
+    for (int i = 0; i < 2 * Land::mostSmall; ++i) {
+        auto item = grass;
+        item["id"] = QString("tuft-%1").arg(i, 4, 10, QChar('0'));
+        crowded.append(item);
+    }
+    CHECK(refused(crowded));
+    save(crowded, "sample");
+    spec.scatter = readScatter(path);
+    const auto sampled = planetOf(spec);
+    const auto* patch = sampled.scatter();
+    CHECK(patch->tiles.size() == 2 && patch->accepted == Land::mostSmall + 2);
+    CHECK(patch->capacityDropped == Land::mostSmall && patch->supplied == patch->accepted + patch->capacityDropped);
+    const auto local = Planet::under(up, 0);
+    const ScatterPatch::Home key{local.face, local.x, local.z};
+    const auto& kept = patch->tiles.at(key);
+    CHECK(kept.size() == Land::mostSmall + 1 && kept.front().id == "b");
+    CHECK(sampled.plants(sampled.surface(local, true)).size() == kept.size());
+    const auto low = std::count_if(kept.begin()+1, kept.end(), [](const auto& p) { return p.id < "tuft-1640"; });
+    CHECK(low > 700 && low < 940);
+    QJsonArray reverse;
+    for (int i = crowded.size(); i > 0; --i) reverse.append(crowded.at(i-1));
+    save(reverse, "sample");
+    spec.scatter = readScatter(path);
+    const auto reordered = planetOf(spec);
+    const auto cleared = sampled.cleared(boxes);
+    CHECK(cleared.scatter()->accepted == 1 && cleared.scatter()->capacityDropped == 0);
+    const auto restored = cleared.cleared(nullptr);
+    for (const auto* result : {reordered.scatter(), restored.scatter()}) {
+        const auto& again = result->tiles.at(key);
+        CHECK(again.size() == kept.size());
+        for (size_t i = 0; i < kept.size(); ++i) CHECK(again[i].id == kept[i].id);
+    }
+    spec.sea = 1;
+    const auto flooded = planetOf(spec);
+    CHECK(flooded.scatter()->accepted == 0 && flooded.scatter()->capacityDropped == 0);
+    spec.sea = 0;
     spec.scatter.reset();
     const auto original = planetOf(spec);
     CHECK(!original.scatter());

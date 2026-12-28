@@ -457,6 +457,15 @@ instances. Each level-zero terrain tile (128 nominal metres per side)
 holds up to 800 trees and 1,640 small models (grass, bush or fern),
 counted before filtering. Invalid input fails scene loading.
 
+When `planet` also advertises `scatter-sample`, the JSON object may
+include `"smallPolicy": "sample"` alongside `version`, `id` and
+`instances`. This is the sole supported value. Omit the field for
+strict validation. With sampling enabled Ray filters out water and
+clearing exclusions first, then selects up to 1,640 eligible small
+meshes per level-zero tile. Each ID has a stable rank from its UTF-8
+bytes, with ties settled by ID. List order and camera motion do not
+affect selection. Tree counts and file-wide limits remain strict.
+
 With this field, an empty list leaves the entire planet without plants.
 Omit the field to retain procedural placement. Use ground on and omit
 `bare`. Ray excludes roots in water and clearings at a fixed two-metre
@@ -469,8 +478,10 @@ remains procedural. At walking range, Ray shades fallen leaves under
 the projected crowns of the supplied trees. Litter fades as the pixel
 footprint grows from 2 to 6 cm. It adds no instances or collision shapes.
 
-The camera sample's `terrain.scatter` reports the patch ID, `supplied` and
-`accepted` counts, and `submitted` as the sum of `trees`, `small` and
+The camera sample's `terrain.scatter` reports the patch ID, `supplied`,
+`accepted` and `capacityDropped`. The number excluded for water or
+clearings is `supplied - accepted - capacityDropped`.
+Ray reports `submitted` as the sum of `trees`, `small` and
 `sketched` in active tiles before visibility tests. These counts include
 offscreen placements. `distant: false` records the absence of coarse stands.
 A terrain address alone does not identify the patch.
