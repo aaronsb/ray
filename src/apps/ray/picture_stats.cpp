@@ -73,7 +73,7 @@ QJsonArray thermalBands(float kelvin) {
 
 // Transform the actual light back from the current rendering frame, including
 // any change of origin or operator rotation. A disabled primary adds no heat.
-RayRenderer::LiveLand::Vec RayRenderer::LiveLand::thermalToward() const {
+RayRenderer::LiveLand::Vec RayRenderer::LiveLand::primaryToward() const {
     Vec world{};
     const auto& sun = r.m_lights.sun;
     if (sun.intensity < .001f) return world;
@@ -88,17 +88,22 @@ RayRenderer::LiveLand::Vec RayRenderer::LiveLand::thermalToward() const {
 // recording, so point queries and graph resolution stay outside it.
 QJsonObject RayRenderer::LiveLand::terrainSettings() const {
     QJsonObject out{{"gravityMps2",gravity}};
+    if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (planet) {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
+    const auto toward = primaryToward();
+    const QJsonArray direction{toward[0],toward[1],toward[2]};
+    const bool enabled = r.m_lights.sun.intensity >= .001f;
+    out["primaryTowardWorld"] = direction;
+    out["primaryEnabled"] = enabled;
     if (thermal) {
-        const auto toward = thermalToward();
         const float normalK = thermalKelvin(thermal->base + thermal->normal);
         out["thermal"] = QJsonObject{{"baseWm2",thermal->base},{"normalWm2",thermal->normal},
-            {"primaryEnabled",r.m_lights.sun.intensity >= .001f},{"towardWorld",QJsonArray{toward[0],toward[1],toward[2]}},
+            {"primaryEnabled",enabled},{"towardWorld",direction},
             {"wavelengthNm",QJsonArray{thermalRed,thermalGreen,thermalBlue}},{"radiancePerSceneUnit",thermalRadiancePerUnit},
             {"normalTemperatureK",normalK},{"normalRadianceWm2SrNm",thermalBands(normalK)}};
     }
@@ -125,8 +130,9 @@ QJsonObject RayRenderer::LiveLand::terrainSettings() const {
         out["fetchM"] = seaFetchM;
         out["fetchSource"] = !anchoredWaves() ? "open-sea-default" :
                              shoreline->fetch.edge ? "shoreline-clipped" : "shoreline";
-        out["waveClock"] = anchoredWaves() ? "track" : "wind";
-        out["waveTimeSeconds"] = seaTime();
+        const auto clock = seaClock();
+        out["waveClock"] = clock.name();
+        out["waveTimeSeconds"] = clock.seconds;
         out["totalSlopeVariance"] = seaStats.totalSlopeVariance;
         out["longWaveSlopeVariance"] = seaStats.longWaveSlopeVariance;
         out["heightRmsM"] = seaStats.heightRmsM;
@@ -160,6 +166,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
         {"aperture",v.aperture}, {"focusDistance",v.focus}, {"exposureStops",v.exposure},
         {"navigation",v.journey ? "journey" : v.walking ? (v.flying ? "flight" : "walk") : "camera"}};
+    if (m_epochSeconds) result["epochSeconds"] = *m_epochSeconds;
     if (rendered) {
         result["timeSeconds"] = v.seconds;
         result["paused"] = v.paused;
@@ -266,7 +273,7 @@ QString RayRenderer::siteSample() const {
         const place_math::Axes axes(*here);
         const auto& planet = *m_land->planet;
         constexpr double radius = 100., cell = 2.;
-        const auto toward = m_land->thermal ? m_land->thermalToward() : Planet::Vec{};
+        const auto toward = m_land->thermal ? m_land->primaryToward() : Planet::Vec{};
         const auto sample = [&](double east, double north) {
             const auto angle = std::hypot(east,north) / Planet::radius;
             Planet::Vec point{};

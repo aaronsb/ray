@@ -91,11 +91,11 @@ struct RayRenderer::LiveLand {
     bool defaultSeaWind;
     std::optional<SeaWindSample> shoreline;
     bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }
-    double seaTime() const;
+    WaveClock seaClock() const;
     parametric::Waves::Statistics seaStats;
     void makeWaves();
     QJsonObject terrainSettings() const;
-    Vec thermalToward() const;
+    Vec primaryToward() const;
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
     Vec wavesFrom{};         // their phases count from here, near the camera

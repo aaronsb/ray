@@ -855,6 +855,24 @@ int main(int argc, char** argv) {
     CHECK(parametric::SceneLoader::loadString(
         "(track r (key 0 1) (key 2 3)) (material red) (shape (sphere (r $r)) red)", once));
     CHECK(once.playing(1) && !once.playing(2));
+    CHECK(!once.epochSeconds);
+    {
+        using namespace parametric;
+        for (const auto& [text, seconds] : {std::pair{"0", 0.}, {"-1000000000000", -1.e12},
+                                            {"1000000000000", 1.e12}, {"-42.125", -42.125}}) {
+            SceneData fixed;
+            CHECK(SceneLoader::loadString(std::string("(epoch ") + text + ") "
+                "(track r (key 0 1) (key 2 3)) (material red) (shape (sphere (r $r)) red)", fixed));
+            CHECK(fixed.epochSeconds == seconds);
+            const auto later = SceneLoader::sample(fixed,5.);
+            CHECK(later.epochSeconds == fixed.epochSeconds && later.csg.primitives()[0].param0 == 3);
+        }
+        for (const auto bad : {"(epoch)", "(epoch 1 2)", "(epoch nan)", "(epoch inf)", "(epoch 1000000000001)",
+                               "(epoch -1000000000001)", "(epoch 0) (epoch 1)", "(track t (key 0 1) (key 1 2)) (epoch $t)"}) {
+            SceneData rejected;
+            CHECK(!SceneLoader::loadString(bad,rejected));
+        }
+    }
     CHECK(parametric::SceneLoader::sample(once, 5).csg.primitives()[0].param0 == 3);
 
     // Instances that stand still are left out of the frames of a track, but
@@ -927,7 +945,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, air and ground, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},

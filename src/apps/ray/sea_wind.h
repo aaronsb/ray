@@ -2,7 +2,28 @@
 
 #include "place.h"
 #include "../../parametric/land/fetch.h"
+#include <optional>
 #include <unordered_map>
+
+// Resolve both the reported clock and the phase time together. Lakes and
+// oceans without a usable shoreline anchor retain the cloud wind clock.
+struct WaveClock {
+    enum Source { Wind, Track, Epoch } source;
+    double seconds;
+    static WaveClock select(bool anchored, std::optional<double> epoch, double track, double wind) {
+        if (!anchored) return {Wind, wind};
+        return epoch ? WaveClock{Epoch, *epoch} : WaveClock{Track, track};
+    }
+    const char* name() const { return source == Epoch ? "epoch" : source == Track ? "track" : "wind"; }
+    float phase(double initial, double speed) const {
+        // Large signed epochs can otherwise round away the local phase.
+        if (source == Epoch) {
+            constexpr long double turn = 6.283185307179586476925286766559L;
+            return float(std::remainder(initial - static_cast<long double>(speed) * seconds, turn));
+        }
+        return float(std::remainder(initial - speed * seconds, 2 * M_PI));
+    }
+};
 
 // Local forcing at one point in a north-up tangent grid. The terrain samples
 // are taken only when the scene opens. A moving view never resamples the grid.

@@ -9,7 +9,7 @@ namespace parametric {
 inline constexpr const char* sceneForms[] = {
     "action", "background", "body", "bounce", "bounds", "buffer", "camera", "choice", "clear", "collider", "control",
     "distant at r axis turn color light picture rings track focus",
-    "emitter",
+    "emitter", "epoch",
     "far-lights",
     "floor", "gaussians", "include planet/bare.inc", "instance", "lake", "lamp", "land", "let", "light",
     "material liquid density tension ior",

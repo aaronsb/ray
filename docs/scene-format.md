@@ -603,6 +603,23 @@ For older files, remove `mode`, `temporal`, `history-cap` and `caustic-decay`
 from `render`. Omit `(caustic-grid adaptive)` to use the current default.
 The editor, viewer and screenshot path share the same renderer.
 
+## Scene epoch
+
+Use `(epoch -42.125)` to sample a fixed instant in seconds relative to
+the scene's time origin. The optional declaration accepts one finite
+decimal in the inclusive range −10¹² to 10¹². An explicit zero selects
+the origin. The instant stays fixed until another scene loads.
+
+Camera and terrain reports include `epochSeconds` only when the scene
+declares it. An applied [shoreline wind](landforms.md#shoreline-fetch)
+holds its waves at that instant. Camera tracks, physics, clouds and
+lakes keep their own clocks. In a rendered camera report, `timeSeconds`
+still refers to the animation track.
+
+Use `terrain.primaryTowardWorld` to check the applied primary direction
+in planetary coordinates across changes of local origin. It is a unit
+vector while `terrain.primaryEnabled` is true and zero otherwise.
+
 ## Camera paths and tracks
 
 ```lisp

@@ -84,6 +84,17 @@ int main() {
         request.east = 5200;
         CHECK(std::string(SeaWindSample(request, full, true).status) == "outside");
     }
+    {
+        const auto legacy = WaveClock::select(false, 12.5, 3., 9.);
+        CHECK(legacy.source == WaveClock::Wind && legacy.seconds == 9.);
+        const auto track = WaveClock::select(true, std::nullopt, 3., 9.);
+        CHECK(track.source == WaveClock::Track && track.seconds == 3.);
+        const auto zero = WaveClock::select(true, 0., 3., 9.);
+        CHECK(zero.source == WaveClock::Epoch && zero.phase(1.,2.) == 1.f);
+        const auto held = WaveClock::select(true, -1., 3., 9.);
+        CHECK(held.phase(1.,2.) == 3.f && held.phase(1.,2.) == WaveClock::select(true,-1.,30.,90.).phase(1.,2.));
+        CHECK(std::isfinite(WaveClock::select(true,1.e12,0.,0.).phase(.2,123.)));
+    }
     // Wind from the west for an hour, seen from the ground.
     const Vec axis = land_math::unit(land_math::cross(start.axis[1], start.axis[0]));
     const auto sky = start.blown(axis, 36000 / r);

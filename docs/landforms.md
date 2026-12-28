@@ -122,9 +122,10 @@ are active.
 
 One spectrum applies across the scene even when the camera moves.
 For an applied anchor, `windXMps` and `windZMps` are east and south at
-the anchor. The phases follow the scene track clock, which stays at
-zero for a scene without tracks. Default sea waves follow the wind
-clock. Check `waveClock` and `waveTimeSeconds` when comparing captures.
+the anchor. A [scene epoch](scene-format.md#scene-epoch) holds the
+phases at the specified instant. Otherwise they follow the scene track
+clock, which stays at zero for a scene without tracks. Default sea waves
+follow the wind clock. Check `waveClock` and `waveTimeSeconds` when comparing captures.
 `heightRmsM` covers resolved waves, `longWaveSlopeVariance` covers
 wavelengths over two metres and `totalSlopeVariance` includes the
 unresolved bands used to spread reflected light.

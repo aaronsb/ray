@@ -182,8 +182,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
 }
 
-double RayRenderer::LiveLand::seaTime() const {
-    return anchoredWaves() ? r.m_trackTime : r.m_windTime;
+WaveClock RayRenderer::LiveLand::seaClock() const {
+    return WaveClock::select(anchoredWaves(), r.m_epochSeconds, r.m_trackTime, r.m_windTime);
 }
 
 void RayRenderer::LiveLand::makeWaves() {
@@ -1439,12 +1439,12 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     for (const auto* list : {&waves.list, &seaWaves.list}) {
         float* next = to;
         const bool ocean = list == &seaWaves.list;
-        const double seconds = ocean ? seaTime() : r.m_windTime;
+        const auto clock = ocean ? seaClock() : WaveClock{WaveClock::Wind, r.m_windTime};
         for (const auto& w : *list) {
             const auto k = ocean ? turn.apply(w.kx, w.kz) : std::array<double, 2>{w.kx, w.kz};
             *next++ = float(k[0]), *next++ = float(k[1]), *next++ = float(w.slope);
             const double phase = ocean ? turn.phaseAtOrigin(k, w.phase) : w.phase;
-            *next++ = float(std::remainder(phase - w.speed * seconds, 2 * M_PI));
+            *next++ = clock.phase(phase, w.speed);
         }
         to += mostWaves * 4;
     }

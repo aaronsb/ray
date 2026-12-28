@@ -81,6 +81,7 @@ void RayRenderer::initResources() {
         m_materials = std::move(sceneData.materials);
         m_lights = std::move(sceneData.lights);
         m_gaussianFile = sceneData.gaussians;
+        m_epochSeconds = sceneData.epochSeconds;
         m_surfaceGravity = sceneData.surfaceGravity;
         m_wind = sceneData.wind;
         for (const auto& [name, numbers] : parametric::waterInAir) m_suspensionNames.push_back(name), m_suspensions.push_back(numbers);

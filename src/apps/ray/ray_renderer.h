@@ -335,6 +335,7 @@ private:
     QJsonObject describeView(const CameraSample&, bool rendered) const;
     std::optional<CameraSample> m_submitted, m_restore;
     void applyView(VkCommandBuffer cmd);
+    std::optional<double> m_epochSeconds; // fixed in the loaded scene
     double m_trackTime = 0;
     bool m_tracksPaused = false, m_seeking = false;
     void applyCamera(const parametric::SceneCamera& camera);

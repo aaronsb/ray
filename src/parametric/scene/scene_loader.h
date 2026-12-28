@@ -94,6 +94,7 @@ struct SceneData {
         char key;
     };
     std::map<std::string, Viewpoint> viewpoints;
+    std::optional<double> epochSeconds; // a fixed scene instant, independent of animation time
     std::optional<double> surfaceGravity; // local downward acceleration in m/s^2 for walking, drops and waves
     float walkHeight = 1.6f; // eye height of the first-person camera
     float bounce = -1;       // of the ground, the share of its speed that a fall leaves over. Below 0 it is as soft as usual
@@ -264,6 +265,7 @@ public:
             throw std::runtime_error("Invalid track time");
         SceneData frame;
         frame.variables = source.variables;
+        frame.epochSeconds = source.epochSeconds;
         SceneLoader loader(frame, "");
         loader.sampling_ = true;
         for (const auto& [name, track] : source.tracks)
@@ -610,6 +612,12 @@ public:
         // Top-level names such as floor are declarations, not math calls.
         for (size_t i = 1; i < expr.size(); ++i)
             substitute(expr.asList()[i]);
+        if (cmd == "epoch") {
+            PhysicsScene::arity(expr, 1);
+            if (data_.epochSeconds) throw std::runtime_error("Duplicate epoch");
+            data_.epochSeconds = PhysicsScene::number(expr[1], -1.e12, 1.e12, "epoch");
+            return;
+        }
         if (cmd == "walk") {
             PhysicsScene::arity(expr, 1);
             PhysicsScene::arity(expr[1], 1);
