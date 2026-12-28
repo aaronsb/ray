@@ -186,3 +186,26 @@ So random sampling has to go wherever its noise shows, and a direct look-up of t
 The caches themselves do draw new random numbers each time, because they add up the samples. The rule is therefore: **random numbers may change where a mean is stored, and stay the same where none is.** On a land, the shadow edges above are an exception.
 
 A place where a mean is still missing is the [surface of a lake](how-it-works.md#waves-without-grain).
+
+## Sky illumination at a surface
+
+The light field within a medium includes a contribution reflected directly
+from the ground. At a surface that contribution can arrive from the sky only
+after scattering. The atmosphere buffer therefore carries a separate row
+of 32 RGB samples for diffuse sky light at the bottom of the column.
+The scattering calculation retains the ground contribution in the volume
+and weights it by another scattering event for the surface. In a vacuum,
+the incident beam is unattenuated and this diffuse row is zero. A purely
+absorbing band can attenuate the beam without adding skylight.
+
+The terrain report's `zenith` object samples the tables sent to the GPU.
+It records direct transmission and a diffuse light estimate at 640, 550
+and 440 nm with a unit light overhead. The diffuse estimate uses the
+table's one-metre reference height and fixed ground reflectance of 0.1.
+It is a diagnostic ratio. Actual irradiance depends on the light's
+direction and power. Direct reflections, local occlusion and the night
+light floor remain separate. A finite source still produces a penumbra.
+
+Run the `air_day` test for vacuum, a trace column, pure absorption and
+selective scattering. The application journeys `expedition` and
+`atmosphere` check the tables in rendered scenes.

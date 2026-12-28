@@ -263,7 +263,7 @@ void RayRenderer::WorldTree::createCanopy() {
             medium.referenceSun[k] = float(std::max(1e-3, ground[k]));
             medium.referenceDay[k] = float(earth.sky(sine, k) + 1.e-8);
         }
-        medium.skyShare = float(air.sky(sine) / earth.sky(sine));
+        medium.skyShare = float(air.sky(sine) / std::max(1.e-8,earth.sky(sine)));
     }
     if (const auto& gas = air.gas) {
         for (int k = 0; k < 3; ++k) {
@@ -284,6 +284,7 @@ void RayRenderer::WorldTree::createCanopy() {
     memcpy(data, &head, sizeof(head));
     memcpy(static_cast<char*>(data) + sizeof(head), cells.data(), cells.size() * sizeof(cells[0]));
     memcpy(static_cast<char*>(data) + clouded + blocks, air.cells.data(), air.cells.size() * 16);
+    zenith = OpticalSample{air.sunlight(1,0), {air.sky(1,0),air.sky(1,1),air.sky(1,2)}};
     hillStart = clouded + blocks + air.cells.size() * 16 + map;
     memset(static_cast<char*>(data) + hillStart, 0, 16);
     memset(static_cast<char*>(data) + nearStart - farBytes, 0, 16);

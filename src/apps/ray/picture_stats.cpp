@@ -2,6 +2,7 @@
 // alone, in the pass that presents the picture. Files are saved from the
 // picture itself, so nothing of this gets into them.
 #include "live_land.h"
+#include "world_tree.h"
 #include "live_fall.h"
 #include "distant_report.h"
 #include "hud.h"
@@ -117,6 +118,11 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     out["primaryIntensity"] = sun.intensity;
     out["primaryAmbient"] = sun.ambient;
     out["primaryRadiusDeg"] = sun.angularRadius;
+    if (r.m_ground && r.m_worldTree && r.m_worldTree->zenith) {
+        const auto& sample = *r.m_worldTree->zenith;
+        out["zenith"] = QJsonObject{{"wavelengthNm",QJsonArray{640,550,440}},
+            {"transmission",bands(sample.transmission)},{"diffuse",bands(sample.diffuse)}};
+    }
     if (const auto& extra = r.m_lights.directional) {
         // The logical slots stay fixed if the scene also contains point lights.
         const auto entry = [&](int slot, const parametric::Light& light, bool on, const char* shadow) {

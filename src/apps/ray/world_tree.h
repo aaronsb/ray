@@ -4,6 +4,7 @@
 #include "splat_levels.h"
 #include <array>
 #include <map>
+#include <optional>
 
 struct RayRenderer::WorldTree {
     RayRenderer& r;
@@ -39,6 +40,11 @@ struct RayRenderer::WorldTree {
     void learnPlants();
     static constexpr int canopySide = 512, shadeSide = 4096; // as in field/landscape.glsl
     static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16 + parametric::suspensionRows * sizeof(parametric::Suspension);
+    // Fixed geometry for diagnostics, independent of the current sun.
+    struct OpticalSample {
+        std::array<double,3> transmission, diffuse;
+    };
+    std::optional<OpticalSample> zenith;
     // Atmosphere in the Canopy header in field/landscape.glsl. Scene
     // values can change without invalidating a compatible compute pipeline.
     struct Atmosphere {

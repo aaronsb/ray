@@ -149,7 +149,10 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     float toward = dot(n,normalize(sunward+(.3-high)*over));
     sky *= 1.+.5*toward*vec3(1.,.9,.7);
     vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
-    return pc.skyAmbient*(day*sky*open + ground*open + .10*airThick*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
+    // The legacy fill uses one density hint. For a supplied spectrum a
+    // transparent band must not inherit another band's scattered light.
+    vec3 fill = gasScatter.w > 0. ? min(vec3(1.),gasScatter.rgb*gasScatter.w/(.0000331*8000.)) : vec3(airThick);
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*fill*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
 // What comes from one direction where nothing stands in the way.

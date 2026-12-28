@@ -1,6 +1,6 @@
 // The air of the Earth, up to 100 km. Molecules scatter blue light and thin
 // out over 8 km, haze scatters all light and thins out over 1.2 km, and ozone
-// absorbs orange light near 25 km. air_tables.h makes two tables at the
+// absorbs orange light near 25 km. air_tables.h makes three tables at the
 // start. Before each frame, pass 35 adds up the shade of the clouds along lines
 // that leave the eye, see shafts.glsl. Then pass 30 follows the light along one
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
@@ -13,7 +13,8 @@ const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.
 const int airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
 const uint airStart = nearStart+1u+uint(nearCells*nearCells); // blocks, then the tables, then the map
-const uint airTable = airStart+airMost.x*airMost.y*uint(airSlices/2), skyStart = airTable+uint(airWide*airHigh+airBounce*airBounce);
+const uint airTable = airStart+airMost.x*airMost.y*uint(airSlices/2), dayTable = airTable+uint(airWide*airHigh+airBounce*airBounce);
+const uint skyStart = dayTable+uint(airBounce);
 // After the map of the sky, where hills keep the sun away: four grids around
 // the camera, each four times as wide as the last. A cell holds the height
 // that the shadow of the hills reaches. First comes the middle, the size of
@@ -80,12 +81,16 @@ float airMu(vec3 p, vec3 sun) { return (airRadius*sun.y+dot(p,sun))/(airRadius+m
 // that is where the scene started, or it would never get dark. High places
 // get more of it, and get it whiter.
 vec3 airGround(vec3 sun) { return gasScatter.w > 0. || airThick != 1. ? referenceSun.rgb : max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
-// Light of the sky at the ground, also after sunset. A little stays at night.
-vec3 airDay(float mu) { return airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,0.)*float(airBounce-1))+1.e-8; }
+// Downwelling sky light, excluding direct ground reflection.
+vec3 airDay(float mu) {
+    float x = clamp(.5+.5*mu,0.,1.)*float(airBounce-1);
+    uint i = min(uint(x),uint(airBounce-2));
+    return mix(canopy[dayTable+i].rgb,canopy[dayTable+i+1u].rgb,x-float(i));
+}
 // The same against the day at the start.
 vec3 airDayShare(float mu) {
     if (gasScatter.w > 0.) return airDay(mu)/referenceDay.rgb;
-    return airSkyShare*airDay(mu)/airDay(standColor[4].w);
+    return airSkyShare*airDay(mu)/max(vec3(1.e-8),airDay(standColor[4].w));
 }
 vec3 airGain(vec3 p, vec3 sun) { return airSun(airHeight(p),airMu(p,sun))/airGround(sun); }
 

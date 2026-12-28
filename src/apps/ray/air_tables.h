@@ -6,7 +6,7 @@
 #include <optional>
 #include "../../parametric/land/gas.h"
 
-// A clear gas or the legacy Earth profile in two tables that field/air.glsl reads. It follows
+// A clear gas or the legacy Earth profile in three tables that field/air.glsl reads. It follows
 // Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering
 // Technique" (2020), with the constants of his published code. Ozone is taken
 // over the broad colors of a screen, or horizons seen from high up turn
@@ -14,6 +14,8 @@
 struct AirTables {
     using Vec = std::array<double, 3>;
     static constexpr int wide = 256, high = 64, bounce = 32; // as in air.glsl
+    // Last row stores diffuse light reaching the surface through the medium.
+    static constexpr size_t daylight = wide * high + bounce * bounce;
     static constexpr double radius = 6371000, top = 100000;
     std::optional<parametric::GasColumn> gas;
     double thick; // the density against the air of the Earth
@@ -24,7 +26,7 @@ struct AirTables {
     explicit AirTables(double haze, double thick = 1) : AirTables(haze, thick, std::nullopt) {}
   private:
     AirTables(double haze, double thick, std::optional<parametric::GasColumn> column)
-        : gas(column), thick(thick), haze(haze), cells(wide * high + bounce * bounce) {
+        : gas(column), thick(thick), haze(haze), cells(daylight + bounce) {
         const double H = std::sqrt(top * (2 * radius + top));
         for (int j = 0; j < high; ++j)
             for (int i = 0; i < wide; ++i) {
@@ -48,7 +50,7 @@ struct AirTables {
         for (int j = 0; j < bounce; ++j)
             for (int i = 0; i < bounce; ++i) {
                 const double h = std::max(1., top * j / (bounce - 1)), sun = 2. * i / (bounce - 1) - 1, across = std::sqrt(1 - sun * sun);
-                Vec second{}, again{};
+                Vec second{}, again{}, reflected{};
                 constexpr int side = 8, steps = 24;
                 for (int p = 0; p < side; ++p)
                     for (int q = 0; q < side; ++q) {
@@ -65,7 +67,8 @@ struct AirTables {
                         for (int k = 0; k < steps; ++k) {
                             const double a = double(k) / steps, b = double(k + 1) / steps, t = end * (a * a + b * b) / 2, dt = end * (b * b - a * a);
                             double up;
-                            const auto light = sunlight(sunAt(t, up), up);
+                            const double mus = sunAt(t, up);
+                            const auto light = sunlight(mus, up);
                             const auto lost = extinction(up), sent = scattering(up);
                             for (int c = 0; c < 3; ++c) {
                                 const double through = std::exp(-lost[c] * dt), part = left[c] * (1 - through) * sent[c] / std::max(1.e-30, lost[c]) / (side * side);
@@ -78,18 +81,25 @@ struct AirTables {
                         double up;
                         const double mus = sunAt(end, up);
                         const auto light = sunlight(mus, up);
-                        for (int c = 0; c < 3; ++c) second[c] += left[c] * light[c] * std::max(0., mus) * .1 / M_PI / (side * side);
+                        for (int c = 0; c < 3; ++c) reflected[c] += left[c] * light[c] * std::max(0., mus) * .1 / M_PI / (side * side);
                     }
-                for (int c = 0; c < 3; ++c) cells[size_t(wide) * high + j * bounce + i][c] = float(second[c] / std::max(1.e-8, 1 - again[c]));
+                for (int c = 0; c < 3; ++c) {
+                    // A volume sees both sky and ground. A patch of ground
+                    // receives the reflected part via the sky only after
+                    // another scattering event. In vacuum both terms vanish.
+                    const double total = (second[c] + reflected[c]) / std::max(1.e-8, 1 - again[c]);
+                    cells[size_t(wide) * high + j * bounce + i][c] = float(total);
+                    if (j == 0) cells[daylight + i][c] = float(second[c] + again[c] * total);
+                }
             }
     }
 
   public:
     // What the sky gives at the ground, as airDay() in air.glsl.
     double sky(double sine, int band = 1) const {
-        const double x = (.5 + .5 * sine) * (bounce - 1);
+        const double x = std::clamp(.5 + .5 * sine, 0., 1.) * (bounce - 1);
         const int i = std::min(int(x), bounce - 2);
-        const auto* row = &cells[size_t(wide) * high];
+        const auto* row = &cells[daylight];
         return (1 - x + i) * row[i][band] + (x - i) * row[i + 1][band];
     }
     // Height after t meters along a ray that starts at h and climbs by mu.
