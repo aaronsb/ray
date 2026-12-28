@@ -265,6 +265,7 @@ public:
     void navigationOverlay(bool on);
     void setMappingRequest(const QString& name);
     QJsonObject cameraReport() const;
+    QByteArray observerReport() const;
     QString renderedView() const;
     bool restoreView(const QString& token, QString& reason);
     QString whereAmI() const;

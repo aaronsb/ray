@@ -23,13 +23,8 @@ ViewerLink::ViewerLink(Viewer& source, QObject& owner) : QObject(&owner), viewer
 void ViewerLink::publish() {
     auto* w = viewer.window();
     if (!w || !w->showingScene() || socket.state() != QLocalSocket::ConnectedState || socket.bytesToWrite()) return;
-    const auto live = w->renderer()->cameraReport();
-    if (live["scene"].toString().isEmpty()) return;
-    QJsonObject pose;
-    for (auto k : {"sample","scene","frame","position","forward","up","focalLengthMm","address","navigation",
-                   "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg"})
-        if (live.contains(k)) pose[k] = live[k];
-    const auto bytes = QJsonDocument(pose).toJson(QJsonDocument::Compact);
+    const auto bytes = w->renderer()->observerReport();
+    if (bytes.isEmpty()) return;
     if (bytes != lastPose) {
         lastPose = bytes;
         socket.write("@observer " + bytes + "\n");

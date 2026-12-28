@@ -132,7 +132,14 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             if (args[0] == "restore-view") return renderer->restoreView(args[1].toString(), session.remark);
             if (args[0] == "record") return movie.command(args[1].toString(),session.remark);
             if (args[0] == "barrier") {
-                session.remark = "Ray barrier " + args[1].toString() + (renderer->travelling() ? " busy" : "");
+                const auto token = args[1].toString();
+                session.remark = "Ray barrier " + token + (renderer->travelling() ? " busy" : "");
+                // A program may need the position immediately after a move, before
+                // the next timed observer update. Keep ordinary barriers unchanged.
+                if (token.startsWith("pose-") && window.showingScene()) {
+                    const auto pose = renderer->observerReport();
+                    if (!pose.isEmpty()) session.remark += " " + QString::fromUtf8(pose);
+                }
                 return true;
             }
             if (args[0] == "cancel-export") {

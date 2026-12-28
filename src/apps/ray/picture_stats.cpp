@@ -131,12 +131,28 @@ void RayRenderer::navigationOverlay(bool on) {
     m_window->requestUpdate();
 }
 
+// Keep timed observer updates and explicit command barriers on the same contract.
+QByteArray RayRenderer::observerReport() const {
+    const auto live = cameraReport();
+    if (live["scene"].toString().isEmpty()) return {};
+    QJsonObject pose;
+    for (auto k : {"sample","scene","frame","position","forward","up","focalLengthMm","address","navigation",
+                   "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg"})
+        if (live.contains(k)) pose[k] = live[k];
+    return QJsonDocument(pose).toJson(QJsonDocument::Compact);
+}
+
 // Both the live overlay and the movie use the same lens report as whereami.
 static void drawNavigation(guides::Canvas& canvas, const QJsonObject& pose, qint64 ms, int width, int height) {
     const auto n = [](double value,int places){ return QString::number(value,'f',places); };
     const auto pad = [](qint64 value, int places){ return QString::number(value).rightJustified(places,'0'); };
     const auto time = pad(ms/3600000,2)+":"+pad(ms/60000%60,2)+":"+pad(ms/1000%60,2)+"."+pad(ms%1000,3);
     auto code = pose["address"].toString();
+    // Abbreviate only the on-screen map revision. The camera log retains its full address.
+    const auto map = code.indexOf("-map-");
+    const auto at = code.indexOf('@');
+    if (map >= 0 && at > map+30)
+        code = code.left(map+21) + "..." + code.mid(at);
     if (code.isEmpty()) {
         QStringList xyz;
         for (const auto& p : pose["position"].toArray()) xyz << QString::number(p.toDouble(),'g',7);
@@ -146,7 +162,7 @@ static void drawNavigation(guides::Canvas& canvas, const QJsonObject& pose, qint
         + (pose.contains("rollDeg") ? "  ROLL " + n(pose["rollDeg"].toDouble(),1) : QString());
     // Stable type size through changes of sign, altitude and focal length.
     const int s = canvas.scale = std::clamp((width-24)/(6*50),1,3);
-    const int columns = std::min(50,(width-24)/(6*s));
+    const int columns = std::clamp((width-24)/(6*s),1,50);
     QStringList rows;
     for (QString line : {label,code}) {
         while (line.size()>columns) {
