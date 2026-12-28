@@ -420,6 +420,29 @@ That still works with `bare`, though the loader reads all the plant files.
 
 `(ice 0.62 0.7 0.78)` in the same place freezes the sea. It keeps its level and its coasts, and has this color in place of that of water.
 
+### Static reflections on a solid layer
+
+When `ray --forms` advertises `solid-facets` under `planet`, an optional
+dielectric interface reflects the sky, clouds and sun above the diffuse color.
+For example, the following layer uses an illustrative surface roughness.
+
+```lisp
+(planet (seed 1) (sea 1) (ice .62 .70 .78) (solid-facets 1.309 .06))
+```
+
+The first number is the refractive index relative to the surrounding medium,
+from 1 to 3. The second is dimensionless RMS slope along each of two tangent
+axes, from 0.001 to 0.5. A single isotropic Gaussian slope distribution
+applies at all distances. The pass uses the same sea-level mask as a liquid
+surface. The layer stays solid for walking and collisions. It has no wave
+spectrum, buoyancy, transmission through the layer or resolved relief.
+
+This form requires ground on, positive sea coverage and `ice`. It excludes
+`sea-wind`. Without the form, the surface stays matte. For a controlled
+comparison keep the camera, exposure and sun fixed and set the index to 1,
+which gives zero Fresnel reflection. Check `terrain.solidFacets` in
+`whereami` or `site-sample` for the applied `refractiveIndex` and `rmsSlope`.
+
 ### Clear gas columns
 
 If `ray --forms` lists `gas` under `planet`, a scene can supply the optical

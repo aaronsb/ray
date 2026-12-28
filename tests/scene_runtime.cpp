@@ -929,7 +929,22 @@ int main(int argc, char** argv) {
         CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
         CHECK(described("(planet (seed 5) (sea 1))", &why).sea == 1);
         spec = described("(planet (seed 5) (landforms plates) (sea 1 water) (ice .7 .8 .9))", &why);
-        CHECK(spec.sea == 1 && spec.ice && spec.name() == "5-plates-sea1");
+        CHECK(spec.sea == 1 && spec.ice && spec.name() == "5-plates-sea1" && !spec.solidFacets);
+        {
+            const std::string layer = "(planet (seed 5) (landforms plates) (sea 1 water) (ice .7 .8 .9))";
+            const std::string optics = "(planet (solid-facets 1.309 .06))";
+            const auto solid = described(layer + optics, &why);
+            CHECK(solid.solidFacets && solid.solidFacets->ior == 1.309f && solid.solidFacets->rmsSlope == .06f);
+            CHECK(solid.name() == spec.name() && solid.ice == spec.ice && !solid.seaWind);
+            CHECK(described(layer + "(planet (solid-facets 1 .001))", &why).solidFacets);
+            CHECK(described("(planet (seed 5) (solid-facets 3 .5) (sea .6) (ice 1 1 1))", &why).solidFacets);
+            for (const auto& bad : {"1", "1 .06 0", ".99 .06", "3.1 .06", "1.2 0", "1.2 .51", "air .01"})
+                CHECK(described(layer + "(planet (solid-facets " + bad + "))", &why).seed < 0);
+            for (const auto& invalid : {layer + optics + optics, "(planet (seed 5) (sea 1))" + optics,
+                                        "(planet (seed 5) (sea 0) (ice 1 1 1))" + optics, layer + optics + "(planet (ground off))",
+                                        layer + optics + "(sea-wind (at 0 0) (toward 90) (speed 3))"})
+                CHECK(described(invalid, &why).seed < 0 && why.find("solid-facets") != std::string::npos);
+        }
         for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
                                              {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
                                              {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
@@ -945,7 +960,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas, frame and ground, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, solid-facets, thermal, air, gas, frame and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},

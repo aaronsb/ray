@@ -1818,7 +1818,7 @@ void RayRenderer::createComputePipeline() {
     QString shaderPath = shaderFile(m_field.room ? "room.spv" : "ray.spv");
     const bool lakes = m_land && !m_land->lakes.empty();
     const auto dryModule = createShaderModule(shaderPath);
-    const auto waterModule = lakes || (m_land && m_land->sea) ? createShaderModule(shaderFile("lake.spv")) : VK_NULL_HANDLE;
+    const auto waterModule = lakes || (m_land && m_land->hasSeaOptics()) ? createShaderModule(shaderFile("lake.spv")) : VK_NULL_HANDLE;
     if (waterModule) m_makingFrom.push_back(waterModule);
     const auto shaderModule = lakes ? waterModule : dryModule;
 
@@ -1962,7 +1962,7 @@ void RayRenderer::createComputePipeline() {
             m_lakeLooks = p;
         });
     }
-    if (m_land && m_land->sea) {
+    if (m_land && m_land->hasSeaOptics()) {
         DisplaySettings own = settings;
         own.onlyPass = 37;
         own.bare = true;
@@ -3279,7 +3279,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
         }
-        if (m_land && (!m_land->lakes.empty() || m_land->sea)) {
+        if (m_land && (!m_land->lakes.empty() || m_land->hasSeaOptics())) {
             const auto words = m_land->lakeWords({pc.camPosX, pc.camPosY, pc.camPosZ});
             updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
             if (m_lakePicture) clearLakePicture(cmdBuf);

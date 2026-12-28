@@ -15,7 +15,7 @@ inline constexpr const char* sceneForms[] = {
     "floor", "gaussians", "include planet/bare.inc", "instance", "lake", "lamp", "land", "let", "light",
     "material liquid density tension ior",
     "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
-    "planet seed landforms height-map radius sea sea-full snow bare ice thermal air gas ground frame-canonical weather cover cover-zero substance",
+    "planet seed landforms height-map radius sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical weather cover cover-zero substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sea-wind at offset toward speed",
     "sun azimuth elevation direction toward color intensity radius ambient haze",

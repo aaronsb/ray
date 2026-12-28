@@ -54,6 +54,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         QElapsedTimer spent;
         spent.start();
         if (ball->gas) gas.emplace(*ball->gas);
+        solidFacets = ball->solidFacets;
         planet.emplace(planetOf(*ball));
         radiusExplicit = ball->radiusM.has_value();
         const Vec home = planet->home();
@@ -1450,6 +1451,15 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         std::copy(std::begin(wind), std::end(wind), to + 12);
         const float rest[] = {float(seaWaves.alongRest), float(seaWaves.acrossRest), float(seaWaves.list.size()), 0};
         std::copy(std::begin(rest), std::end(rest), to + 16);
+    } else if (solidFacets) {
+        // The same facet pass can reflect a solid interface. No waves or
+        // liquid properties. The unresolved slope variance is constant at
+        // all distances, in both the near and far slots of sea.glsl.
+        to[7] = solidFacets->ior;
+        to[11] = float(planet->seaLevel());
+        to[12] = 1; // unit tangent, arbitrary for an isotropic distribution
+        const float variance = solidFacets->rmsSlope * solidFacets->rmsSlope;
+        to[14] = to[15] = to[16] = to[17] = variance;
     }
     to += 20;
     for (const auto* list : {&waves.list, &seaWaves.list}) {

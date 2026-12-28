@@ -98,6 +98,8 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         out["seaFraction"] = planet->seaFraction();
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
+        if (solidFacets)
+            out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
     const auto toward = primaryToward();

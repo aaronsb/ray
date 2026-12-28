@@ -373,6 +373,8 @@ public:
             for (const auto& d : data.distant)
                 if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))
                     throw std::runtime_error("distant " + d.name + " would touch the planet. Its place counts in meters from the center of the planet");
+            if (spec.solidFacets && (!data.ground || !spec.ice || !(spec.sea > 0) || spec.seaWind))
+                throw std::runtime_error("solid-facets needs ground on, ice, a positive sea share and no sea-wind");
             if (data.planetSpec.gas && (loader.planetKeys_.count("air") || !data.ground || data.cloudCover != 0))
                 throw std::runtime_error("gas needs ground and (cover 0) and replaces the air field");
             if (data.planetSpec.thermal && (!data.ground || data.air != 0 || data.planetSpec.sea != 0 || !data.planetSpec.lakes.empty()))
@@ -915,7 +917,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (thermal base normal), (air density), (gas ...) (frame canonical) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (bare r g b), (ice r g b), (solid-facets index rms-slope), (thermal base normal), (air density), (gas ...) (frame canonical) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "radius") spec.radiusM = int(number(p, "planet radius in metres", 100000, 20000000, true));
@@ -976,6 +978,11 @@ public:
                 } catch (const std::exception& e) {
                     refuse(p, path + ": " + e.what());
                 }
+            } else if (key == "solid-facets") {
+                PhysicsScene::arity(p, 2);
+                spec.solidFacets = PlanetSpec::SolidFacets{
+                    float(PhysicsScene::number(p[1], 1, 3, "solid-facets index")),
+                    float(PhysicsScene::number(p[2], .001, .5, "solid-facets RMS slope"))};
             } else if (key == "bare" || key == "ice") {
                 const std::string what = (key == "bare" ? "bare, the color of ground without plants," : "ice, the color of a frozen sea,") + std::string(" takes red, green and blue from 0 to 1");
                 if (p.size() != 4) refuse(p, what);
@@ -1024,7 +1031,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, thermal, air, gas, frame and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, bare, ice, solid-facets, thermal, air, gas, frame and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

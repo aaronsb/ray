@@ -98,6 +98,10 @@ struct PlanetSpec {
         double toward = 0, speed = 0; // clockwise from north, metres per second
     };
     std::optional<SeaWind> seaWind;
+    struct SolidFacets {
+        float ior, rmsSlope; // isotropic RMS slope along each tangent axis, dimensionless
+    };
+    std::optional<SolidFacets> solidFacets; // optics only, at the level of the frozen sea
     struct Thermal { float base, normal; }; // absorbed W/m², constant and additional at normal incidence
     std::optional<Thermal> thermal;
     std::optional<GasColumn> gas;
