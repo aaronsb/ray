@@ -32,6 +32,8 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
                                const QString& scenePath, std::unique_ptr<parametric::SceneData> scene)
     : m_window(window), m_presentation(PresentationProbe::create(window)), m_scene(std::move(scene)), m_scenePath(scenePath)
 {
+    static std::atomic<qint64> serial = 0;
+    m_sceneSerial = ++serial;
 }
 
 void RayRenderer::initResources() {
@@ -555,6 +557,7 @@ void RayRenderer::initSwapChainResources() {
 }
 
 void RayRenderer::releaseSwapChainResources() {
+    finishEpoch(false); // the device has drained, including any preview fence
     m_submitted.reset();
     m_bodyShaders.inFlight = 0; // Qt has drained the old swap chain.
     releaseSplatPassImages();
@@ -951,6 +954,8 @@ void RayRenderer::startNextFrame() {
         }
     }
 
+    const bool preview = m_epochSun && !m_epochFence;
+    if (preview) applyEpoch(m_window->currentCommandBuffer());
     adoptSplats();
     if (m_land) {
         if (!m_landStarted) m_landStarted = showLevels(true) || !m_ground;
@@ -1099,6 +1104,7 @@ void RayRenderer::startNextFrame() {
         m_submitted = submitted;
     else
         m_submitted.reset();
+    if (preview && m_epochSun) fenceEpoch();
     if (m_timeFirstSubmit && m_submitted) {
         m_timeFirstSubmit = false;
         shaderTiming::event("submitted", 0);

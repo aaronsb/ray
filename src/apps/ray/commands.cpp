@@ -157,6 +157,11 @@ const std::vector<Command>& table() {
          {}, "view-sample"},
         {"restore-view", "view", "Restore camera", "Apply a rendered camera sample in this scene, encoded as URL-safe base64.",
          {word("TOKEN")}, "restore-view TOKEN"},
+        {"epoch-sun", "view", "Preview primary light", "Preview a world-space sun and anchored waves at an explicit epoch.",
+         {number("REQUEST",1,9007199254740991.),number("SCENE",1,9007199254740991.),number("FROM",-1e12,1e12),number("TO",-1e12,1e12),
+          number("X"),number("Y"),number("Z"),number("R",0,1e6),number("G",0,1e6),number("B",0,1e6),
+          number("INTENSITY",0,1e6),number("AMBIENT",0,1e6),number("RADIUS",0,90)},
+         "epoch-sun 1 1 0 60 0 0 1 1 1 1 2 0.15 0.27"},
         {"site-sample", "view", "Terrain sample", "Read camera and five terrain heights within 100 m below the observer as JSON.",
          {}, "site-sample"},
         {"highlight", "view", "Highlight a body", "Select a named distant body without moving. Omit the name to clear.",
@@ -364,6 +369,8 @@ QString refusal(const QJsonArray& args) {
         if (a.wrong)
             if (const auto why = a.wrong(v.toString()); !why.isEmpty()) return why;
     }
+    if (name == "epoch-sun" && (args[1].toInteger() < 1 || args[2].toInteger() < 1))
+        return "The request and scene serial must be whole numbers.";
     return {};
 }
 

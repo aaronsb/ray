@@ -119,6 +119,7 @@ struct RayRenderer::LiveLand {
     // Where the camera is on a planet, and a jump to another place with the next
     // frame. False when the scene has to stay where it is. The remark says why, or
     // what to know about the place.
+    bool movingToPlace() const { return going.has_value(); }
     bool movable() const; // the origin can follow the camera
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;

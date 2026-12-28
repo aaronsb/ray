@@ -20,7 +20,9 @@ namespace distant { struct Surface; }
 #include "gait.h"
 #include "walker.h"
 #include <QJsonArray>
+#include <QDeadlineTimer>
 #include <QSet>
+#include <QJsonObject>
 #include <QtMath>
 #include <array>
 #include <QVector3D>
@@ -271,6 +273,7 @@ public:
     QJsonObject cameraReport() const;
     QByteArray observerReport() const;
     QString renderedView() const;
+    bool queueEpoch(const QJsonArray& args, int patience, QString& reason);
     bool restoreView(const QString& token, QString& reason);
     QString whereAmI() const;
     QString siteSample() const;
@@ -339,7 +342,21 @@ private:
     QJsonObject describeView(const CameraSample&, bool rendered) const;
     std::optional<CameraSample> m_submitted, m_restore;
     void applyView(VkCommandBuffer cmd);
-    std::optional<double> m_epochSeconds; // fixed in the loaded scene
+    qint64 m_sceneSerial;
+    std::optional<double> m_epochSeconds, m_sceneEpochSeconds; // the latter only during preview
+    struct EpochSun {
+        qint64 id;
+        double seconds;
+        parametric::SunLight sun;
+        QDeadlineTimer deadline;
+        QJsonObject view;
+    };
+    std::optional<EpochSun> m_epochSun;
+    VkFence m_epochFence = VK_NULL_HANDLE;
+    QTimer m_epochPoll;
+    void applyEpoch(VkCommandBuffer cmd);
+    void fenceEpoch();
+    void finishEpoch(bool ok);
     double m_trackTime = 0;
     bool m_tracksPaused = false, m_seeking = false;
     void applyCamera(const parametric::SceneCamera& camera);
@@ -992,6 +1009,7 @@ signals:
     void walkChanged(bool on);
     void arrived(); // where goto has sent the camera
     void viewRestored(bool completed);
+    void epochApplied(qint64 request, const QJsonObject& view);
     void closeRequested();
 
 public slots:

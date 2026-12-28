@@ -140,6 +140,16 @@ int document(const QString& path, bool write) {
 int main(int argc, char** argv) {
     if (argc > 2) return document(argv[1], true);
 
+    const QJsonArray epoch{"epoch-sun", 9007199254740991LL, 4294967297LL, -1e12, 1e12, 0, 0, 1, 1, .8, .7, 2, 0, 90};
+    CHECK(refusal(epoch).isEmpty());
+    for (const auto& [i,bad] : std::map<int,double>{{1,1.25},{2,0},{3,-1e12-1},{4,1e12+1},{8,-.01},{11,1e6+1},{12,-1},{13,90.01}}) {
+        auto args = epoch;
+        args[i] = bad;
+        CHECK(!refusal(args).isEmpty());
+    }
+    auto shortEpoch = epoch;
+    shortEpoch.removeLast();
+    CHECK(!refusal(shortEpoch).isEmpty());
     // Accepted and refused as ever. All short forms of these values, then long
     // ones by chance, made of values that some command takes.
     {
@@ -352,7 +362,7 @@ int main(int argc, char** argv) {
         }
         for (int width : {40, 80, 100})
             for (const auto& text : {everything(width), help("help", width), help("help exposure", width)})
-                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")));
+                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride") || line == "  " + usage(get("pose")) || line == "  " + usage(get("epoch-sun")));
     }
 
     // The block of keys

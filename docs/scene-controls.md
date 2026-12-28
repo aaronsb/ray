@@ -245,6 +245,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `whereami` | `["whereami"]` | Print the live camera frame, position, orientation, field of view and lens as JSON. |
 | `view-sample` | `["view-sample"]` | Print the camera of the last completed render as JSON. |
 | `restore-view TOKEN` | `["restore-view","TOKEN"]` | Apply a rendered camera sample in this scene, encoded as URL-safe base64. |
+| `epoch-sun REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS` | `["epoch-sun",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27]` | Preview a world-space sun and anchored waves at an explicit epoch. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
@@ -533,6 +534,45 @@ position while the local collision mesh loads. You can look around at
 once. If you start moving or the mesh takes over half a second, the
 coarse ground estimate supports the walker until the mesh arrives.
 Flight and standalone geometry skip this wait.
+
+### Preview the primary light at another time
+
+Read `sceneSerial` and `epochSeconds` from `whereami` or `view-sample`.
+Use `epoch-sun` for an already rendered planet with ground, an explicit
+`(epoch SECONDS)` and a `(sun (toward X Y Z) ...)`. A scene with a second
+directional source or animated lights requires a reload. Wait for travel,
+restoration and exports to finish. An initial probe may reuse the same time.
+
+```json
+["epoch-sun",41,7,120,180,0,0,1,1,0.8,0.7,2,0.15,0.27]
+```
+
+Request 41 updates scene 7 from 120 to 180 seconds. The remaining values
+give the unit vector toward the sun in world axes (length tolerance 1e−5),
+linear RGB, intensity, ambient and angular radius in degrees. Request and
+scene IDs are positive integers up to 2⁵³−1. Use a new request ID each time.
+Scene serials are local to a single Ray process and change on every reload.
+
+A line starting with `Ray epoch ` contains a JSON object with `requestId`,
+`ok` and either a rendered `view` or a failure `reason`. Malformed commands
+use the usual rejection on stderr. A mismatched scene or previous epoch
+is rejected before applying anything. The next pipe command waits for the
+preview receipt. Ray places a fence after the first updated frame and polls
+it every 4 ms while drawing continues. Completion means the graphics queue
+finished that frame. Presentation and shadow refinement can happen later.
+After a timeout, read the current state before retrying.
+
+The preview updates only the primary light and the phase of anchored waves.
+Distant positions, thermal coefficients, haze and other descriptors retain
+their original scene values. Thermal incidence follows the new direction.
+The track and wind clocks continue independently. Live and rendered samples
+carry `epochScope` of `primary-light-preview`, the original `sceneEpochSeconds`
+and the preview `epochSeconds`. In `terrain`, inspect `primaryTowardWorld`,
+`primaryColor`, `primaryIntensity`, `primaryAmbient`, `primaryRadiusDeg` and,
+when applicable, `waveTimeSeconds`. Reload a freshly resolved scene at the
+desired epoch before saving or analyzing that instant.
+
+### Observer updates
 
 For a direct window with `--control-stdin`, a host may opt into
 `SPLATIVERSE_FINAL_SAMPLE=1`. An ordinary window close then prints

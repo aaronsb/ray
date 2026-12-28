@@ -93,6 +93,10 @@ RayRenderer::LiveLand::Vec RayRenderer::LiveLand::primaryToward() const {
 QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     QJsonObject out{{"gravityMps2",gravity}};
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
+    if (r.m_sceneEpochSeconds) {
+        out["sceneEpochSeconds"] = *r.m_sceneEpochSeconds;
+        out["epochScope"] = "primary-light-preview";
+    }
     if (planet) {
         out["referenceRadiusM"] = planet->referenceRadius();
         out["radiusExplicit"] = radiusExplicit;
@@ -108,6 +112,11 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
     const bool enabled = r.m_lights.sun.intensity >= .001f;
     out["primaryTowardWorld"] = direction;
     out["primaryEnabled"] = enabled;
+    const auto& sun = r.m_lights.sun;
+    out["primaryColor"] = QJsonArray{sun.r, sun.g, sun.b};
+    out["primaryIntensity"] = sun.intensity;
+    out["primaryAmbient"] = sun.ambient;
+    out["primaryRadiusDeg"] = sun.angularRadius;
     if (const auto& extra = r.m_lights.directional) {
         // The logical slots stay fixed if the scene also contains point lights.
         const auto entry = [&](int slot, const parametric::Light& light, bool on, const char* shadow) {
@@ -194,7 +203,12 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
         {"aperture",v.aperture}, {"focusDistance",v.focus}, {"exposureStops",v.exposure},
         {"navigation",v.journey ? "journey" : v.walking ? (v.flying ? "flight" : "walk") : "camera"}};
+    result["sceneSerial"] = m_sceneSerial;
     if (m_epochSeconds) result["epochSeconds"] = *m_epochSeconds;
+    if (m_sceneEpochSeconds) {
+        result["sceneEpochSeconds"] = *m_sceneEpochSeconds;
+        result["epochScope"] = "primary-light-preview";
+    }
     if (rendered) {
         result["timeSeconds"] = v.seconds;
         result["paused"] = v.paused;
@@ -246,7 +260,8 @@ QByteArray RayRenderer::observerReport() const {
     const auto live = cameraReport();
     if (live["scene"].toString().isEmpty()) return {};
     QJsonObject pose;
-    for (auto k : {"sample","scene","frame","epochSeconds","position","forward","up","focalLengthMm","address","navigation",
+    for (auto k : {"sample","scene","sceneSerial","frame","epochSeconds","sceneEpochSeconds","epochScope",
+                   "position","forward","up","focalLengthMm","address","navigation",
                    "cartesian","body","bodyCenter","bodyRadius","metresPerUnit",
                    "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];

@@ -65,6 +65,8 @@ class SceneSession : public QMainWindow {
     QString run(const QString& line);
     void ready();
     void viewRestored(bool completed);
+    void awaitEpoch(qint64 request);
+    void epochApplied(qint64 request, const QJsonObject& view);
     void arrived(); // where goto has sent the camera
     std::function<int()> columns; // of the terminal, for lists
     int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
@@ -176,6 +178,8 @@ class SceneSession : public QMainWindow {
     QSize windowed; // the last size of the bare window that was neither maximized nor full screen
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
+    QTimer* epochTimer = nullptr;
+    qint64 epochRequest = 0;
     QTimer* arrival = nullptr; // runs while others wait for the end of a goto
     QTimer* later = nullptr;   // runs while a wish for another scene waits
     std::function<void()> postponed;

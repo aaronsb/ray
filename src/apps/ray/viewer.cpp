@@ -1,4 +1,5 @@
 #include "viewer.h"
+#include <QJsonDocument>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLayout>
@@ -128,6 +129,17 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 if (!session.remark.isEmpty()) return true;
                 session.remark = "No rendered view.";
                 return false;
+            }
+            if (args[0] == "epoch-sun") {
+                const auto id = args[1].toInteger();
+                QString reason;
+                if (renderer->queueEpoch(args, session.patience, reason))
+                    session.awaitEpoch(id);
+                else {
+                    QJsonObject result{{"requestId",id},{"ok",false},{"reason",reason}};
+                    session.remark = "Ray epoch " + QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+                }
+                return true;
             }
             if (args[0] == "restore-view") return renderer->restoreView(args[1].toString(), session.remark);
             if (args[0] == "record") return movie.command(args[1].toString(),session.remark);
@@ -328,6 +340,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             session.ready();
         });
         // The frame that arrives is still being recorded.
+        QObject::connect(&window, &RayWindow::epochApplied, &session, &SceneSession::epochApplied, Qt::QueuedConnection);
         QObject::connect(&window, &RayWindow::viewRestored, &session, &SceneSession::viewRestored, Qt::QueuedConnection);
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (!embed) return owner; // the session shows it

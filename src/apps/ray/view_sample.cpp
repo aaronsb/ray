@@ -166,3 +166,99 @@ void RayRenderer::applyView(VkCommandBuffer cmd) {
     }
     markCameraMotion();
 }
+
+// The caller supplies only the primary direction and radiometry. Distant
+// descriptors and surface coefficients remain those of the loaded scene.
+bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason) {
+    const auto refuse = [&](const char* why) { reason = QString::fromLatin1(why); return false; };
+    if (a[2].toInteger() != m_sceneSerial || !static_cast<RayWindow*>(m_window)->showingScene())
+        return refuse("Scene changed.");
+    if (!m_epochSeconds || !m_land || !m_ground || !m_land->planet || !m_lights.sun.ofPlanet)
+        return refuse("A ground scene with an explicit epoch and world-space sun is required.");
+    if (a[3].toDouble() != *m_epochSeconds) return refuse("Scene epoch changed.");
+    if (m_lights.directional || (m_scene && (m_scene->animated.count("sun") || m_scene->animated.count("light"))))
+        return refuse("Other directional lights and light tracks require a scene reload.");
+    if (m_epochSun || m_restore || travelling() || m_land->movingToPlace() || exporting() || m_capturePending ||
+        m_bakeView || !m_submitted || !m_window->isValid() || !m_window->isExposed())
+        return refuse("Wait for a visible, idle scene.");
+    const double length = std::hypot(a[5].toDouble(), a[6].toDouble(), a[7].toDouble());
+    if (!std::isfinite(length) || std::abs(length - 1.) > 1e-5)
+        return refuse("The solar direction must be a unit vector.");
+    auto sun = m_lights.sun;
+    for (int i = 0; i < 3; ++i) sun.toward[i] = a[5+i].toDouble() / length;
+    sun.r = a[8].toDouble();
+    sun.g = a[9].toDouble();
+    sun.b = a[10].toDouble();
+    sun.intensity = a[11].toDouble();
+    sun.ambient = a[12].toDouble();
+    sun.angularRadius = a[13].toDouble();
+    m_epochSun = EpochSun{a[1].toInteger(), a[4].toDouble(), sun, QDeadlineTimer(patience,Qt::PreciseTimer), {}};
+    expectChange();
+    return true;
+}
+
+void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
+    if (m_epochSun->deadline.hasExpired() || m_restore || travelling() || m_land->movingToPlace() ||
+        m_capturePending || exporting() || m_bakeView)
+        return finishEpoch(false);
+
+    if (!m_sceneEpochSeconds) m_sceneEpochSeconds = m_epochSeconds;
+    m_epochSeconds = m_epochSun->seconds; // also read by the anchored sea packet on this frame
+    const auto& old = m_lights.sun;
+    const auto& sun = m_epochSun->sun;
+    if (std::equal(std::begin(old.toward),std::end(old.toward),sun.toward) &&
+        old.r == sun.r && old.g == sun.g && old.b == sun.b && old.intensity == sun.intensity &&
+        old.ambient == sun.ambient && old.angularRadius == sun.angularRadius) return;
+    m_lights.sun = sun;
+    m_land->sunFromStart();
+    uploadLights(cmd);
+    // As for a lighting track, keep geometry resident. The land compares
+    // the new direction with its cached shadows and cloud maps each frame.
+    if (!m_field.clear) {
+        m_field.follow = true;
+        m_field.remembered = false;
+        m_memoryRest = 0;
+    }
+    m_sheetBands = 0;
+    m_causticsNeedUpdate = true;
+    if (m_causticsActive) updateCausticGridBounds();
+    m_shadowReset = true;
+    markCameraMotion();
+}
+
+// Qt owns the submission fence. Append a zero-work fence on the same
+// graphics queue after frameReady and keep that frame's exact sample.
+// Later frames may continue rendering without blocking the event loop.
+void RayRenderer::fenceEpoch() {
+    if (!m_submitted) return finishEpoch(false);
+    VkFenceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkFence fence;
+    if (m_devFuncs->vkCreateFence(m_window->device(), &info, nullptr, &fence) != VK_SUCCESS)
+        return finishEpoch(false);
+    m_epochFence = fence;
+    if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 0, nullptr, fence) != VK_SUCCESS)
+        return finishEpoch(false);
+    m_epochSun->view = describeView(*m_submitted, true);
+    reportDistant(m_epochSun->view);
+    if (!m_epochPoll.interval()) {
+        m_epochPoll.setInterval(4);
+        m_epochPoll.callOnTimeout(m_window, [this] {
+            const auto status = m_devFuncs->vkGetFenceStatus(m_window->device(),m_epochFence);
+            if (status != VK_NOT_READY) finishEpoch(status == VK_SUCCESS);
+        });
+    }
+    m_epochPoll.start();
+}
+
+void RayRenderer::finishEpoch(bool ok) {
+    if (!m_epochSun) return;
+    if (m_epochFence) {
+        m_epochPoll.stop();
+        m_devFuncs->vkDestroyFence(m_window->device(),m_epochFence,nullptr);
+        m_epochFence = VK_NULL_HANDLE;
+    }
+    const auto pending = std::move(*m_epochSun);
+    m_epochSun.reset();
+    emit static_cast<RayWindow*>(m_window)->epochApplied(pending.id, ok ? pending.view : QJsonObject{});
+}

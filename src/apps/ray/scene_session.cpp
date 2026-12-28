@@ -13,6 +13,7 @@
 #include <QGroupBox>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
@@ -308,6 +309,7 @@ QString SceneSession::run(const QString& line) {
 }
 
 bool SceneSession::command(const QJsonArray& args) {
+    if (epochRequest) return refuse(tr("Waiting for the primary light preview."));
     if (!accepting) return refuse(tr("The scene is not ready yet. Try again when it shows."));
     if (const auto why = commands::refusal(args); !why.isEmpty()) return refuse(why);
     const auto op = args[0].toString();
@@ -385,7 +387,30 @@ bool SceneSession::command(const QJsonArray& args) {
 }
 
 bool SceneSession::arriving() const { return arrival && arrival->isActive(); }
-bool SceneSession::waiting() const { return arriving() || (window && !accepting); }
+bool SceneSession::waiting() const { return epochRequest || arriving() || (window && !accepting); }
+
+void SceneSession::awaitEpoch(qint64 request) {
+    if (!epochTimer) {
+        epochTimer = new QTimer(this);
+        epochTimer->setTimerType(Qt::PreciseTimer);
+        epochTimer->setSingleShot(true);
+        epochTimer->callOnTimeout([this] { epochApplied(epochRequest, {}); });
+    }
+    epochRequest = request;
+    if (input) input->setEnabled(false);
+    epochTimer->start(patience);
+}
+
+void SceneSession::epochApplied(qint64 request, const QJsonObject& view) {
+    if (!epochRequest || request != epochRequest) return;
+    epochTimer->stop();
+    epochRequest = 0;
+    QJsonObject result{{"requestId", request}, {"ok", !view.isEmpty()}};
+    if (view.isEmpty()) result["reason"] = "No completed preview frame. Check the current scene before retrying.";
+    else result["view"] = view;
+    say("Ray epoch " + QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)));
+    resumeInput();
+}
 
 void SceneSession::viewRestored(bool completed) {
     if (completed) say("Ray restored view");

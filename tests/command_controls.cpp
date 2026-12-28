@@ -9,6 +9,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QLabel>
 #include <QListWidget>
@@ -286,5 +287,24 @@ int main(int argc, char** argv) {
     sent.clear();
     refusing = false, scripted.patience = 50;
     CHECK(tell("[\"goto\",\"1,2,3\"]\n[\"turn\",50]\n") && until(2, 2000) == 2);
+    // A preview waits for its exact request. A move, a different fence
+    // or a late receipt after timeout cannot drain the pipe twice.
+    QStringList replies;
+    scripted.told = [&](const QString& text) { replies << text; };
+    sent.clear();
+    scripted.patience = 3000;
+    scripted.awaitEpoch(19);
+    CHECK(tell("[\"turn\",30]\n") && until(1, 50) == 0);
+    scripted.arrived();
+    scripted.epochApplied(18, {});
+    CHECK(scripted.waiting() && replies.isEmpty() && sent.empty());
+    scripted.epochApplied(19, {{"epochSeconds", 23}});
+    CHECK(until(1, 1000) == 1 && !scripted.waiting());
+    CHECK(replies.size() == 1 && replies[0].startsWith("Ray epoch ") && replies[0].contains("\"epochSeconds\":23"));
+    scripted.patience = 30;
+    scripted.awaitEpoch(20);
+    CHECK(tell("[\"turn\",60]\n") && until(2, 1000) == 2);
+    scripted.epochApplied(20, {{"epochSeconds", 40}});
+    CHECK(replies.size() == 2 && replies[1].contains("\"ok\":false") && replies[1].contains("\"requestId\":20"));
     return 0;
 }
