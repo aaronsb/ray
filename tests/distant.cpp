@@ -1,10 +1,12 @@
 // Balls and lights beyond the planet: where they stand in the picture, how large
 // and how bright they are. The light is worked out by the shader's own file.
 #include "../src/apps/ray/distant.h"
+#include "../src/apps/ray/distant_report.h"
 #include "../src/apps/ray/air_tables.h"
 #include "../src/apps/ray/standpoint.h"
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
+#include <QJsonDocument>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -111,6 +113,46 @@ static bool refused(const std::string& text, const std::string& folder, const st
 }
 
 int main(int count, char** argument) {
+    {
+        // The focus may follow the reporting limit. The picture bytes include
+        // alpha but exclude scanline padding, metadata and the file name.
+        std::vector<Distant> bodies(20);
+        for (size_t i=0; i<bodies.size(); ++i) bodies[i].name = std::to_string(i);
+        auto& focus = bodies.back();
+        focus.at = {1e14, -2, 3}, focus.radius = 1234.25, focus.focus = 1000;
+        focus.axis = {1,0,0}, focus.turn = -distant::pi/3;
+        bodies[0].picture = "private/other.png";
+        focus.picture = "private/path.png";
+        std::vector<distant::Surface> maps(bodies.size());
+        uchar bytes[]{0,1,2,3,4,5,6,7,99,99,99,99,8,9,10,11,12,13,14,15,99,99,99,99};
+        auto& map = maps.back();
+        map.color = 5, map.relief = 6, map.range = .125f;
+        map.identify(QImage(bytes,2,2,12,QImage::Format_RGBA8888));
+        const auto report = distant::report(bodies,maps);
+        const auto items = report["spheres"].toArray();
+        const auto first = items[0].toObject();
+        check(items.size() == 16 && report["count"] == 20 && items[15]["id"] == "14",
+              "bounded report in stable order",items.size());
+        check(first["id"] == "19" && report["focusId"] == first["id"] && report["metresPerUnit"] == 1000 &&
+              first["center"].toArray() == QJsonArray{1e14,-2,3} && first["radius"] == 1234.25 &&
+              first["axis"].toArray() == QJsonArray{1,0,0} && std::abs(first["turnDeg"].toDouble()+60) < 1e-9,
+              "focus survives truncation with its actual pose and scale",0);
+        const auto picture = first["picture"].toObject();
+        check(picture["status"] == "loaded" && picture["width"] == 2 && picture["height"] == 2 &&
+              picture["rgbaSha256"] == "be45cb2605bf36bebde684841a28f0fd43c69850a3dce5fedba69928ee3a8991" &&
+              picture["reliefApplied"].toBool() && picture["reliefRange"] == .125 &&
+              !QJsonDocument(report).toJson().contains("private"), "decoded RGBA8 digest and relief",0);
+        check(items[1]["picture"]["status"] == "unloaded" && items[2]["picture"]["status"] == "absent",
+              "missing and omitted pictures differ",0);
+        maps[0] = map;
+        maps[0].relief = 0;
+        focus.focus = 0;
+        const auto plain = distant::report(bodies,maps);
+        const auto color = plain["spheres"][0]["picture"].toObject();
+        check(!plain.contains("metresPerUnit") && !plain.contains("focusId") &&
+              color["status"] == "loaded" && !color["reliefApplied"].toBool() && !color.contains("reliefRange"),
+              "colour only and no supplied scale",0);
+    }
     {
         const guides::View view{{0,0,0},{0,0,-1},{0,1,0},800,600,500,10,false};
         const auto p = view.project({1,2,-10});

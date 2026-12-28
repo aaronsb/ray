@@ -342,7 +342,9 @@ QString RayRenderer::siteSample() const {
 }
 
 QString RayRenderer::whereAmI() const {
-    return QString::fromUtf8(QJsonDocument(cameraReport()).toJson(QJsonDocument::Compact));
+    auto sample = cameraReport();
+    reportDistant(sample);
+    return QString::fromUtf8(QJsonDocument(sample).toJson(QJsonDocument::Compact));
 }
 
 bool RayRenderer::standpoint(bool on) {

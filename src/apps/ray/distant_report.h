@@ -1,0 +1,66 @@
+#pragma once
+
+#include "../../parametric/scene/distant.h"
+#include <QCryptographicHash>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
+
+namespace distant {
+struct Surface {
+    uint32_t color = 0, relief = 0; // texture indices, zero when unavailable
+    float range = 0;
+    int width = 0, height = 0;
+    QByteArray digest;
+
+    // The same RGBA8 rows that feed colour and relief, before compression.
+    // Exclude any scanline padding. Shared pictures are identified once.
+    void identify(const QImage& rgba) {
+        Q_ASSERT(rgba.format() == QImage::Format_RGBA8888);
+        width = rgba.width(), height = rgba.height();
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (int y = 0; y < height; ++y)
+            hash.addData(QByteArrayView(reinterpret_cast<const char*>(rgba.constScanLine(y)), qsizetype(width)*4));
+        digest = hash.result().toHex();
+    }
+};
+
+// Keep the explicit focus even when it comes after many siblings. Scene
+// order otherwise stays stable through camera movement and culling.
+inline std::vector<size_t> reportOrder(const std::vector<parametric::Distant>& bodies) {
+    std::vector<size_t> order;
+    for (size_t i = 0; i < bodies.size(); ++i)
+        if (bodies[i].focus > 0) {
+            order.push_back(i);
+            break;
+        }
+    for (size_t i = 0; i < bodies.size() && order.size() < 16; ++i)
+        if (!bodies[i].focus) order.push_back(i);
+    return order;
+}
+
+inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const std::vector<Surface>& maps) {
+    const auto xyz = [](const auto& v) { return QJsonArray{v[0],v[1],v[2]}; };
+    QJsonObject result{{"count",qint64(bodies.size())},{"units","scene"}};
+    QJsonArray spheres;
+    for (size_t i : reportOrder(bodies)) {
+        const auto& b = bodies[i];
+        const auto id = QString::fromStdString(b.name);
+        if (b.focus > 0) {
+            result["focusId"] = id;
+            result["metresPerUnit"] = b.focus;
+        }
+        QJsonObject picture{{"status",b.picture.empty() ? "absent" : "unloaded"}};
+        if (i < maps.size() && maps[i].color) {
+            const auto& map = maps[i];
+            picture = {{"status","loaded"},{"width",map.width},{"height",map.height},
+                       {"rgbaSha256",QString::fromLatin1(map.digest)},{"reliefApplied",bool(map.relief)}};
+            if (map.relief) picture["reliefRange"] = map.range;
+        }
+        spheres.append(QJsonObject{{"id",id},{"center",xyz(b.at)},{"radius",b.radius},
+                                   {"axis",xyz(b.axis)},{"turnDeg",b.turn*(180./M_PI)},{"picture",picture}});
+    }
+    result["spheres"] = spheres;
+    return result;
+}
+} // namespace distant

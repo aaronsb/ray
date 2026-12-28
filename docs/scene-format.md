@@ -576,6 +576,26 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
 
+Use `whereami` or `view-sample` to inspect the distant spheres in the
+loaded scene. The `distant` object appears when the scene has any spheres.
+`count` covers all of them. `spheres` lists up to 16, the explicit focus
+first and then the others in scene order. This reports loaded inputs,
+including objects outside the field of view. Per-frame logs omit this list.
+
+Each sphere has an `id`, world `center`, `radius`, unit `axis` and eastward
+`turnDeg`. Coordinates and radii use scene units. An explicit `focus` adds
+`distant.focusId` and `distant.metresPerUnit`. Multiply `radius` by that
+scale for the physical radius. A scene may omit the scale.
+
+`picture.status` is `absent` for a plain sphere, `unloaded` for a requested
+map that Ray could not use, and `loaded` for an accepted colour map. Loaded
+pictures include `width`, `height` and `rgbaSha256`. The lowercase SHA-256
+covers decoded RGBA8 pixels in row order from top left, before texture
+compression, without padding, metadata or filenames. For example, compute
+`hashlib.sha256(image.convert("RGBA").tobytes()).hexdigest()` on the same
+decoded image in Pillow. `reliefApplied` says whether the separate relief
+texture was accepted, in which case `reliefRange` gives its range in radii.
+
 A distant surface can also supply relief. A PNG with the text key
 `radiusHeightRange` uses RGB for colour and straight alpha for a linear
 height field. The value is the height span divided by the sphere radius,

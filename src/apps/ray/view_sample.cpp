@@ -12,7 +12,9 @@ QString RayRenderer::renderedView() const {
     if (!m_submitted || m_submitted->frame != m_totalFrames || !m_window->isValid() ||
         m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) != VK_SUCCESS)
         return {};
-    return QString::fromUtf8(QJsonDocument(describeView(*m_submitted, true)).toJson(QJsonDocument::Compact));
+    auto sample = describeView(*m_submitted, true);
+    reportDistant(sample);
+    return QString::fromUtf8(QJsonDocument(sample).toJson(QJsonDocument::Compact));
 }
 
 namespace {

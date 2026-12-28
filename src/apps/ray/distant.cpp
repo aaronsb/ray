@@ -2,6 +2,7 @@
 // without such things makes neither the shader nor the buffer, and a frame that
 // sees none of them has no such pass.
 #include "distant.h"
+#include "distant_report.h"
 #include "live_land.h"
 #include "ray_renderer.h"
 #include "show.h"
@@ -11,7 +12,7 @@
 struct RayRenderer::DistantSky {
     std::vector<parametric::Distant> bodies;
     parametric::FarLights lights;
-    std::vector<DistantMap> pictures;
+    std::vector<distant::Surface> pictures;
     std::vector<uint32_t> strips; // of each body
     uint32_t firstLight = 0;                // row in distantData
     VkBuffer buffer{};
@@ -27,11 +28,14 @@ void RayRenderer::takeDistant(parametric::SceneData& scene) {
     if (scene.farLights) m_distant->lights = std::move(*scene.farLights);
 }
 
-std::vector<QString> RayRenderer::distantPictures() const {
-    std::vector<QString> out;
-    if (m_distant)
-        for (const auto& b : m_distant->bodies) out.push_back(QString::fromStdString(b.picture));
-    return out;
+const std::vector<parametric::Distant>& RayRenderer::distantBodies() const {
+    static const std::vector<parametric::Distant> empty;
+    return m_distant ? m_distant->bodies : empty;
+}
+
+void RayRenderer::reportDistant(QJsonObject& sample) const {
+    if (m_distant && !m_distant->bodies.empty())
+        sample["distant"] = distant::report(m_distant->bodies, m_distant->pictures);
 }
 
 // The strip of a ring lies from left to right. More lines are taken together.
@@ -69,7 +73,7 @@ static std::vector<distant::Row> ringSums(const QString& path) {
 }
 
 // `pictures` tells which of the scene's pictures lies around each body, 0 for none.
-void RayRenderer::createDistantBuffer(std::vector<DistantMap> pictures) {
+void RayRenderer::createDistantBuffer(std::vector<distant::Surface> pictures) {
     auto& d = *m_distant;
     d.pictures = std::move(pictures);
     auto lights = distant::sorted(d.lights);
@@ -101,11 +105,12 @@ void RayRenderer::releaseDistant() {
     m_devFuncs->vkDestroyBuffer(m_window->device(), m_distant->buffer, nullptr);
     m_devFuncs->vkFreeMemory(m_window->device(), m_distant->memory, nullptr);
     m_distant->buffer = VK_NULL_HANDLE, m_distant->memory = VK_NULL_HANDLE;
+    m_distant->pictures.clear();
 }
 
 const std::vector<parametric::Distant>& RayRenderer::guideBodies() const {
     static const std::vector<parametric::Distant> empty;
-    return m_distant && m_camera.frame() ? m_distant->bodies : empty;
+    return m_camera.frame() ? distantBodies() : empty;
 }
 
 double RayRenderer::toDistant() const { return m_distant && m_camera.frame() ? distant::toNearest(m_distant->bodies, m_camera.world()) : 1e300; }

@@ -5,6 +5,7 @@
 #include "shader_budget.h"
 #include <QSemaphore>
 namespace guides { struct Standpoint; }
+namespace distant { struct Surface; }
 #include "focus.h"
 #include "frame_log.h"
 #include "presentation.h"
@@ -585,12 +586,9 @@ private:
     struct DistantSky; // distant.cpp: balls and lights beyond the planet
     std::shared_ptr<DistantSky> m_distant;
     void takeDistant(parametric::SceneData& scene);
-    std::vector<QString> distantPictures() const;
-    struct DistantMap {
-        uint32_t color = 0, relief = 0;
-        float range = 0;
-    };
-    void createDistantBuffer(std::vector<DistantMap> pictures);
+    const std::vector<parametric::Distant>& distantBodies() const;
+    void reportDistant(QJsonObject& sample) const;
+    void createDistantBuffer(std::vector<distant::Surface> pictures);
     VkBuffer distantBuffer() const;
     void releaseDistant();
     // How far the camera is from the nearest ball beyond the planet, or a very

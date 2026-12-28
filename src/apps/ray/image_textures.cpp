@@ -1,5 +1,6 @@
 // The scene's pictures: read, given mip levels, compressed and sent.
 #include "ray_renderer.h"
+#include "distant_report.h"
 #include <QImage>
 #include <QVulkanFunctions>
 #include <array>
@@ -104,9 +105,14 @@ void RayRenderer::createImageBuffer() {
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
-    std::vector<DistantMap> around;
-    std::map<QString, DistantMap> kept; // bodies may share a picture
-    for (const auto& path : distantPictures()) {
+    std::vector<distant::Surface> around;
+    std::map<QString, distant::Surface> kept; // bodies may share a picture
+    const auto& bodies = distantBodies();
+    QSet<QString> sampled;
+    for (size_t i : distant::reportOrder(bodies))
+        sampled.insert(QString::fromStdString(bodies[i].picture));
+    for (const auto& body : bodies) {
+        const auto path = QString::fromStdString(body.picture);
         const auto [at, first] = kept.try_emplace(path);
         if (first && !path.isEmpty() && limit) {
             const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
@@ -114,6 +120,7 @@ void RayRenderer::createImageBuffer() {
             else {
                 auto& map = at->second;
                 map.color = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+                if (map.color && sampled.contains(path)) map.identify(image);
                 // Only tagged maps use linear height in alpha. Keep scalar
                 // mip levels independent of the sRGB colour compression.
                 const float range = image.text("radiusHeightRange").toFloat();
