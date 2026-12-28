@@ -186,4 +186,5 @@ class SceneSession : public QMainWindow {
     std::function<void()> postponed;
     bool postpone(std::function<void()> wish);
     QByteArray pending;
+    bool discardingLine = false;
 };

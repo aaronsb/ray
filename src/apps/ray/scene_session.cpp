@@ -450,16 +450,34 @@ void SceneSession::readInput() {
 }
 
 void SceneSession::drainInput() {
-    int end;
-    while (accepting && !waiting() && (end = pending.indexOf('\n')) >= 0) {
+    // Only sphere updates have a larger envelope. Bound each record,
+    // including one arriving over many reads, independently of its neighbours.
+    constexpr int ordinaryLimit = 65536, sphereLimit = commands::epochTokenLimit + 256;
+    while (accepting && !waiting() && !pending.isEmpty()) {
+        const auto end = pending.indexOf('\n');
+        const auto bytes = end < 0 ? pending.size() : end;
+        if (!discardingLine && bytes > ordinaryLimit) {
+            const auto line = QByteArrayView(pending).first(bytes).trimmed();
+            if (bytes > sphereLimit || !line.startsWith('[') ||
+                !line.sliced(1).trimmed().startsWith("\"epoch-spheres\"")) {
+                qWarning("Scene command too long");
+                discardingLine = true;
+            }
+        }
+        if (end < 0) {
+            if (discardingLine) pending.clear();
+            return;
+        }
+        if (discardingLine) {
+            // A valid-looking suffix of an oversized record is still its data.
+            pending.remove(0, end + 1);
+            discardingLine = false;
+            continue;
+        }
         const auto line = pending.left(end);
         pending.remove(0, end + 1);
         if (!command(QJsonDocument::fromJson(line).array()))
             qWarning("Rejected scene command: %s", qPrintable(refused));
-    }
-    if (pending.size() > 65536) {
-        pending.clear();
-        qWarning("Scene command too long");
     }
 }
 

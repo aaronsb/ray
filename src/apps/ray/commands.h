@@ -14,6 +14,8 @@
 // docs/scene-controls.md take them from here. Needs no window and no Vulkan.
 namespace commands {
 
+inline constexpr int epochTokenLimit = 128 * 1024; // encoded epoch-spheres payload
+
 // What the viewer has at the moment, for what works where.
 struct Here {
     bool editor = false, exporting = false, walking = false, viewpoints = false;

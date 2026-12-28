@@ -99,7 +99,7 @@ struct EpochLighting {
                                               const std::vector<parametric::Distant>& bodies,
                                               double groundRadius, QString& reason) {
         reason = "Expected a matching lighting and sphere snapshot.";
-        if (a[5].toString().size() > 128 * 1024 || bodies.empty() || bodies.size() > 128) return {};
+        if (a[5].toString().size() > commands::epochTokenLimit || bodies.empty() || bodies.size() > 128) return {};
         const auto decoded = QByteArray::fromBase64(a[5].toString().toLatin1(),
                             QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
         const auto frame = QJsonDocument::fromJson(decoded).object();

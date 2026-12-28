@@ -27,6 +27,10 @@
 #include <QToolButton>
 #include <clocale>
 #include <cstdio>
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #define CHECK(expr)                                                                                          \
     do {                                                                                                     \
@@ -38,6 +42,51 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+#ifdef Q_OS_UNIX
+    // Exercise the same stdin notifier as --control-stdin. Split at arbitrary
+    // offsets and leave another command buffered during the epoch barrier.
+    {
+        int fds[2];
+        const int saved = dup(STDIN_FILENO);
+        CHECK(pipe(fds) == 0 && dup2(fds[0], STDIN_FILENO) == STDIN_FILENO);
+        if (fds[0] != STDIN_FILENO) close(fds[0]);
+        CHECK(fcntl(fds[1], F_SETFL, O_NONBLOCK) == 0);
+        {
+            SceneSession listener(false, true, true);
+            QVector<QJsonArray> received;
+            listener.dispatch = [&](const QJsonArray& args) {
+                received.push_back(args);
+                if (args[0] == "epoch-spheres") listener.awaitEpoch(1);
+                return true;
+            };
+            listener.ready();
+            const auto send = [&](QByteArray bytes) {
+                while (!bytes.isEmpty()) {
+                    const int n = int(std::min<qsizetype>(bytes.size(), 2003));
+                    if (write(fds[1], bytes.constData(), n) != n) return false;
+                    bytes.remove(0, n);
+                    app.processEvents();
+                }
+                return true;
+            };
+            const QJsonArray frame{"epoch-spheres", 1, 1, 0, 30, QString(commands::epochTokenLimit, 'A')};
+            const auto bytes = QJsonDocument(frame).toJson(QJsonDocument::Compact);
+            CHECK(send(bytes) && received.isEmpty());
+            CHECK(send("\n[\"view-sample\"]\n") && received.size() == 1 && received[0] == frame);
+            listener.epochApplied(1, {{"ok", true}});
+            CHECK(received.size() == 2 && received[1] == QJsonArray{"view-sample"});
+            CHECK(send(QByteArray(65537, ' ')) && send("[\"view-sample\"]\n[\"highlight\"]\n"));
+            CHECK(received.size() == 3 && received.back() == QJsonArray{"highlight"});
+            CHECK(send(bytes + QByteArray(257, ' ') + "\n[\"view-sample\"]\n"));
+            CHECK(received.size() == 4 && received.back() == QJsonArray{"view-sample"});
+        }
+        close(fds[1]);
+        if (saved >= 0) {
+            CHECK(dup2(saved, STDIN_FILENO) == STDIN_FILENO);
+            close(saved);
+        } else close(STDIN_FILENO);
+    }
+#endif
     {
         LightField::ProbeSchedule jobs;
         jobs.init(2, 0);
