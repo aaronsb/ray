@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "shader_cache.h"
+#include "shader_timing.h"
 #include "shader_budget.h"
 #include <QSemaphore>
 namespace guides { struct Standpoint; }
@@ -455,9 +456,10 @@ private:
     bool bodiesShow() const;
     void lookAgain();
     QElapsedTimer m_makingSince;
-    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+    bool m_timeFirstSubmit = false;
+    void makePipeline(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
                       const void* constants, size_t size, std::function<void(VkPipeline)> keep);
-    std::function<VkPipeline()> pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
+    std::function<VkPipeline()> pipelineMaker(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
     void releaseScene(RayRenderer* next);

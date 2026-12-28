@@ -36,6 +36,7 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
+    m_timeFirstSubmit = shaderTiming::enabled();
     m_cacheFile.begin(*m_window->physicalDeviceProperties());
     printf("Vulkan device: %s\n", m_window->physicalDeviceProperties()->deviceName);
 
@@ -285,12 +286,13 @@ void RayRenderer::createMarkPools() {
         if (!pool) m_devFuncs->vkCreateQueryPool(m_window->device(), &info, nullptr, &pool);
 }
 
-std::function<VkPipeline()> RayRenderer::pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+std::function<VkPipeline()> RayRenderer::pipelineMaker(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
                                                       const void* constants, size_t size) const {
     const auto* bytes = static_cast<const char*>(constants);
-    return [vk = m_devFuncs, dev = m_window->device(), cache=m_cacheFile.handle, slots_=m_compilers.get(), module, layout, entries = std::move(entries),
+    return [job=shaderTiming::Job{pass}, vk = m_devFuncs, dev = m_window->device(), cache=m_cacheFile.handle, slots_=m_compilers.get(), module, layout, entries = std::move(entries),
             values = std::vector<char>(bytes, bytes + size)]() -> VkPipeline {
         slots_->acquire();
+        const auto acquired = shaderTiming::now();
         QSemaphoreReleaser release(slots_);
         // For the tests: a driver that takes its time.
         if (const int delay = qEnvironmentVariableIntValue("RAY_SHADER_DELAY")) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
@@ -304,13 +306,19 @@ std::function<VkPipeline()> RayRenderer::pipelineMaker(VkShaderModule module, Vk
         if (!entries.empty()) info.stage.pSpecializationInfo = &special;
         info.layout = layout;
         VkPipeline pipeline{};
-        return vk->vkCreateComputePipelines(dev, cache, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
+        const auto begin = shaderTiming::now();
+        const auto result = vk->vkCreateComputePipelines(dev, cache, 1, &info, nullptr, &pipeline);
+        const auto end = shaderTiming::now();
+        // Release the compiler slot before any diagnostic I/O.
+        release.cancel()->release();
+        job.report(acquired, begin, end, int(result));
+        return result == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     };
 }
 
-void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+void RayRenderer::makePipeline(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
                                const void* constants, size_t size, std::function<void(VkPipeline)> keep) {
-    m_making.push_back({std::async(std::launch::async, pipelineMaker(module, layout, std::move(entries), constants, size)), std::move(keep)});
+    m_making.push_back({std::async(std::launch::async, pipelineMaker(pass, module, layout, std::move(entries), constants, size)), std::move(keep)});
 }
 
 // ---- Shaders that know bodies on a land
@@ -365,7 +373,7 @@ void RayRenderer::startBodyShaders(bool urgent) {
                 const bool wet = job->pass == 0 && !m_land->lakes.empty();
                 module = createShaderModule(shaderFile(wet ? QStringLiteral("lake.spv") : QString("bodies-%1.spv").arg(job->pass)));
             }
-            job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
+            job->make = pipelineMaker({job->shape ? "body-shape" : "body", int(job->pass)}, module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
         }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
     const auto limit = urgent ? shaderBudget().foreground : b.background;
@@ -1077,6 +1085,10 @@ void RayRenderer::startNextFrame() {
         m_submitted = submitted;
     else
         m_submitted.reset();
+    if (m_timeFirstSubmit && m_submitted) {
+        m_timeFirstSubmit = false;
+        shaderTiming::event("submitted", 0);
+    }
     if (restoring) {
         m_restore.reset();
         emit static_cast<RayWindow*>(m_window)->viewRestored(
@@ -1886,12 +1898,12 @@ void RayRenderer::createComputePipeline() {
         if (!p) qFatal("Failed to create compute pipeline");
         m_computePipeline = p;
     };
-    if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
-    else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
+    if (m_field.room) makePipeline({"room"}, shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
+    else makePipeline({lakes ? "lake-full" : "full"}, shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
     if (m_distant) {
         DisplaySettings own = settings;
         own.onlyPass = 36;
-        makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) { if (p) m_passPipelines[36] = p; });
+        makePipeline({"distant", 36}, shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) { if (p) m_passPipelines[36] = p; });
     }
     // Bodies only matter to some passes, which light and show the picture. Those get
     // a second version, each of its own, which is quicker to make than all in one.
@@ -1929,7 +1941,8 @@ void RayRenderer::createComputePipeline() {
             own.bare = bare;
             own.shares = shares;
             own.matteShapes = matteShapes;
-            makePipeline(bare ? dryModule : shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
+            makePipeline({bare ? "bare" : matteShapes ? "matte" : "field", int(pass)},
+                         bare ? dryModule : shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
             if ((!lakes || pass != 0) && std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
         };
         const auto forPass = [this](uint32_t pass) { return [this, pass](VkPipeline p) { if (p) m_passPipelines[pass] = p; }; };
@@ -1943,7 +1956,7 @@ void RayRenderer::createComputePipeline() {
                 DisplaySettings own = settings;
                 own.onlyPass = 0;
                 own.bare = own.shares = true;
-                makePipeline(waterModule, m_pipelineLayout, entries, &own, sizeof(own), shape);
+                makePipeline({"lake", 0}, waterModule, m_pipelineLayout, entries, &own, sizeof(own), shape);
             } else {
                 for (bool matteShapes : {true, false}) make(0, false, matteShapes, shape);
             }
@@ -1957,7 +1970,7 @@ void RayRenderer::createComputePipeline() {
         looking.lakeLooks = true;
         looking.bodies = true; // off-screen reflections can meet moving meshes
         looking.bare = onlyLakes;
-        makePipeline(waterModule, m_pipelineLayout, entries, &looking, sizeof(looking), [this](VkPipeline p) {
+        makePipeline({"reflection", 0}, waterModule, m_pipelineLayout, entries, &looking, sizeof(looking), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline that looks from lakes");
             m_lakeLooks = p;
         });
@@ -1966,7 +1979,7 @@ void RayRenderer::createComputePipeline() {
         DisplaySettings own = settings;
         own.onlyPass = 37;
         own.bare = true;
-        makePipeline(waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
+        makePipeline({"sea", 37}, waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline of the sea");
             m_seaPass = p;
         });
@@ -2286,7 +2299,7 @@ void RayRenderer::createCausticsPipeline() {
 
     m_makingFrom.push_back(shaderModule);
     // Photon deposits and camera gathers must use identical world-space cells.
-    makePipeline(shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}}, &m_render.causticCellSize, sizeof(float), [this](VkPipeline p) {
+    makePipeline({"caustics"}, shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}}, &m_render.causticCellSize, sizeof(float), [this](VkPipeline p) {
         if (!p) qWarning("Failed to create caustics compute pipeline");
         m_causticsPipeline = p;
         m_causticsActive = p != VK_NULL_HANDLE;
@@ -2296,7 +2309,7 @@ void RayRenderer::createCausticsPipeline() {
     // Specialize away the reverse walk in the much wider forward pass.
     if (guide || m_solarMesh) {
         const struct { float cell; uint32_t mode; } settings{m_render.causticCellSize, m_solarMesh ? 2u : 1u};
-        makePipeline(shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}, {1, sizeof(float), sizeof(uint32_t)}}, &settings, sizeof(settings), [this](VkPipeline p) {
+        makePipeline({"caustics-reverse"}, shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}, {1, sizeof(float), sizeof(uint32_t)}}, &settings, sizeof(settings), [this](VkPipeline p) {
             if (!p) qWarning("Reverse caustic pipeline unavailable, keeping forward deposits");
             m_reversePipeline = p;
         });

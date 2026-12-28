@@ -1,5 +1,6 @@
 #include "shader_cache.h"
 #include "shader_files.h"
+#include "shader_timing.h"
 #include <algorithm>
 #include <cstdio>
 #include <utility>
@@ -13,7 +14,10 @@ const std::shared_future<ShaderCatalog>& catalog() {
     // A later scene may need a module for the first time after an in-place
     // rebuild. Use the bytes that produced this process's cache key.
     static const auto result = std::async(std::launch::async, [dir=shaderFile({}), hash=enabled()] {
-        return ShaderCatalog(dir, hash);
+        const auto start = shaderTiming::now();
+        ShaderCatalog catalog(dir, hash);
+        shaderTiming::event("catalog", start);
+        return catalog;
     }).share();
     return result;
 }
@@ -37,14 +41,20 @@ void ShaderCache::begin(const VkPhysicalDeviceProperties& p) {
     std::copy_n(p.pipelineCacheUUID,key.cache.size(),key.cache.begin());
     pending = std::async(std::launch::async, [key, shaders=catalog()]() mutable {
         key.shaders = shaders.get().sum() + QByteArrayLiteral(RAY_PIPELINE_ABI);
+        const auto start = shaderTiming::now();
         PipelineFile file(key);
-        return Loaded{file,file.read()};
+        Loaded loaded{file,file.read()};
+        shaderTiming::event("cache-read", start);
+        return loaded;
     });
 }
 
 void ShaderCache::open(QVulkanDeviceFunctions* vk, VkDevice device) {
     if (!pending.valid()) return;
+    const auto wait = shaderTiming::now();
     loaded.emplace(pending.get());
+    shaderTiming::event("cache-wait", wait);
+    const auto start = shaderTiming::now();
     auto& data = loaded->content.data;
     VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     info.initialDataSize = data.size();
@@ -56,9 +66,11 @@ void ShaderCache::open(QVulkanDeviceFunctions* vk, VkDevice device) {
         if (vk->vkCreatePipelineCache(device,&info,nullptr,&handle) != VK_SUCCESS) {
             handle = VK_NULL_HANDLE;
             loaded.reset();
+            shaderTiming::event("cache-unavailable", start);
             return report("unavailable",0);
         }
     }
+    shaderTiming::event(data.isEmpty() ? "cache-cold" : "cache-restored", start);
     report(data.isEmpty() ? "cold" : "restored",data.size());
     data.clear();
 }
@@ -68,7 +80,11 @@ void ShaderCache::open(QVulkanDeviceFunctions* vk, VkDevice device) {
 void ShaderCache::checkpoint(QVulkanDeviceFunctions* vk, VkDevice device) {
     if (!handle || saving()) return;
     if (writer.valid()) writer.get();
-    writer = std::async(std::launch::async, [this,vk,device] { save(vk,device); });
+    writer = std::async(std::launch::async, [this,vk,device] {
+        const auto start = shaderTiming::now();
+        save(vk,device);
+        shaderTiming::event("checkpoint", start);
+    });
 }
 
 bool ShaderCache::saving() const {

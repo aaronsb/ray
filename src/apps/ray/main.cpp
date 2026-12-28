@@ -10,6 +10,7 @@
 
 #include "viewer.h"
 #include "shader_cache.h"
+#include "shader_timing.h"
 #include "command_palette.h"
 #include "viewer_link.h"
 #include "../../parametric/scene/scene_forms.h"
@@ -31,6 +32,7 @@ public:
 };
 
 int main(int argc, char* argv[]) {
+    shaderTiming::now(); // Start before Qt initialization when tracing.
     // For other programs, which may have no display.
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "--forms")) {

@@ -119,3 +119,40 @@ A new scene can require different specializations, terrain and asset
 preparation. [Direct viewer handoff](architecture.md#changing-the-scene-in-a-direct-view)
 can preserve the live cache between scenes. Recreating a device always
 starts with a new handle.
+
+## Timing a startup
+
+Run `RAY_LOG_SHADER_TIMING=1 ./build/ray --view --scene scenes/physics/pendant.scene`
+or set the same environment variable for `./splat journey startup --cold`.
+Look for `Shaders: timing` on stdout or in the session's shader events.
+Repeat with the **same** Ray and driver cache directories and omit
+`--cold` to measure reuse. Enabling the trace leaves cache keys unchanged.
+
+All times are microseconds. `atUs` is the end time relative to entry into
+Ray's main function. The launcher has a separate clock. Compare end times
+to find the last worker blocking startup. Adding overlapping durations
+can substantially overstate the wait.
+
+| Event | What it measures |
+| --- | --- |
+| `catalog`, `cache-read` | Worker time to load the shader set and then read the cache file |
+| `cache-wait` | Remaining wait for the lookup after the scene is ready |
+| `cache-cold`, `cache-restored`, `cache-unavailable` | Vulkan cache creation, including any retry |
+| `pipeline` | One compute job scheduled by `pipelineMaker`. The variant identifies its role. Pass −1 means no individual field pass. |
+| `checkpoint` | Background cache save attempt |
+| `submitted` | First real picture returned by Qt's `frameReady` on a valid, exposed window with matching dimensions |
+| `presented` | First confirmed picture with native Wayland presentation feedback enabled |
+
+Each pipeline reports `queueUs` from scheduling through compiler slot acquisition,
+`setupUs` for local setup including any test delay, `compileUs` for the host
+call to `vkCreateComputePipelines` and the numeric Vulkan `result` (0 on
+success). The call can include driver cache lookup and internal waits.
+Moving body jobs can run after the first picture. Graphics and auxiliary
+pipelines created synchronously outside this worker pool have no pass row.
+
+Qt owns queue presentation. `submitted` excludes held pictures, loading
+notices and exports. It cannot confirm compositor or monitor timing.
+On native Wayland configure with `-DRAY_WAYLAND_FEEDBACK=ON` and set
+`RAY_LOG_PRESENTATION=1` at runtime for `presented`.
+Ray adds the compositor's request-to-presentation interval to the request
+time on Ray's clock. On X11 or without feedback, check the recorded desktop.

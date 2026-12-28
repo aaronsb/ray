@@ -1,4 +1,5 @@
 #include "presentation.h"
+#include "shader_timing.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QWindow>
@@ -35,6 +36,7 @@ class WaylandProbe final : public PresentationProbe {
     wl_callback* discovery;
     wp_presentation* protocol = nullptr;
     int clock = -1;
+    bool timeFirst = shaderTiming::enabled();
     std::map<Feedback*,QJsonObject> pending;
 
     static void global(void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t) {
@@ -60,6 +62,17 @@ class WaylandProbe final : public PresentationProbe {
         auto& event = self.pending.at(feedback);
         const auto seconds = (quint64(hi) << 32) | lo;
         event["presentedNs"] = qint64(seconds * 1000000000ULL + ns);
+        // The compositor's clock can differ from Ray's. Translate only
+        // the interval from this request, ignoring notices and discards.
+        if (self.timeFirst && event.contains("requestUs")) {
+            const auto elapsedNs = event["presentedNs"].toInteger() - event["requestNs"].toInteger();
+            if (elapsedNs >= 0) {
+                self.timeFirst = false;
+                const auto at = event["requestUs"].toInteger() + elapsedNs / 1000;
+                std::printf("Shaders: timing presented atUs=%lld\n", static_cast<long long>(at));
+                std::fflush(stdout);
+            }
+        }
         event["refreshNs"] = qint64(refresh);
         event["sequence"] = QString::number((quint64(seqHi) << 32) | seqLo);
         event["flags"] = qint64(flags);
@@ -110,8 +123,10 @@ class WaylandProbe final : public PresentationProbe {
         event["surface"] = qint64(wl_proxy_get_id(reinterpret_cast<wl_proxy*>(surface)));
         event["clockId"] = clock;
         timespec now{};
-        if (clock_gettime(clock,&now) == 0)
+        if (clock_gettime(clock,&now) == 0) {
+            if (timeFirst && frame) event["requestUs"] = qint64(shaderTiming::now());
             event["requestNs"] = qint64(now.tv_sec) * 1000000000 + now.tv_nsec;
+        }
         static constexpr wp_presentation_feedback_listener listener{
             [](void* data, Feedback* feedback, wl_output* output) {
                 auto& event = static_cast<WaylandProbe*>(data)->pending.at(feedback);
