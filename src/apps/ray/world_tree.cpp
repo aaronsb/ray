@@ -182,6 +182,7 @@ void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
     struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; Atmosphere atmosphere; Thermal thermal{}; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meter(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
+    static_assert(offsetof(decltype(head), color) + 3 * sizeof(float) == eyeGainOffset);
     if (r.m_land && r.m_land->thermal) {
         const auto flux = *r.m_land->thermal;
         head.thermal = {flux.base, flux.normal};

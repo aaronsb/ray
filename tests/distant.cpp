@@ -3,6 +3,7 @@
 #include "../src/apps/ray/distant.h"
 #include "../src/apps/ray/distant_report.h"
 #include "../src/apps/ray/epoch_focus.h"
+#include "../src/apps/ray/focus_gain.h"
 #include "../src/apps/ray/air_tables.h"
 #include "../src/apps/ray/standpoint.h"
 #include "../src/apps/ray/spectral_profile.h"
@@ -178,6 +179,45 @@ static void followFocus() {
     check(upload && upload->strength == 385 &&
           close({upload->sun[0],upload->sun[1],upload->sun[2]}, {direction.x(),direction.y(),direction.z()},1e-6),
           "upload the applied light in the current render frame",0);
+    // Applying the same focus to a new scene can change file paths,
+    // texture indices and round-off on the unit vectors.
+    distant::FocusGain old{focus,{3,0,0,32,16,"pixels"},"rings",{1,1,1,3,0,.1f},
+                           60,*attached,{800,600},0,25,0,true,false,true,.42f};
+    auto view = old;
+    view.gain = 0;
+    view.sphere.axis[2] += 1e-15;
+    view.sphere.picture = "new/scene.png";
+    view.sphere.rings->picture = "new/strip.png";
+    view.picture.color = 5;
+    check(view.accepts(old),"reuse adapted gain after focused reload",0);
+    const auto refuse = [&](auto change) {
+        auto mismatch = old;
+        change(mismatch);
+        check(!view.accepts(mismatch),"reject incompatible exposure handoff",0);
+    };
+    for (float bad : {0.f,-1.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()})
+        refuse([=](auto& v) {v.gain = bad;});
+    refuse([](auto& v) {v.adapts = false;});
+    refuse([](auto& v) {v.centered = true;});
+    refuse([](auto& v) {v.cartesian = false;});
+    refuse([](auto& v) {v.stops = .5f;});
+    refuse([](auto& v) {v.pixels.setWidth(802);});
+    refuse([](auto& v) {v.focus += 1;});
+    refuse([](auto& v) {v.aperture += 1;});
+    refuse([](auto& v) {v.camera.filmScale *= .5f;});
+    refuse([&](auto& v) {v.camera = camera;});
+    refuse([](auto& v) {v.epoch += 1;});
+    refuse([](auto& v) {v.sun[3] *= 2;});
+    refuse([](auto& v) {v.sphere.name += "2";});
+    refuse([](auto& v) {v.sphere.focus *= 2;});
+    refuse([](auto& v) {v.sphere.at[0] += 10;});
+    refuse([](auto& v) {v.sphere.turn += .01;});
+    refuse([](auto& v) {v.sphere.light->strength *= 2;});
+    refuse([](auto& v) {v.sphere.light.reset();});
+    refuse([](auto& v) {v.picture.color = 0;});
+    refuse([](auto& v) {v.picture.digest = "repainted";});
+    refuse([](auto& v) {v.ringDigest.clear();});
+    refuse([](auto& v) {v.sphere.rings.reset();});
     EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
     check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&

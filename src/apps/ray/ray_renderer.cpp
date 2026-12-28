@@ -599,6 +599,7 @@ void RayRenderer::retireFor(RayRenderer& next) {
     // Only between frames on a drained device and the same swapchain.
     // Keep the final RGBA output available while the new scene prepares.
     if (!m_needsImageTransition) {
+        next.m_focusGain = std::move(m_focusGain);
         next.m_storageImage = std::exchange(m_storageImage, VK_NULL_HANDLE);
         next.m_storageImageMemory = std::exchange(m_storageImageMemory, VK_NULL_HANDLE);
         next.m_storageImageView = std::exchange(m_storageImageView, VK_NULL_HANDLE);
@@ -4478,7 +4479,7 @@ bool RayWindow::canReplaceScene() const {
         qEnvironmentVariable("RAY_RETAIN_DEVICE") == "0" || qEnvironmentVariableIsSet("RAY_TEST_HIDE")) return false;
     // Session control runs on Qt's GUI thread. No more commands will be
     // submitted by the old renderer after the next scene has been queued.
-    return vulkanInstance()->deviceFunctions(device())->vkDeviceWaitIdle(device()) == VK_SUCCESS;
+    return m_renderer->drainForReplacement();
 }
 
 QVulkanWindowRenderer* RayWindow::createRenderer() {

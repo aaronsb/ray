@@ -2,7 +2,8 @@
 // without such things makes neither the shader nor the buffer, and a frame that
 // sees none of them has no such pass.
 #include "distant.h"
-#include "distant_report.h"
+#include "focus_gain.h"
+#include "world_tree.h"
 #include "live_land.h"
 #include "ray_renderer.h"
 #include "show.h"
@@ -17,6 +18,7 @@ struct RayRenderer::DistantSky {
     uint32_t firstLight = 0;                // row in distantData
     VkBuffer buffer{};
     VkDeviceMemory memory{};
+    QByteArray focusRingDigest;
     bool focusSubmitted = false;
     bool shown = false;     // balls, in the last picture
     std::vector<char> sent; // of the head of the buffer, which changes with the view
@@ -38,6 +40,76 @@ void RayRenderer::orientFocus(const EpochFocus& focus) {
     focus.apply(m_distant->bodies[focus.index]);
 }
 
+std::shared_ptr<distant::FocusGain> RayRenderer::focusExposure(const CameraSample& v) const {
+    QString reason;
+    if (!m_epochSeconds || !m_worldTree || !v.adapts || v.journey || v.spectrum.emission() ||
+        !focusReady(reason)) return {};
+    const auto& d = *m_distant;
+    for (size_t i = 0; i < d.bodies.size() && i < d.pictures.size(); ++i) {
+        if (d.bodies[i].focus <= 0) continue;
+        const auto& s = m_lights.sun;
+        return std::make_shared<distant::FocusGain>(distant::FocusGain{
+            d.bodies[i],d.pictures[i],d.focusRingDigest,
+            {s.r,s.g,s.b,s.intensity,s.ambient,s.haze},
+            *m_epochSeconds,v.camera,v.pixels,v.aperture,v.focus,v.exposure,v.adapts,v.centered,v.cartesian});
+    }
+    return {};
+}
+
+// Only a preview ending in a retained-device reload needs GPU-to-host
+// visibility. Queue one small buffer barrier before the ordinary drain.
+// No polling, extra wait, per-frame work or readback for fixed exposure.
+bool RayRenderer::drainForReplacement() {
+    const auto dev = m_window->device();
+    const auto drain = [&] { return m_devFuncs->vkDeviceWaitIdle(dev) == VK_SUCCESS; };
+    m_focusGain.reset();
+    if (!m_eyeAdapts || !m_sceneEpochSeconds || m_ground || !m_distant || !m_distant->focusSubmitted ||
+        m_pendingEpoch || m_restore || m_exposureChanged || !m_submitted || m_submitted->frame != m_totalFrames ||
+        m_needsImageTransition) return drain();
+    auto state = focusExposure(*m_submitted);
+    if (!state) return drain();
+
+    const auto pool = m_window->graphicsCommandPool();
+    const VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,nullptr,
+                                            pool,VK_COMMAND_BUFFER_LEVEL_PRIMARY,1};
+    VkCommandBuffer cmd;
+    if (m_devFuncs->vkAllocateCommandBuffers(dev,&alloc,&cmd) != VK_SUCCESS) return drain();
+    const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,nullptr,
+                                         VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,nullptr};
+    bool queued = false;
+    constexpr auto offset = WorldTree::eyeGainOffset;
+    if (m_devFuncs->vkBeginCommandBuffer(cmd,&begin) == VK_SUCCESS) {
+        const VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,nullptr,
+            VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT,VK_QUEUE_FAMILY_IGNORED,
+            VK_QUEUE_FAMILY_IGNORED,m_worldTree->canopy,offset,sizeof(float)};
+        m_devFuncs->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&barrier,0,nullptr);
+        const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,0,nullptr,nullptr,1,&cmd,0,nullptr};
+        queued = m_devFuncs->vkEndCommandBuffer(cmd) == VK_SUCCESS &&
+                 m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(),1,&submit,VK_NULL_HANDLE) == VK_SUCCESS;
+    }
+    if (!drain()) return false;
+    m_devFuncs->vkFreeCommandBuffers(dev,pool,1,&cmd);
+    void* data;
+    if (queued && m_devFuncs->vkMapMemory(dev,m_worldTree->canopyMemory,0,offset+sizeof(float),0,&data) == VK_SUCCESS) {
+        memcpy(&state->gain,static_cast<const char*>(data)+offset,sizeof(float));
+        m_devFuncs->vkUnmapMemory(dev,m_worldTree->canopyMemory); // HOST_COHERENT
+        if (state->gain > 0 && std::isfinite(state->gain)) m_focusGain = std::move(state);
+    }
+    return true;
+}
+
+void RayRenderer::restoreFocusGain(VkCommandBuffer cmd) {
+    const auto previous = std::move(m_focusGain);
+    if (m_sceneEpochSeconds || m_totalFrames >= 120) return;
+    const auto next = focusExposure(view());
+    if (!next || !next->accepts(*previous)) return;
+    updateStorage(m_devFuncs,cmd,m_worldTree->canopy,sizeof(float),&previous->gain,WorldTree::eyeGainOffset);
+    m_meterMicros = 0; // do not adapt to the scene's temporary opening view
+    if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE"))
+        qInfo("Retained focus exposure gain %.9g",double(previous->gain));
+}
+
 void RayRenderer::reportDistant(QJsonObject& sample) const {
     if (!m_distant || m_distant->bodies.empty()) return;
     auto report = distant::report(m_distant->bodies, m_distant->pictures);
@@ -46,7 +118,7 @@ void RayRenderer::reportDistant(QJsonObject& sample) const {
 }
 
 // The strip of a ring lies from left to right. More lines are taken together.
-static std::vector<distant::Row> ringSums(const QString& path) {
+static std::vector<distant::Row> ringSums(const QString& path, QByteArray* digest) {
     const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
     if (image.isNull()) {
         qWarning("Cannot read %s, so its rings are left out", qPrintable(path));
@@ -61,7 +133,7 @@ static std::vector<distant::Row> ringSums(const QString& path) {
             c[3] += hides, in += 4;
         }
     }
-    return distant::sumsOf([&](double x) {
+    auto sums = distant::sumsOf([&](double x) {
         // The mean over the part of the picture that a row stands for, or between two columns.
         const double wide = std::max(1., double(column.size()) / distant::rows), at = x * double(column.size());
         double sum[4]{};
@@ -77,6 +149,10 @@ static std::vector<distant::Row> ringSums(const QString& path) {
         out[3] = float(sum[3] / image.height());
         return out;
     });
+    if (digest) *digest = QCryptographicHash::hash(
+        QByteArrayView(reinterpret_cast<const char*>(sums.data()),qsizetype(sums.size()*sizeof(sums[0]))),
+        QCryptographicHash::Sha256);
+    return sums;
 }
 
 // `pictures` tells which of the scene's pictures lies around each body, 0 for none.
@@ -87,10 +163,12 @@ void RayRenderer::createDistantBuffer(std::vector<distant::Surface> pictures) {
     std::vector<distant::Row> rows = std::move(lights.rows);
     d.firstLight = lights.first;
     d.strips.clear();
+    d.focusRingDigest.clear();
     for (const auto& b : d.bodies) {
         d.strips.push_back(uint32_t(rows.size()));
         if (!b.rings) continue;
-        const auto sums = ringSums(QString::fromStdString(b.rings->picture));
+        const auto sums = ringSums(QString::fromStdString(b.rings->picture),
+                                   b.focus > 0 ? &d.focusRingDigest : nullptr);
         rows.insert(rows.end(), sums.begin(), sums.end());
     }
     const VkDeviceSize size = sizeof(distant::Head) + rows.size() * sizeof(rows[0]);

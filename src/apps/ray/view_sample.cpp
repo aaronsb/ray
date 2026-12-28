@@ -166,6 +166,7 @@ void RayRenderer::applyView(VkCommandBuffer cmd) {
         startWalker(v.flying, true);
         if (m_flying != v.flying) m_walker->fly(m_flying = v.flying);
     }
+    if (m_focusGain) restoreFocusGain(cmd);
     markCameraMotion();
 }
 

@@ -119,6 +119,7 @@ struct RayPushConstants {
 };
 
 namespace parametric { struct Distant; }
+namespace distant { struct FocusGain; }
 class RayRenderer : public QVulkanWindowRenderer {
 public:
     explicit RayRenderer(QVulkanWindow* window,
@@ -129,6 +130,7 @@ public:
     void initSwapChainResources() override;
     void releaseSwapChainResources() override;
     void releaseResources() override;
+    bool drainForReplacement();
     void retireFor(RayRenderer& next);
     void startNextFrame() override;
 
@@ -615,6 +617,9 @@ private:
     float startSun() const; // the sine of the height of the sun that its color counts for
     struct DistantSky; // distant.cpp: balls and lights beyond the planet
     std::shared_ptr<DistantSky> m_distant;
+    std::shared_ptr<distant::FocusGain> m_focusGain;
+    std::shared_ptr<distant::FocusGain> focusExposure(const CameraSample&) const;
+    void restoreFocusGain(VkCommandBuffer);
     void takeDistant(parametric::SceneData& scene);
     const std::vector<parametric::Distant>& distantBodies() const;
     void reportDistant(QJsonObject& sample) const;

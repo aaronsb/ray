@@ -1,0 +1,57 @@
+#pragma once
+
+#include "distant_report.h"
+#include "ray_camera.h"
+
+namespace distant {
+
+// One-shot handoff from a completed focus preview to its resolved view.
+// Rebuilt assets may have new paths and texture indices. Identify the data
+// that was actually uploaded. Other spheres can move on the full reload.
+struct FocusGain {
+    parametric::Distant sphere;
+    Surface picture;
+    QByteArray ringDigest;
+    // Distant illumination scales with this light. The apparent size and
+    // position of the background disc can change on the resolved frame.
+    std::array<float,6> sun; // RGB, intensity, ambient, haze
+    double epoch;
+    RayCamera camera;
+    QSize pixels;
+    float aperture, focus, stops;
+    bool adapts, centered, cartesian;
+    float gain = 0;
+
+    bool accepts(const FocusGain& previous) const {
+        if (!adapts || !previous.adapts || !(previous.gain > 0 && std::isfinite(previous.gain)) ||
+            epoch != previous.epoch || sun != previous.sun || centered != previous.centered ||
+            cartesian != previous.cartesian || pixels != previous.pixels || stops != previous.stops ||
+            aperture != previous.aperture || focus != previous.focus ||
+            !camera.frame() || !previous.camera.frame() || camera.frame()->radius != previous.camera.frame()->radius ||
+            camera.distance() != previous.camera.distance() ||
+            camera.filmScale != previous.camera.filmScale || camera.world() != previous.camera.world()) return false;
+        // A unit vector may have gone through normalization or a quaternion
+        // round trip. Scalars and the world-space eye still have exact IDs.
+        const auto sameDirection = [](const auto& a, const auto& b) {
+            for (int i = 0; i < 3; ++i) if (!(std::abs(a[i]-b[i]) <= 1e-9)) return false;
+            return true;
+        };
+        const auto& a = sphere;
+        const auto& b = previous.sphere;
+        if (a.name.empty() || a.name != b.name || a.at != b.at || a.radius != b.radius ||
+            !(a.focus > 0) || a.focus != b.focus || a.color != b.color ||
+            !sameDirection(a.axis,b.axis) || !(std::abs(a.turn-b.turn) <= 1e-9) ||
+            !a.light || !b.light || a.light->strength != b.light->strength ||
+            !sameDirection(a.light->toward,b.light->toward) ||
+            !sameDirection(camera.worldForward(),previous.camera.worldForward()) ||
+            !sameDirection(camera.worldUp(),previous.camera.worldUp())) return false;
+        if (bool(a.rings) != bool(b.rings) ||
+            (a.rings && (ringDigest.isEmpty() || ringDigest != previous.ringDigest ||
+                         a.rings->inner != b.rings->inner || a.rings->outer != b.rings->outer))) return false;
+        const auto& p = previous.picture;
+        return picture.color && p.color && !picture.digest.isEmpty() && picture.digest == p.digest &&
+               picture.width == p.width && picture.height == p.height &&
+               bool(picture.relief) == bool(p.relief) && picture.range == p.range;
+    }
+};
+}

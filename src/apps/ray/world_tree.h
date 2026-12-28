@@ -9,6 +9,7 @@
 struct RayRenderer::WorldTree {
     RayRenderer& r;
     AccelerationStructure tree;
+    static constexpr VkDeviceSize eyeGainOffset = 32 + 3 * sizeof(float); // standColor[0].w
     VkBuffer input{}, scratch{}, canopy{}, sun{}, shade{}, lamps{};
     VkDeviceMemory inputMemory{}, scratchMemory{}, canopyMemory{}, sunMemory{}, shadeMemory{}, lampMemory{};
     VkAccelerationStructureInstanceKHR* mapped = nullptr;

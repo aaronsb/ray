@@ -640,6 +640,20 @@ rotation again would move the camera twice. Verify the new scene serial
 and the absence of `epochScope` before using the scene for saves or
 analysis.
 
+When a focus preview ends, a retained Vulkan device can carry the last
+completed adaptive exposure into the first `restore-view` in the next
+scene. The restore must arrive within the first 120 frames and match
+the epoch, world pose, frame, image size, lens, metering mode and stops.
+The submitted focus must match in identity, scale, pose, applied light,
+decoded surface and ring data. Other bodies and the apparent size of
+the background star can update as the scene resolves.
+
+Ray reads the gain during the existing device drain. It applies a finite
+positive value once and resumes normal adaptation on the following frame.
+Set `RAY_LOG_DEVICE=1` to see the retained gain. Missing or incompatible
+data uses the usual exposure initialization. Fixed exposure, new launches
+and bookmarks carry no adaptation history.
+
 ### Measure thermal emission
 
 When `ray --forms` includes `spectral-profile emission-wavelength-nm`, the
