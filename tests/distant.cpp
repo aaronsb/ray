@@ -124,7 +124,7 @@ static void followFocus() {
     focus.rings = Distant::Rings{5e6,6e6,"strip.png"};
     focus.light = Distant::Light{{1,0,0},.25};
     const QJsonArray command{"epoch-focus",1,21,0,60,"globe",41111240,56522753,77323369,
-                             3420201,16.978795434486,0,1,0,90};
+                             3420201,16.978795434486,0,1,0,90,3,4,0,385};
     QString reason;
     for (int index : {5,6,7,8,9,10,12}) {
         auto bad = command;
@@ -132,6 +132,14 @@ static void followFocus() {
         else bad[index] = command[index].toDouble()+1;
         check(!EpochFocus::read(bad,sky,reason) && !reason.isEmpty(), "wrong focus frame", index);
     }
+    auto unlit = command;
+    unlit[15] = 0;
+    unlit[16] = 0;
+    check(!EpochFocus::read(unlit,sky,reason), "zero light direction refused",0);
+    unlit[15] = 1;
+    unlit[18] = 0;
+    const auto dark = EpochFocus::read(unlit,sky,reason);
+    check(dark && dark->light.strength == 0, "zero strength accepted",0);
     RayCamera camera;
     const Vec start{41111240,56522753,87323369};
     camera.filmScale = .8f;
@@ -143,13 +151,14 @@ static void followFocus() {
     const Vec east{51111240,56522753,77323369};
     sky.front().at = east;
     sky.front().radius = 500;
-    check(!request->follow(camera,sky,reason) && focus.turn == 0 && camera.world() == start,
-          "reject moving into another body before changing either camera or focus",0);
+    check(!request->follow(camera,sky,reason) && focus.turn == 0 &&
+          focus.light->strength == .25 && camera.world() == start,
+          "collision refusal preserves pose and illumination",0);
     sky.front().at = {1e10,0,0};
     const auto attached = request->follow(camera,sky,reason);
     check(bool(attached),"quarter turn",0);
     if (!attached) return;
-    request->orient(focus);
+    request->apply(focus);
     const auto close = [](Vec a, Vec b, double tolerance) {
         return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]) < tolerance;
     };
@@ -157,15 +166,25 @@ static void followFocus() {
           close(attached->worldForward(),{-1,0,0},1e-12) && close(attached->worldUp(),{0,1,0},1e-12) &&
           attached->rolled() && attached->filmScale==camera.filmScale && attached->distance()==camera.distance(),
           "rotate the offset and basis, preserve lens",0);
-    check(focus.rings && focus.rings->outer == 6e6 && focus.light->strength == .25 && sky.front().turn == 0,
-          "keep radial strip, lights and siblings",0);
-    EpochFocus flip{1,{0,-1,0},0};
+    check(focus.rings && focus.rings->outer == 6e6 && !sky.front().light && sky.front().turn == 0,
+          "keep radial strip and siblings",0);
+    const auto spheres = distant::report(sky,{})["spheres"].toArray();
+    const auto report = spheres.at(0).toObject();
+    check(report["lightTowardWorld"].toArray() == QJsonArray{.6,.8,0} && report["lightStrength"] == 385 &&
+          !spheres.at(1).toObject().contains("lightStrength"),"preview reports normalized local light",0);
+    const distant::Eye eye{attached->world(),attached->worldForward(),.001,.75,false};
+    const auto upload = distant::seen(focus,eye,*attached->frame(),QVector3D{0,0,1});
+    const auto direction = attached->frame()->turned({.6,.8,0});
+    check(upload && upload->strength == 385 &&
+          close({upload->sun[0],upload->sun[1],upload->sun[2]}, {direction.x(),direction.y(),direction.z()},1e-6),
+          "upload the applied light in the current render frame",0);
+    EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
     check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&
           close(inverted->worldForward(),{0,0,1},1e-12), "inverted pole",0);
     if (!inverted) return;
-    flip.orient(focus);
-    EpochFocus restore{1,{0,1,0},0};
+    flip.apply(focus);
+    EpochFocus restore{1,{0,1,0},0,*focus.light};
     const auto restored = restore.follow(*inverted,sky,reason);
     check(restored && close(restored->world(),start,1e-6) &&
           close(restored->worldForward(),camera.worldForward(),1e-12) &&
@@ -703,6 +722,11 @@ int main(int count, char** argument) {
             const bool one = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4) (intensity 2))" + body + "(light (toward 0 0 -2) (strength 385)))", sun, base);
             check(one && sun.lights.sun.ofPlanet && sun.lights.sun.toward[1] == .6 && sun.lights.sun.toward[2] == .8 && sun.lights.sun.intensity == 2, "a sun along the axes of the planet", sun.lights.sun.toward[1]);
             check(one && sun.distant[0].light && sun.distant[0].light->toward[2] == -1 && sun.distant[0].light->strength == 385, "a light of its own", 0);
+            if (one) {
+                const auto sphere = distant::report(sun.distant,{})["spheres"].toArray().at(0).toObject();
+                check(sphere["lightTowardWorld"].toArray() == QJsonArray{0,0,-1} && sphere["lightStrength"] == 385,
+                      "loaded distant light telemetry",0);
+            }
             const bool two = parametric::SceneLoader::loadString(planet + models + "(sun (toward 0 3 4)) (sun (azimuth 10) (elevation 20))", after, base);
             check(two && !after.lights.sun.ofPlanet && after.lights.sun.elevation == 20, "a second sun with angles takes its place", after.lights.sun.elevation);
         }

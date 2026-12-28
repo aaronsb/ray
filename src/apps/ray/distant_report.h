@@ -65,8 +65,13 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
                        {"rgbaSha256",QString::fromLatin1(map.digest)},{"reliefApplied",bool(map.relief)}};
             if (map.relief) picture["reliefRange"] = map.range;
         }
-        spheres.append(QJsonObject{{"id",id},{"center",xyz(b.at)},{"radius",b.radius},
-                                   {"axis",xyz(b.axis)},{"turnDeg",b.turn*(180./M_PI)},{"picture",picture}});
+        QJsonObject sphere{{"id",id},{"center",xyz(b.at)},{"radius",b.radius},
+                           {"axis",xyz(b.axis)},{"turnDeg",b.turn*(180./M_PI)},{"picture",picture}};
+        if (b.light) {
+            sphere["lightTowardWorld"] = xyz(b.light->toward);
+            sphere["lightStrength"] = b.light->strength;
+        }
+        spheres.append(sphere);
     }
     result["spheres"] = spheres;
     return result;

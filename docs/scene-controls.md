@@ -247,7 +247,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `restore-view TOKEN` | `["restore-view","TOKEN"]` | Apply a rendered camera sample in this scene, encoded as URL-safe base64. |
 | `epoch-sun REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS` | `["epoch-sun",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27]` | Preview a world-space sun and anchored waves at an explicit epoch. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. |
 | `epoch-lights REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS X2 Y2 Z2 R2 G2 B2 INTENSITY2` | `["epoch-lights",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27,1,0,0,1,0.8,0.6,0.5]` | Preview both world-space directional lights together at an explicit epoch. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. X2, Y2 and Z2 are numbers. R2, G2 and B2 are numbers from 0 to 1. INTENSITY2 is a number from 0 to 1000. |
-| `epoch-focus REQUEST SCENE FROM TO ID CX CY CZ RADIUS SCALE X Y Z TURN` | `["epoch-focus",1,1,0,60,"globe",0,0,10000000,500,1000,0,1,0,90]` | Preview the orientation of the loaded distant focus with the camera attached. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. CX, CY and CZ are numbers from -1e+16 to 1e+16. RADIUS is a number from 1 to 1e+13. SCALE is a number from 1e-12 to 1e+12. X, Y and Z are numbers from -2 to 2. TURN is a number from -1000000 to 1000000. |
+| `epoch-focus REQUEST SCENE FROM TO ID CX CY CZ RADIUS SCALE X Y Z TURN LX LY LZ STRENGTH` | `["epoch-focus",1,1,0,60,"globe",0,0,10000000,500,1000,0,1,0,90,1,0,0,0.5]` | Preview the orientation and light of the loaded distant focus with the camera attached. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. CX, CY and CZ are numbers from -1e+16 to 1e+16. RADIUS is a number from 1 to 1e+13. SCALE is a number from 1e-12 to 1e+12. X, Y and Z are numbers from -2 to 2. TURN is a number from -1000000 to 1000000. LX, LY and LZ are numbers. STRENGTH is a number from 0 to 1000000000. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m below the observer as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
@@ -603,28 +603,32 @@ Local objects, tracks, automatic camera motion, travel, camera restoration
 and exports must be idle or absent.
 
 ```json
-["epoch-focus",43,7,120,180,"globe",0,0,10000000,500,1000,0,1,0,90]
+["epoch-focus",43,7,120,180,"globe",0,0,10000000,500,1000,0,1,0,90,1,0,0,0.5]
 ```
 
 Request 43 moves scene 7 from 120 to 180 seconds. Give the focus ID,
 centre XYZ and radius in world scene units, and metres per unit exactly
-as reported in `view-sample`. The final four numbers give the new north
+as reported in `view-sample`. The next four numbers give the new north
 axis in world coordinates (unit length within 1e−8) and eastward turn in
-degrees. These values specify an absolute orientation. Either time can
-be earlier, and the same time can serve as a probe.
+degrees. These values specify an absolute orientation. The four required
+trailing numbers give the world vector toward the sphere’s light and its
+relative strength. Ray normalizes a finite nonzero vector and accepts
+strengths from zero through 10⁹. Either time can be earlier, and the
+same time can serve as a probe.
 
 Ray rotates the camera offset from the centre, the forward vector and
 the up vector together. It keeps target distance, lens and exposure.
-The sphere keeps its map and ring strip. Rings share the pole, while
-light directions, orbital guides, other spheres and all centres remain
-at the loaded instant. A stale request, unmatched datum, invalid pole
-or position within 1.001 radii of a sphere is refused before publishing
-a change.
+The sphere and its ring strip receive the new orientation and lighting
+in the same frame. Orbital guides, other spheres, the shared sun and
+all centres remain at the loaded instant. A stale request, unmatched
+datum, invalid pole or light, or position within 1.001 radii of a sphere
+is refused before publishing a change.
 
 Wait for the same `Ray epoch` completion receipt as for the light preview.
 Check `epochScope` is `focus-rotation-preview`, `sceneEpochSeconds` is
 still the loaded instant and `epochSeconds` is the requested one. The
-rendered view includes the applied orientation in `distant.spheres`.
+rendered view includes the applied orientation, `lightTowardWorld`
+and `lightStrength` of the focus in `distant.spheres`.
 `distant.focusSubmitted` means the reference entered the distant draw,
 which cannot guarantee any visible pixels. Looking away still permits a
 completed frame. If completion cannot be confirmed, recheck the live

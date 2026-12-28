@@ -35,7 +35,7 @@ const std::vector<parametric::Distant>& RayRenderer::distantBodies() const {
 }
 
 void RayRenderer::orientFocus(const EpochFocus& focus) {
-    focus.orient(m_distant->bodies[focus.index]);
+    focus.apply(m_distant->bodies[focus.index]);
 }
 
 void RayRenderer::reportDistant(QJsonObject& sample) const {

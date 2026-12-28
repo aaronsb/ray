@@ -47,7 +47,8 @@ scene identity, revisions and private saves. See docs/scene-controls.md.
 For a rotating focus, run the `commands`, `distant` and `ray_camera` CPU
 tests. Compare world pose and target relative to the applied basis in
 the attachment journey. Check the loaded and applied epochs separately
-and keep mapped texture, ring resources and lighting fixed until reload.
+and match the local light to the new orientation in one receipt. Keep
+mapped textures, ring resources and other lights fixed until reload.
 
 For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
 Keep authoring coordinates anchored through shader loading and rebasing.

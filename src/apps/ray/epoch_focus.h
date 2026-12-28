@@ -4,7 +4,7 @@
 #include "../../parametric/scene/distant.h"
 #include <QJsonArray>
 
-// The scene supplies one rigid reference sphere. Change only its orientation.
+// One rigid reference sphere receives a new orientation and local light.
 // The focus scale describes physical metres per scene unit and cancels out
 // in this rotation. Avoid round trips through local floats or map angles.
 struct EpochFocus {
@@ -13,6 +13,7 @@ struct EpochFocus {
     size_t index;
     Vec axis;
     double turn;
+    Sphere::Light light;
 
     // commands::refusal has checked types, bounds and arity.
     static std::optional<EpochFocus> read(const QJsonArray& a, const std::vector<Sphere>& bodies, QString& reason) {
@@ -29,7 +30,15 @@ struct EpochFocus {
         const Vec pole{a[11].toDouble(),a[12].toDouble(),a[13].toDouble()};
         if (!(std::abs(std::sqrt(land_math::dot(pole,pole)) - 1.) <= 1e-8))
             return refuse("The focus axis must be a unit vector.");
-        return EpochFocus{size_t(focus-bodies.begin()), land_math::unit(pole), a[14].toDouble()*M_PI/180};
+        // As in SceneLoader::wayOf, a light direction may have any nonzero
+        // finite length. Its strength is independent and may be zero.
+        Vec toward{a[15].toDouble(),a[16].toDouble(),a[17].toDouble()};
+        const double length = std::hypot(toward[0],toward[1],toward[2]);
+        if (!(length > 0 && std::isfinite(length)))
+            return refuse("The focus needs a finite nonzero light direction.");
+        for (double& value : toward) value /= length;
+        return EpochFocus{size_t(focus-bodies.begin()), land_math::unit(pole), a[14].toDouble()*M_PI/180,
+                          {toward,a[18].toDouble()}};
     }
 
     // The same meridian used by the shader, including the inverted pole.
@@ -40,7 +49,11 @@ struct EpochFocus {
         return {east, sphere.axis, cross(east, sphere.axis)};
     }
 
-    void orient(Sphere& body) const { body.axis = axis; body.turn = turn; }
+    void apply(Sphere& body) const {
+        body.axis = axis;
+        body.turn = turn;
+        body.light = light;
+    }
 
     std::optional<RayCamera> follow(const RayCamera& camera, const std::vector<Sphere>& bodies, QString& reason) const {
         const auto refuse = [&](const char* why) {
@@ -52,7 +65,7 @@ struct EpochFocus {
         using namespace land_math;
         const auto& source = bodies[index];
         Sphere next;
-        orient(next);
+        apply(next);
         const auto from = basis(source), to = basis(next);
         const auto rotate = [&](const Vec& v) {
             Vec out{};

@@ -647,6 +647,10 @@ compression, without padding, metadata or filenames. For example, compute
 decoded image in Pillow. `reliefApplied` says whether the separate relief
 texture was accepted, in which case `reliefRange` gives its range in radii.
 
+For a sphere with its own `light`, `distant.spheres` includes the
+normalized `lightTowardWorld` vector and relative `lightStrength`.
+Spheres inheriting the shared sun omit these fields.
+
 A distant surface can also supply relief. A PNG with the text key
 `radiusHeightRange` uses RGB for colour and straight alpha for a linear
 height field. The value is the height span divided by the sphere radius,
