@@ -18,7 +18,7 @@ struct DistantBody;
 static vec3 paint(1, 1, 1);
 static float ringHides = 0; // evenly from the inner edge to the outer one
 #include "../shaders/includes/distant_ball.glsl"
-vec3 distantPaint(DistantBody, vec3, vec3, vec3) { return paint; }
+vec3 distantPaint(DistantBody, vec3, vec3, vec3, float incidence) { return incidence < 0 ? paint : paint * incidence; }
 float distantStrip(DistantBody b, float from, float to, vec3& color) {
     color = vec3(1, 1, 1);
     return ringHides * max(0, min(to, b.outer) - max(from, b.inner)) / (to - from);

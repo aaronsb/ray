@@ -11,7 +11,8 @@
 struct RayRenderer::DistantSky {
     std::vector<parametric::Distant> bodies;
     parametric::FarLights lights;
-    std::vector<uint32_t> pictures, strips; // of each body
+    std::vector<DistantMap> pictures;
+    std::vector<uint32_t> strips; // of each body
     uint32_t firstLight = 0;                // row in distantData
     VkBuffer buffer{};
     VkDeviceMemory memory{};
@@ -68,7 +69,7 @@ static std::vector<distant::Row> ringSums(const QString& path) {
 }
 
 // `pictures` tells which of the scene's pictures lies around each body, 0 for none.
-void RayRenderer::createDistantBuffer(std::vector<uint32_t> pictures) {
+void RayRenderer::createDistantBuffer(std::vector<DistantMap> pictures) {
     auto& d = *m_distant;
     d.pictures = std::move(pictures);
     auto lights = distant::sorted(d.lights);
@@ -138,7 +139,8 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     std::vector<Seen> view;
     for (size_t i = 0; i < d.bodies.size(); ++i)
         if (auto b = distant::seen(d.bodies[i], eye, scene, sun)) {
-            b->picture = d.pictures[i], b->strip = d.strips[i];
+            b->picture = d.pictures[i].color, b->strip = d.strips[i];
+            b->relief = d.pictures[i].relief, b->heightRange = d.pictures[i].range;
             const double far = distant::away(d.bodies[i].at, eye.at).far;
             view.push_back({float(d.bodies[i].radius / far), float(far), *b, i});
         }

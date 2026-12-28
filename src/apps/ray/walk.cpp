@@ -1,6 +1,7 @@
 #include "live_land.h"
 #include "live_fall.h"
 #include "launch.h"
+#include "spatial_hud.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -284,6 +285,31 @@ void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     markCameraMotion();
 }
 
+std::optional<RayCamera::Vec> RayRenderer::orbitPivot() const {
+    if (!m_camera.frame()) return RayCamera::Vec{}; // orbitAround uses the scene camera target
+    const auto& bodies = guideBodies();
+    if (m_picked && *m_picked < bodies.size()) return bodies[*m_picked].at;
+    if (const auto hit = guides::pick(m_camera.world(),m_camera.worldForward(),bodies,m_visibleGuides,
+                                      m_ground ? parametric::Planet::radius : 0.))
+        return bodies[*hit].at;
+    if (const auto* focus = guides::reference(bodies)) return focus->at;
+    if (m_ground && m_flying) return RayCamera::Vec{};
+    return std::nullopt;
+}
+
+void RayRenderer::circleTarget(const RayCamera::Vec& pivot, float left, float down) {
+    if (exporting() || m_capturePending || m_bakeView) return;
+    cancelJourney();
+    m_camera.orbitAround(pivot,left,down);
+    keepOutside();
+    // A mouse turn alone normally leaves the walker at its old position.
+    // Start subsequent WASD steps at the new eye instead.
+    m_walkSpeed = {};
+    m_walker->start(eyeOf(m_camera));
+    walkFromHere();
+    markCameraMotion();
+}
+
 void RayRenderer::setRoll(float left) {
     if (left == 0 && m_roll != 0 && s_superhero) m_camera.righten(), m_walkCamera = m_camera;
     m_roll = left;
@@ -390,6 +416,7 @@ void RayWindow::hideCursor(bool hide) {
 // it, dragging turns.
 void RayWindow::holdPointer(bool on) {
     m_gesture.cancel();
+    m_dragPivot.reset();
     m_holding = on;
     hideCursor(on);
     if (!on) return;
@@ -412,7 +439,11 @@ void RayWindow::walkMouse(QMouseEvent* event) {
         hideCursor(false);
         if (event->buttons() == Qt::NoButton) return;
     }
-    if (moved.x || moved.y) m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);
+    if (moved.x || moved.y) {
+        if (m_dragPivot && event->buttons() == Qt::RightButton)
+            m_renderer->circleTarget(*m_dragPivot,-moved.x * .0025f,-moved.y * .0025f);
+        else m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);
+    }
     if (m_pointer.stray(pointerCenter(), std::min(width(), height()) / 4)) centerPointer();
 }
 

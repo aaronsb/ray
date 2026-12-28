@@ -175,6 +175,18 @@ class RayCamera {
         m_elevation += down;
         m_elevation = std::clamp(m_elevation, -1.5f, 1.5f);
     }
+    // Turn the eye and its axes together. An off-centre pick stays at its
+    // original pixel, even across a pole or a change of local scene frame.
+    void orbitAround(const Vec& pivot, double left, double down) {
+        if (!m_body) return rotate(float(left),float(down));
+        const Attitude delta = Attitude::about(worldUp(),left) *
+                               Attitude::about(m_body->turn({1,0,0}),-down);
+        Vec offset = m_body->at;
+        for (int i = 0; i < 3; ++i) offset[i] -= pivot[i];
+        offset = delta(offset);
+        for (int i = 0; i < 3; ++i) m_body->at[i] = pivot[i] + offset[i];
+        m_body->turn = (delta * m_body->turn).unit();
+    }
     // By less than a pixel to the left and down in the picture, on the spot.
     void nudge(float left, float down) {
         if (m_body) {

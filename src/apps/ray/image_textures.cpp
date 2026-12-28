@@ -104,14 +104,29 @@ void RayRenderer::createImageBuffer() {
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
-    std::vector<uint32_t> around;
-    std::map<QString, uint32_t> kept; // bodies may share a picture
+    std::vector<DistantMap> around;
+    std::map<QString, DistantMap> kept; // bodies may share a picture
     for (const auto& path : distantPictures()) {
-        const auto [at, first] = kept.emplace(path, 0);
+        const auto [at, first] = kept.try_emplace(path);
         if (first && !path.isEmpty() && limit) {
-            const auto image = QImage(path).convertToFormat(QImage::Format_RGBX8888);
+            const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
             if (image.isNull()) qWarning("Cannot read %s, using a plain color", qPrintable(path));
-            else at->second = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+            else {
+                auto& map = at->second;
+                map.color = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+                // Only tagged maps use linear height in alpha. Keep scalar
+                // mip levels independent of the sRGB colour compression.
+                const float range = image.text("radiusHeightRange").toFloat();
+                if (map.color && range > 0 && range <= 1) {
+                    texture::Plane relief(image.width(), image.height(), 1);
+                    for (int y = 0; y < image.height(); ++y) {
+                        const auto* row = image.constScanLine(y);
+                        for (int x = 0; x < image.width(); ++x) *relief.at(x,y) = row[4*x + 3] / 255.f;
+                    }
+                    map.relief = keep(texture::compress(texture::levels(std::move(relief), {}), texture::Kind::Value), path);
+                    if (map.relief) map.range = range;
+                }
+            }
         }
         around.push_back(at->second);
     }

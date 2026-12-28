@@ -7,8 +7,8 @@
 // it turns into a point with the same light, spread over some pixels.
 //
 // tests/distant.cpp compiles this too. Whoever includes it brings two functions:
-//   vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along)
-//     its color at a place with the normal n, over a pixel with those two sides
+//   vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence)
+//     its diffuse response over this pixel. Negative incidence requests mean colour.
 //   float distantStrip(DistantBody b, float from, float to, OUT(vec3) color)
 //     how much its rings hide between two distances from the middle, seen from
 //     straight above, and in what color. Both places lie on the rings
@@ -92,11 +92,12 @@ struct DistantBody {
     uint picture; // 0 for none
     uint strip;   // where the sums of its rings begin
     float reach;  // no ray sees it whose end is further from that of `toward`, squared
-    uint spare0, spare1;
+    uint relief;       // scalar height image, 0 for none
+    float heightRange; // full height span in units of the radius
     vec3 sun;       // the way from it to its light
     float strength; // of that light, where the sun of the scene has 1
 };
-vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along);
+vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
 
 // One of four rays through a pixel, in four rows and four columns.
@@ -140,8 +141,9 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             cover += part*round_*covers;
             first = min(first,far);
             vec3 n = normalize(nearest-in_*ray);
-            float lit = max(0.,dot(n,sun));
-            if (lit <= 0.) continue;
+            float incidence = dot(n,sun);
+            if (incidence <= 0.) continue;
+            float lit = 1.;
             if (b.outer > 0. && towardSun != 0.) {
                 // The rings may stand between this place and the sun.
                 float away = -dot(n,b.pole)/towardSun;
@@ -155,14 +157,14 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             vec3 side = cross(n,ray);
             float slant = length(side), facing = max(.02,-dot(n,ray)), step_ = fine*far*pixel;
             side = slant > 1.e-4 ? side/slant : normalize(cross(n,b.zero+.3*b.pole));
-            ball = ball+covers*lit*b.color*distantPaint(b,n,step_*side,step_/facing*cross(n,side));
+            ball = ball+covers*lit*b.color*distantPaint(b,n,step_*side,step_/facing*cross(n,side),incidence);
         }
         // The soft edge makes a small ball a little too large.
         ball = part*round_*radius*radius/(radius*radius+fine*fine/12.)*ball;
     }
     if (round_ < 1. && share > 0.) {
         float lit = distantPhase(-dot(b.toward,sun));
-        point = (1.-round_)*share*lit*radius*radius*b.color*distantPaint(b,-b.toward,vec3(9.,0.,0.),vec3(0.,9.,0.));
+        point = (1.-round_)*share*lit*radius*radius*b.color*distantPaint(b,-b.toward,vec3(9.,0.,0.),vec3(0.,9.,0.),-1.);
     }
 
     vec3 front = vec3(0.,0.,0.), back = vec3(0.,0.,0.);

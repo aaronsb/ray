@@ -4262,6 +4262,10 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
         return;
     if (walking()) {
         m_gesture.cancel();
+        if (m_holding && event->buttons() == Qt::RightButton && m_gesture.controls.button != Qt::RightButton) {
+            m_dragPivot = m_renderer->orbitPivot();
+            return;
+        }
         if (event->buttons() != m_gesture.controls.button) return;
         m_pressAt = event->position();
         if (!m_renderer->pickGuide(m_pressAt, !m_holding)) m_gesture.begin();
@@ -4280,6 +4284,7 @@ void RayWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::RightButton) m_dragPivot.reset();
     // Only a short background click clears the pick. A hold changes modes.
     if (!m_holding && m_renderer && m_gesture.timer.isActive() && event->button() == m_gesture.controls.button)
         m_renderer->selectGuide({});
@@ -4304,6 +4309,10 @@ bool RayWindow::event(QEvent* event) {
 }
 
 void RayWindow::focusOutEvent(QFocusEvent* event) {
+    QVulkanWindow::focusOutEvent(event);
+    // An embedded Vulkan window can lose native focus to its own input
+    // widget on the first press. The widget still owns the keys and drag.
+    if (m_shell && m_shell->isActiveWindow() && m_shell->hasFocus()) return;
     m_keyboard = false;
     if (m_renderer && m_renderer->physics())
         m_renderer->physics()->release();
@@ -4314,7 +4323,6 @@ void RayWindow::focusOutEvent(QFocusEvent* event) {
         m_renderer->setRoll(0);
         holdPointer(false);
     }
-    QVulkanWindow::focusOutEvent(event);
 }
 
 void RayWindow::focusInEvent(QFocusEvent* event) {
