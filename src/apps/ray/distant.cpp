@@ -38,8 +38,15 @@ const std::vector<parametric::Distant>& RayRenderer::distantBodies() const {
     return m_distant ? m_distant->bodies : empty;
 }
 
-void RayRenderer::orientFocus(const EpochFocus& focus) {
+const std::vector<distant::Surface>& RayRenderer::distantPictures() const {
+    static const std::vector<distant::Surface> empty;
+    return m_distant ? m_distant->pictures : empty;
+}
+
+bool RayRenderer::orientFocus(const EpochFocus& focus) {
+    if (focus.sheet && !replaceSheet(*focus.sheet,m_distant->pictures[focus.index])) return false;
     focus.apply(m_distant->bodies[focus.index]);
+    return true;
 }
 
 std::shared_ptr<distant::FocusGain> RayRenderer::focusExposure(const CameraSample& v) const {

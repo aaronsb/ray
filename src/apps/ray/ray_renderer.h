@@ -388,7 +388,8 @@ private:
     // Retained if a lens change or timeout interrupts a visible segment.
     QJsonObject m_epochInterval;
     bool focusReady(QString& reason) const;
-    void orientFocus(const EpochFocus& focus);
+    const std::vector<distant::Surface>& distantPictures() const;
+    bool orientFocus(const EpochFocus& focus);
     VkFence m_epochFence = VK_NULL_HANDLE;
     QTimer m_epochPoll;
     void applyEpoch(VkCommandBuffer cmd);
@@ -805,9 +806,15 @@ private:
     VkBuffer m_imageBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
     struct Picture { VkImage image; VkImageView view; };
-    std::vector<Picture> m_pictures; // the first is white
+    struct Pictures {
+        std::vector<Picture> images;
+        std::vector<VkDeviceMemory> memory;
+        size_t bytes = 0;
+    };
+    Pictures m_pictures; // the first is white
+    std::array<Pictures,2> m_sheetPictures; // private base and detail, never shared with other spheres
+    size_t m_sheetBudget = 0;
     uint32_t m_pictureSlots = 1; // descriptor capacity, including any white aliases
-    std::vector<VkDeviceMemory> m_pictureMemory;
     VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer
@@ -963,6 +970,9 @@ private:
     void createMaterialBuffer();
     void createImageBuffer();
     void uploadPictures(const std::vector<texture::Compressed>& pictures);
+    void uploadImages(const std::vector<texture::Compressed>& pictures, Pictures& target);
+    bool replaceSheet(const EpochSheet& sheet, distant::Surface& map);
+    void releaseImages(Pictures& pictures);
     void bindPictures();
     void destroyPictures();
     void createLightBuffer();

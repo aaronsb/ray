@@ -259,6 +259,14 @@ int main(int argc, char** argv) {
     CHECK(off && !off->matches(loaded) && !off->extra->enabled() && off->extra->shadow);
     const QJsonArray focus{"epoch-focus",1,1,0,60,"globe",0,0,1e16,500,1000,0,1,0,90,3,4,0,1e9};
     CHECK(refusal(focus).isEmpty());
+    auto optical = focus;
+    optical.append("eyJzaGVldCI6bnVsbH0");
+    CHECK(refusal(optical).isEmpty());
+    optical.append("extra");
+    CHECK(!refusal(optical).isEmpty());
+    optical.removeLast();
+    optical[19] = false;
+    CHECK(!refusal(optical).isEmpty());
     auto incomplete = focus;
     incomplete[18] = 0;
     CHECK(refusal(incomplete).isEmpty());

@@ -10,6 +10,7 @@
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <QJsonDocument>
+#include <QTemporaryDir>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -288,6 +289,11 @@ static void followFocus() {
     camera.zoom(200,range.first,range.second);
     check(std::abs(radius()-1.000002) < 2e-7 && request->follow(camera,sky,reason),
           "rotation remains available at the wheel stop",radius());
+    auto clear = command;
+    clear.append("eyJzaGVldCI6bnVsbH0");
+    const auto remove = EpochFocus::read(clear,sky,reason,{},std::vector<distant::Surface>(sky.size()));
+    check(remove && !remove->follow(camera,sky,reason) && focus.sheet,
+          "removing the band would put this camera inside the larger safety margin",0);
     near[2] = focus.at[2]+focus.radius;
     camera.stand(LandFrame::above(near),near,{0,0,-1},{1,0,0});
     check(!request->follow(camera,sky,reason) &&
@@ -295,8 +301,101 @@ static void followFocus() {
           "a band still keeps the camera outside the sphere",0);
 }
 
+static void replaceSheet() {
+    QTemporaryDir dir;
+    QImage image(4,2,QImage::Format_RGBA8888);
+    image.fill(QColor(127,255,0));
+    const auto path = dir.filePath("map.png");
+    check(dir.isValid() && image.save(path),"write optical fixture",0);
+    distant::Surface pixels;
+    pixels.identify(image);
+    const auto hash = QString::fromLatin1(pixels.digest);
+    std::vector<Distant> sky(1);
+    auto& globe = sky[0];
+    globe.name = "globe";
+    globe.at = {0,0,1e7};
+    globe.radius = 500;
+    globe.focus = 1000;
+    std::vector<distant::Surface> pictures(1);
+    const QJsonObject tile{{"picture","map.png"},{"rgbaSha256",hash},{"width",4},{"height",2},{"repeats",4}};
+    QJsonObject sheet{{"picture","map.png"},{"rgbaSha256",hash},{"width",4},{"height",2},
+                      {"precision",16},{"radiusRatio",1.1},{"thicknessRatio",.01},{"depth",1.5},
+                      {"albedo",QJsonArray{1,.9,.8}},{"driftRadPerSec",.002},{"detail",tile},
+                      {"fractions",QJsonArray{.1,.2,.3,.4}},{"upperDriftRadPerSec",-.001},
+                      {"flow",QJsonArray{.001,.05,10.,-.04,5.}}};
+    QString reason;
+    const auto stage = [&](QJsonValue value, double ground = 1e6) {
+        const QJsonDocument data(QJsonObject{{"sheet",value}});
+        const auto token = data.toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QJsonArray command{"epoch-focus",1,1,60,0,"globe",0,0,1e7,500,1000,0,1,0,90,1,0,0,.5,QString::fromLatin1(token)};
+        return EpochFocus::read(command,sky,reason,dir.filePath("world.scene"),pictures,ground);
+    };
+    for (const auto& [key,bad] : std::vector<std::pair<QString,QJsonValue>>{
+             {"picture","../map.png"},{"picture",path},{"picture","missing.png"},{"rgbaSha256",QString(64,'0')},
+             {"precision",12},{"width",2},{"height",0},{"radiusRatio",1.001},{"thicknessRatio",1e-9},
+             {"depth",false},{"driftRadPerSec",2},{"albedo",QJsonArray{0,0}},{"detail",QJsonObject{}},
+             {"fractions",QJsonArray{1,1,1,1}},{"upperDriftRadPerSec",2},{"flow",QJsonArray{0,1,0,0,0}},
+             {"unknown",true}}) {
+        auto invalid = sheet;
+        invalid[key] = bad;
+        check(!stage(invalid) && !globe.light && !globe.sheet && !globe.turn,"refuse bad "+key.toStdString(),0);
+    }
+    check(!stage(false) && !stage(sheet,1e7-540),"bad absence or intersection refused",0);
+    globe.veil = Distant::Veil{1.1,1.2,.1,{.5,.5,.5}};
+    check(!stage(sheet),"conflicting veil refused",0);
+    globe.veil.reset();
+    const auto add = stage(sheet);
+    check(add && add->sheet && !globe.sheet && !globe.light,"stage an added layer before mutating the focus",0);
+    if (!add || !add->sheet) return;
+    const auto& update = *add->sheet;
+    check(update.base.upload.size()==1 && update.base.upload[0].kind==texture::Kind::Value16 &&
+          update.detail.upload.size()==1 && update.detail.upload[0].kind==texture::Kind::Value,
+          "stage filtered 16-bit depth and compressed detail separately",0);
+    auto& map = pictures[0];
+    map.sheet = update.base.info;
+    map.sheet.texture = 5;
+    map.detail = update.detail.info;
+    map.detail.texture = 6;
+    add->apply(globe);
+    const auto report = distant::report(sky,pictures,false,60)["spheres"].toArray()[0].toObject()["sheet"].toObject();
+    check(report["rgbaSha256"] == hash && report["precision"] == 16 && report["phaseRad"] == .12 &&
+          report["upperPhaseRad"] == -.06 && report["detail"].toObject()["rgbaSha256"] == hash &&
+          globe.light && globe.light->strength == .5 && globe.focus == 1000,"one optical and light receipt",0);
+    sheet["radiusRatio"] = 1.2;
+    const auto moved = stage(sheet);
+    check(moved && moved->sheet->base.upload.empty() && moved->sheet->detail.upload.empty() &&
+          moved->sheet->base.info.texture == 5 && moved->sheet->layer->ratio == 1.2,
+          "geometry change reuses both immutable images",0);
+    check(image.save(dir.filePath("same.png")),"write identical copy",0);
+    sheet["picture"] = "same.png";
+    const auto copy = stage(sheet);
+    check(copy && copy->sheet->base.upload.empty() && copy->sheet->base.info.texture == 5,
+          "verify a new filename and preserve matching pixels",0);
+    sheet.remove("precision");
+    const auto changed = stage(sheet);
+    check(changed && changed->sheet->base.upload.size()==1 &&
+          changed->sheet->base.upload[0].kind==texture::Kind::Value,
+          "precision change requires an upload even with identical RGBA",0);
+    sheet["precision"] = 16;
+    image.fill(QColor(128,0,0));
+    pixels.identify(image);
+    check(image.save(dir.filePath("next.png")),"write replacement",0);
+    sheet["picture"] = "next.png";
+    check(!stage(sheet),"reject new file with stale digest before reusing anything",0);
+    sheet["rgbaSha256"] = QString::fromLatin1(pixels.digest);
+    const auto next = stage(sheet);
+    check(next && next->sheet->base.upload.size()==1 && next->sheet->detail.upload.empty() &&
+          next->sheet->base.info.digest != map.sheet.digest && next->sheet->detail.info.texture == 6,
+          "new depth leaves the tile in place",0);
+    const auto clear = stage(QJsonValue::Null);
+    check(clear && clear->sheet && !clear->sheet->layer && globe.sheet,"explicit removal is staged",0);
+    if (clear) clear->apply(globe);
+    check(!globe.sheet && stage(sheet),"add again after absence",0);
+}
+
 int main(int count, char** argument) {
     followFocus();
+    replaceSheet();
     check(distant::canProject(true, 0, false, 1), "sky in a normal picture", 0);
     check(!distant::canProject(true, .1, false, 1), "resumed open lens cannot submit sky", 0);
     check(!distant::canProject(false, 0, false, 1), "diagnostic view cannot submit sky", 0);
@@ -1311,7 +1410,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, epochSheet = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         bool veilForm = false, sheetDepth16 = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
@@ -1354,6 +1453,10 @@ int main(int count, char** argument) {
                 if (name == "distant" && part == "epoch-spheres") {
                     sphereFrame = true;
                     continue; // live command, not a scene form
+                }
+                if (name == "distant" && part == "epoch-sheet") {
+                    epochSheet = true;
+                    continue;
                 }
                 if (name == "distant" && part == "epoch-focus") {
                     rotation = true;
@@ -1461,7 +1564,7 @@ int main(int count, char** argument) {
         check(sheetDepth16, "distant 16-bit sheet depth",0);
         check(sheetBand && sheetDetail && sheetProfile && sheetShear && sheetFlow, "distant sheet thickness, detail, profile, shear and flow",0);
         check(veilForm,"ray --forms advertises distant veil",0);
-        check(rotation, "distant focus preview",0);
+        check(rotation && epochSheet, "distant focus and optical preview",0);
         check(sphereFrame, "distant sphere preview",0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);
         check(solidStream, "ray --forms advertises solid scatter support", 0);

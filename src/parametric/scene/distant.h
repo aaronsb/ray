@@ -49,6 +49,22 @@ struct Distant {
         std::optional<double> upperDrift; // outer two quarters, in radians per second
         std::optional<std::array<double,5>> flow; // shared drift, then two (amplitude, rate) pairs
         bool depth16 = false; // base map stores the high and low bytes in R and G
+        // Check both the input and the rounded edges used by the shader.
+        const char* invalidGeometry() const {
+            if (fractions && !thickness) return "sheet profile needs positive thickness";
+            if (upperDrift && !fractions) return "sheet upper-drift needs a profile";
+            if (flow && !upperDrift) return "sheet flow needs upper-drift";
+            if (repeats && !thickness) return "sheet detail needs positive thickness";
+            if (float(ratio) <= 1) return "sheet radius must exceed the ball radius";
+            if (thickness > 0) {
+                const double half = .5 * thickness;
+                const float r = float(ratio), h = float(half);
+                if (float(ratio - half) <= 1 || ratio + half > 2 ||
+                    r - h <= 1 || r + h > 2 || r - h == r + h)
+                    return "sheet edges must be distinct in single precision, above 1 and at most 2";
+            }
+            return nullptr;
+        }
         struct Flow { double phase, sine, cosine; };
         Flow flowAt(double seconds) const {
             const auto& [speed, a, rateA, b, rateB] = flow.value();

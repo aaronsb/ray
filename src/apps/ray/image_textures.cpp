@@ -2,6 +2,7 @@
 #include "ray_renderer.h"
 #include "distant_report.h"
 #include <QImage>
+#include <QScopeGuard>
 #include <QVulkanFunctions>
 #include <array>
 #include <cmath>
@@ -181,7 +182,12 @@ void RayRenderer::createImageBuffer() {
     // every pass through the driver compiler again. Group small sky layouts
     // within the device limit. Keep large and standalone layouts exact.
     const size_t minimum = m_distant ? std::min<size_t>(16, most) : 1;
-    m_pictureSlots = uint32_t(std::max(minimum, pictures.size()));
+    // A preview owns two private descriptors. Most layouts already have
+    // these white aliases. Never displace a picture supplied at scene load.
+    const bool focus = std::any_of(bodies.begin(),bodies.end(),[](const auto& b) { return b.focus > 0; });
+    m_sheetBudget = limit - bytes;
+    const size_t wanted = focus ? std::min(most,pictures.size()+2) : pictures.size();
+    m_pictureSlots = uint32_t(std::max(minimum,wanted));
     if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS"))
         printf("Shaders: picture descriptors %zu of %u\n", pictures.size(), m_pictureSlots);
     uploadPictures(pictures);
@@ -206,9 +212,9 @@ static VkFormat formatOf(texture::Kind kind) {
     return VK_FORMAT_UNDEFINED;
 }
 
-void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& pictures) {
+void RayRenderer::uploadImages(const std::vector<texture::Compressed>& pictures, Pictures& target) {
     VkDevice dev = m_window->device();
-    const auto check = [](VkResult result) { if (result != VK_SUCCESS) qFatal("Cannot upload textures: %d", int(result)); };
+    const auto check = [](VkResult result) { if (result != VK_SUCCESS) throw result; };
     // Many pictures share a piece of memory, since a device allows few pieces.
     constexpr VkDeviceSize piece = 256 << 20;
     std::vector<VkMemoryRequirements> needs;
@@ -224,7 +230,8 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
         info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         VkImage image;
         check(m_devFuncs->vkCreateImage(dev, &info, nullptr, &image));
-        m_pictures.push_back({image, VK_NULL_HANDLE});
+        target.images.push_back({image, VK_NULL_HANDLE});
+        target.bytes += p.bytes();
         m_devFuncs->vkGetImageMemoryRequirements(dev, image, &needs.emplace_back());
     }
     for (size_t first = 0; first < pictures.size();) {
@@ -244,12 +251,19 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         alloc.allocationSize = size;
         alloc.memoryTypeIndex = findMemoryType(types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        check(m_devFuncs->vkAllocateMemory(dev, &alloc, nullptr, &m_pictureMemory.emplace_back()));
+        VkDeviceMemory allocation;
+        check(m_devFuncs->vkAllocateMemory(dev, &alloc, nullptr, &allocation));
+        target.memory.push_back(allocation);
 
         VkBuffer staging;
         VkDeviceMemory memory;
-        createBuffer(sent, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging, memory);
+        if (!tryBuffer(sent, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging, memory))
+            throw VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        const auto release = qScopeGuard([&] {
+            m_devFuncs->vkDestroyBuffer(dev, staging, nullptr);
+            m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+        });
         void* data;
         check(m_devFuncs->vkMapMemory(dev, memory, 0, sent, 0, &data));
         VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -260,6 +274,9 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
         VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmd));
+        const auto freeCommand = qScopeGuard([&] {
+            m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
+        });
         check(m_devFuncs->vkBeginCommandBuffer(cmd, &beginInfo));
         const auto turn = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags before, VkAccessFlags after, VkPipelineStageFlags last, VkPipelineStageFlags next) {
             std::vector<VkImageMemoryBarrier> barriers;
@@ -270,13 +287,13 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
                 b.oldLayout = from;
                 b.newLayout = to;
                 b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                b.image = m_pictures[i].image;
+                b.image = target.images[i].image;
                 b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
                 barriers.push_back(b);
             }
             m_devFuncs->vkCmdPipelineBarrier(cmd, last, next, 0, 0, nullptr, 0, nullptr, uint32_t(barriers.size()), barriers.data());
         };
-        for (size_t i = first; i < end; ++i) check(m_devFuncs->vkBindImageMemory(dev, m_pictures[i].image, m_pictureMemory.back(), place[i - first]));
+        for (size_t i = first; i < end; ++i) check(m_devFuncs->vkBindImageMemory(dev, target.images[i].image, target.memory.back(), place[i - first]));
         turn(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
              VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkDeviceSize at = 0;
@@ -293,7 +310,7 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
                 at += level.size();
             }
             at = (at + 15) & ~VkDeviceSize(15); // the next one may have larger blocks
-            m_devFuncs->vkCmdCopyBufferToImage(cmd, staging, m_pictures[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(copies.size()), copies.data());
+            m_devFuncs->vkCmdCopyBufferToImage(cmd, staging, target.images[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(copies.size()), copies.data());
         }
         turn(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
@@ -304,18 +321,25 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
         check(m_devFuncs->vkEndCommandBuffer(cmd));
         check(m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submit, VK_NULL_HANDLE));
         check(m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()));
-        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
-        m_devFuncs->vkDestroyBuffer(dev, staging, nullptr);
-        m_devFuncs->vkFreeMemory(dev, memory, nullptr);
         first = end;
     }
     for (size_t i = 0; i < pictures.size(); ++i) {
         VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        info.image = m_pictures[i].image;
+        info.image = target.images[i].image;
         info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         info.format = formatOf(pictures[i].kind);
         info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
-        check(m_devFuncs->vkCreateImageView(dev, &info, nullptr, &m_pictures[i].view));
+        VkImageView view;
+        check(m_devFuncs->vkCreateImageView(dev, &info, nullptr, &view));
+        target.images[i].view = view;
+    }
+}
+
+void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& pictures) {
+    try {
+        uploadImages(pictures,m_pictures);
+    } catch (VkResult result) {
+        qFatal("Cannot upload textures: %d",int(result));
     }
     VkPhysicalDeviceFeatures features;
     m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
@@ -327,14 +351,18 @@ void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& picture
     sampler.anisotropyEnable = features.samplerAnisotropy;
     sampler.maxAnisotropy = std::min(8.f, m_window->physicalDeviceProperties()->limits.maxSamplerAnisotropy);
     sampler.maxLod = VK_LOD_CLAMP_NONE;
-    check(m_devFuncs->vkCreateSampler(dev, &sampler, nullptr, &m_pictureSampler));
+    if (m_devFuncs->vkCreateSampler(m_window->device(), &sampler, nullptr, &m_pictureSampler) != VK_SUCCESS)
+        qFatal("Cannot create picture sampler");
 }
 
 void RayRenderer::bindPictures() {
     std::vector<VkDescriptorImageInfo> views;
-    for (const auto& p : m_pictures) views.push_back({VK_NULL_HANDLE, p.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    for (const auto& p : m_pictures.images) views.push_back({VK_NULL_HANDLE, p.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
     // Bind every slot without allocating or owning another image.
     views.resize(m_pictureSlots, views.front());
+    for (size_t i = 0; i < m_sheetPictures.size(); ++i)
+        if (!m_sheetPictures[i].images.empty())
+            views[m_pictures.images.size()+i].imageView = m_sheetPictures[i].images[0].view;
     const VkDescriptorImageInfo sampler{m_pictureSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     VkWriteDescriptorSet writes[2]{};
     for (auto& w : writes) {
@@ -352,15 +380,72 @@ void RayRenderer::bindPictures() {
     m_devFuncs->vkUpdateDescriptorSets(m_window->device(), 2, writes, 0, nullptr);
 }
 
-void RayRenderer::destroyPictures() {
+void RayRenderer::releaseImages(Pictures& pictures) {
     VkDevice dev = m_window->device();
-    for (const auto& p : m_pictures) {
+    for (const auto& p : pictures.images) {
         m_devFuncs->vkDestroyImageView(dev, p.view, nullptr);
         m_devFuncs->vkDestroyImage(dev, p.image, nullptr);
     }
-    for (auto memory : m_pictureMemory) m_devFuncs->vkFreeMemory(dev, memory, nullptr);
-    if (m_pictureSampler) m_devFuncs->vkDestroySampler(dev, m_pictureSampler, nullptr);
-    m_pictures.clear();
-    m_pictureMemory.clear();
+    for (auto memory : pictures.memory) m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+    pictures = {};
+}
+
+void RayRenderer::destroyPictures() {
+    releaseImages(m_pictures);
+    for (auto& images : m_sheetPictures) releaseImages(images);
+    if (m_pictureSampler) m_devFuncs->vkDestroySampler(m_window->device(), m_pictureSampler, nullptr);
     m_pictureSampler = VK_NULL_HANDLE;
+}
+
+// Called after the final camera check and before binding this frame's
+// descriptors. The ordinary upload waits for the graphics queue, including
+// any earlier users of these slots. A failed upload leaves both maps alone.
+bool RayRenderer::replaceSheet(const EpochSheet& sheet, distant::Surface& map) {
+    auto base = sheet.base.info, detail = sheet.detail.info;
+    if (!sheet.base.upload.empty() || !sheet.detail.upload.empty()) {
+        const std::array maps{&sheet.base,&sheet.detail};
+        const auto first = m_pictures.images.size();
+        auto* functions = m_window->vulkanInstance()->functions();
+        const auto device = m_window->physicalDevice();
+        VkPhysicalDeviceFeatures features;
+        functions->vkGetPhysicalDeviceFeatures(device,&features);
+        const auto side = m_window->physicalDeviceProperties()->limits.maxImageDimension2D;
+        // Count peak residency. Both old images stay bound until all
+        // replacements are ready, even if only one map is changing.
+        size_t budget = m_sheetBudget;
+        for (const auto& batch : m_sheetPictures) {
+            if (batch.bytes > budget) return false;
+            budget -= batch.bytes;
+        }
+        for (size_t i = 0; i < maps.size(); ++i) {
+            if (maps[i]->upload.empty()) continue;
+            const auto& image = maps[i]->upload.front();
+            if (first+i >= m_pictureSlots || image.bytes() > budget ||
+                uint32_t(std::max(image.width,image.height)) > side ||
+                (image.kind == texture::Kind::Value && !features.textureCompressionBC)) return false;
+            VkFormatProperties properties;
+            functions->vkGetPhysicalDeviceFormatProperties(device,formatOf(image.kind),&properties);
+            constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+            if ((properties.optimalTilingFeatures & required) != required) return false;
+            budget -= image.bytes();
+            (i ? detail : base).texture = uint32_t(first+i);
+        }
+        std::array<Pictures,2> fresh;
+        const auto cleanup = qScopeGuard([&] { for (auto& batch : fresh) releaseImages(batch); });
+        try {
+            for (size_t i = 0; i < maps.size(); ++i)
+                if (!maps[i]->upload.empty()) uploadImages(maps[i]->upload,fresh[i]);
+        } catch (VkResult error) {
+            qWarning("Cannot upload a focus sheet (%d)",int(error));
+            return false;
+        }
+        if (m_pendingEpoch->deadline.hasExpired()) return false;
+        for (size_t i = 0; i < maps.size(); ++i)
+            if (!fresh[i].images.empty()) std::swap(m_sheetPictures[i],fresh[i]);
+        bindPictures();
+    }
+    map.sheet = base;
+    map.detail = detail;
+    return true;
 }

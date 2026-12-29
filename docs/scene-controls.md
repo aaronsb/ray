@@ -292,7 +292,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `epoch-sun REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS [SKY_BASE XX XY XZ YX YY YZ ZX ZY ZZ]` | `["epoch-sun",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27]` | Preview a world-space sun and anchored waves at an explicit epoch. Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. SKY_BASE is a number from -1e+12 to 1e+12. XX, XY, XZ, YX, YY, YZ, ZX, ZY and ZZ are numbers from -1.000001 to 1.000001. SKY_BASE and XX and XY and XZ and YX and YY and YZ and ZX and ZY and ZZ may be left out, but only together. |
 | `epoch-lights REQUEST SCENE FROM TO X Y Z R G B INTENSITY AMBIENT RADIUS X2 Y2 Z2 R2 G2 B2 INTENSITY2 [SKY_BASE XX XY XZ YX YY YZ ZX ZY ZZ]` | `["epoch-lights",1,1,0,60,0,0,1,1,1,1,2,0.15,0.27,1,0,0,1,0.8,0.6,0.5]` | Preview both world-space directional lights together at an explicit epoch. Optional sky arguments give the loaded epoch and three columns rotating world directions into the loaded far-light frame. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. X, Y and Z are numbers. R, G, B, INTENSITY and AMBIENT are numbers from 0 to 1000000. RADIUS is a number from 0 to 90. X2, Y2 and Z2 are numbers. R2, G2 and B2 are numbers from 0 to 1. INTENSITY2 is a number from 0 to 1000. SKY_BASE is a number from -1e+12 to 1e+12. XX, XY, XZ, YX, YY, YZ, ZX, ZY and ZZ are numbers from -1.000001 to 1.000001. SKY_BASE and XX and XY and XZ and YX and YY and YZ and ZX and ZY and ZZ may be left out, but only together. |
 | `epoch-spheres ID SCENE FROM TO TOKEN` | `["epoch-spheres",1,1,0,60,"TOKEN"]` | Update lights, the star field and loaded distant spheres together. TOKEN is a URL-safe base64 JSON surface frame. ID and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. |
-| `epoch-focus REQUEST SCENE FROM TO ID CX CY CZ RADIUS SCALE X Y Z TURN LX LY LZ STRENGTH` | `["epoch-focus",1,1,0,60,"globe",0,0,10000000,500,1000,0,1,0,90,1,0,0,0.5]` | Preview the orientation and light of the loaded distant focus with the camera attached. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. CX, CY and CZ are numbers from -1e+16 to 1e+16. RADIUS is a number from 1 to 1e+13. SCALE is a number from 1e-12 to 1e+12. X, Y and Z are numbers from -2 to 2. TURN is a number from -1000000 to 1000000. LX, LY and LZ are numbers. STRENGTH is a number from 0 to 1000000000. |
+| `epoch-focus REQUEST SCENE FROM TO ID CX CY CZ RADIUS SCALE X Y Z TURN LX LY LZ STRENGTH [TOKEN]` | `["epoch-focus",1,1,0,60,"globe",0,0,10000000,500,1000,0,1,0,90,1,0,0,0.5]` | Preview the orientation and light of the loaded distant focus with the camera attached. Optional TOKEN gives a URL-safe base64 JSON optical sheet replacement for this frame. REQUEST and SCENE are numbers from 1 to less than 9.007199255e+15. FROM and TO are numbers from -1e+12 to 1e+12. CX, CY and CZ are numbers from -1e+16 to 1e+16. RADIUS is a number from 1 to 1e+13. SCALE is a number from 1e-12 to 1e+12. X, Y and Z are numbers from -2 to 2. TURN is a number from -1000000 to 1000000. LX, LY and LZ are numbers. STRENGTH is a number from 0 to 1000000000. |
 | `site-sample` | `["site-sample"]` | Read camera and five terrain heights within 100 m and any nearby surface placements as JSON. |
 | `highlight [NAME]` | `["highlight","p12"]` | Select a named distant body without moving. Omit the name to clear. |
 | `hud [MODE]` | `["hud","full"]` | Cycle the camera readout and control hints. Choose off, minimal, full or maximum. Solid and translucent change the background. Saved pictures stay clean. |
@@ -748,6 +748,38 @@ and `lightStrength` of the focus in `distant.spheres`.
 which cannot guarantee any visible pixels. Looking away still permits a
 completed frame. If completion cannot be confirmed, recheck the live
 scene before proceeding.
+
+#### Replacing a focus sheet
+
+When the `distant` capabilities include `epoch-sheet`, the same command
+accepts one more word. Encode a UTF-8 JSON object as URL-safe base64
+without padding (up to 16,384 encoded characters). Omit the word to keep
+the current layer. Send `{"sheet":null}` (`eyJzaGVldCI6bnVsbH0`) to remove
+it. To add or replace it, send a `sheet` object with the following fields.
+
+| Fields | Meaning |
+| --- | --- |
+| `picture`, `width`, `height`, `rgbaSha256` | PNG basename beside the loaded scene, integer dimensions up to 4096 each and lowercase SHA-256 of decoded RGBA8 rows |
+| `radiusRatio`, `depth`, `driftRadPerSec`, `albedo` | Radius relative to the sphere, radial optical depth, eastward angular rate and three reflection fractions |
+| Optional `precision`, `thicknessRatio` | Defaults are 8 bits and a thin sheet. Use 16 for depth packed in red and green. Thickness is the entire width in sphere radii. |
+| Optional `detail` | Object with the four image fields above and an even `repeats` count from 2 to 16384 |
+| Optional `fractions`, `upperDriftRadPerSec`, `flow` | Four radial fractions, outer drift and five flow coefficients in [scene order](scene-format.md#optical-depth-maps) |
+
+Use immutable filenames and publish each file completely before issuing
+the command. Ray refuses symlinks and paths with directory components.
+The [scene rules](scene-format.md#optical-depth-maps) also apply, including
+the separation between sheet and veil. The centre, radius and scale stay
+fixed. Ray checks the new camera margin even when removing the layer.
+A malformed replacement or failed upload leaves the pose, light and
+epoch unchanged. A changed image requires a spare descriptor and a
+graphics queue wait. Matching images keep their existing descriptors.
+
+Check `distant.spheres` in the completion receipt. The focus reports the
+applied `sheet` with image hashes and phase at the new instant, or omits
+`sheet` after removal. The base globe, rings, veil and other spheres keep
+their own resources.
+
+#### Resolving a preview
 
 On pause, resolve and load the full scene. Restore the observer from the
 **last preview orientation** to the resolved one. Applying the original

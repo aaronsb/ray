@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ray_camera.h"
+#include "epoch_sheet.h"
+#include <memory>
 #include "../../parametric/scene/distant.h"
 #include <QJsonArray>
 
@@ -14,9 +16,12 @@ struct EpochFocus {
     Vec axis;
     double turn;
     Sphere::Light light;
+    std::shared_ptr<const EpochSheet> sheet; // no token preserves the loaded sheet
 
     // commands::refusal has checked types, bounds and arity.
-    static std::optional<EpochFocus> read(const QJsonArray& a, const std::vector<Sphere>& bodies, QString& reason) {
+    static std::optional<EpochFocus> read(const QJsonArray& a, const std::vector<Sphere>& bodies, QString& reason,
+                                          const QString& scene = {}, const std::vector<distant::Surface>& pictures = {},
+                                          double groundRadius = 0) {
         const auto refuse = [&](const char* why) {
             reason = QString::fromLatin1(why);
             return std::nullopt;
@@ -37,8 +42,16 @@ struct EpochFocus {
         if (!(length > 0 && std::isfinite(length)))
             return refuse("The focus needs a finite nonzero light direction.");
         for (double& value : toward) value /= length;
-        return EpochFocus{size_t(focus-bodies.begin()), land_math::unit(pole), a[14].toDouble()*M_PI/180,
-                          {toward,a[18].toDouble()}};
+        EpochFocus request{size_t(focus-bodies.begin()), land_math::unit(pole), a[14].toDouble()*M_PI/180,
+                           {toward,a[18].toDouble()}};
+        if (a.size() == 20) {
+            auto sheet = std::make_shared<EpochSheet>();
+            if (request.index >= pictures.size() ||
+                !sheet->read(a[19].toString(),scene,*focus,pictures[request.index],groundRadius))
+                return refuse("Invalid optical sheet or missing map for this focus.");
+            request.sheet = std::move(sheet);
+        }
+        return request;
     }
 
     // The same meridian used by the shader, including the inverted pole.
@@ -53,6 +66,7 @@ struct EpochFocus {
         body.axis = axis;
         body.turn = turn;
         body.light = light;
+        if (sheet) body.sheet = sheet->layer;
     }
 
     std::optional<RayCamera> follow(const RayCamera& camera, const std::vector<Sphere>& bodies, QString& reason) const {
@@ -64,7 +78,7 @@ struct EpochFocus {
             return refuse("No world camera for the focus.");
         using namespace land_math;
         const auto& source = bodies[index];
-        Sphere next;
+        Sphere next = source;
         apply(next);
         const auto from = basis(source), to = basis(next);
         const auto rotate = [&](const Vec& v) {
@@ -87,7 +101,7 @@ struct EpochFocus {
             return refuse("The transformed camera is invalid.");
         for (const auto& b : bodies) {
             const auto delta = offset(eye,b.at);
-            const auto limit = b.cameraLimit();
+            const auto limit = (&b == &source ? next : b).cameraLimit();
             if (dot(delta,delta) < limit*limit)
                 return refuse("The camera would enter a distant sphere.");
         }

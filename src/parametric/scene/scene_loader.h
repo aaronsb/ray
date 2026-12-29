@@ -1274,18 +1274,7 @@ public:
                 }
                 if (!fields.count("radius") || !fields.count("depth") || !fields.count("drift") || !fields.count("albedo"))
                     refuse(p, "sheet needs radius, depth, drift and albedo");
-                if (sheet.fractions && !sheet.thickness) refuse(p, "sheet profile needs positive thickness");
-                if (sheet.upperDrift && !sheet.fractions) refuse(p, "sheet upper-drift needs a profile");
-                if (sheet.flow && !sheet.upperDrift) refuse(p, "sheet flow needs upper-drift");
-                if (sheet.repeats && !sheet.thickness) refuse(p, "sheet detail needs positive thickness");
-                if (float(sheet.ratio) <= 1) refuse(p, "sheet radius must exceed the ball radius");
-                if (sheet.thickness > 0) {
-                    const double half = .5 * sheet.thickness;
-                    const float r = float(sheet.ratio), h = float(half);
-                    if (float(sheet.ratio - half) <= 1 || sheet.ratio + half > 2 ||
-                        r - h <= 1 || r + h > 2 || r - h == r + h)
-                        refuse(p, "sheet edges must be distinct in single precision, above 1 and at most 2");
-                }
+                if (const auto error = sheet.invalidGeometry()) refuse(p, error);
             } else if (key == "picture") d.picture = picture(p);
             else if (key == "light") {
                 auto& light = d.light.emplace();

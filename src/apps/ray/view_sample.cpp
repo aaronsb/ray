@@ -212,7 +212,7 @@ bool RayRenderer::queueEpoch(const QJsonArray& a, int patience, QString& reason)
     };
     if (a[0] == "epoch-focus") {
         if (!focusReady(reason)) return false;
-        auto focus = EpochFocus::read(a,distantBodies(),reason);
+        auto focus = EpochFocus::read(a,distantBodies(),reason,m_scenePath,distantPictures(),m_camera.frame()->radius);
         if (!focus || !focus->follow(m_camera,distantBodies(),reason)) return false;
         return queue(*focus);
     }
@@ -261,9 +261,8 @@ void RayRenderer::applyEpoch(VkCommandBuffer cmd) {
         QString reason;
         if (!focusReady(reason)) return finishEpoch(false);
         const auto camera = focus->follow(m_camera,distantBodies(),reason);
-        if (!camera) return finishEpoch(false);
+        if (!camera || !orientFocus(*focus)) return finishEpoch(false);
         advance();
-        orientFocus(*focus);
         if (m_walking) {
             // The host may choose entirely new scene axes at this epoch.
             // Follow the eye with the velocity too, even after key release.
