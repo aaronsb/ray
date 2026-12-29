@@ -774,6 +774,14 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     if (streamed && first && away < 48.) {
         region = clamp(w.x*regionSample(corner[0].w) + w.y*regionSample(corner[1].w) +
                        w.z*regionSample(corner[2].w), 0., 1.);
+        // Streamed soil belongs to the near material pass. Baking this
+        // mean into every tile left bright borders across distant fields.
+        // Follow the same support and range as the resolved clods below.
+        if (!sea && fineSupport < 3u && region.z > 0.) {
+            vec3 soil = mix(vec3(.239,.186,.133),vec3(.185,.125,.0715),.3+.7*region.x);
+            vec3 mean = mix(soil,vec3(.118,.126,.0395),region.y);
+            color = mix(color,mean,.65*region.z*(1.-smoothstep(24.,48.,away)));
+        }
         float diameter = .0255*region.y;
         if (fineSupport == (sea ? 4u : 3u) && region.x*region.z > 0. && pixel < 8.*diameter) {
             float coverage = sqrt(region.x)*region.z*(1.-smoothstep(32.,48.,away));

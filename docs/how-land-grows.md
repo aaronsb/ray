@@ -48,6 +48,26 @@ All these distances are for a picture of 1,200 lines through a lens of 30 mm. Wh
 
 *What stands for each tree on the ridge. White: triangles. Green over yellow to orange: the splats of a model, ever more merged. Red: about ten splats. Magenta: about four. Violet: one for a stand of trees, only on the hill at the left edge. The ground is gray.*
 
+### Surveying an unvisited hillside
+
+With a planted stream, Ray asks the provider for 64 sample plots per
+visible tile at levels 2 through 9. It sends terrain measurements from
+beneath the sea surface so a flattened water vertex cannot become a
+root. The reply supplies scales and mesh references. At level 2 Ray
+samples individual crowns. Farther away, it combines their area, height
+distribution and material across the sloping footprint into Gaussians.
+This estimates canopy cover on first approach without fetching every
+128 m page. Individual identities and exact clearings resolve nearby.
+
+`terrain.surfaceStream` reports cumulative `canopySurveys` and
+`canopyFailures`. For a detailed resident page, `groups` counts accepted
+placements by provider labels. Each crowded small-instance layer reserves
+up to a quarter of its capacity for rare models, then fills by stable ID
+rank. Rigid shapes without a trunk keep their mesh material when the
+same stream also supplies plants.
+
+See [joining terrain tiles](terrain-seams.md) for the boundary treatment.
+
 ### Which level for which tree
 
 The processor goes through all trees in view and picks a level for each in every frame. The rule is the same for all: a splat may be so many pixels wide and no wider. The only question is how many.
@@ -130,6 +150,13 @@ A mirror may look anywhere, so a scene with metal or glass keeps all plants up t
 Where splats already cover a pixel, the ray from the camera stops behind them. It does not look for what nobody can see.
 
 ### Detail at walking height
+
+On streamed planted ground the provider supplies fine soil and organic
+mat fractions. Ray interpolates the same samples for the mean colour
+and for small clods and blades of straw. Both fade into the underlying
+terrain from 24 to 48 metres. Baking the mean into the terrain used to
+leave a lighter border around each 128-metre region, visible from the air.
+Aerial terrain now keeps its original palette as local pages come and go.
 
 The closest terrain mesh has metre-scale cells. For smaller features the
 [ground shader](../shaders/includes/field/landscape.glsl) varies the color

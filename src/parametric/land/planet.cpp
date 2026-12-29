@@ -1731,6 +1731,20 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) c
         std::sort(group.begin(), group.end(), [](const auto& a, const auto& b) {
             return a.root.rank == b.root.rank ? a.id < b.id : a.root.rank < b.root.rank;
         });
+        // A dense population of one small model can otherwise erase a
+        // sparse neighbour. Protect rare shapes within a quarter of this
+        // layer's slots. Keep rank order within both sets and the same cap.
+        if (i && group.size() > limits[i]) {
+            std::vector<size_t> frequency(models.size());
+            size_t distinct = 0;
+            for (const auto& candidate : group)
+                if (++frequency[candidate.root.model] == 1) ++distinct;
+            const size_t share = limits[i] / (4 * distinct);
+            if (distinct > 1 && share)
+                std::stable_partition(group.begin(), group.end(), [&](const auto& candidate) {
+                    return frequency[candidate.root.model] <= share;
+                });
+        }
         for (size_t j = 0; j < std::min(group.size(), limits[i]); ++j) {
             if (region.resolved.empty()) region.firstId=group[j].id;
             if (i==2) ++region.secondaryAccepted;
@@ -1748,29 +1762,6 @@ std::array<double, 2> Planet::SurfaceRegion::sample(double x, double z) const {
         return mix(mix(at(i, j), at(i+1, j), u-i), mix(at(i, j+1), at(i+1, j+1), u-i), v-j);
     };
     return {channel(0), channel(1)};
-}
-
-std::shared_ptr<const Planet::SurfaceRegion> Planet::tintSurface(Ground& ground, bool fetch) const {
-    const auto region = surfaceRegion(ground.tile, fetch);
-    if (!region || patch->bareStream) return region;
-    // Feather into native cover before a tile boundary, including edges
-    // shared with a coarser tile. A missing neighbor needs no extra fetch.
-    for (int j = 1; j < cells - 1; ++j)
-        for (int i = 1; i < cells - 1; ++i) {
-            const int k = j * cells + i;
-            if (ground.cover[k] == Land::Snow || ground.height[j * row + i] <= level) continue;
-            const double f = std::min({i, j, cells - 1 - i, cells - 1 - j, 8}) / 8.;
-            const double amount = .65 * f * f * (3 - 2 * f);
-            const auto [fines, mat] = region->sample(2*i+1, 2*j+1);
-            auto& color = ground.color[k];
-            for (int c = 0; c < 3; ++c) {
-                // Mean albedos of the materials used by soilSurface.
-                constexpr Vec mineral{.239, .186, .133}, soil{.185, .125, .0715}, turf{.118, .126, .0395};
-                const double base = mix(mineral[c], soil[c], .3 + .7 * fines);
-                color[c] = float(mix(color[c], mix(base, turf[c], mat), amount));
-            }
-        }
-    return region;
 }
 
 // Procedural trees come from tiles of level 0 and from ground with cells

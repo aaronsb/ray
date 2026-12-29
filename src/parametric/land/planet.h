@@ -145,8 +145,6 @@ class Planet {
     bool streamed(const Tile& home) const;
     std::shared_ptr<const SurfaceRegion> surfaceRegion(const Tile& home, bool fetch = false, bool woodyOnly = false) const;
     bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const;
-    // Return the same snapshot so ground colour and fine detail agree.
-    std::shared_ptr<const SurfaceRegion> tintSurface(Ground& ground, bool fetch = false) const;
 
     // Up is the direction from the center of the ball. The turn, in degrees,
     // is around it, from the x of the face: see axes().

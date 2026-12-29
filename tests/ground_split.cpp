@@ -8,6 +8,7 @@
 // is never renewed, nor how long tiles take. RAY_LOG_LAND=1 shows those.
 #include "focus.h"
 #include "ground_split.h"
+#include "ground_seam.h"
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -129,7 +130,57 @@ struct Walk {
     }
 };
 
+// Rendered boundary vertices must lie on the coarse polyline, including
+// where the neighbouring face numbers its edges in a different direction.
+static void seams() {
+    using namespace ground_seam;
+    std::array<bool,side*side+4*side> used{};
+    for (int i = 0; i < int(used.size()); ++i) {
+        const int k = packed(i);
+        check(k >= 0 && k < int(used.size()) && !used.at(k), "rim packing is a permutation");
+        used.at(k) = true;
+    }
+
+    const Planet planet(1,.5,parametric::platesFor(1,.5));
+    const auto verify = [&](Tile tile, int edge) {
+        const auto across = tile.neighbor(edge);
+        const Tile coarse{across.face, across.level+1, across.x/2, across.z/2};
+        const auto fine = planet.surface(tile), wide = planet.surface(coarse);
+        const Vec delta{wide.origin[0]-fine.origin[0], wide.origin[1]-fine.origin[1], wide.origin[2]-fine.origin[2]};
+        std::vector<Vertex> source;
+        for (const auto& p : wide.point) source.push_back({p[0],p[1],p[2],0,1,0,0,0});
+        Rim rim{};
+        join(rim,tile,edge,across,coarse,delta,source.data(),nullptr);
+        double moved = 0;
+        for (int k = 0; k <= cells; ++k) {
+            const auto& v = rim[packed(at(edge,k))];
+            const auto& p = fine.point[at(edge,k)];
+            const Vec world{fine.origin[0]+p[0], fine.origin[1]+p[1], fine.origin[2]+p[2]};
+            auto uv = Planet::within(world,coarse);
+            for (double& x : uv) x = std::clamp(std::round(2*x/coarse.cell())*.5,0.,double(cells));
+            const auto& a = wide.point[int(uv[1])*side+int(uv[0])];
+            const auto& b = wide.point[int(std::ceil(uv[1]))*side+int(std::ceil(uv[0]))];
+            const float corrected[]{v.px,v.py,v.pz};
+            for (int c = 0; c < 3; ++c) {
+                const double expected = delta[c] + .5*(a[c]+b[c]);
+                check(std::abs(corrected[c]-expected) < .001, "displayed edge follows coarse segments");
+                moved = std::max(moved,std::abs(p[c]-expected));
+            }
+        }
+        return moved;
+    };
+    // The island seen at 43.184 S, 149.377 W, looking east at 851 m.
+    const double gap = verify({3,3,1501,7962},2);
+    check(gap > 5, "control edge has a visible height mismatch");
+    printf("Island: corrected a %.2f m component gap between 16 and 32 m cells\n", gap);
+    constexpr int last = (1 << (Planet::levels-4)) - 1;
+    for (int face = 0; face < 6; ++face)
+        for (int e = 0; e < 4; ++e)
+            verify({face,3,e==0 ? 0 : e==1 ? last : 4211, e==2 ? 0 : e==3 ? last : 1234},e);
+}
+
 int main() {
+    seams();
     parametric::PlanetSpec spec;
     spec.landforms = "plates", spec.sea = .71;
     const Planet planet = planetOf(spec);

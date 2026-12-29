@@ -3,6 +3,7 @@
 #include "cartesian_flight.h"
 #include "cloud_map.h"
 #include "ground_split.h"
+#include "ground_seam.h"
 #include "fragments.h"
 #include "../../parametric/land/scatter.h"
 #include "land_frame.h"
@@ -54,6 +55,7 @@ struct RayRenderer::LiveLand {
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
         std::vector<parametric::GPUVertex> vertices;
+        std::unique_ptr<ground_seam::Rim> rim; // displayed boundary, frame thread only
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
@@ -257,6 +259,7 @@ struct RayRenderer::LiveLand {
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces, const std::vector<QVector3D>& ground = {}) const; // ground: the points of a tile of forest
     void placeClouds(VkCommandBuffer cmd, Node& n);
     void visit(Node& n);
+    void stitch(VkCommandBuffer cmd);
     void place(VkCommandBuffer cmd, Node& n);
     void plantSmall(VkCommandBuffer cmd, Node& n);
     void plantAll(VkCommandBuffer cmd, Node& n);

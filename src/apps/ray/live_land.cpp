@@ -1,6 +1,7 @@
 #include "live_land.h"
 #include "land_solids.h"
 #include "forest_density.h"
+#include "canopy_survey.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -454,9 +455,12 @@ void RayRenderer::LiveLand::make(Node& n) const {
     if (planet) {
         // A field page copies the original transforms. Its shadow density
         // needs the same terrain footprint, without a new placement query.
-        piece = planet->surface(n.fieldHome.value_or(t), trees);
+        // Survey the actual bed. The sea surface is clamped to the datum
+        // and rounded to float, so its height can exceed seaLevel().
+        const bool survey = n.kind == Forest && regions && !planet->scatter()->bareStream && t.level >= 2;
+        piece = survey ? planet->ground(t, trees) : planet->surface(n.fieldHome.value_or(t), trees);
         if (regions && n.kind == Ground && !t.level) {
-            material = planet->tintSurface(*piece, true);
+            material = planet->surfaceRegion(t, true);
             n.missingLeaf = !material && planet->streamed(t);
         }
         n.origin = piece->origin;
@@ -542,7 +546,16 @@ void RayRenderer::LiveLand::make(Node& n) const {
         return;
     }
     n.hi[1] += planet && planet->scatter() ? parametric::ScatterPatch::maxHeightM : 50;
-    if ((t.level > topStand && planet) || (regions && t.level > 2)) return;
+    if (planet && t.level > topStand) return;
+    if (regions && !planet->scatter()->bareStream && t.level >= 2) {
+        const auto survey = regions->survey(*planet, *piece);
+        std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
+        n.sketched = canopy_survey::reduce(survey, *piece, planet->seaLevel(), models,
+                                          r.m_worldTree->crowns, r.m_worldTree->sketches, pieces);
+        pack(n, pieces, point);
+        return;
+    }
+    if (regions && t.level > 2) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
     if (planet && trees && !n.fieldHome)
         for (const auto& p : planet->plants(*piece,true,&n.missingLeaf)) {
@@ -702,7 +715,9 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
         if (t.level == 1) return n.away < std::min(reach,220.f)*scale*near;
         if (t.level == 2) return n.away < 600.f*scale*closer(n)*near;
-        return n.away < 3.25f*size*scale*closer(n)*near;
+        // Keep the number of surveyed tiles bounded at each octave.
+        const float range = t.level == 3 ? 2.25f : 1.75f;
+        return n.away < range*size*scale*closer(n)*near;
     }
     if (t.level == 1) return n.away < reach * near;
     return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
@@ -1231,6 +1246,10 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
         reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
     }
+    if (planet) {
+        list(Ground,after);
+        if (first || after[0] != before[Ground][0]) stitch(cmd);
+    }
     const auto grounds = rebuilt.size();
     rebuild(cmd);
     r.m_frameLog.step("list");
@@ -1358,7 +1377,9 @@ void RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
         return r.moveInstances(cmd, anchor(n), 1);
     }
     const auto& range = r.m_meshRanges[firstMesh + n.slot];
-    memcpy(vertexMap + range.vertBase, n.vertices.data(), n.vertices.size() * sizeof(n.vertices[0]));
+    n.rim.reset();
+    for (int i = 0; i < int(n.vertices.size()); ++i)
+        vertexMap[range.vertBase + ground_seam::packed(i)] = n.vertices[i];
     auto* index = indexMap + size_t(n.slot) * trisEach * 3;
     for (uint32_t i = 0; i < trisEach; ++i) {
         auto t = r.m_meshTriangles[range.triBase + i];
@@ -1367,7 +1388,11 @@ void RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
             if (i & 1) t.v0 = a + 1, t.v1 = a + side + 1, t.v2 = a + side;
             else t.v2 = a + side;
         }
-        for (uint32_t v : {t.v0, t.v1, t.v2}) *index++ = v - range.vertBase;
+        for (auto* v : {&t.v0, &t.v1, &t.v2}) {
+            const auto local = uint32_t(ground_seam::packed(*v - range.vertBase));
+            *index++ = local;
+            *v = range.vertBase + local;
+        }
         // The skirt looks like the cell above it.
         uint32_t cell = i / 2;
         if (cell >= n.materials.size()) {
@@ -1408,10 +1433,69 @@ void RayRenderer::LiveLand::plant(VkCommandBuffer cmd, uint32_t base, const Node
         auto& rec = r.m_meshInstances[base + i];
         const auto& p = n.plants[from + i];
         rec.meshId = models[p.model];
+        // A slot can change models on reuse. Rigid, trunkless scatter
+        // keeps its mesh material even in a field with rooted instances.
+        rec.plant = !isSmall[p.model] || flexible[p.model];
         rec.xform = placed(n, p, frame);
         rec.tile = n.bits();
     }
     if (count) r.moveInstances(cmd, base, count);
+}
+
+// Revisit seams only when the displayed set changes. A newly placed slot
+// has no in-flight readers. A reused tile may still be read by the last
+// frame, so queue its rim update between the old reads and the new build.
+void RayRenderer::LiveLand::stitch(VkCommandBuffer cmd) {
+    std::array<bool,groundSlots> fresh{};
+    for (auto* n : rebuilt) fresh[n->slot] = true;
+    std::array<std::vector<Node*>,Planet::levels> levels;
+    for (auto* n : shown[Ground]) levels[n->tile.level].push_back(n);
+    constexpr auto readers = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    constexpr auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+    bool queued = false;
+    for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
+        for (auto* n : *level) {
+            ground_seam::Rim rim;
+            bool joined = false;
+            for (int edge = 0; edge < 4; ++edge) {
+                const Tile across = n->tile.neighbor(edge);
+                if (auto* same = store->find(keyOf(Ground,across)); same && store->showing(*same)) continue;
+                Tile coarse = across;
+                // During loading, a visible neighbour may still be several
+                // levels coarser. Beyond that the skirts cover the gap.
+                while (coarse.level < Planet::levels-1 && (1 << (coarse.level - across.level)) < Planet::cells) {
+                    coarse = {coarse.face, coarse.level+1, coarse.x/2, coarse.z/2};
+                    auto* found = store->find(keyOf(Ground,coarse));
+                    if (!found || !store->showing(*found)) continue;
+                    const auto& other = node(*found);
+                    if (!joined) ground_seam::original(rim,n->vertices.data());
+                    const Vec delta{other.origin[0]-n->origin[0], other.origin[1]-n->origin[1], other.origin[2]-n->origin[2]};
+                    ground_seam::join(rim,n->tile,edge,across,coarse,delta,other.vertices.data(),other.rim.get());
+                    joined = true;
+                    break;
+                }
+            }
+            if (!joined && !n->rim) continue;
+            if (!joined) ground_seam::original(rim,n->vertices.data());
+            if (joined && n->rim && std::memcmp(n->rim.get(),&rim,sizeof rim) == 0) continue;
+            const auto base = r.m_meshRanges[firstMesh+n->slot].vertBase;
+            if (fresh[n->slot]) {
+                std::memcpy(vertexMap+base,rim.data(),sizeof rim);
+            } else {
+                if (!queued) r.m_devFuncs->vkCmdPipelineBarrier(cmd,readers,transfer,0,1,&barrier,0,nullptr,0,nullptr);
+                queued = true;
+                r.m_devFuncs->vkCmdUpdateBuffer(cmd,r.m_meshVertexBuffer,base*sizeof(rim[0]),sizeof rim,rim.data());
+                rebuilt.push_back(n);
+            }
+            if (joined) n->rim = std::make_unique<ground_seam::Rim>(rim);
+            else n->rim.reset();
+        }
+    }
+    if (queued) {
+        std::swap(barrier.srcAccessMask,barrier.dstAccessMask);
+        r.m_devFuncs->vkCmdPipelineBarrier(cmd,transfer,readers,0,1,&barrier,0,nullptr,0,nullptr);
+    }
 }
 
 void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {

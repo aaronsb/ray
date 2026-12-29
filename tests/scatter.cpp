@@ -251,6 +251,28 @@ int main() {
             sample->items.push_back({std::to_string(j),"reed-A_2",1,x,z,.8,11});
         CHECK(live.prepareSurfaceRegion(*sample, ground));
         CHECK(sample->resolved.size() == Land::mostSmall + 1 && sample->resolved.front().model != 0);
+        {
+            auto spec = streamed.planetSpec;
+            auto palette = std::make_shared<ScatterPatch>(*spec.scatter);
+            auto rare = palette->models.front();
+            rare.name = "rare";
+            palette->models.insert(palette->models.begin()+1, rare);
+            ++palette->prototypeCount;
+            spec.scatter = palette;
+            auto mixed = planetOf(spec);
+            Region crowded = *sample;
+            for (int j=0; j<5; ++j)
+                crowded.items.push_back({"shape-"+std::to_string(j),rare.name,1,x,z,.8,11});
+            for (int j=0; j<4000; ++j)
+                crowded.items.push_back({"frequent-"+std::to_string(j),"reed-A_2",1,x,z,.8,11});
+            for (int pass=0; pass<2; ++pass) {
+                CHECK(mixed.prepareSurfaceRegion(crowded, ground));
+                CHECK(crowded.resolved.size() == Land::mostSmall + 1);
+                CHECK(std::count_if(crowded.resolved.begin(),crowded.resolved.end(),
+                                    [](const auto& p){ return p.model == 1; }) == 5);
+                std::reverse(crowded.items.begin(),crowded.items.end());
+            }
+        }
         provider->snapshot = sample;
         bool missing = false;
         CHECK(live.plants(ground, false, &missing).empty() && provider->requests == 0 && missing);
@@ -274,9 +296,11 @@ int main() {
             previous = roots.size();
         }
         CHECK(provider->requests == 5 && provider->coarse == 20);
-        const auto before = ground.color;
-        CHECK(live.tintSurface(ground) == sample);
-        CHECK(ground.color != before && ground.color.front() == before.front() && ground.color.back() == before.back());
+        // Region material is a local shader input. A resident page must
+        // leave the terrain palette intact at the centre and all edges.
+        const auto material = live.surfaceRegion(tile);
+        CHECK(material == sample && material->sample(64,64)[1] == 1);
+        CHECK(live.surface(tile, true).color == ground.color);
         const auto& normal = sample->items.front();
         Region invalidRegion;
         invalidRegion.items = {normal,normal};
@@ -335,7 +359,7 @@ int main() {
             page->items.push_back({"stone","shard",0,x,z,1,0});
             CHECK(body.prepareSurfaceRegion(*page, support) && page->resolved.size() == 1);
             provider->snapshot = page;
-            CHECK(body.tintSurface(support, true) == page && support.color == native);
+            CHECK(body.surfaceRegion(tile, true) == page && body.surface(tile, true).color == native);
             const auto stones = body.plants(support);
             CHECK(stones.size() == 1 && stones[0].model == 0);
             const auto hit = support.contact(x,z);

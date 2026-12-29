@@ -1656,7 +1656,7 @@ void RayRenderer::createMeshBuffers() {
     size_t triSize = std::max(m_meshTriangles.size() * sizeof(parametric::GPUTriangle), size_t(16));
     size_t nodeSize = std::max(m_meshBounds.size() * sizeof(MeshBounds), size_t(32));
 
-    createBuffer(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+    createBuffer(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | (m_land ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0) |
                  VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
