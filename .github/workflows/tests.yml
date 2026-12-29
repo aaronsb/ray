@@ -19,7 +19,7 @@ jobs:
   test:
     name: ${{ matrix.compiler }} ${{ matrix.part }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 40 # Allow for serialized shader compilation on a cold runner.
     strategy:
       fail-fast: false # a difference between the two is worth seeing
       matrix:
@@ -60,6 +60,12 @@ jobs:
       - run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Runner
           -DCMAKE_CXX_FLAGS_RUNNER="-O3 -march=x86-64-v3 -DNDEBUG"
+      # Optimizing ray and lake peaked at 6 and 7 GiB separately.
+      # Avoid overlapping them with each other or the body passes.
+      - name: Compile the two largest shader modules in sequence
+        run: cmake --build build --target shaders/ray.spv shaders/lake.spv --parallel 1
+      - name: Limit concurrent optimizers for the remaining shaders
+        run: cmake --build build --target shaders --parallel 2
       - run: cmake --build build --parallel
       # CMake leaves tests out when it misses a tool, and says little about it.
       - name: Check that no group of tests is missing
