@@ -41,6 +41,7 @@ static float lastU, lastV, lastDx, lastDy;
 float distantDetail(uint index, float u, float v, float dx, float dy, float) {
     ++detailReads;
     lastU = u; lastV = v; lastDx = dx; lastDy = dy;
+    if (index == 5) return .5;
     return index == 3 || u-floor(u) < .5 ? 1 : 0;
 }
 vec3 distantPaint(DistantBody, vec3, vec3, vec3, float incidence) { return incidence < 0 ? paint : paint * incidence; }
@@ -50,6 +51,7 @@ float distantStrip(DistantBody b, float from, float to, vec3& color) {
 }
 } // namespace glsl
 static_assert(sizeof(glsl::DistantBody) == sizeof(distant::Body));
+static_assert(offsetof(glsl::DistantBody, taper) == offsetof(distant::Body, taper));
 
 using Vec = distant::Vec;
 using parametric::Distant, parametric::FarLights;
@@ -296,6 +298,7 @@ static void followFocus() {
     refuse([](auto& v) {v.sphere.sheet->repeats *= 2;});
     refuse([](auto& v) {v.sphere.sheet->upperDrift = 0.;});
     refuse([](auto& v) {v.sphere.sheet->flow.emplace();});
+    refuse([](auto& v) {v.sphere.sheet->taper = .5;});
     refuse([](auto& v) {v.picture.detail.digest = "changed";});
     old.sphere.veil = Distant::Veil{1.2,1.3,.5,{1,.5,0}};
     check(!view.accepts(old),"adding an optical veil resets exposure",0);
@@ -406,6 +409,21 @@ static void replaceSheet() {
     check(report["rgbaSha256"] == hash && report["precision"] == 16 && report["phaseRad"] == .12 &&
           report["upperPhaseRad"] == -.06 && report["detail"].toObject()["rgbaSha256"] == hash &&
           globe.light && globe.light->strength == .5 && globe.focus == 1000,"one optical and light receipt",0);
+    auto tapered = sheet;
+    tapered["taper"] = 0;
+    check(!stage(tapered),"a taper cannot share the two drift rates",0);
+    tapered.remove("flow");
+    tapered.remove("upperDriftRadPerSec");
+    for (double k : {0.,.75}) {
+        tapered["taper"] = k;
+        const auto swap = stage(tapered);
+        check(swap && swap->sheet->layer->taper == k && swap->sheet->base.upload.empty() &&
+              swap->sheet->detail.upload.empty(),"replace taper without replacing maps",k);
+    }
+    for (const auto& bad : {QJsonValue(false),QJsonValue(-.01),QJsonValue(.751)}) {
+        tapered["taper"] = bad;
+        check(!stage(tapered),"reject invalid taper in a live replacement",0);
+    }
     sheet["radiusRatio"] = 1.2;
     const auto moved = stage(sheet);
     check(moved && moved->sheet->base.upload.empty() && moved->sheet->detail.upload.empty() &&
@@ -828,7 +846,7 @@ int main(int count, char** argument) {
               "equal phases still resolve two detail tiles in the view and shadow",probe(center).first.y);
         const auto segment = [&](double distance) {
             glsl::coarseReads = glsl::detailReads = 0;
-            return glsl::bandSegment(g,{.25,.75,.875},0,1,{0,0,1},1e-6,distance,{.0001,-.0002,0},1);
+            return glsl::bandSegment(g,{.25,.75,.875},0,1,{0,0,1},1e-6,distance,{.0001,-.0002,0},1,1);
         };
         check(std::abs(segment(0)-.75) < 1e-6 && glsl::coarseReads == 1 && glsl::detailReads == 2 &&
               glsl::lastU < 0 && glsl::lastV < 0 && glsl::lastDx < 0 && glsl::lastDy < 0,
@@ -840,7 +858,8 @@ int main(int count, char** argument) {
         body.sheet->fractions.reset();
         g = upload(1,0,3);
         const auto depthAt = [&](glsl::vec3 n, double tiles) {
-            return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0},0.);
+            float inset;
+            return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0},0.,inset);
         };
         check(depthAt({0,0,1},0) == 1 && std::abs(glsl::lastDx-.0001/period) < 1e-6 &&
               std::abs(glsl::lastDy-.0002/period) < 1e-6,"slanted path supplies both gradients",glsl::lastDx);
@@ -851,6 +870,31 @@ int main(int count, char** argument) {
         g = upload(1,0,0);
         check(g.detail == 0 && std::abs(probe(center).first.y-std::exp(-1.)) < 1e-5,
               "missing detail leaves the base intact",probe(center).first.y);
+        {
+            auto local = upload(1,0,5);
+            local.taper = .5f;
+            local.sheetRadius = 1.125f;
+            local.thickness = .125f;
+            const float tip = local.sheetRadius+.5f*local.thickness;
+            const auto length = [&](float from, float to, float distance = 0.f) {
+                return glsl::bandSegment(local,glsl::bandCuts(local,tip),from*.125f,(to-from)*.125f,
+                                         {0,0,1},0,distance,{0,0,-1},.125f,tip);
+            };
+            glsl::detailReads = 0;
+            check(length(0,.1f) == 0 && length(.9f,1) == 0 && glsl::detailReads == 2,
+                  "taper clears both margins with one lookup per segment",glsl::detailReads);
+            check(std::abs(length(0,1)-.5f)<1e-6 && std::abs(length(.125f,.5f)-.25f)<1e-6 &&
+                  std::abs(length(0,.1f,1000)-.05f)<1e-6,
+                  "contracted column conserves depth and returns to full support at distance",length(0,1));
+            local.density[0]=2; local.density[1]=0; local.density[2]=0; local.density[3]=2;
+            check(std::abs(length(.25f,.3125f)-1.f/12)<1e-6 &&
+                  length(.33f,.67f)==0 && std::abs(length(0,1)-.5f)<1e-6,
+                  "optical support can move into a formerly empty cell without filling a gap",length(.25f,.3125f));
+            local.density[0]=0; local.density[3]=4;
+            check(std::abs(length(.03125f,.21875f)-.5f)<1e-6 &&
+                  glsl::taperedPath(local,.01f,0,.01f,.25f)==0,
+                  "asymmetric centroid and grazing ray outside the contracted top",length(.03125f,.21875f));
+        }
         // The view is in a clear strip. The oblique light passes through
         // the adjacent dense strip, even below the base. One repeat later
         // and on rewind the same optical path must give the same shadow.
@@ -1350,6 +1394,38 @@ int main(int count, char** argument) {
             const auto detail = distant::report(tiled.distant,{map})["spheres"][0]["sheet"]["detail"].toObject();
             check(detail["status"] == "loaded" && detail["width"] == 64 && detail["height"] == 32 &&
                   detail["repeats"] == 16384 && detail["rgbaSha256"] == "fine","loaded detail receipt",0);
+            const auto profiled = band+"(profile 0 .2 .3 .5)(detail a.png 16)";
+            const distant::Eye eye{{},x,.0001,.5,false};
+            for (const auto k : {std::optional<double>{},std::optional<double>{0},std::optional<double>{.75}}) {
+                parametric::SceneData layer;
+                const auto text = profiled+(k ? "(taper "+std::to_string(*k)+")" : "")+"))";
+                const bool loaded = parametric::SceneLoader::loadString(text,layer,base);
+                check(loaded,"load optional taper",k.value_or(-1));
+                if (!loaded) continue;
+                const auto& sphere = layer.distant[0];
+                check(sphere.sheet->taper == k,"preserve taper absence and zero",k.value_or(-1));
+                for (const uint tile : {0u,8u}) {
+                    auto images = map;
+                    images.detail.texture = tile;
+                    const auto receipt = distant::report(layer.distant,{images})["spheres"][0]["sheet"].toObject();
+                    const auto gpu = distant::seen(sphere,eye,plain,{},images.sheet.texture,0,tile);
+                    check(gpu && gpu->taper == (tile ? k.value_or(0) : 0) &&
+                          (tile && k ? receipt["taper"] == *k : !receipt.contains("taper")),
+                          "upload and report taper only with detail available",k.value_or(-1));
+                }
+            }
+            check(refused(band+"(detail a.png 2)(taper 0)))",base,"needs a profile and detail") &&
+                  refused(band+"(profile 1 0 0 0)(taper .5)))",base,"needs a profile and detail") &&
+                  refused(start+fields+"(profile 1 0 0 0)(detail a.png 2)(taper .5)))",base,"positive thickness") &&
+                  refused(profiled+"(upper-drift 0)(taper 0)))",base,"cannot use upper-drift") &&
+                  refused(profiled+"(taper .5)(flow 0 0 0 0 0)))",base,"cannot use upper-drift"),
+                  "taper needs a profiled band, a tile and one drift",0);
+            check(refused(profiled+"(taper -.01)))",base,"out of its range") &&
+                  refused(profiled+"(taper .75001)))",base,"out of its range") &&
+                  refused(profiled+"(taper nan)))",base,"takes numbers") &&
+                  refused(profiled+"(taper .1 .2)))",base,"takes 1 number") &&
+                  refused(profiled+"(taper .1)(taper .2)))",base,"two of taper"),
+                  "taper takes one finite value in [0, .75]",0);
             check(refused(start+fields+"(detail a.png 2)))",base,"positive thickness") &&
                   refused(band+"(detail a.png 3)))",base,"even repeat") &&
                   refused(band+"(detail a.png 2.5)))",base,"even repeat") &&
@@ -1456,7 +1532,7 @@ int main(int count, char** argument) {
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, iceRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
         bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, epochSheet = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
-        bool veilForm = false, sheetDepth16 = false;
+        bool veilForm = false, sheetDepth16 = false, sheetTaper = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -1473,6 +1549,10 @@ int main(int count, char** argument) {
                 }
                 if (name == "distant" && part == "sheet-depth16") {
                     sheetDepth16 = true;
+                    continue;
+                }
+                if (name == "distant" && part == "sheet-taper") {
+                    sheetTaper = true;
                     continue;
                 }
                 if (name == "distant" && part == "sheet-flow") {
@@ -1611,6 +1691,7 @@ int main(int count, char** argument) {
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(sheetDepth16, "distant 16-bit sheet depth",0);
+        check(sheetTaper,"distant sheet taper",0);
         check(sheetBand && sheetDetail && sheetProfile && sheetShear && sheetFlow, "distant sheet thickness, detail, profile, shear and flow",0);
         check(veilForm,"ray --forms advertises distant veil",0);
         check(rotation && epochSheet, "distant focus and optical preview",0);

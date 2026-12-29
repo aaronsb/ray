@@ -49,8 +49,14 @@ struct Distant {
         std::optional<double> upperDrift; // outer two quarters, in radians per second
         std::optional<std::array<double,5>> flow; // shared drift, then two (amplitude, rate) pairs
         bool depth16 = false; // base map stores the high and low bytes in R and G
+        std::optional<double> taper; // maximum fractional contraction about the profile centroid
         // Check both the input and the rounded edges used by the shader.
         const char* invalidGeometry() const {
+            if (taper) {
+                if (!(*taper >= 0 && *taper <= .75)) return "sheet taper out of its range";
+                if (!fractions || !repeats) return "sheet taper needs a profile and detail";
+                if (upperDrift || flow) return "sheet taper cannot use upper-drift or flow";
+            }
             if (fractions && !thickness) return "sheet profile needs positive thickness";
             if (upperDrift && !fractions) return "sheet upper-drift needs a profile";
             if (flow && !upperDrift) return "sheet flow needs upper-drift";

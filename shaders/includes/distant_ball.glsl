@@ -122,6 +122,8 @@ struct DistantBody {
     float veilDepth;   // radial optical depth
     float veilOffset;  // far minus veilOuter, subtracted in double precision
     uint flow;
+    float taper; // maximum fractional contraction of the radial profile
+    float padding[3];
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
@@ -219,7 +221,8 @@ float bandAngle(float y, float x) {
 // the separate phases. Rotate the upper tile even if the phases agree.
 // Fade it out where meridians converge or the view spans a whole tile.
 // The projected path can be much longer than a pixel on a grazing ray.
-float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path, float upperShare) {
+float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path, float upperShare, OUT(float) inset) {
+    inset = 0.;
     float depth = distantSheetDepth(b,n,span);
     if (b.detail == 0u || depth == 0.) return depth;
     vec3 east = cross(b.pole,n);
@@ -240,6 +243,7 @@ float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path, f
         float upperU = .5*b.repeats+tiles*(longitude-b.upperPhase);
         sample_ += upperShare*distantDetail(b.detail,-upperU,-v,-dx,-dy,across*span);
     }
+    inset = b.taper*weight*(1.-sample_);
     return depth*(1.+weight*(2.*sample_-1.));
 }
 
@@ -259,10 +263,28 @@ vec3 bandCuts(DistantBody b, float tip) {
     return vec3(bandCut(tip,d,.25*b.thickness),bandCut(tip,d,.5*b.thickness),bandCut(tip,d,.75*b.thickness));
 }
 
+// A local profile occupies a fraction of the original shell. Contract all
+// four quarters about their common optical centroid. Work in metres of the
+// ray (in body units), including tangent rays that miss the new top.
+float taperedPath(DistantBody b, float tip, float start, float width, float inset) {
+    float midProfile = (b.density[0]+3.*b.density[1]+5.*b.density[2]+7.*b.density[3])/32.;
+    float diameter = 2.*b.sheetRadius+b.thickness;
+    float outer = b.thickness*(inset*(1.-midProfile));
+    float stride = .25*b.thickness*(1.-inset);
+    float edge = clamp(bandCut(tip,diameter,outer)-start,0.,width);
+    float sum = 0.;
+    for (int i=1; i<=4; ++i) {
+        float next = clamp(bandCut(tip,diameter,outer+float(i)*stride)-start,0.,width);
+        sum += b.density[4-i]*(next-edge);
+        edge = next;
+    }
+    return sum/(1.-inset);
+}
+
 // Integrate the radial profile exactly within a horizontal texture sample.
 // The physical footprint still uses the full segment, even across a gap.
 float bandSegment(DistantBody b, vec3 cuts, float start, float width, vec3 n, float span,
-                  float distance_, vec3 direction, float unit) {
+                  float distance_, vec3 direction, float unit, float tip) {
     float x = clamp(cuts.x-start,0.,width);
     float y = clamp(cuts.y-start,0.,width);
     float z = clamp(cuts.z-start,0.,width);
@@ -274,13 +296,18 @@ float bandSegment(DistantBody b, vec3 cuts, float start, float width, vec3 n, fl
     vec3 path = (width/b.sheetRadius)*direction;
     float first = b.flow != 0u ? lower+upper : lower;
     float depth = 0.;
-    if (first > 0.) {
+    // Taper may move extinction into a previously empty quarter. View
+    // and light paths both use the one filtered sample for this segment.
+    float inset;
+    if (first > 0. || b.taper > 0.) {
         float share = b.flow != 0u ? upper/first : 0.;
-        depth = (first/unit)*bandDepth(b,n,span,distance_,path,share);
+        float column = bandDepth(b,n,span,distance_,path,share,inset);
+        if (inset > 0.) first = taperedPath(b,tip,start,width,inset);
+        depth = (first/unit)*column;
     }
     if (b.flow == 0u && !together && upper > 0.) {
         b.phase = b.upperPhase;
-        depth += (upper/unit)*bandDepth(b,n,span,distance_,path,0.);
+        depth += (upper/unit)*bandDepth(b,n,span,distance_,path,0.,inset);
     }
     return depth;
 }
@@ -295,13 +322,13 @@ float bandSun(DistantBody b, vec3 p, float gap, float span, float distance_, int
     float depth = 0.;
     if (c.inbound > 0.) {
         vec3 n = normalize(p+.5*c.inbound*b.sun);
-        depth = bandSegment(b,cuts,c.full-c.inbound,c.inbound,n,span,distance_,b.sun,1.);
+        depth = bandSegment(b,cuts,c.full-c.inbound,c.inbound,n,span,distance_,b.sun,1.,c.tip);
     }
     if (c.outbound > 0.) {
         float step_ = c.outbound/float(samples);
         for (int i=0; i<samples; ++i) {
             vec3 n = normalize(p+(middle+c.tip-(float(i)+.5)*step_)*b.sun);
-            depth += bandSegment(b,cuts,float(i)*step_,step_,n,span,distance_,b.sun,1.);
+            depth += bandSegment(b,cuts,float(i)*step_,step_,n,span,distance_,b.sun,1.,c.tip);
         }
     }
     return depth/b.thickness;
@@ -375,7 +402,7 @@ float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 
         float after = bandSun(b,next,s*(2.*c.tip-s),pixel*distance_,distance_,1);
         if (b.veilDepth > 0.) after += veilAbove(b,next);
         float mid = max(0.,distance_-.5*step_/b.sheetRadius);
-        float depth = bandSegment(b,cuts,inbound ? s-step_ : s,step_,normalize(at),pixel*mid,mid,ray,b.thickness);
+        float depth = bandSegment(b,cuts,inbound ? s-step_ : s,step_,normalize(at),pixel*mid,mid,ray,b.thickness,c.tip);
         light += pass*2.*depth*bandMean(before,depth+after)*distantShade(at,b.sun,sunWide);
         pass *= exp(-depth);
         p = next;

@@ -6,6 +6,7 @@
 // camera and at its own scale. Nothing here needs a renderer.
 #include "../../parametric/scene/distant.h"
 #include "land_frame.h"
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -38,8 +39,9 @@ struct Body {
     float veilTint[3]{}, veilInner = 0;
     float veilOuter = 0, veilDepth = 0, veilOffset = 0;
     uint32_t flow = 0;
+    float taper = 0, padding[3]{};
 };
-static_assert(sizeof(Body) == 224);
+static_assert(offsetof(Body, taper) == 224 && sizeof(Body) == 240);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -144,6 +146,7 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
         if (detail && d.sheet->repeats) {
             b.detail = detail;
             b.repeats = float(d.sheet->repeats);
+            b.taper = float(d.sheet->taper.value_or(0));
             b.diagonal = float(2 * std::tan(eye.corner));
         }
         b.depth = float(d.sheet->depth);

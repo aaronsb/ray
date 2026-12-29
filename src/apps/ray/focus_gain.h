@@ -80,7 +80,8 @@ struct FocusGain {
                    x.width == y.width && x.height == y.height;
         };
         if (a.sheet && (a.sheet->ratio != b.sheet->ratio || a.sheet->thickness != b.sheet->thickness || a.sheet->depth != b.sheet->depth ||
-                        a.sheet->fractions != b.sheet->fractions || a.sheet->drift != b.sheet->drift ||
+                        a.sheet->fractions != b.sheet->fractions || a.sheet->taper != b.sheet->taper ||
+                        a.sheet->drift != b.sheet->drift ||
                         a.sheet->upperDrift != b.sheet->upperDrift || a.sheet->flow != b.sheet->flow ||
                         a.sheet->albedo != b.sheet->albedo || a.sheet->depth16 != b.sheet->depth16 ||
                         !sameMap(picture.sheet,p.sheet) || a.sheet->repeats != b.sheet->repeats ||

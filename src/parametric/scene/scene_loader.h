@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (veil (inner ratio) (outer ratio) (depth n) (albedo r g b)), (sheet file [(precision 16)] (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3) [(upper-drift radians-per-second) [(flow drift amplitudeA rateA amplitudeB rateB)]]] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (veil (inner ratio) (outer ratio) (depth n) (albedo r g b)), (sheet file [(precision 16)] (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3) [(upper-drift radians-per-second) [(flow drift amplitudeA rateA amplitudeB rateB)]]] [(detail file repeats) [(taper K)]]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1260,6 +1260,7 @@ public:
                         sheet.detail = fileBeside(tile[1], "sheet detail picture");
                         sheet.repeats = int(n);
                     }
+                    else if (part == "taper") sheet.taper = numbers(p[j], 1, 0, .75)[0];
                     else if (part == "depth") sheet.depth = numbers(p[j], 1, 0, 100)[0];
                     else if (part == "drift") sheet.drift = numbers(p[j], 1, -1, 1)[0];
                     else if (part == "upper-drift") sheet.upperDrift = numbers(p[j], 1, -1, 1)[0];
@@ -1270,7 +1271,7 @@ public:
                             refuse(p[j], "flow drift or amplitude out of its range");
                     }
                     else if (part == "albedo") sheet.albedo = numbers(p[j], 3, 0, 1);
-                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional precision, thickness, profile, upper-drift, flow and detail");
+                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional precision, thickness, profile, upper-drift, flow, detail and taper");
                 }
                 if (!fields.count("radius") || !fields.count("depth") || !fields.count("drift") || !fields.count("albedo"))
                     refuse(p, "sheet needs radius, depth, drift and albedo");

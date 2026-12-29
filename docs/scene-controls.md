@@ -764,6 +764,7 @@ it. To add or replace it, send a `sheet` object with the following fields.
 | Optional `precision`, `thicknessRatio` | Defaults are 8 bits and a thin sheet. Use 16 for depth packed in red and green. Thickness is the entire width in sphere radii. |
 | Optional `detail` | Object with the four image fields above and an even `repeats` count from 2 to 16384 |
 | Optional `fractions`, `upperDriftRadPerSec`, `flow` | Four radial fractions, outer drift and five flow coefficients in [scene order](scene-format.md#optical-depth-maps) |
+| Optional `taper` | With `sheet-taper`, a number from 0 to 0.75 inclusive. Requires positive thickness, `fractions` and `detail`. Omit `upperDriftRadPerSec` and `flow`. |
 
 Use immutable filenames and publish each file completely before issuing
 the command. Ray refuses symlinks and paths with directory components.

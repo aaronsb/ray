@@ -113,6 +113,8 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
                 QJsonObject detail{{"status","unloaded"},{"repeats",s.repeats}};
                 if (i < maps.size()) describe(detail,maps[i].detail);
                 sheet["detail"] = detail;
+                if (s.taper && s.depth > 0 && i < maps.size() && maps[i].sheet.texture && maps[i].detail.texture)
+                    sheet["taper"] = *s.taper;
             }
             sphere["sheet"] = sheet;
         }

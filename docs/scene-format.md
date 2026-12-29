@@ -1195,6 +1195,34 @@ It also fades to 1 as the cosine of latitude falls from 0.1 to zero.
 Ray allocates all base maps before detail tiles. If a tile cannot load,
 the base layer keeps its original depth.
 
+With `sheet-taper` in the `distant` capability list, a band can narrow
+where the detail tile carries less optical depth.
+
+```lisp
+(sheet "layer.png" (radius 1.0001) (thickness .00004)
+  (profile .05 .2 .35 .4) (detail "tile.png" 4096) (taper .5)
+  (depth 2) (drift .00003) (albedo .9 .92 .96))
+```
+
+`(taper K)` takes one finite number from 0 to 0.75 inclusive. It requires
+positive thickness, a profile and a detail tile. All quarters must share
+one drift. Ray rejects `upper-drift` and `flow` with taper, even if the
+rates or taper are zero.
+
+Let `d` be the filtered tile red value before fading and `w` the detail
+weight after the distance and latitude fades. The local band retains
+a fraction `1 − K w (1 − d)` of its width. All four quarters shrink
+about the optical centroid, the sum of each profile fraction times its
+quarter midpoint (⅛, ⅜, ⅝, ⅞ from the inner edge). Ray divides extinction
+by the retained fraction to preserve the local radial optical depth
+after detail modulation. Both view and light rays use this rule.
+At full weight the example keeps 75% of the width at `d = 0.5`.
+At zero weight or with an unavailable tile the band keeps its full width.
+
+The report includes `sheet.taper` for an explicit value, including zero,
+when both maps are loaded and the sheet has positive depth. Omit the
+field in the scene to retain the original profile and report.
+
 The [regional cloud comparison](https://github.com/splativerse/splativerse/blob/main/docs/reference/milestone-6.md#regional-clouds-in-ray)
 shows how 16-bit depth reduced visible contours in one supplied map. A
 1024 × 512 base map with mip levels costs about 1.33 MiB in R16 and

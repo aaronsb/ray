@@ -97,6 +97,7 @@ struct EpochSheet {
             auto& f = s.flow.emplace();
             if (!numbers("flow",f,-40,40) || std::abs(f[0]) > 1 || std::abs(f[1]) > .1 || std::abs(f[3]) > .1) return false;
         }
+        if (fields.contains("taper")) s.taper = fields.take("taper").toDouble(-1);
         QJsonObject tile;
         if (fields.contains("detail")) {
             tile = fields.take("detail").toObject();
