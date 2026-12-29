@@ -613,8 +613,15 @@ in the same order as `cells` (X varies fastest, then Z). Each of its 64
 rows gives the four edge midpoint elevations in metres above the same
 datum as the centre, ordered −X, +X, −Z, +Z. These probes lie half a
 cell (8 nominal chart metres) from the centre and together with it
-determine the wet fraction. Frozen-sea requests, canopy surveys and
-halo samples omit this field.
+determine the wet fraction.
+
+The optional `profileM` array uses the same 64 rows. Each row contains
+12 finite elevations in metres above the same datum, grouped by direction
+(−X, +X, −Z, +Z). Each group gives the existing ground heights at 2, 4
+and 6 nominal chart metres from the centre, in that order. Together with
+the centre in `cells` and the edge in `reliefM`, these trace four ground
+intervals. The intermediate heights do not affect the wet fraction.
+Frozen-sea requests, canopy surveys and halo samples omit both arrays.
 
 The provider resolves its own rules and returns a bounded list
 of IDs, chart positions, model references, scales and turns, plus a

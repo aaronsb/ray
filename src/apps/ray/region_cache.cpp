@@ -15,7 +15,7 @@ constexpr size_t limits[] = {64,256};
 // Each cell of the 8x8 sample grid spans eight ground intervals.
 constexpr int stride=parametric::Planet::cells+1;
 constexpr int sampleCentre(int i) { return (4+8*(i/8))*stride+4+8*(i%8); }
-constexpr int edgeOffsets[]{-4,4,-4*stride,4*stride}; // -X, +X, -Z, +Z
+constexpr int sampleSteps[]{-1,1,-stride,stride}; // -X, +X, -Z, +Z
 QJsonArray address(const parametric::Planet::Tile& t) { return {t.face,int(t.x),int(t.z)}; }
 }
 
@@ -123,7 +123,7 @@ QJsonArray RegionCache::samplesFor(const Planet& planet,const Tile& t,const Plan
         const double a=ground.origin[0]+p[0], b=ground.origin[1]+p[1], c=ground.origin[2]+p[2];
         const double r=std::hypot(a,b,c);
         int wet=ground.height[centre]<=sea;
-        for (int k : edgeOffsets) wet += ground.height[centre+k]<=sea;
+        for (int step : sampleSteps) wet += ground.height[centre+4*step]<=sea;
         cells.append(QJsonArray{a/r,b/r,c/r,samples[i].height,sea,samples[i].grade,wet/5.});
     }
     if (t.level) return cells; // distant samples belong only to the rendered page
@@ -212,13 +212,23 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
                         {"cells",samplesFor(planet,t,&ground)},{"woodyOnly",coarse}};
     if (!t.level && !planet.scatter()->frozenStream) {
-        QJsonArray relief;
+        QJsonArray relief,profile;
         for (int i=0;i<64;++i) {
-            QJsonArray edges;
-            for (int k : edgeOffsets) edges.append(ground.height[sampleCentre(i)+k]);
+            const int centre=sampleCentre(i);
+            QJsonArray edges,interior;
+            for (int step : sampleSteps) {
+                for (int j=1;j<4;++j) {
+                    const auto height=ground.height[centre+j*step];
+                    if (!std::isfinite(height)) throw std::runtime_error("Invalid ground profile");
+                    interior.append(height);
+                }
+                edges.append(ground.height[centre+4*step]);
+            }
             relief.append(edges);
+            profile.append(interior);
         }
         request["reliefM"]=relief;
+        request["profileM"]=profile;
     }
     if (!coarse && !planet.scatter()->bareStream) {
         QJsonArray halo;

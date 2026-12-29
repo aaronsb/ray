@@ -79,10 +79,11 @@ int serve(bool frozen) {
         const auto request=QJsonDocument::fromJson(line).object();
         // The east page is fetched coarse first, then detailed from cached cells.
         if (frozen) {
-            CHECK(!request.contains("reliefM"));
+            CHECK(!request.contains("reliefM") && !request.contains("profileM"));
         } else if (request["home"]==QJsonArray{0,11,10}) {
             const auto cells=request["cells"].toArray(), relief=request["reliefM"].toArray();
-            CHECK(cells.size()==64 && relief.size()==64);
+            const auto profile=request["profileM"].toArray();
+            CHECK(cells.size()==64 && relief.size()==64 && profile.size()==64);
             const auto ground=planetOf(PlanetSpec{}).ground({0,0,11,10},true);
             for (int i=0;i<64;++i) {
                 const double x=8+16*(i%8), z=8+16*(i/8);
@@ -90,6 +91,13 @@ int serve(bool frozen) {
                 const QJsonArray edges{ground.heightAt(x-8,z),ground.heightAt(x+8,z),
                                        ground.heightAt(x,z-8),ground.heightAt(x,z+8)};
                 CHECK(relief[i]==edges);
+                const auto row=profile[i].toArray();
+                CHECK(row.size()==12);
+                for (int j=0;j<3;++j) {
+                    const double d=2*(j+1);
+                    CHECK(row[j]==ground.heightAt(x-d,z) && row[j+3]==ground.heightAt(x+d,z));
+                    CHECK(row[j+6]==ground.heightAt(x,z-d) && row[j+9]==ground.heightAt(x,z+d));
+                }
             }
         }
         out.write(QJsonDocument(reply(request)).toJson(QJsonDocument::Compact)+'\n');
