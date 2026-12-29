@@ -326,7 +326,7 @@ target_link_libraries(wind_fetch PRIVATE ray_land Qt6::Gui Threads::Threads)
 
 # worldmap - the standpoint classification map of a planet, as a picture
 add_executable(worldmap tools/worldmap/worldmap.cpp)
-target_link_libraries(worldmap PRIVATE ray_land Qt6::Gui Threads::Threads)
+target_link_libraries(worldmap PRIVATE ray_scene Qt6::Gui Threads::Threads)
 target_compile_definitions(worldmap PRIVATE RAY_CLASSES="${CMAKE_SOURCE_DIR}/tools/worldmap/koppen.txt")
 
 if(POLICY CMP0144)
