@@ -348,7 +348,10 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     constexpr int side = shadeSide;
     struct { float u, v, cell, on, sun[3], from, middle[4], clouds[4]; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0, {middle.x(), middle.z(), lowRange}, {cloudSun.x(), cloudSun.y(), cloudSun.z()}};
     // Places along the light count from here, since they have few bits.
-    if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
+    // A wide map can span more than 8 km. Count either way from the
+    // observer so a page at one end cannot clip depth at the other.
+    if (valid > LiveLand::sketchReach) head.from = QVector3D::dotProduct(middle, sun);
+    else if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
     else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0].at.px, sketched[0].at.py, sketched[0].at.pz}, sun);
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
     for (const auto& rec : standing) {
@@ -360,7 +363,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     }
     // The directions of the map in the axes of something that is placed, and
     // where its middle lies on them.
-    struct Seen { QVector3D u, v, s; float bu, bv, bs, low = 1e30f, high = -1e30f; };
+    struct Seen { QVector3D u, v, s; float bu, bv, bs, low = 1e30f, high = -1e30f; SplatLevels::Level level{}; };
     auto seen = [&](const parametric::Transform& at) {
         float m[12];
         at.worldFromLocal(m);
@@ -373,8 +376,16 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     std::vector<Seen> groups;
     for (const auto& [group, place] : sketched) {
         auto& s = groups.emplace_back(seen(place));
-        for (uint32_t i = 0; i < group->levels[0].count; ++i) {
-            const auto& g = group->splats[group->levels[0].first + i];
+        // Reuse the same area-preserving hierarchy as the visible page.
+        // Only combine pieces smaller than a shadow texel on a wide map.
+        s.level = group->levels.front();
+        if (valid > LiveLand::sketchReach)
+            for (const auto& level : group->levels) {
+                if (level.sigma > 2 * valid / side) break;
+                s.level = level;
+            }
+        for (uint32_t i = 0; i < s.level.count; ++i) {
+            const auto& g = group->splats[s.level.first + i];
             const QVector3D at(g.at[0], g.at[1], g.at[2]);
             const float a[] = {QVector3D::dotProduct(at, s.u) + s.bu, QVector3D::dotProduct(at, s.v) + s.bv};
             for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], a[k]);
@@ -390,12 +401,17 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
         head.v = lo[1] - tall;
     }
     struct Cell { float amount = 0; double place = 0, square = 0; };
-    std::vector<Cell> cells(size_t(side) * side);
+    memcpy(to, &head, sizeof(head));
+    if (!head.on) return; // treeShade checks the header before reading any cells
+    auto* packed = reinterpret_cast<uint32_t*>(static_cast<char*>(to) + sizeof(head));
     const int strips = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
-    for (int strip = 0; strip < strips && head.on; ++strip)
+    for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
             nameThread("ray shade");
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
+            // Each worker owns these rows through packing. Avoid two serial
+            // walks over the full grid and release scratch as strips finish.
+            std::vector<Cell> cells(size_t(side) * (last - first));
             auto draw = [&](const SplatLevels::Splat& p, const QVector3D& lu, const QVector3D& lv, const QVector3D& ls, float bu, float bv, float bs, float scale2) {
                 const QVector3D at(p.at[0], p.at[1], p.at[2]);
                 auto along = [&](const QVector3D& a, const QVector3D& b) {
@@ -416,7 +432,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                         const float e = .5f * (vv * du * du - 2 * uv * du * dv + uu * dv * dv) / det;
                         if (e > 6) continue;
                         const float t = peak * std::exp(-e);
-                        auto& c = cells[size_t(j) * side + i];
+                        auto& c = cells[size_t(j - first) * side + i];
                         c.amount += t, c.place += double(t) * place, c.square += double(t) * (double(place) * place + far);
                     }
             };
@@ -424,8 +440,8 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                 const auto* group = sketched[k].splats;
                 const auto& s = groups[k];
                 if ((s.high - head.v + tall) / head.cell < first || (s.low - head.v - tall) / head.cell > last) continue;
-                for (uint32_t i = 0; i < group->levels[0].count; ++i) {
-                    const auto& g = group->splats[group->levels[0].first + i];
+                for (uint32_t i = 0; i < s.level.count; ++i) {
+                    const auto& g = group->splats[s.level.first + i];
                     const float foot = (g.at[0] * s.v.x() + g.at[1] * s.v.y() + g.at[2] * s.v.z() + s.bv - head.v) / head.cell;
                     if (foot > first - tall / head.cell && foot < last + tall / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, 1);
                 }
@@ -438,17 +454,16 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                 const float scale2 = rec.at.scale * rec.at.scale;
                 for (const auto& p : plant) draw(p, at.u, at.v, at.s, at.bu - head.u, at.bv - head.v, at.bs, scale2);
             }
+            auto* out = packed + 2 * size_t(first) * side;
+            for (const auto& c : cells) {
+                // The place to 24 bits, over 16 km, then the spread and the amount.
+                const double mean = c.amount > 0 ? c.place / c.amount : 0;
+                const float spread = c.amount > 0 ? float(std::sqrt(std::max(.04, c.square / c.amount - mean * mean))) : 1;
+                *out++ = uint32_t(std::clamp((mean - head.from + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
+                *out++ = uint32_t(std::clamp(c.amount * 4096, 0.f, 4294967040.f));
+            }
         }));
     for (auto& w : work) w.get();
-    memcpy(to, &head, sizeof(head));
-    auto* out = reinterpret_cast<uint32_t*>(static_cast<char*>(to) + sizeof(head));
-    for (const auto& c : cells) {
-        // The place to 24 bits, over 16 km, then the spread and the amount.
-        const double mean = c.amount > 0 ? c.place / c.amount : 0;
-        const float spread = c.amount > 0 ? float(std::sqrt(std::max(.04, c.square / c.amount - mean * mean))) : 1;
-        *out++ = uint32_t(std::clamp((mean - head.from + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
-        *out++ = uint32_t(std::clamp(c.amount * 4096, 0.f, 4294967040.f));
-    }
 }
 
 void RayRenderer::WorldTree::createShade() {

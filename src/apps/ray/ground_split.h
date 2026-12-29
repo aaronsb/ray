@@ -45,6 +45,28 @@ inline QVector3D outside(const QVector3D& point, const QVector3D (&axis)[3], con
 // refinement vertically within the existing footprint. Keep the next
 // set of pages until the camera is beyond the local shadow transition.
 constexpr float lowLightReach = 300.f;
+// Spend the fixed light grid on detail when close to the surface and on
+// a wider footprint when each pixel sees several metres of ground.
+constexpr float widestShade = 6000.f;
+struct ShadowCoverage {
+    bool lowOnly;
+    float local;
+    float nearest = 1e30f, edge = 1e30f, supplied = 1e30f;
+    int lastLevel() const { return lowOnly ? 1 : 4; }
+    void page(int level, float away, float aside, bool hasCasters) {
+        nearest = std::min(nearest, away);
+        if (level > lastLevel()) edge = std::min(edge, aside);
+        else if (hasCasters) supplied = std::min(supplied, away);
+    }
+    // At seven times the clearance a level plain is about eight degrees
+    // below the horizon. Keep the map inside the packed depth range.
+    float reach() const { return lowOnly ? local : std::clamp(7.f * nearest, local, widestShade); }
+    bool includes(int level, float away) const { return level > 0 && level <= lastLevel() && away < reach() + 300; }
+    float ready() const {
+        if (!lowOnly && supplied >= reach() + 300) return 0;
+        return supplied < 1e30f ? std::min(reach(), edge) : 0.f;
+    }
+};
 // Refresh an early, empty map when page data arrives. Ignore small
 // changes at the edge of the footprint as the camera turns or rises.
 inline bool moreCover(float mapped, float ready) {

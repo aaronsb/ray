@@ -2341,10 +2341,15 @@ void sampleLight(uint i) {
             if (placed.crown.z > 0.) {
                 vec3 above = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
                 float up = dot(facingViewer,above);
-                crownOpen = vec2(crownSky(placed.crown,up),shadePlace.w > 0. ? leftMaps(placed.p,.5) : 1.);
+                // Sunlight reaches beyond the local canopy grid. Let ambient
+                // occlusion switch to the crown estimate at its own edge.
+                float leaveSun = shadePlace.w > 0. ? leftMaps(placed.p,.5) : 1.;
+                vec2 edge = abs((placed.p.xz-canopyPlace.xy)/(float(canopyCells)*canopyPlace.z)-.5);
+                float leaveSky = smoothstep(.38,.49,max(edge.x,edge.y));
+                crownOpen = vec2(crownSky(placed.crown,up),max(leaveSky,leaveSun));
                 if (sunny) {
                     float along = dot(facingViewer,sunward), share = crownSun(placed.crown,up,dot(sunward,above),along);
-                    sunKnown = (sunKnown < 0. ? share : mix(sunKnown,share,crownOpen.y))*mergedSun(along);
+                    sunKnown = (sunKnown < 0. ? share : mix(sunKnown,share,leaveSun))*mergedSun(along);
                     merging = mergedSky(along);
                 }
             } else if (sunny) {

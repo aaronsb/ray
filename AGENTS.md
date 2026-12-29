@@ -37,6 +37,12 @@ in the camera log. Keep route identity and persistence in the caller.
 Use `site-sample` for local terrain measurements. Preserve direct scene
 loading when no catalogue, application session or GUI controls are present.
 
+For landscape shadows run `ground_split` and compare a fixed-exposure
+ascent and return. Use `RAY_LOG_LAND=1` to check shadow radius, casting
+pages and worker times. Compare sunlight on the ground with ambient
+light on crowns separately. Keep low cover, a clearing and standalone
+geometry in the controls.
+
 For surface inspection run the region_cache and region_worker tests.
 Check explicit whereami and site-sample near a page boundary. Automatic
 camera reports must skip the wider search. Keep distances in the stated

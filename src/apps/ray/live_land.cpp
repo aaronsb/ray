@@ -2176,22 +2176,18 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // cameras and for all it writes.
     const bool held = !first && r.m_bakeViews > 1;
     const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
-    // The first map may precede streamed geometry. Measure the radius
-    // covered by leaves and first-level pages, including genuine gaps.
+    // Use the visible hierarchy in light space too. Thick stands merge
+    // beyond individual crowns. Stop before very broad regional averages.
     const bool lowOnly = regions && planet->scatter()->bareStream;
-    const auto coverage = [&] {
-        float all = sketchReach;
-        bool supplied = false;
-        for (const auto* n : shown[Forest]) {
-            if (n->tile.level > 1) all = std::min(all, n->aside);
-            else if (!n->plants.empty() || !n->splats.levels.empty()) supplied = true;
-        }
-        return lowOnly && !supplied ? 0.f : all;
-    };
-    const float ready = lowOnly && maps.empty() && nearWork.empty() ? coverage() : 0.f;
+    ground_split::ShadowCoverage coverage{lowOnly, sketchReach};
+    if (maps.empty() && nearWork.empty())
+        for (const auto* n : shown[Forest])
+            coverage.page(n->tile.level, n->away, n->aside, !n->plants.empty() || !n->splats.levels.empty());
+    const float ready = coverage.ready();
     const float drift = mappedCover > 0 ? std::clamp(.4f * mappedCover, 25.f, 250.f) : 250.f;
     const bool needSky = openingHome && weather && !openingSkyPending && !openingSkyReady;
     const bool stale = needSky || handoff || again || ground_split::moreCover(mappedCover, ready) ||
+                       (!lowOnly && mappedCover > 1.25f * coverage.reach()) ||
                        QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
@@ -2220,16 +2216,22 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         mappedEarly = pending;
         mappedCover = ready;
         // Trees of a tile are in use now, so the tile stays for long enough.
-        WorldTree::Sketched sketched;
-        for (const auto* n : shown[Forest])
-            if (n->tile.level == 1 && n->away < sketchReach + 300 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
+        WorldTree::Sketched sketched, casters;
+        for (const auto* n : shown[Forest]) {
+            const auto level = n->tile.level;
+            if (!coverage.includes(level, n->away) || n->splats.levels.empty()) continue;
+            casters.push_back({&n->splats, placed(*n, next)});
+            // Keep the ambient and litter grid at its original local resolution.
+            if (!lowOnly && level == 1 && n->away < sketchReach + 300)
+                sketched.push_back({&n->splats, placed(*n, next)});
+        }
         const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
         const auto near = nextClouds ? nearGrid(nextSky, around, sun) : cloud_map::Grid();
         const auto closer = near.cell ? casting(nextSky, true, &sun, &near) : std::vector<Cast>();
-        const float valid = std::max(2.f, lowOnly ? ready : coverage() - 100);
+        const float valid = std::max(2.f, lowOnly ? ready : ready - 100);
         const float lowRange = lowOnly ? 2 * ground_split::lowLightReach : 0.f;
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), casters = std::move(casters), ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
             nameThread("ray maps");
             QElapsedTimer timer;
             timer.start();
@@ -2237,15 +2239,15 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             const auto hills = timer.elapsed();
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart), fillPatch(closer, sun, near, spareMap + nearSpare, WorldTree::nearSide);
             const auto sky = timer.elapsed() - hills;
-            tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap, lowRange);
+            tree.fillShade(all, casters, sun, valid, around, cloudedBy, spareMap, lowRange);
             const auto trees = timer.elapsed() - sky - hills;
             std::vector<std::array<float, 4>> canopy;
             // A page consisting entirely of low cover casts shadows but
             // contributes no tall canopy above the observer.
-            const auto place = lowRange > 0 ? tree.fillCanopy(all, {}, canopy) : tree.fillCanopy(all, sketched, canopy);
+            const auto place = tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
             memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
-            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld\n", timer.elapsed(), hills, sky, trees);
+            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld, shadow radius %.0f m, %zu pages\n", timer.elapsed(), hills, sky, trees, valid, casters.size());
         }));
     }
     if (maps.empty()) return;
