@@ -127,7 +127,7 @@ struct RayRenderer::LiveLand {
     // Choose tiles for this view, and bring new ones to the GPU.
     // On a planet the scene moves along with the camera, so that numbers stay
     // small and up is up.
-    void update(VkCommandBuffer cmd, QVector3D eye);
+    void update(VkCommandBuffer cmd, QVector3D eye, bool restoringWalk);
     void relocate(VkCommandBuffer cmd, const Vec& at);
     // The camera or the sun of the renderer was just set from the scene file.
     void cameraFromStart(const Frame::Vec* eye = nullptr); // eye: its place in the scene file
@@ -188,7 +188,7 @@ struct RayRenderer::LiveLand {
     std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
     std::shared_ptr<RegionCache> regions;
     std::future<void> recoverRegion;
-    std::optional<Planet::Tile> recoveryHome;
+    std::optional<Planet::Tile> openingHome, recoveryHome;
     uint64_t retiredRegions = 0;
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well

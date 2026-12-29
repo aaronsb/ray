@@ -3183,7 +3183,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     part.start();
     if (m_land) {
         uploadMeshInstances(cmdBuf);
-        m_land->update(cmdBuf, m_camera.position());
+        m_land->update(cmdBuf, m_camera.position(), openingWalk || m_openingSurface.isValid());
         // A fresh visibility map restarts refinement even if all traced
         // instances are unchanged.
         m_landChanged = m_land->replanted || m_land->mapsPublished();
@@ -4221,7 +4221,7 @@ void RayRenderer::transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
         0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-bool RayRenderer::saveScreenshot(const QString& filename) {
+bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
     VkDevice dev = m_window->device();
     uint32_t width = m_window->swapChainImageSize().width();
     uint32_t height = m_window->swapChainImageSize().height();
@@ -4497,7 +4497,11 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     // Whoever waits for the file must not find half of it.
     QSaveFile file(filename);
     file.setDirectWriteFallback(true); // where only the file itself may be written
-    return file.open(QIODevice::WriteOnly) && image.save(&file, QFileInfo(filename).suffix().toLatin1()) && file.commit();
+    // Live observations wait on this thread. Qt maps high PNG quality
+    // to fast lossless compression. Leave other codecs and exports alone.
+    const auto format = QFileInfo(filename).suffix().toLatin1();
+    const int quality = fastPng && format.toLower() == "png" ? 89 : -1;
+    return file.open(QIODevice::WriteOnly) && image.save(&file, format, quality) && file.commit();
 }
 
 // RayWindow implementation

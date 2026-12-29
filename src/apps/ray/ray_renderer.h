@@ -321,7 +321,7 @@ public:
         m_outdated = true;
         m_window->requestUpdate();
     }
-    bool saveScreenshot(const QString& filename);
+    bool saveScreenshot(const QString& filename, bool fastPng = false);
 
 private:
     QVulkanWindow* m_window;

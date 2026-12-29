@@ -279,7 +279,7 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 return renderer->queueSplatExport(args[1].toString(), args.at(2).toInt(1), args.at(3).toInt(1));
             if (args[0] == "save-image") {
                 const auto file = args[1].toString();
-                if (!renderer->saveScreenshot(file)) return false;
+                if (!renderer->saveScreenshot(file, true)) return false;
                 // For tests: what the window shows, which a file does not have to.
                 if (const auto shown = qEnvironmentVariable("RAY_GRAB_WINDOW"); !shown.isEmpty()) window.grab().save(shown);
                 emit window.exportFinished(file, true);

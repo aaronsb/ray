@@ -292,7 +292,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `scene-view FILE TOKEN` | `["scene-view","pendant","TOKEN"]` | Open a scene with a restore-view token applied before the first picture. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
-| `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
+| `save-image FILE` | `["save-image","view.png"]` | Save a lossless PNG with fast compression for interactive capture. Use a .png filename. |
 | `screenshot` | `["screenshot"]` | Save the view as PNG in the working directory, named by the time. |
 | `export-ply FILE [VIEWS FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64. FRAMES is a whole number from 1 to 4096. VIEWS and FRAMES may be left out, but only together. |
 | `cancel-export` | `["cancel-export"]` | Stop the export that is running. |
@@ -719,8 +719,10 @@ The option applies only to the opening scene. Older viewers accept
 
 For a saved walk on streamed terrain with scatter models, Ray keeps the
 loading notice visible while drawing the first frames. The home region
-must enter the draw list with its required small instances. An empty
-region counts as ready. If detail is still missing after 1.5 seconds
+must enter the draw list with its required small instances. During this
+wait, CPU workers prioritize the local terrain and scatter tiles and
+their visible siblings. Each subdivision requires the whole requested
+group. An empty region counts as ready. If detail is still missing after 1.5 seconds
 from the first unsuccessful check, Ray logs a warning and reveals the
 progressive view. The receipt confirms the restored pose. Lighting and
 distant regions can still refine. Hidden frames carry `loading 1` in

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <future>
+#include <limits>
 
 namespace {
 // Near zenith and nadir the vertical component can round to exactly +/-1.
@@ -679,7 +680,10 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
     }
     Node& n = node(*found);
     const bool asked = store->want(n, parent);
-    if (asked && trade > 0 && (!n.ready || store->left(n.pool) < 64)) rank(n), n.order = n.urgency.load(std::memory_order_relaxed);
+    // Restore the ordinary score before descendants inherit this rank.
+    if (asked && n.ready && n.urgency.load(std::memory_order_relaxed) == std::numeric_limits<float>::max())
+        rank(n);
+    else if (asked && trade > 0 && (!n.ready || store->left(n.pool) < 64)) rank(n), n.order = n.urgency.load(std::memory_order_relaxed);
     else if (asked && !n.ready) {
         rank(n);
         // Coarse tiles are sent first, and the four of a parent together, since only
@@ -782,6 +786,13 @@ void RayRenderer::LiveLand::visit(Node& n) {
             if (const auto* found = store->find(keyOf(n.kind, n.tile.child(i))); found && store->barred(*found)) all &= hidden(n.tile.child(i), from, n.kind);
         for (int i = 0; i < 4 && all; ++i)
             if (!hidden(n.tile.child(i), from, n.kind)) child[i] = &want(n.kind, n.tile.child(i), &n);
+        // The branch under a restored walker cannot split until every
+        // requested sibling is ready. Prioritize that work on the CPU only.
+        if (openingHome && (n.kind == Ground || n.kind == Forest) &&
+            n.tile.face == openingHome->face && n.tile.x == (openingHome->x >> n.tile.level) &&
+            n.tile.z == (openingHome->z >> n.tile.level))
+            for (auto* c : child)
+                if (c && !c->ready) c->urgency.store(std::numeric_limits<float>::max(), std::memory_order_relaxed);
         for (auto* c : child) all &= !c || (c->ready && !(holdsTrees && n.kind == Forest && !c->tile.level));
         if (all) {
             n.split = now;
@@ -1080,7 +1091,7 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
     r.m_wind = {float(blow.x() * windTurn), float(blow.z() * windTurn)};
 }
 
-void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
+void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool restoringWalk) {
     changed = replanted = late = false;
     r.m_frameLog.step("queue");
     if (going) {
@@ -1128,6 +1139,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     store->pin(!maps.empty() || !nearWork.empty()); // which read tiles
     if (regions) {
         const auto home = Planet::under(eyeWorld,0);
+        if (restoringWalk) openingHome = home;
+        else openingHome.reset();
         if (recoverRegion.valid() && recoverRegion.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
             recoverRegion = {};
         // A warm render leaf can outlive its inspection data. Restore one
