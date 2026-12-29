@@ -230,7 +230,9 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
         request["reliefM"]=relief;
         request["profileM"]=profile;
     }
-    if (!coarse && !planet.scatter()->bareStream) {
+    // Both representations of an exact page need the same neighbours.
+    // The sparse survey above samples nonadjacent cells separately.
+    if (!t.level && !planet.scatter()->bareStream) {
         QJsonArray halo;
         for (int j=-1;j<=8;++j) for (int i=-1;i<=8;++i) {
             if (i>=0 && i<8 && j>=0 && j<8) continue;

@@ -77,6 +77,17 @@ int serve(bool frozen) {
         const auto line=in.readLine();
         if (line.isEmpty()) return 0;
         const auto request=QJsonDocument::fromJson(line).object();
+        if (QCoreApplication::arguments().last()=="border") {
+            const auto halo=request["halo"].toArray();
+            CHECK(halo.size()==36);
+            const Tile seam{0,0,10,0};
+            int index;
+            const auto owner=seam.sampleOwner(2,-1,index);
+            CHECK(owner.face!=seam.face);
+            const auto ground=planetOf(PlanetSpec{}).ground(owner,true);
+            CHECK(halo[3][3]==ground.surfaceSamples()[index].height);
+            CHECK(request["facts"].toBool()!=request["woodyOnly"].toBool());
+        } else CHECK(!request.contains("halo"));
         // The east page is fetched coarse first, then detailed from cached cells.
         if (frozen) {
             CHECK(!request.contains("reliefM") && !request.contains("profileM"));
@@ -237,6 +248,13 @@ int main(int argc,char** argv) {
     for (int i=0;i<70;++i) CHECK(fetch({0,0,200+i,20}));
     CHECK(!cache.region(planet,seam,false,false) && !cache.region(planet,across,false,false));
     CHECK(inspect(across,127,1)["searched"]==0);
+
+    auto border=std::make_shared<ScatterPatch>(*patch);
+    border->bareStream=false;
+    spec.scatter=border;
+    const auto rooted=planetOf(spec);
+    RegionCache borderCache("border");
+    CHECK(borderCache.region(rooted,seam,true,true) && borderCache.region(rooted,seam,true,false));
 
     auto frozen=std::make_shared<ScatterPatch>(*patch);
     frozen->frozenStream=true;

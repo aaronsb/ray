@@ -621,7 +621,10 @@ The optional `profileM` array uses the same 64 rows. Each row contains
 and 6 nominal chart metres from the centre, in that order. Together with
 the centre in `cells` and the edge in `reliefM`, these trace four ground
 intervals. The intermediate heights do not affect the wet fraction.
-Frozen-sea requests, canopy surveys and halo samples omit both arrays.
+Frozen-sea requests, sparse surveys and halo samples omit both arrays.
+For a rooted level-zero page, the full and canopy-only requests share the
+same 36 neighbouring cell measurements in `halo`, including across cube
+edges. Changing detail leaves the provider's boundary conditions intact.
 
 The provider resolves its own rules and returns a bounded list
 of IDs, chart positions, model references, scales and turns, plus a
