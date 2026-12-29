@@ -70,13 +70,28 @@ QJsonObject reply(QJsonObject request) {
     return result;
 }
 
-int serve() {
+int serve(bool frozen) {
     QFile in,out;
     CHECK(in.open(stdin,QIODevice::ReadOnly) && out.open(stdout,QIODevice::WriteOnly));
     for (;;) {
         const auto line=in.readLine();
         if (line.isEmpty()) return 0;
         const auto request=QJsonDocument::fromJson(line).object();
+        // The east page is fetched coarse first, then detailed from cached cells.
+        if (frozen) {
+            CHECK(!request.contains("reliefM"));
+        } else if (request["home"]==QJsonArray{0,11,10}) {
+            const auto cells=request["cells"].toArray(), relief=request["reliefM"].toArray();
+            CHECK(cells.size()==64 && relief.size()==64);
+            const auto ground=planetOf(PlanetSpec{}).ground({0,0,11,10},true);
+            for (int i=0;i<64;++i) {
+                const double x=8+16*(i%8), z=8+16*(i/8);
+                CHECK(cells[i].toArray().size()==7 && cells[i][3]==ground.heightAt(x,z));
+                const QJsonArray edges{ground.heightAt(x-8,z),ground.heightAt(x+8,z),
+                                       ground.heightAt(x,z-8),ground.heightAt(x,z+8)};
+                CHECK(relief[i]==edges);
+            }
+        }
         out.write(QJsonDocument(reply(request)).toJson(QJsonDocument::Compact)+'\n');
         out.flush();
     }
@@ -85,7 +100,7 @@ int serve() {
 
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
-    if (argc>1) return serve();
+    if (argc>1) return serve(app.arguments().last()=="frozen");
     qputenv("SPLATIVERSE_REGION_WORKER",app.applicationFilePath().toUtf8());
     auto patch=std::make_shared<ScatterPatch>();
     patch->stream="fixture";
@@ -184,5 +199,14 @@ int main(int argc,char** argv) {
     for (int i=0;i<70;++i) CHECK(fetch({0,0,200+i,20}));
     CHECK(!cache.region(planet,seam,false,false) && !cache.region(planet,across,false,false));
     CHECK(inspect(across,127,1)["searched"]==0);
+
+    auto frozen=std::make_shared<ScatterPatch>(*patch);
+    frozen->frozenStream=true;
+    spec.scatter=frozen;
+    spec.sea=1;
+    spec.ice=Planet::Small{.7f,.8f,.9f};
+    const auto ice=planetOf(spec);
+    RegionCache iceCache("frozen");
+    CHECK(iceCache.region(ice,east,true,true) && iceCache.region(ice,east,true,false));
     return 0;
 }

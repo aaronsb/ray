@@ -12,6 +12,10 @@
 
 namespace {
 constexpr size_t limits[] = {64,256};
+// Each cell of the 8x8 sample grid spans eight ground intervals.
+constexpr int stride=parametric::Planet::cells+1;
+constexpr int sampleCentre(int i) { return (4+8*(i/8))*stride+4+8*(i%8); }
+constexpr int edgeOffsets[]{-4,4,-4*stride,4*stride}; // -X, +X, -Z, +Z
 QJsonArray address(const parametric::Planet::Tile& t) { return {t.face,int(t.x),int(t.z)}; }
 }
 
@@ -114,12 +118,12 @@ QJsonArray RegionCache::samplesFor(const Planet& planet,const Tile& t,const Plan
     const auto sea=planet.seaLevel();
     QJsonArray cells;
     for (int i=0;i<64;++i) {
-        const int x=4+8*(i%8), z=4+8*(i/8);
-        const auto& p=ground.point[z*65+x];
+        const int centre=sampleCentre(i);
+        const auto& p=ground.point[centre];
         const double a=ground.origin[0]+p[0], b=ground.origin[1]+p[1], c=ground.origin[2]+p[2];
         const double r=std::hypot(a,b,c);
-        int wet=0;
-        for (int k : {0,-4,4,-4*65,4*65}) wet += ground.height[z*65+x+k] <= sea;
+        int wet=ground.height[centre]<=sea;
+        for (int k : edgeOffsets) wet += ground.height[centre+k]<=sea;
         cells.append(QJsonArray{a/r,b/r,c/r,samples[i].height,sea,samples[i].grade,wet/5.});
     }
     if (t.level) return cells; // distant samples belong only to the rendered page
@@ -207,6 +211,15 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     const auto ground=planet.scatter()->frozenStream ? planet.surface(t,true) : planet.ground(t,true);
     QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
                         {"cells",samplesFor(planet,t,&ground)},{"woodyOnly",coarse}};
+    if (!t.level && !planet.scatter()->frozenStream) {
+        QJsonArray relief;
+        for (int i=0;i<64;++i) {
+            QJsonArray edges;
+            for (int k : edgeOffsets) edges.append(ground.height[sampleCentre(i)+k]);
+            relief.append(edges);
+        }
+        request["reliefM"]=relief;
+    }
     if (!coarse && !planet.scatter()->bareStream) {
         QJsonArray halo;
         for (int j=-1;j<=8;++j) for (int i=-1;i<=8;++i) {

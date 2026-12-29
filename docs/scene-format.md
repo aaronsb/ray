@@ -601,12 +601,22 @@ With `scatter-solid-stream` a bare scene can also choose `support` set
 to `ground` or `frozen-sea`. The latter requires continuous frozen water.
 Older static scenes and standalone geometry need no worker.
 
-Ray passes the resource as an argument to the trusted worker. Each line
-requests an owned cube-face region at the finest level. The three-part
-`home` is the face and two indices. Each of 64 row-major sample cells
-supplies a unit direction, elevation, sea datum, grade and fraction of
-five wet probes. A ring of 36 measurements surrounds a detailed planted
-region. The provider resolves its own rules and returns a bounded list
+Ray passes the resource as an argument to the trusted worker. Each
+placement request names an owned cube-face region at level zero. The
+three-part `home` is the face and two indices. Each of the 64 rows in
+`cells` supplies seven numbers in order, a three-component unit direction,
+elevation, sea datum, grade and fraction of five wet probes. A ring of
+36 measurements surrounds a detailed planted region.
+
+Coarse and detailed ground requests include an optional `reliefM` array
+in the same order as `cells` (X varies fastest, then Z). Each of its 64
+rows gives the four edge midpoint elevations in metres above the same
+datum as the centre, ordered −X, +X, −Z, +Z. These probes lie half a
+cell (8 nominal chart metres) from the centre and together with it
+determine the wet fraction. Frozen-sea requests, canopy surveys and
+halo samples omit this field.
+
+The provider resolves its own rules and returns a bounded list
 of IDs, chart positions, model references, scales and turns, plus a
 two-channel material grid. The adapter documents the
 [record layout](https://github.com/splativerse/bodies/blob/main/looks/README.md#inspecting-a-streamed-surface).
