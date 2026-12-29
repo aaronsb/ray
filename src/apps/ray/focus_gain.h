@@ -59,7 +59,8 @@ struct FocusGain {
         };
         if (a.sheet && (a.sheet->ratio != b.sheet->ratio || a.sheet->thickness != b.sheet->thickness || a.sheet->depth != b.sheet->depth ||
                         a.sheet->fractions != b.sheet->fractions || a.sheet->drift != b.sheet->drift ||
-                        a.sheet->upperDrift != b.sheet->upperDrift || a.sheet->albedo != b.sheet->albedo ||
+                        a.sheet->upperDrift != b.sheet->upperDrift || a.sheet->flow != b.sheet->flow ||
+                        a.sheet->albedo != b.sheet->albedo ||
                         !sameMap(picture.sheet,p.sheet) || a.sheet->repeats != b.sheet->repeats ||
                         (a.sheet->repeats && !sameMap(picture.detail,p.detail)))) return false;
         return picture.color && p.color && !picture.digest.isEmpty() && picture.digest == p.digest &&

@@ -34,9 +34,10 @@ struct Body {
     uint32_t detail = 0;
     float repeats = 0, sheetOffset = 0, diagonal = 0;
     float density[4]{1,1,1,1}; // extinction relative to the vertical mean
-    float upperPhase = 0, padding[3]{}; // std430 array stride is a multiple of 16
+    float upperPhase = 0, flowPhase = 0, flowSine = 0, flowCosine = 0;
     float veilTint[3]{}, veilInner = 0;
-    float veilOuter = 0, veilDepth = 0, veilOffset = 0, veilPadding = 0;
+    float veilOuter = 0, veilDepth = 0, veilOffset = 0;
+    uint32_t flow = 0;
 };
 static_assert(sizeof(Body) == 224);
 constexpr size_t mostBodies = 64;
@@ -148,6 +149,13 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
         b.depth = float(d.sheet->depth);
         b.phase = float(d.sheet->phase(seconds));
         b.upperPhase = float(d.sheet->upperPhase(seconds));
+        if (d.sheet->flow) {
+            const auto f = d.sheet->flowAt(seconds);
+            b.flow = 1;
+            b.flowPhase = float(f.phase);
+            b.flowSine = float(f.sine);
+            b.flowCosine = float(f.cosine);
+        }
         std::copy(d.sheet->albedo.begin(), d.sheet->albedo.end(), b.tint);
     }
     const double chord = 2 * std::sin(std::min(pi, angle + 4 * eye.pixel) / 2);

@@ -30,12 +30,15 @@ static vec3 paint(1, 1, 1);
 static float ringHides = 0; // evenly from the inner edge to the outer one
 #include "../shaders/includes/distant_ball.glsl"
 // Texture 1 is solid. Texture 2 has an edge just east of longitude zero.
+static int coarseReads = 0, detailReads = 0;
 float distantSheetDepth(DistantBody b, vec3 n, float) {
+    ++coarseReads;
     return b.sheet == 1 || sheetLongitude(b,n) > .05 ? b.depth : 0;
 }
 // Texture 3 is twice the base depth. Texture 4 exposes half each tile.
 static float lastU, lastV, lastDx, lastDy;
 float distantDetail(uint index, float u, float v, float dx, float dy, float) {
+    ++detailReads;
     lastU = u; lastV = v; lastDx = dx; lastDy = dy;
     return index == 3 || u-floor(u) < .5 ? 1 : 0;
 }
@@ -245,6 +248,7 @@ static void followFocus() {
     check(view.accepts(old),"unchanged repeating detail",0);
     refuse([](auto& v) {v.sphere.sheet->repeats *= 2;});
     refuse([](auto& v) {v.sphere.sheet->upperDrift = 0.;});
+    refuse([](auto& v) {v.sphere.sheet->flow.emplace();});
     refuse([](auto& v) {v.picture.detail.digest = "changed";});
     old.sphere.veil = Distant::Veil{1.2,1.3,.5,{1,.5,0}};
     check(!view.accepts(old),"adding an optical veil resets exposure",0);
@@ -557,6 +561,29 @@ int main(int count, char** argument) {
             const double pass = probe({x,0,-std::sqrt(1-x*x)}).second;
             check(std::abs(pass-expected) < 2e-5,"only outer material visible on both grazing halves",pass);
         }
+        // Sharing the moving map prevents a duplicate edge in the rendered
+        // column. Both the eye and an oblique light cross it on rewind.
+        body.sheet->flow = std::array<double,5>{.01,.08,3.,-.06,-7.};
+        for (double t : {40.,-40.,40.}) {
+            g = upload(2,t);
+            const double expected = t > 0 ? 1. : std::exp(-1.);
+            check(std::abs(probe(center).first.y-expected) < 2e-6,
+                  "one flowing edge across both halves on view and shadow rays",t);
+            g.sun = {.8,0,.6};
+            const double slant = t > 0 ? .6 : .6*std::exp(-.5-lower-upper);
+            check(std::abs(probe(center).first.y-slant) < 2e-6,"flow casts one oblique shadow",t);
+        }
+        for (double t : {1e12,-1e12}) {
+            g = upload(2,t);
+            for (double y : {-.5,.25}) {
+                const double phase = std::remainder(.01*t,2*M_PI)
+                    +.08*std::sin(std::remainder(3*t,2*M_PI))*std::sin(11*y)
+                    -.06*std::sin(std::remainder(-7*t,2*M_PI))*std::cos(23*y);
+                check(g.flow && std::abs(glsl::sheetLongitude(g,{0,y,std::sqrt(1-y*y)})+phase) < 1e-6,
+                      "shared longitude wraps in double precision before latitude terms",y);
+            }
+        }
+        body.sheet->flow.reset();
         g = upload(2,1e12);
         check(std::abs(g.upperPhase-std::remainder(-1e10,2*M_PI)) < 1e-6,
               "wrap the independent epoch before narrowing",g.upperPhase);
@@ -646,11 +673,29 @@ int main(int count, char** argument) {
         g = upload(1,.25*period/body.sheet->drift,4);
         check(std::abs(probe(center).first.y-std::exp(-1.8)) < 1e-5,
               "opposite detail strips in view and surface shadow",probe(center).first.y);
+        // Rotate the upper detail tile even with equal rates and density.
+        // At a quarter period only the rotated sample has positive depth.
+        body.sheet->flow.emplace();
+        body.sheet->upperDrift = body.sheet->drift;
+        body.sheet->fractions = std::array<double,4>{.25,.25,.25,.25};
+        g = upload(1,.25*period/body.sheet->drift,4);
+        check(std::abs(probe(center).first.y-std::exp(-1.)) < 1e-5,
+              "equal phases still resolve two detail tiles in the view and shadow",probe(center).first.y);
+        const auto segment = [&](double distance) {
+            glsl::coarseReads = glsl::detailReads = 0;
+            return glsl::bandSegment(g,{.25,.75,.875},0,1,{0,0,1},1e-6,distance,{.0001,-.0002,0},1);
+        };
+        check(std::abs(segment(0)-.75) < 1e-6 && glsl::coarseReads == 1 && glsl::detailReads == 2 &&
+              glsl::lastU < 0 && glsl::lastV < 0 && glsl::lastDx < 0 && glsl::lastDy < 0,
+              "one coarse sample plus two path-weighted tiles with reversed upper gradients",glsl::lastDx);
+        check(segment(1000) == .5 && glsl::coarseReads == 1 && !glsl::detailReads,
+              "unresolved flow keeps a single coarse lookup",0);
+        body.sheet->flow.reset();
         body.sheet->upperDrift.reset();
         body.sheet->fractions.reset();
         g = upload(1,0,3);
         const auto depthAt = [&](glsl::vec3 n, double tiles) {
-            return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0});
+            return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0},0.);
         };
         check(depthAt({0,0,1},0) == 1 && std::abs(glsl::lastDx-.0001/period) < 1e-6 &&
               std::abs(glsl::lastDy-.0002/period) < 1e-6,"slanted path supplies both gradients",glsl::lastDx);
@@ -1125,6 +1170,21 @@ int main(int count, char** argument) {
                   refused(band+"(profile 0 0 0 1)(upper-drift -1.01)))",base,"out of its range") &&
                   refused(band+"(profile 0 0 0 1)(upper-drift 0)(upper-drift 0)))",base,"two of upper-drift"),
                   "upper drift requires a finite profile and a single valid rate",0);
+            const auto moving = band+"(profile .25 .25 .25 .25)(upper-drift 0)";
+            parametric::SceneData flowing;
+            check(!single.contains("flow") && parametric::SceneLoader::loadString(
+                      moving+"(flow -1 .1 40 -.1 -40)))",flowing,base),"optional bounded envelope motion",0);
+            const auto flow = distant::report(flowing.distant,{map},false,-30)["spheres"][0]["sheet"]["flow"].toObject();
+            check(flow["phaseRad"] == std::remainder(30.,2*M_PI) &&
+                  flow["sineRad"] == .1*std::sin(std::remainder(-1200.,2*M_PI)) &&
+                  flow["cosineRad"] == -.1*std::sin(std::remainder(1200.,2*M_PI)),
+                  "report applied displacement and latitude coefficients",0);
+            check(refused(band+"(profile 0 0 0 1)(flow 0 0 0 0 0)))",base,"needs upper-drift") &&
+                  refused(moving+"(flow 1 0 0 0)))",base,"takes 5 numbers") &&
+                  refused(moving+"(flow 0 0 0 0 0)(flow 0 0 0 0 0)))",base,"two of flow"),
+                  "flow requires shear and five coefficients once",0);
+            for (const char* values : {"1.01 0 0 0 0","0 -.11 0 0 0","0 0 41 0 0","0 0 0 .11 0","0 0 0 0 -41"})
+                check(refused(moving+"(flow "+values+")))",base,"out of its range"),"bounded flow coefficients",0);
             parametric::SceneData tiled;
             check(parametric::SceneLoader::loadString(band+"(detail a.png 16384)))",tiled,base) &&
                   tiled.distant[0].sheet->repeats == 16384,"load an even count of detail repeats",0);
@@ -1239,7 +1299,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         bool veilForm = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
@@ -1253,6 +1313,10 @@ int main(int count, char** argument) {
             while (words >> part) {
                 if (name == "distant" && part == "veil") {
                     veilForm = true;
+                    continue;
+                }
+                if (name == "distant" && part == "sheet-flow") {
+                    sheetFlow = true;
                     continue;
                 }
                 if (name == "distant" && part == "sheet-shear") {
@@ -1378,7 +1442,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
-        check(sheetBand && sheetDetail && sheetProfile && sheetShear, "distant sheet thickness, detail, profile and shear",0);
+        check(sheetBand && sheetDetail && sheetProfile && sheetShear && sheetFlow, "distant sheet thickness, detail, profile, shear and flow",0);
         check(veilForm,"ray --forms advertises distant veil",0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);

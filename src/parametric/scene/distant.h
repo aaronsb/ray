@@ -47,6 +47,13 @@ struct Distant {
         int repeats = 0; // around the equator
         std::optional<std::array<double,4>> fractions; // radial optical depth, inner quarter first
         std::optional<double> upperDrift; // outer two quarters, in radians per second
+        std::optional<std::array<double,5>> flow; // shared drift, then two (amplitude, rate) pairs
+        struct Flow { double phase, sine, cosine; };
+        Flow flowAt(double seconds) const {
+            const auto& [speed, a, rateA, b, rateB] = flow.value();
+            const auto wrap = [seconds](double rate) { return std::remainder(rate * seconds, 2 * M_PI); };
+            return {wrap(speed), a * std::sin(wrap(rateA)), b * std::sin(wrap(rateB))};
+        }
         double phase(double seconds) const { return std::remainder(drift * seconds, 2 * M_PI); }
         double upperPhase(double seconds) const { return std::remainder(upperDrift.value_or(drift) * seconds, 2 * M_PI); }
     };

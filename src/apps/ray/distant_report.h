@@ -90,6 +90,10 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
                 sheet["upperDriftRadPerSec"] = *s.upperDrift;
                 sheet["upperPhaseRad"] = s.upperPhase(seconds);
             }
+            if (s.flow) {
+                const auto f = s.flowAt(seconds);
+                sheet["flow"] = QJsonObject{{"phaseRad",f.phase},{"sineRad",f.sine},{"cosineRad",f.cosine}};
+            }
             if (s.thickness > 0) sheet["thicknessRatio"] = s.thickness;
             if (s.fractions) {
                 QJsonArray fractions;

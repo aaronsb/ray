@@ -115,13 +115,13 @@ struct DistantBody {
     float diagonal;    // projected frame diagonal at unit distance
     float density[4];  // relative extinction, inner quarter first
     float upperPhase;  // same as phase unless the outer half drifts independently
-    float padding[3];
+    float flowPhase, flowSine, flowCosine; // shared longitudinal displacement and its two latitude terms
     vec3 veilTint;     // single-scattering albedo of a homogeneous outer shell
     float veilInner;
     float veilOuter;
     float veilDepth;   // radial optical depth
     float veilOffset;  // far minus veilOuter, subtracted in double precision
-    float veilPadding;
+    uint flow;
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
@@ -131,7 +131,12 @@ float distantDetail(uint index, float u, float v, float dx, float dy, float pixe
 // An eastward turn of the pattern samples a longitude to the west.
 float sheetLongitude(DistantBody b, vec3 n) {
     float x = dot(n,b.zero), y = dot(n,cross(b.pole,b.zero));
-    return (x*x+y*y > 1.e-12 ? atan(y,x) : 0.)-b.phase;
+    float shift = b.phase;
+    if (b.flow != 0u) {
+        float latitude = clamp(dot(n,b.pole),-1.,1.);
+        shift = b.flowPhase+b.flowSine*sin(11.*latitude)+b.flowCosine*cos(23.*latitude);
+    }
+    return (x*x+y*y > 1.e-12 ? atan(y,x) : 0.)-shift;
 }
 
 // Sunlight reaching anything below the veil crosses exactly one half.
@@ -210,10 +215,11 @@ float bandAngle(float y, float x) {
     return y < 0. ? -angle : angle;
 }
 
-// The repeating modulation shares the moving longitude of the base map.
+// Flow shares one transported coarse lookup. Only resolved detail sees
+// the separate phases. Rotate the upper tile even if the phases agree.
 // Fade it out where meridians converge or the view spans a whole tile.
 // The projected path can be much longer than a pixel on a grazing ray.
-float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path) {
+float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path, float upperShare) {
     float depth = distantSheetDepth(b,n,span);
     if (b.detail == 0u || depth == 0.) return depth;
     vec3 east = cross(b.pole,n);
@@ -226,7 +232,14 @@ float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path) {
     float u = .5*b.repeats+tiles*(longitude-b.phase);
     float v = .25*b.repeats-tiles*bandAngle(up,latitudeScale);
     east = east/latitudeScale;
-    float sample_ = distantDetail(b.detail,u,v,across*dot(path,east),tiles*dot(path,cross(east,n)),across*span);
+    float dx = across*dot(path,east), dy = tiles*dot(path,cross(east,n));
+    float sample_ = 0.;
+    if (upperShare < 1.)
+        sample_ = (1.-upperShare)*distantDetail(b.detail,u,v,dx,dy,across*span);
+    if (upperShare > 0.) {
+        float upperU = .5*b.repeats+tiles*(longitude-b.upperPhase);
+        sample_ += upperShare*distantDetail(b.detail,-upperU,-v,-dx,-dy,across*span);
+    }
     return depth*(1.+weight*(2.*sample_-1.));
 }
 
@@ -239,7 +252,8 @@ float bandCut(float tip, float diameter, float inset) {
     return inside <= 0. ? tip : area/(tip+sqrt(inside));
 }
 vec3 bandCuts(DistantBody b, float tip) {
-    if (b.phase == b.upperPhase && b.density[0] == 1. && b.density[1] == 1. && b.density[2] == 1. && b.density[3] == 1.)
+    bool together = b.flow != 0u ? b.detail == 0u : b.phase == b.upperPhase;
+    if (together && b.density[0] == 1. && b.density[1] == 1. && b.density[2] == 1. && b.density[3] == 1.)
         return vec3(0.,0.,0.);
     float d = 2.*b.sheetRadius+b.thickness;
     return vec3(bandCut(tip,d,.25*b.thickness),bandCut(tip,d,.5*b.thickness),bandCut(tip,d,.75*b.thickness));
@@ -255,14 +269,18 @@ float bandSegment(DistantBody b, vec3 cuts, float start, float width, vec3 n, fl
     float upper = x*b.density[3]+(y-x)*b.density[2];
     // Merge equal phases in the original summation order. Most segments
     // use just one lookup even with distinct phases.
-    bool together = b.phase == b.upperPhase;
+    bool together = b.flow == 0u && b.phase == b.upperPhase;
     float lower = (together ? upper : 0.)+(z-y)*b.density[1]+(width-z)*b.density[0];
     vec3 path = (width/b.sheetRadius)*direction;
+    float first = b.flow != 0u ? lower+upper : lower;
     float depth = 0.;
-    if (lower > 0.) depth = (lower/unit)*bandDepth(b,n,span,distance_,path);
-    if (!together && upper > 0.) {
+    if (first > 0.) {
+        float share = b.flow != 0u ? upper/first : 0.;
+        depth = (first/unit)*bandDepth(b,n,span,distance_,path,share);
+    }
+    if (b.flow == 0u && !together && upper > 0.) {
         b.phase = b.upperPhase;
-        depth += (upper/unit)*bandDepth(b,n,span,distance_,path);
+        depth += (upper/unit)*bandDepth(b,n,span,distance_,path,0.);
     }
     return depth;
 }

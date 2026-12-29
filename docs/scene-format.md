@@ -1100,10 +1100,41 @@ each phase. Ray weights the two map samples by the optical path in
 their respective quarters, for both viewing and lighting. Each half
 carries its own copy of the same pattern, including any detail tile.
 
+When Ray advertises `sheet-flow`, a profiled band with `upper-drift`
+can keep a single large-scale pattern while finer structures shear.
+
+```lisp
+(sheet "layer.png" (radius 1.0001) (thickness .00004)
+  (profile .05 .2 .35 .4) (depth 2) (albedo .9 .92 .96)
+  (drift .00003) (upper-drift -.00001)
+  (flow .00002 .015 .0004 -.02 .0008)
+  (detail "tile.png" 4096))
+```
+
+The five flow inputs are the shared drift, then two amplitude and
+rate pairs. The drift can reach ±1 rad/s, each amplitude ±0.1 rad
+and each rate ±40 rad/s. At epoch `t` in seconds, let `y` be the sine
+of latitude. The eastward displacement of the coarse map in radians is
+
+```text
+phase = sharedDrift * t
+a = amplitudeA * sin(rateA * t)
+b = amplitudeB * sin(rateB * t)
+shift = phase + a * sin(11 * y) + b * cos(23 * y)
+```
+
+Ray wraps the time-dependent angles to ±π in double precision.
+The sheet report includes `flow.phaseRad`, `flow.sineRad` and
+`flow.cosineRad` for the applied phase, a and b. The eye and shadow
+paths sample the same shifted map. Only the optional detail uses the
+separate lower and upper drifts. Ray also rotates the upper tile by
+180° to separate the two patterns, even at equal drift rates. When
+a tile is too small to resolve, only the shared map contributes.
+
 With `sheet-detail` in the same capability list, a finite band can
 include `(detail "tile.png" 4096)`. Supply an even number from 2 to
 16,384. The tile wraps that many times around the equator and half as
-many times from pole to pole. It moves with the base map. Both use
+many times from pole to pole. Without `flow`, it follows the base map. Both use
 linear red in BC4. The detail multiplies the local depth by twice its
 red value. A value of 0.5 leaves the depth unchanged. The same
 modifier applies on paths to the eye and to the light.
