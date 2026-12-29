@@ -132,6 +132,7 @@ class Planet {
         std::vector<Placement> resolved;
         std::string firstId;
         int secondaryAccepted=0;
+        std::string digest; // optional source token, independent of render residency
     };
     class SurfaceSource {
       public:
@@ -228,7 +229,8 @@ class Planet {
     // level 0, then the small plants if it is one of level 0. All levels give
     // the same trees, standing on the ground given.
     // A missing streamed leaf can be retried. An empty reply is complete.
-    std::vector<Plant> plants(const Ground& ground, bool fetch = false, bool* missingLeaf = nullptr) const;
+    // For L0 inspection, identify the exact input page used to build the instances.
+    std::vector<Plant> plants(const Ground& ground, bool fetch = false, bool* missingLeaf = nullptr, std::string* digest = nullptr) const;
     // Gaussians as in Land: three for a tree up to level 2, then one for the
     // trees of a cell. The shape is along the axes of the planet.
     std::vector<Land::Gaussian> forest(const Ground& ground, bool fetch = false) const;
@@ -253,7 +255,7 @@ class Planet {
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
-    std::vector<Tree> trees(const Tile& tile, bool fetch, bool* missingLeaf = nullptr) const;
+    std::vector<Tree> trees(const Tile& tile, bool fetch, bool* missingLeaf = nullptr, std::string* digest = nullptr) const;
 };
 
 // Plates whose continents leave this share of the ball under water, with coasts

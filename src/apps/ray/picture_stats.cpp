@@ -121,7 +121,7 @@ RayRenderer::LiveLand::Vec RayRenderer::LiveLand::primaryToward() const {
 
 // Read settings from the materialized terrain. This path also runs while
 // recording, so point queries and graph resolution stay outside it.
-QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspect) const {
+QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspect, const CameraSample* sample) const {
     QJsonObject out{{"gravityMps2",gravity}};
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (r.m_sceneEpochSeconds) {
@@ -137,7 +137,14 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         if (regions) {
             const auto home=Planet::under(radial ? *radial : camera(),0);
             const auto* source=planet->scatter();
-            auto info=regions->status(home,Planet::within(radial ? *radial : camera(),home),source->bareStream,inspect);
+            // A live command can move the camera before the next recorded frame.
+            const bool matched=selection && sample && sample->frame==selection->frame &&
+                sample->pixels==selection->pixels && sample->camera.filmScale==selection->film &&
+                sample->camera.frame() && sample->camera.world()==selection->eye &&
+                sample->camera.worldForward()==selection->forward && sample->camera.worldUp()==selection->up &&
+                camera()==selection->eye;
+            auto info=regions->status(home,Planet::within(radial ? *radial : camera(),home),source->bareStream,inspect,
+                                      matched ? selection.get() : nullptr);
             info["support"]=source->frozenStream ? "frozen-sea" : source->bareStream ? "ground" : "rooted";
             if (store) {
                 auto* resident=store->find(keyOf(Forest,home));
@@ -319,7 +326,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered, bool
         }
     }
     if (m_land && m_land->planet && (m_ground || m_land->shoreline)) {
-        auto terrain = m_land->terrainSettings(nullptr,inspect);
+        auto terrain = m_land->terrainSettings(nullptr,inspect,&v);
         emissionReport(terrain,v.spectrum);
         result["terrain"] = terrain;
     }

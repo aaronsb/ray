@@ -898,6 +898,52 @@ struct RayRenderer::LevelPass {
                 count += groups;
             });
         }
+        // Inspect a single L0 page only. Keep aggregate field pages out of
+        // this join: they no longer carry an instance for each input record.
+        if (r.m_land && r.m_land->selection && r.m_camera.frame()) {
+            auto& land=*r.m_land;
+            auto& sample=*land.selection;
+            sample.rows.clear();
+            sample.eye=land.camera();
+            sample.home=LiveLand::Planet::under(sample.eye,0);
+            sample.forward=r.m_camera.worldForward();
+            sample.up=r.m_camera.worldUp();
+            sample.film=r.m_camera.filmScale;
+            sample.pixels=r.m_window->swapChainImageSize();
+            sample.frame=r.m_totalFrames+1; // incremented after command recording
+            for (const auto* n : land.shown[LiveLand::Forest]) {
+                if (!(n->tile==sample.home) || n->sourceDigest.empty() || n->slot<0) continue;
+                const auto& block=blocks[n->slot];
+                if (block.stamp!=n->stamp) break;
+                sample.digest=n->sourceDigest;
+                sample.rows.resize(n->plants.size());
+                const uint32_t trees=land.treeBase(*n), small=n->small<0 ? 0 : land.smallBase(*n);
+                const auto findRow=[&](uint32_t instance) -> RegionCache::Selection::Row* {
+                    if (instance-trees<n->trees) return &sample.rows[instance-trees];
+                    if (n->small>=0 && instance-small<sample.rows.size()-n->trees)
+                        return &sample.rows[n->trees+(instance-small)];
+                    return nullptr;
+                };
+                for (const auto& spot : block.spots) {
+                    auto* row=findRow(spot.instance);
+                    if (!row) continue;
+                    const auto d=spot.at-eye;
+                    const float radius=spot.asset->radius*spot.scale;
+                    row->rayTree=!trim || !left[spot.instance];
+                    row->mesh=row->rayTree && !asSplats[spot.instance] && inView(d,radius);
+                    const float z=QVector3D::dotProduct(d,forward);
+                    if (z>0) {
+                        row->x=.5f*width+focal*QVector3D::dotProduct(d,right)/z;
+                        row->y=.5f*height+focal*QVector3D::dotProduct(d,down)/z;
+                        row->radius=focal*radius/z;
+                    }
+                }
+                // Use the actual emitted list, after hysteresis and capacity limits.
+                for (uint32_t i=0;i<drawn;++i)
+                    if (auto* row=findRow(out[i].instance)) row->level=int(out[i].alone>>1);
+                break;
+            }
+        }
         if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu fresh %.2f closest %.0f room %.0f ms %.2f of %.2f switched %u\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, fresh, closest, room, r.m_gpuFrameMs, refresh, switched);
         r.m_frameLog.count("field-splats", fieldSplats);
         head[0] = drawn;

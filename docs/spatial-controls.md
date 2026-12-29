@@ -170,6 +170,31 @@ turn at a cube face boundary. When a landing changes, the old pages
 outside that area become eligible for eviction. Protection does not
 cause a page to load. Check `searched` even when no jobs are pending.
 
+### Inspect the submitted representation
+
+Set `RAY_SURFACE_SELECTION=1` before launching a streamed scene. In a
+camera log, compare `terrain.surfaceStream.selection.frame` to
+`lastRecordedFrame` and `selection.home` to `surfaceStream.home`.
+Ray reports selection only for a matching camera and a displayed L0
+page with identified records. A missing report leaves the counts unknown.
+Coarse pages can combine many inputs into a single field.
+
+Each `selection.groups` entry uses the provider's properties and gives
+counts of accepted records, meshes submitted to the ray tree whose bounds
+intersect the view (`meshes`), and individual records submitted to the
+Gaussian pass after level selection (`splats`). The separate `rayTree`
+count includes instances kept for secondary rays and potential shadows.
+It can overlap both counts and include instances outside the view.
+
+`selection.nearest` identifies the nearest accepted centre in this page.
+`representation` is `mesh`, `splats` (with a zero-based `level`) or
+`none`. When its bounding sphere centre lies ahead of the camera,
+`centerPx` projects that centre from the upper left of the camera image.
+`radiusPx` scales its radius at the centre depth. Use these estimates
+to choose a crop. Occlusion, wind and the footprint of the actual
+geometry can change the visible pixels. Check a matched image pair for
+visibility and cast shade. This diagnostic adds no GPU readback.
+
 ## Navigation overlay and movie capture
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,

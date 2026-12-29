@@ -74,7 +74,7 @@ void RegionCache::Entry::Facts::decode(const QJsonObject& data,const Page& page)
     if (!wire.atEnd() || wire.status()!=QDataStream::Ok) throw std::runtime_error("Invalid surface facts");
 }
 
-QJsonObject RegionCache::Entry::Facts::nearest(const Page& page,const std::array<double,2>& at) const {
+size_t RegionCache::Entry::Facts::nearest(const Page& page,const std::array<double,2>& at) const {
     size_t best=0;
     double least=std::numeric_limits<double>::infinity();
     for (size_t i=0;i<records.size();++i) {
@@ -82,7 +82,7 @@ QJsonObject RegionCache::Entry::Facts::nearest(const Page& page,const std::array
         const double x=p.x-at[0], z=p.z-at[1], d=x*x+z*z;
         if (d<least) best=i,least=d;
     }
-    return describe(page,best);
+    return best;
 }
 
 QJsonObject RegionCache::Entry::Facts::describe(const Page& page,size_t best) const {
@@ -269,8 +269,8 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     entry.omitted=reply["omitted"].toInt();
     entry.limited=reply["limited"].toInt();
     for (const auto& item:page->items) entry.secondary+=item.secondary;
-    entry.digest=QString::fromLatin1(QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes,
-                                                             QCryptographicHash::Sha256).toHex());
+    page->digest=QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes,
+                                         QCryptographicHash::Sha256).toHex().toStdString();
     // Only the compact, supported subset is needed by tile builders.
     std::vector<Page::Item>().swap(page->items);
     entry.page=std::move(page);
@@ -462,7 +462,7 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
     return out;
 }
 
-QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid,bool inspect) const {
+QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid,bool inspect,const Selection* selection) const {
     std::lock_guard guard(lock);
     QJsonObject out{{"home",address(tile)},{"generated",qint64(generated)},{"released",qint64(evicted)},
                     {"resident",int(cache.size()-pending)},{"pending",qint64(pending)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
@@ -474,10 +474,12 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
     if (it!=cache.end() && !it->second->loading) {
         const auto& e=*it->second;
         out["generation"]=qint64(e.generation);
-        out["digest"]=e.digest;
+        out["digest"]=QString::fromStdString(e.page->digest);
         out["firstId"]=QString::fromStdString(e.page->firstId);
         if (!e.facts.records.empty()) {
-            out["nearest"]=e.facts.nearest(*e.page,at);
+            const size_t best=e.facts.nearest(*e.page,at);
+            const auto nearest=e.facts.describe(*e.page,best);
+            out["nearest"]=nearest;
             // Preserve provider-defined classes even when the nearest
             // contact belongs to another layer of a mixed surface.
             std::array<int,256> counts{};
@@ -487,6 +489,34 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
                 if (counts[i]) groups.append(QJsonObject{{"properties",e.facts.labels[i].toObject()},
                                                          {"accepted",counts[i]}});
             out["groups"]=groups;
+            // L0 emits accepted placements in order, with possible exclusions.
+            // Never join by index across a changed or filtered input page.
+            if (selection && selection->home==tile && selection->digest==e.page->digest &&
+                selection->rows.size()==e.facts.records.size()) {
+                struct Totals { int rays=0, meshes=0, splats=0; };
+                std::array<Totals,256> totals{};
+                for (size_t i=0;i<selection->rows.size();++i) {
+                    const auto& row=selection->rows[i];
+                    auto& sum=totals[e.facts.records[i].label];
+                    sum.rays+=row.rayTree;
+                    sum.meshes+=row.mesh;
+                    sum.splats+=row.level>=0;
+                }
+                QJsonArray selected;
+                for (int i=0;i<e.facts.labels.size();++i)
+                    if (counts[i]) selected.append(QJsonObject{{"properties",e.facts.labels[i].toObject()},
+                        {"accepted",counts[i]},{"rayTree",totals[i].rays},{"meshes",totals[i].meshes},{"splats",totals[i].splats}});
+                const auto& row=selection->rows[best];
+                QJsonObject detail{{"id",nearest["id"]},{"rayTree",row.rayTree},
+                                   {"representation",row.level>=0 ? "splats" : row.mesh ? "mesh" : "none"}};
+                if (row.level>=0) detail["level"]=row.level;
+                if (row.radius>0) {
+                    detail["centerPx"]=QJsonArray{row.x,row.y};
+                    detail["radiusPx"]=row.radius;
+                }
+                out["selection"]=QJsonObject{{"frame",qint64(selection->frame)},{"home",address(tile)},
+                                             {"groups",selected},{"nearest",detail}};
+            }
         }
         out["secondarySupplied"]=e.secondary;
         out["secondaryAccepted"]=e.page->secondaryAccepted;

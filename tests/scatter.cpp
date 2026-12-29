@@ -281,15 +281,18 @@ int main() {
         provider->ready = true;
         CHECK(live.plants(ground, false, &missing).empty() && !missing);
         provider->snapshot = sample;
-        const auto first = live.plants(ground, true, &missing);
-        CHECK(!missing);
+        sample->digest="fixture-page";
+        std::string digest;
+        const auto first = live.plants(ground, true, &missing, &digest);
+        CHECK(!missing && digest==sample->digest);
         CHECK(first.size() == sample->resolved.size() && first.front().model == sample->resolved.front().model);
         CHECK(live.plants(ground).size() == first.size() && provider->requests == 1);
         CHECK(!live.forest(ground).empty());
         auto previous = first.size();
         for (int level : {1, 2, 3}) {
             const auto coarser = live.ground(Planet::under(up, level), true);
-            const auto roots = live.plants(coarser, true);
+            const auto roots = live.plants(coarser, true, nullptr, &digest);
+            CHECK(digest.empty());
             CHECK(roots.size() < previous);
             if (level < 3) CHECK(!roots.empty() && roots.front().model == first.front().model);
             else CHECK(roots.empty());

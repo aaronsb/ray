@@ -59,6 +59,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
+        std::string sourceDigest;         // only for optional L0 selection diagnostics
         uint32_t trees = 0, sketched = 0, fieldPieces = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
         SplatLevels splats;
@@ -112,7 +113,7 @@ struct RayRenderer::LiveLand {
     WaveClock seaClock() const;
     parametric::Waves::Statistics seaStats, lakeStats;
     void makeWaves();
-    QJsonObject terrainSettings(const Vec* radial = nullptr, bool inspect = false) const;
+    QJsonObject terrainSettings(const Vec* radial = nullptr, bool inspect = false, const CameraSample* sample = nullptr) const;
     Vec primaryToward() const;
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes
@@ -187,6 +188,12 @@ struct RayRenderer::LiveLand {
     bool radiusExplicit = false;
     std::optional<AirTables> gas; // retained to inspect the actual uploaded transmittance
     std::shared_ptr<RegionCache> regions;
+    struct Selection : RegionCache::Selection {
+        Vec eye{}, forward{}, up{};
+        float film=0;
+        QSize pixels;
+    };
+    std::unique_ptr<Selection> selection;
     std::future<void> recoverRegion;
     std::optional<Planet::Tile> openingHome, recoveryHome;
     // A restored walker may be under a cloud whose shadow has not

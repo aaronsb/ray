@@ -1766,7 +1766,7 @@ std::array<double, 2> Planet::SurfaceRegion::sample(double x, double z) const {
 
 // Procedural trees come from tiles of level 0 and from ground with cells
 // of 8 nominal meters, so that levels 0 to 2 find the same ones.
-std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* missingLeaf) const {
+std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* missingLeaf, std::string* digest) const {
     constexpr double c = 8, size = 128;
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;
     if (patch) {
@@ -1783,6 +1783,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* miss
                         if (missingLeaf && !tile.level) *missingLeaf = streamed(child);
                         continue;
                     }
+                    if (digest && !tile.level) *digest = region->digest;
                     const auto around = clear(child);
                     for (const auto& root : region->resolved) {
                         // Bare streams already supply a reduced primary set at
@@ -1857,7 +1858,8 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* miss
     return out;
 }
 
-std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch, bool* missingLeaf) const {
+std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch, bool* missingLeaf, std::string* digest) const {
+    if (digest) digest->clear();
     if (missingLeaf) *missingLeaf = false;
     const Tile& tile = ground.tile;
     std::vector<Plant> out;
@@ -1878,7 +1880,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground, bool fetch, bool
         const Vec up = unit(p + ground.origin);
         out.push_back({model, small3(p - up * embed), small3(up), float(scale), float(turn)});
     };
-    for (const auto& t : trees(tile, fetch, missingLeaf)) add(t.model, t.x, t.z, t.scale, t.turn);
+    for (const auto& t : trees(tile, fetch, missingLeaf, digest)) add(t.model, t.x, t.z, t.scale, t.turn);
     if (tile.level || patch) return out;
     const auto around = clear(tile);
     const Patches patches(seed, tile, 0);

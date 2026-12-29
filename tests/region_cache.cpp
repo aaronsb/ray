@@ -127,6 +127,36 @@ int main(int argc,char** argv) {
     CHECK(fetch(west) && fetch(east,true));
     const auto before=cache.status(west,{127,64},true);
     CHECK(!before.contains("nearby") && before["nearest"]["id"]=="west");
+    CHECK(!before.contains("selection"));
+    {
+        const auto page=fetch(west);
+        CHECK(page->resolved.size()==2 && !page->digest.empty());
+        RegionCache::Selection picked{west,31,page->digest,{}};
+        for (const auto& root : page->resolved) {
+            if (root.x==123) picked.rows.push_back({false,false,2,301,220,5});
+            else picked.rows.push_back({true,true});
+        }
+        auto selected=[&](double x) { return cache.status(west,{x,64},true,false,&picked)["selection"].toObject(); };
+        const auto view=selected(127);
+        CHECK(view["home"]==before["home"] && view["frame"]==31);
+        CHECK(view["nearest"]["id"]=="west" && view["nearest"]["representation"]=="splats");
+        CHECK(view["nearest"]["level"]==2 && view["nearest"]["rayTree"]==false);
+        CHECK((view["nearest"]["centerPx"]==QJsonArray{301,220} && view["nearest"]["radiusPx"]==5));
+        CHECK(view["groups"][0]["properties"]["kind"]=="A" && view["groups"][0]["splats"]==1);
+        CHECK(view["groups"][1]["meshes"]==1 && view["groups"][1]["rayTree"]==1);
+        CHECK(selected(119).value("nearest")["representation"]=="mesh");
+        for (auto& row : picked.rows) row={true,false};
+        const auto shadowOnly=selected(119).value("nearest");
+        CHECK(shadowOnly["representation"]=="none" && shadowOnly["rayTree"]==true);
+        picked.home=east;
+        CHECK(selected(127).isEmpty());
+        picked.home=west;
+        picked.digest="changed";
+        CHECK(selected(127).isEmpty());
+        picked.digest=page->digest;
+        picked.rows.pop_back();
+        CHECK(selected(127).isEmpty());
+    }
     const auto partial=inspect(west,127,64);
     CHECK(partial["required"]==2 && partial["searched"]==1 && partial["complete"]==false);
     CHECK(partial["nearest"]["id"]=="west" && partial["nearest"]["distanceNominalM"]==4);

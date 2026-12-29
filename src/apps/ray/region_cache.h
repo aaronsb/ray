@@ -16,7 +16,6 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     struct Entry {
         std::shared_ptr<const Page> page;
         uint64_t stamp=0, generation=0;
-        QString digest;
         struct Facts {
             struct Record { uint32_t id, parent; uint8_t label; std::array<float,4> values{}; };
             QString revision;
@@ -25,7 +24,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
             std::vector<Record> records;
             void decode(const QJsonObject&,const Page&);
             QJsonObject describe(const Page&,size_t) const;
-            QJsonObject nearest(const Page&,const std::array<double,2>&) const;
+            size_t nearest(const Page&,const std::array<double,2>&) const;
         } facts;
         int secondary=0,limited=0;
         int supplied=0,omitted=0;
@@ -48,6 +47,19 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     QJsonArray samplesFor(const Planet&,const Tile&,const Planet::Ground*);
     void resolve(const Planet&, const Tile&, bool, RegionWorker&, Entry&);
 public:
+    // One row per accepted L0 placement, in page order. The CPU only
+    // knows what it submitted. Occlusion and pixel coverage come later.
+    struct Selection {
+        struct Row {
+            bool rayTree=false, mesh=false;
+            int level=-1;
+            float x=0, y=0, radius=0;
+        };
+        Tile home{};
+        uint32_t frame=0;
+        std::string digest;
+        std::vector<Row> rows;
+    };
     explicit RegionCache(const QString& resource);
     std::shared_ptr<const Page> region(const Planet&,const Tile&,bool fetch,bool coarse) override;
     // 64 sampled plots, regardless of area. These are distributions
@@ -57,5 +69,5 @@ public:
     void cancel();
     void resume();
     bool focus(const Tile&);
-    QJsonObject status(const Tile&,const std::array<double,2>&,bool solid,bool inspect=false) const;
+    QJsonObject status(const Tile&,const std::array<double,2>&,bool solid,bool inspect=false,const Selection* selection=nullptr) const;
 };

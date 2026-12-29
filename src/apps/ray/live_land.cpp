@@ -67,6 +67,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
         if (const auto* scene=planet->scatter(); scene && !scene->stream.empty()) {
             regions=std::make_shared<RegionCache>(QString::fromStdString(scene->stream));
+            if (qEnvironmentVariableIntValue("RAY_SURFACE_SELECTION")) selection=std::make_unique<Selection>();
             planet.emplace(planet->withSurfaceSource(regions));
         }
         // A patch may span just a handful of tiles. Prune empty forest
@@ -561,7 +562,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     if (regions && t.level > 2) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
     if (planet && trees && !n.fieldHome)
-        for (const auto& p : planet->plants(*piece,true,&n.missingLeaf)) {
+        for (const auto& p : planet->plants(*piece,true,&n.missingLeaf,selection ? &n.sourceDigest : nullptr)) {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
