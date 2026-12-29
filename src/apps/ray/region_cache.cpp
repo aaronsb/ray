@@ -294,8 +294,8 @@ std::shared_ptr<const RegionCache::Page> RegionCache::region(const Planet& plane
             ++held;
             // Prefetch and lower-priority ground jobs can finish after
             // landing. Never let those completions evict the landing area.
-            if (i->first[0]==observer.face && std::abs(i->first[1]-observer.x)<=1
-                && std::abs(i->first[2]-observer.z)<=1) continue;
+            const Tile home{int(i->first[0]),0,i->first[1],i->first[2]};
+            if (std::find(landing.begin(),landing.end(),home)!=landing.end()) continue;
             if (oldest==cache.end() || i->second->stamp<oldest->second->stamp) oldest=i;
         }
         if (held>limits[coarse]) {
@@ -321,7 +321,14 @@ void RegionCache::resume() {
 
 bool RegionCache::focus(const Tile& tile) {
     std::lock_guard guard(lock);
-    observer=tile;
+    // One sample per page of the 8x8 lattice and its halo. The existing
+    // owner mapping folds diagonals across face edges too. A cube vertex
+    // repeats the centre instead of inventing a fourth page.
+    size_t index=0;
+    for (int j : {-1,0,8}) for (int i : {-1,0,8}) {
+        int sample;
+        landing[index++]=tile.sampleOwner(i,j,sample);
+    }
     return cache.count({tile.face,tile.x,tile.z,0}) != 0;
 }
 

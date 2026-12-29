@@ -40,7 +40,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     uint64_t surveyed = 0, surveyFailures = 0;
     bool paused=false;
     uint64_t retries=0;
-    Tile observer{};
+    std::array<Tile,9> landing{};
     // Ground measurements only. No placements or trees in this cache.
     std::map<Key,std::pair<QJsonArray,uint64_t>> measurements;
     QJsonObject nearby(const Tile&,const std::array<double,2>&) const;

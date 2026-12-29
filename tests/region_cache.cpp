@@ -123,5 +123,25 @@ int main(int argc,char** argv) {
     CHECK(folded["complete"]==true && folded["nearest"]["id"]=="folded" && folded["nearest"]["distanceNominalM"]==2);
     const auto vertex=inspect({0,0,0,0},1,1);
     CHECK(vertex["complete"]==false && vertex["cubeVertex"]==true && vertex["required"]==3);
+
+    // Walk from +x onto +y. Late jobs must not displace the old home or
+    // the diagonal page across the seam while either is still in reach.
+    const auto across=seam.neighbor(2);
+    const auto along=seam.neighbor(1);
+    CHECK(cache.focus(seam) && fetch(along) && fetch(along.neighbor(2)));
+    CHECK(cache.focus(across));
+    const auto joint=inspect(across,127,1);
+    CHECK(joint["complete"]==true && joint["searched"]==4);
+    const auto generation=cache.status(seam,{39,1},true)["generation"].toInteger();
+    for (int i=0;i<70;++i) CHECK(fetch({0,0,100+i,20}));
+    CHECK(inspect(across,127,1)==joint);
+    const auto retained=cache.status(seam,{39,1},true);
+    CHECK(retained["generation"].toInteger()==generation && retained["released"].toInteger()>0);
+
+    // Once far away, the same pages are eligible for eviction again.
+    CHECK(cache.focus({0,0,169,20}));
+    for (int i=0;i<70;++i) CHECK(fetch({0,0,200+i,20}));
+    CHECK(!cache.region(planet,seam,false,false) && !cache.region(planet,across,false,false));
+    CHECK(inspect(across,127,1)["searched"]==0);
     return 0;
 }

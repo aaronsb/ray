@@ -162,6 +162,12 @@ region. Automatic camera logs and the HUD skip the wider search.
   for placements withheld by a provider or rejected during acceptance.
   Renderer residency and visibility are separate observations.
 
+The cache protects the landing region and the immediate neighbours
+that share its edges and corners. This includes neighbours whose axes
+turn at a cube face boundary. When a landing changes, the old pages
+outside that area become eligible for eviction. Protection does not
+cause a page to load. Check `searched` even when no jobs are pending.
+
 ## Navigation overlay and movie capture
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,
