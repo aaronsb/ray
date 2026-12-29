@@ -29,6 +29,10 @@ struct DistantBody;
 static vec3 paint(1, 1, 1);
 static float ringHides = 0; // evenly from the inner edge to the outer one
 #include "../shaders/includes/distant_ball.glsl"
+// Texture 1 is solid. Texture 2 has an edge just east of longitude zero.
+float distantSheetDepth(DistantBody b, vec3 n, float) {
+    return b.sheet == 1 || sheetLongitude(b,n) > .05 ? b.depth : 0;
+}
 vec3 distantPaint(DistantBody, vec3, vec3, vec3, float incidence) { return incidence < 0 ? paint : paint * incidence; }
 float distantStrip(DistantBody b, float from, float to, vec3& color) {
     color = vec3(1, 1, 1);
@@ -218,6 +222,15 @@ static void followFocus() {
     refuse([](auto& v) {v.picture.digest = "repainted";});
     refuse([](auto& v) {v.ringDigest.clear();});
     refuse([](auto& v) {v.sphere.rings.reset();});
+    old.sphere.sheet = Distant::Sheet{"map.png",1.1,.5,.01,{1,1,1}};
+    old.picture.sheet = {9,16,8,"optical"};
+    check(!view.accepts(old),"added sheet resets exposure",0);
+    view.sphere.sheet = old.sphere.sheet;
+    view.picture.sheet = old.picture.sheet;
+    ++view.picture.sheet.texture;
+    check(view.accepts(old),"same sheet at another index",0);
+    refuse([](auto& v) {v.sphere.sheet->drift *= 2;});
+    refuse([](auto& v) {v.picture.sheet.digest = "changed";});
     EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
     check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&
@@ -352,6 +365,47 @@ int main(int count, char** argument) {
     constexpr double earth = parametric::Planet::radius, moon = 1737400;
     const Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
     const LandFrame plain;
+    {
+        Distant body;
+        body.radius = 1;
+        body.sheet = Distant::Sheet{"depth.png",1.2,.5,.01,{1,0,0}};
+        const distant::Eye eye{{0,0,4},{0,0,-1},.0001,.5,false};
+        const auto upload = [&](uint texture, double seconds) {
+            const auto b = distant::seen(body,eye,plain,{0,0,1},texture,seconds).value();
+            glsl::DistantBody g;
+            std::memcpy(static_cast<void*>(&g), &b, sizeof(g));
+            return g;
+        };
+        auto g = upload(1,0);
+        const auto probe = [&](glsl::vec3 dir) {
+            glsl::vec3 light;
+            float left = 1;
+            glsl::distantSeen(g,dir,{.0001,0,0},{0,-.0001,0},1e8,1e-8,.0047f,light,left);
+            return std::pair{light,left};
+        };
+        const glsl::vec3 center{0,0,-1};
+        const auto [lit,left] = probe(center);
+        check(left == 0 && std::abs(lit.x-1) < 1e-6 && std::abs(lit.y-std::exp(-1.)) < 1e-6,
+              "normal incidence crosses the sheet toward the star and the eye",lit.y);
+        const double sine = 1.1/4, facing = std::sqrt(1-std::pow(1.1/1.2,2));
+        const auto [limb,through] = probe({sine,0,-std::sqrt(1-sine*sine)});
+        check(limb.x > 0 && limb.y == 0 && std::abs(through-std::exp(-1/facing)) < 1e-5,
+              "two sheet crossings outside the solid limb",through);
+        g.sun = {0,0,-1};
+        check(probe(center).first.x == 0,"sphere shields the sheet at night",0);
+        g = upload(2,0);
+        g.sun = {.8,0,.6};
+        const auto shadow = probe(center).first.y;
+        check(shadow < .4 && shadow > .2,"sun ray crosses the eastern patch while the eye sees a hole",shadow);
+        g = upload(2,10);
+        check(probe(center).first.y > .99,"eastward drift leaves the meridian clear",0);
+        g = upload(2,-10);
+        check(std::abs(probe(center).first.y-lit.y) < 1e-6,"negative time moves the patch west",0);
+        g = upload(1,1e12);
+        check(std::abs(g.phase-std::remainder(1e10,2*M_PI)) < 1e-6,"wrap the epoch before narrowing",g.phase);
+        g = upload(0,0);
+        check(g.sheet == 0 && probe(center).first.y > .99,"unloaded sheet leaves the sphere intact",0);
+    }
     {
         parametric::Distant ring;
         ring.radius = 1;
@@ -725,6 +779,29 @@ int main(int count, char** argument) {
         Distant upright;
         check(upright.zero() == z, "without a turn longitude 0 lies as on the planet", upright.zero()[2]);
         const std::string body = "(distant a (at 1000000000 0 0) (r 1000000)";
+        {
+            const std::string start = "(planet (seed 1) (ground off))" + body + " (sheet \"b.png\" ";
+            const std::string fields = "(radius 1.03) (depth 2) (drift -.1) (albedo .25 .5 1)";
+            parametric::SceneData scene;
+            const bool valid = parametric::SceneLoader::loadString(start + fields + "))",scene,base);
+            check(valid && scene.distant[0].sheet && scene.distant[0].reach() == 1030000,
+                  "groundless scene with a raised sheet",0);
+            distant::Surface map;
+            map.sheet = {7,32,16,"digest"};
+            const auto info = distant::report(scene.distant,{map},false,5)["spheres"][0]["sheet"].toObject();
+            check(info["status"] == "loaded" && info["rgbaSha256"] == "digest" && info["width"] == 32 &&
+                  info["depth"] == 2 && info["radiusRatio"] == 1.03 && info["phaseRad"] == -.5 &&
+                  info["driftRadPerSec"] == -.1 && info["albedo"].toArray() == QJsonArray{.25,.5,1},
+                  "applied sheet report",0);
+            check(distant::report(scene.distant,{})["spheres"][0]["sheet"]["status"] == "unloaded",
+                  "unavailable sheet report",0);
+            check(refused(start + "(radius 1.1)))",base,"sheet needs radius") &&
+                  refused(start + fields + " (depth 1)))",base,"two of depth") &&
+                  refused(start + "(depth -1)))",base,"out of its range") &&
+                  refused(start + "(radius 1)" + fields.substr(fields.find("(depth")) + "))",base,"must exceed") &&
+                  refused(planet + body + "(sheet \"missing.png\"))",base,"no sheet picture"),
+                  "reject incomplete or invalid optical data",0);
+        }
         check(refused(body + ")", base, "distant needs a planet"), "a body needs a planet", 0);
         check(refused("(far-lights \"some.lights\")", base, "far-lights needs a planet"), "lights need one too", 0);
         check(refused(planet + "(distant a (r 5))", base, "needs a place"), "a body needs a place", 0);

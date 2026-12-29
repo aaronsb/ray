@@ -49,6 +49,12 @@ struct FocusGain {
             (a.rings && (ringDigest.isEmpty() || ringDigest != previous.ringDigest ||
                          a.rings->inner != b.rings->inner || a.rings->outer != b.rings->outer))) return false;
         const auto& p = previous.picture;
+        if (bool(a.sheet) != bool(b.sheet)) return false;
+        if (a.sheet && (a.sheet->ratio != b.sheet->ratio || a.sheet->depth != b.sheet->depth ||
+                        a.sheet->drift != b.sheet->drift || a.sheet->albedo != b.sheet->albedo ||
+                        !picture.sheet.texture || !p.sheet.texture || picture.sheet.digest.isEmpty() ||
+                        picture.sheet.digest != p.sheet.digest || picture.sheet.width != p.sheet.width ||
+                        picture.sheet.height != p.sheet.height)) return false;
         return picture.color && p.color && !picture.digest.isEmpty() && picture.digest == p.digest &&
                picture.width == p.width && picture.height == p.height &&
                bool(picture.relief) == bool(p.relief) && picture.range == p.range;

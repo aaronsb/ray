@@ -27,8 +27,11 @@ struct Body {
     uint32_t relief = 0;
     float heightRange = 0;
     float sun[3]{}, strength = 1;
+    float tint[3]{}, sheetRadius = 0;
+    uint32_t sheet = 0;
+    float depth = 0, phase = 0, pad = 0;
 };
-static_assert(sizeof(Body) == 112);
+static_assert(sizeof(Body) == 144);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -94,7 +97,8 @@ inline Turned ringsTurned(const Vec& pole, const Vec& toward, double outerPixels
 
 // Nothing if it is not in view, or the eye is inside of it. `sun` is that of the
 // scene, for bodies without a light of their own.
-inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, const LandFrame& scene, const QVector3D& sun) {
+inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, const LandFrame& scene,
+                                const QVector3D& sun, uint32_t sheet = 0, double seconds = 0) {
     const Away to = away(d.at, eye.at);
     if (to.far <= d.radius * 1.000001) return {};
     const double angle = wide(d.reach(), to.far);
@@ -112,6 +116,13 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
     const Turned turned = d.rings ? ringsTurned(d.axis, to.toward, d.rings->outer / to.far / eye.pixel) : Turned{d.axis, 1};
     put(turned.flat, b.flat), b.thin = float(turned.thin);
     std::copy(d.color.begin(), d.color.end(), b.color);
+    if (d.sheet && sheet && d.sheet->depth > 0) {
+        b.sheet = sheet;
+        b.sheetRadius = float(d.sheet->ratio);
+        b.depth = float(d.sheet->depth);
+        b.phase = float(d.sheet->phase(seconds));
+        std::copy(d.sheet->albedo.begin(), d.sheet->albedo.end(), b.tint);
+    }
     const double chord = 2 * std::sin(std::min(pi, angle + 4 * eye.pixel) / 2);
     b.reach = angle == pi ? 5.f : float(chord * chord); // above the maximum squared chord, including roundoff
     return b;

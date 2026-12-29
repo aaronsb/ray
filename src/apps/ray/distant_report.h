@@ -12,6 +12,11 @@ struct Surface {
     float range = 0;
     int width = 0, height = 0;
     QByteArray digest;
+    struct SheetMap {
+        uint32_t texture = 0;
+        int width = 0, height = 0;
+        QByteArray digest;
+    } sheet;
 
     // The same RGBA8 rows that feed colour and relief, before compression.
     // Exclude any scanline padding. Shared pictures are identified once.
@@ -47,7 +52,8 @@ inline std::vector<size_t> reportOrder(const std::vector<parametric::Distant>& b
     return order;
 }
 
-inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const std::vector<Surface>& maps, bool moving = false) {
+inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const std::vector<Surface>& maps,
+                          bool moving = false, double seconds = 0) {
     const auto xyz = [](const auto& v) { return QJsonArray{v[0],v[1],v[2]}; };
     QJsonObject result{{"count",qint64(bodies.size())},{"units","scene"}};
     QJsonArray spheres;
@@ -70,6 +76,19 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
         if (b.light) {
             sphere["lightTowardWorld"] = xyz(b.light->toward);
             sphere["lightStrength"] = b.light->strength;
+        }
+        if (b.sheet) {
+            const auto& s = *b.sheet;
+            QJsonObject sheet{{"status","unloaded"},{"radiusRatio",s.ratio},{"depth",s.depth},
+                              {"albedo",xyz(s.albedo)},{"driftRadPerSec",s.drift},{"phaseRad",s.phase(seconds)}};
+            if (i < maps.size() && maps[i].sheet.texture) {
+                const auto& map = maps[i].sheet;
+                sheet["status"] = "loaded";
+                sheet["width"] = map.width;
+                sheet["height"] = map.height;
+                sheet["rgbaSha256"] = QString::fromLatin1(map.digest);
+            }
+            sphere["sheet"] = sheet;
         }
         if (moving && b.track)
             sphere["track"] = QJsonObject{{"center",xyz(b.track->center)},{"u",xyz(b.track->u)},{"v",xyz(b.track->v)}};

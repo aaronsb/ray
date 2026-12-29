@@ -2,6 +2,7 @@
 // What stands far beyond the ground of a scene: balls with a place, and lights
 // that are so far away that only their direction counts. These numbers are all
 // that is known of them. What they are is a matter of whoever makes the scene.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <istream>
@@ -37,7 +38,16 @@ struct Distant {
     struct Track { Vec center, u, v; };
     std::optional<Track> track;
     double focus = 0;
-    double reach() const { return rings ? rings->outer : radius; }
+    struct Sheet {
+        std::string picture;
+        double ratio = 1, depth = 0, drift = 0;
+        Vec albedo{};
+        double phase(double seconds) const { return std::remainder(drift * seconds, 2 * M_PI); }
+    };
+    std::optional<Sheet> sheet;
+    double reach() const {
+        return std::max(rings ? rings->outer : radius, sheet ? radius * sheet->ratio : radius);
+    }
 
     // The way from its middle to the place where longitude and latitude are 0.
     // The shortest turn that takes y to the axis takes +z along, and then it

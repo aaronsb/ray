@@ -292,13 +292,14 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `scene-view FILE TOKEN` | `["scene-view","pendant","TOKEN"]` | Open a scene with a restore-view token applied before the first picture. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
-| `save-image FILE` | `["save-image","view.png"]` | Save a lossless PNG with fast compression for interactive capture. Use a .png filename. |
+| `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
 | `screenshot` | `["screenshot"]` | Save the view as PNG in the working directory, named by the time. |
 | `export-ply FILE [VIEWS FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64. FRAMES is a whole number from 1 to 4096. VIEWS and FRAMES may be left out, but only together. |
 | `cancel-export` | `["cancel-export"]` | Stop the export that is running. |
 
 <!-- End of that part. -->
 
+`save-image` uses fast lossless compression for interactive capture.
 A saved picture is the last frame that was drawn. When a command has come since, the PNG says so in the text field `Outdated`. A script that needs the picture after the command saves again until the field is gone. The field does not tell whether tiles and light have settled, which can take many more frames. The file appears under its name once it is whole.
 
 ## Places on a planet
@@ -680,8 +681,10 @@ same time can serve as a probe.
 Ray rotates the camera offset from the centre, the forward vector and
 the up vector together. It keeps target distance, lens and exposure.
 The sphere and its ring strip receive the new orientation and lighting
-in the same frame. Orbital guides, other spheres, the shared sun and
-all centres remain at the loaded instant. A stale request, unmatched
+in the same frame. Orbital guides, other sphere poses, the shared sun and
+all centres remain at the loaded instant. Each loaded `sheet` follows the
+applied epoch, including reverse steps. Check `sheet.phaseRad` alongside
+the sphere's `turnDeg` to distinguish drift from rotation. A stale request, unmatched
 datum, invalid pole or light, or position within 1.001 radii of a sphere
 is refused before publishing a change.
 

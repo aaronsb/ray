@@ -142,7 +142,7 @@ void RayRenderer::reportDistant(QJsonObject& sample) const {
     }
     if (!m_distant || m_distant->bodies.empty()) return;
     const bool moving = m_distant->sky && !m_distant->sky->spheres.empty() && m_epochSeconds;
-    auto report = distant::report(m_distant->bodies, m_distant->pictures, moving);
+    auto report = distant::report(m_distant->bodies, m_distant->pictures, moving, m_epochSeconds.value_or(0));
     if (moving) report["epochSeconds"] = *m_epochSeconds;
     if (!m_ground && report.contains("focusId")) report["focusSubmitted"] = m_distant->focusSubmitted;
     sample["distant"] = report;
@@ -262,7 +262,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     struct Seen { float size, far; distant::Body body; size_t index; };
     std::vector<Seen> view;
     for (size_t i = 0; i < d.bodies.size(); ++i)
-        if (auto b = distant::seen(d.bodies[i], eye, scene, sun)) {
+        if (auto b = distant::seen(d.bodies[i], eye, scene, sun, d.pictures[i].sheet.texture, m_epochSeconds.value_or(0))) {
             b->picture = d.pictures[i].color, b->strip = d.strips[i];
             b->relief = d.pictures[i].relief, b->heightRange = d.pictures[i].range;
             const double far = distant::away(d.bodies[i].at, eye.at).far;

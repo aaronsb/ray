@@ -6,7 +6,9 @@
 // A ball smaller than a pixel would flicker, since a ray hits or misses it. So
 // it turns into a point with the same light, spread over some pixels.
 //
-// tests/distant.cpp compiles this too. Whoever includes it brings two functions:
+// tests/distant.cpp compiles this too. Whoever includes it brings three functions:
+//   float distantSheetDepth(DistantBody b, vec3 n, float span)
+//     vertical optical depth at this normal, filtered over an angular footprint
 //   vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence)
 //     its diffuse response over this pixel. Negative incidence requests mean colour.
 //   float distantStrip(DistantBody b, float from, float to, OUT(vec3) color)
@@ -69,11 +71,14 @@ float distantDepth(float hides) { return -log(1.-min(hides,.9999)); }
 // both on the same side or not. Each grain sends light evenly to all sides and
 // only once (Lommel 1887, Seeliger 1887). Where sun and eye stand equally high,
 // a thick ring shows its own color.
-float distantGlow(float hides, float sun, float eye) {
-    float depth = distantDepth(hides), a = max(1.e-3,abs(sun)), b = max(1.e-3,abs(eye));
+float distantScatter(float depth, float sun, float eye) {
+    float a = max(1.e-3,abs(sun)), b = max(1.e-3,abs(eye));
     if (sun*eye > 0.) return 2.*a/(a+b)*(1.-exp(-depth*(1./a+1./b)));
     if (abs(a-b) < .01*b) return 2.*depth/b*exp(-depth/b);
     return max(0.,2.*a/(a-b)*(exp(-depth/a)-exp(-depth/b)));
+}
+float distantGlow(float hides, float sun, float eye) {
+    return distantScatter(distantDepth(hides),sun,eye);
 }
 
 // ---- All of it
@@ -96,9 +101,42 @@ struct DistantBody {
     float heightRange; // full height span in units of the radius
     vec3 sun;       // the way from it to its light
     float strength; // of that light, where the sun of the scene has 1
+    vec3 tint;
+    float sheetRadius;
+    uint sheet;
+    float depth;
+    float phase;
+    float pad;
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
+float distantSheetDepth(DistantBody b, vec3 n, float span);
+
+// An eastward turn of the pattern samples a longitude to the west.
+float sheetLongitude(DistantBody b, vec3 n) {
+    float x = dot(n,b.zero), y = dot(n,cross(b.pole,b.zero));
+    return (x*x+y*y > 1.e-12 ? atan(y,x) : 0.)-b.phase;
+}
+
+// A zero-thickness sheet, with the same slab scattering law as the rings.
+// Trace to its sunward crossing from a surface point or the unlit side.
+float sheetSun(DistantBody b, vec3 p, float span) {
+    float along = dot(p,b.sun);
+    vec3 nearest = p-along*b.sun;
+    float away = sqrt(max(0.,b.sheetRadius*b.sheetRadius-dot(nearest,nearest)));
+    vec3 n = (nearest+away*b.sun)/b.sheetRadius;
+    return exp(-distantSheetDepth(b,n,span)/max(.001,away/b.sheetRadius));
+}
+
+float sheetCrossing(DistantBody b, vec3 n, vec3 ray, float span, float sunWide, OUT(vec3) sent) {
+    float facing = -dot(n,ray), lit = dot(n,b.sun);
+    float depth = distantSheetDepth(b,n,span);
+    vec3 p = n*b.sheetRadius;
+    float incoming = distantShade(p,b.sun,sunWide);
+    if (lit < 0. && incoming > 0.) incoming *= sheetSun(b,p,span);
+    sent = b.tint*(incoming*distantScatter(depth,lit,facing));
+    return exp(-depth/max(.001,abs(facing)));
+}
 
 // One of four rays through a pixel, in four rows and four columns.
 vec3 distantRay(int k, vec3 dir, vec3 across, vec3 down) {
@@ -131,11 +169,34 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
         for (int k=0; k<rays; ++k) {
             vec3 ray = rays == 1 ? dir : normalize(dir+((float(k%side_)+.5)*fine-.5)*across+((float(k/side_)+.5)*fine-.5)*down);
             float middle = b.far*dot(b.toward,ray);
-            if (middle <= 0.) continue;
+            if (middle <= 0. && b.far >= b.sheetRadius) continue;
             vec3 nearest = middle*ray+eye;
             float past = length(nearest);
             // How wide the pixel is where the ray passes the edge.
             float wide = fine*pixel*sqrt(max(1.e-12,b.far*b.far-min(past*past,1.))), covers = clamp((1.-past)/wide+.5,0.,1.);
+            if (middle <= 0.) covers = 0.;
+            float through = 1.;
+            if (b.sheet != 0u) {
+                float r = b.sheetRadius;
+                float halfChord = sqrt(max(0.,r*r-past*past));
+                float edge = clamp((r-past)/wide+.5,0.,1.);
+                if (edge <= 0.) continue;
+                vec3 sent = vec3(0.,0.,0.);
+                float nearT = middle-halfChord, farT = middle+halfChord;
+                if (nearT > 0.) {
+                    vec3 normal = normalize(nearest-halfChord*ray);
+                    through = sheetCrossing(b,normal,ray,fine*pixel*nearT/r,sunWide,sent);
+                    ball = ball+edge*sent;
+                }
+                // The opposite side shows beyond the limb, or from inside.
+                float backPass = 1.;
+                if (farT > 0. && covers < 1.) {
+                    vec3 normal = normalize(nearest+halfChord*ray);
+                    backPass = sheetCrossing(b,normal,ray,fine*pixel*farT/r,sunWide,sent);
+                    ball = ball+(edge-covers)*through*sent;
+                }
+                cover += part*round_*(edge-covers)*(1.-through*backPass);
+            }
             if (covers <= 0.) continue;
             float in_ = sqrt(max(0.,1.-past*past)), far = middle-in_;
             cover += part*round_*covers;
@@ -143,7 +204,8 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             vec3 n = normalize(nearest-in_*ray);
             float incidence = dot(n,sun);
             if (incidence <= 0.) continue;
-            float lit = 1.;
+            float lit = through;
+            if (b.sheet != 0u) lit *= sheetSun(b,n,fine*pixel*far/b.sheetRadius);
             if (b.outer > 0. && towardSun != 0.) {
                 // The rings may stand between this place and the sun.
                 float away = -dot(n,b.pole)/towardSun;

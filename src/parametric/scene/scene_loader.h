@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1212,6 +1212,21 @@ public:
             else if (key == "color") {
                 const auto c = numbers(p, 3, 0, 1);
                 d.color = {float(c[0]), float(c[1]), float(c[2])};
+            } else if (key == "sheet") {
+                auto& sheet = d.sheet.emplace();
+                if (p.size() < 2 || !p[1].isSymbol()) refuse(p, "sheet needs a picture file");
+                sheet.picture = fileBeside(p[1], "sheet picture");
+                std::set<std::string> fields;
+                for (size_t j = 2; j < p.size(); ++j) {
+                    const auto part = read(p[j], fields, "sheet");
+                    if (part == "radius") sheet.ratio = numbers(p[j], 1, 1, 2)[0];
+                    else if (part == "depth") sheet.depth = numbers(p[j], 1, 0, 100)[0];
+                    else if (part == "drift") sheet.drift = numbers(p[j], 1, -1, 1)[0];
+                    else if (part == "albedo") sheet.albedo = numbers(p[j], 3, 0, 1);
+                    else refuse(p[j], "sheet takes radius, depth, drift and albedo");
+                }
+                if (fields.size() != 4) refuse(p, "sheet needs radius, depth, drift and albedo");
+                if (float(sheet.ratio) <= 1) refuse(p, "sheet radius must exceed the ball radius");
             } else if (key == "picture") d.picture = picture(p);
             else if (key == "light") {
                 auto& light = d.light.emplace();

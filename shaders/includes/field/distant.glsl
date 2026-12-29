@@ -17,6 +17,14 @@ float distantHeight(uint index, vec2 uv, vec2 a, vec2 c, float edge) {
     return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(index)],pictureSampler)),uv,a,c).r;
 }
 
+float distantSheetDepth(DistantBody b, vec3 n, float span) {
+    float up = clamp(dot(n,b.pole),-1.,1.);
+    vec2 uv = vec2(.5+sheetLongitude(b,n)/(2.*PI),.5-asin(up)/PI);
+    vec2 stepUV = min(vec2(1.),vec2(span/(2.*PI*sqrt(max(1.e-6,1.-up*up))),span/PI));
+    float edge = min(.5,.5*stepUV.y+.5/float(textureSize(nonuniformEXT(sampler2D(pictures[nonuniformEXT(b.sheet)],pictureSampler)),0).y));
+    return b.depth*distantHeight(b.sheet,uv,vec2(stepUV.x,0.),vec2(0.,stepUV.y),edge);
+}
+
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence) {
     float light = incidence < 0. ? 1. : incidence;
     if (b.picture == 0u) return vec3(light);

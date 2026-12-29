@@ -939,6 +939,7 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `picture` | | An image around the ball, from 180 degrees west on the left to 180 east, with north at the top. `color` multiplies it |
 | `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
+| `sheet` | | One spherical scattering layer with its own depth map and eastward drift |
 
 Use `whereami` or `view-sample` to inspect the distant spheres in the
 loaded scene. The `distant` object appears when the scene has any spheres.
@@ -963,6 +964,34 @@ texture was accepted, in which case `reliefRange` gives its range in radii.
 For a sphere with its own `light`, `distant.spheres` includes the
 normalized `lightTowardWorld` vector and relative `lightStrength`.
 Spheres inheriting the shared sun omit these fields.
+
+When `ray --forms` lists `sheet` under `distant`, a scene can add a thin
+layer above a ball. The layer also works in a frame with `(ground off)`.
+
+```lisp
+(distant example (at 0 0 60000000) (r 5000000) (color .15 .12 .09)
+  (sheet "layer.png" (radius 1.012) (depth 2) (drift .00003) (albedo .9 .92 .96)))
+```
+
+The map follows the same longitude and latitude as `picture` at epoch
+zero. Its red byte divided by 255, without gamma correction, multiplies
+`depth` (0 to 100) to give vertical optical depth. The radius ratio must
+exceed 1 in single precision and be at most 2. Drift is signed radians
+per second in [−1, 1]. Positive drift moves the map east relative to the
+ball. Ray uses the applied epoch, including live previews, and assumes
+zero when the scene has no epoch. Rewinding follows the same path.
+
+The direct light crosses the layer on its way to the surface. Reflected
+light crosses again toward the camera. The sheet uses the rings' approximate
+single scattering law with RGB albedo components from 0 to 1. Both sides
+can show beyond the limb. The layer has no thickness or collision support.
+Unresolved point sources omit the sheet. Rings and sheets do not cast
+shadows on each other.
+
+The sphere's `sheet` report gives `radiusRatio`, `depth`, `driftRadPerSec`,
+`phaseRad` (wrapped to ±π) and `albedo`. A `loaded` status includes the same
+dimensions and decoded digest as a picture. An `unloaded` sheet leaves
+the underlying ball visible.
 
 A distant surface can also supply relief. A PNG with the text key
 `radiusHeightRange` uses RGB for colour and straight alpha for a linear
