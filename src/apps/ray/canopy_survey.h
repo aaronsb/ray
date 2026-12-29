@@ -16,7 +16,7 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
                 std::map<uint32_t,std::vector<SplatLevels::Piece>>& pieces) {
     const auto& tile = ground.tile;
     const bool single = tile.level == 2;
-    const int step = single ? 1 : 2;
+    constexpr int step = 2;
     const double width = step * tile.cell();
     const double multiplicity = width * width / (16 * 16);
     using namespace parametric::rules;
@@ -29,21 +29,16 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
     // Stochastic bilinear interpolation keeps real empty samples and avoids
     // an 8-by-8 staircase at the edge of a stand.
     auto choose = [&](double x) { return std::clamp(int(std::floor(x/8 - .5 + rng.uniform())),0,7); };
-    for (int j=0; j<64; j+=step) for (int i=0; i<64; i+=step) {
-        const double x = i + step*rng.uniform(.12,.88), z = j + step*rng.uniform(.12,.88);
-        const int col = choose(x), row = choose(z);
-        const auto& plot = plots[8*row+col];
-        if (plot.empty()) continue;
-        const auto hit = ground.contact(x*tile.cell(),z*tile.cell());
-        if (hit.height <= sea) continue;
+    const auto append = [&](int i, int j, double x, double z, const auto& roots) {
+        const auto hit = ground.contact(x,z);
+        if (hit.height <= sea) return;
         const QVector3D at(hit.point[0],hit.point[1],hit.point[2]);
         const auto up = QVector3D(ground.origin[0]+hit.point[0],ground.origin[1]+hit.point[1],
                                   ground.origin[2]+hit.point[2]).normalized();
         const auto e = point(i+step,j)-point(i,j), f = point(i,j+step)-point(i,j);
         double area = 0, mean = 0, second = 0, lateral = 0;
         uint32_t material = 0;
-        for (const auto& root : plot) {
-            if (single && rng.uniform() >= multiplicity) continue;
+        for (const auto& root : roots) {
             const auto mesh = models[root.model];
             const auto& crown = crowns[mesh];
             const auto& sketch = sketches[mesh][1];
@@ -58,7 +53,7 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
             second += weight*square*(crown.xx[1]+crown.x[1]*crown.x[1]);
             lateral += weight*square*.5*(crown.xx[0]+crown.xx[2]);
         }
-        if (area <= 0) continue;
+        if (area <= 0) return;
         mean /= area;
         lateral /= area;
         const double vertical = std::max(.01, second/area - mean*mean);
@@ -72,6 +67,31 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
         for (int k : {0,3,5}) p.facing[k] = p.area/3;
         pieces[material].push_back(p);
         ++count;
+    };
+    for (int j=0; j<64; j+=step) for (int i=0; i<64; i+=step) {
+        if (single) {
+            // This footprint is one 16 m plot. Keep each root at its
+            // own offset. Merging neighbours first loses silhouettes
+            // because opacity saturates as projected areas overlap.
+            // The provider samples the centre plot of each 4x4 block.
+            // Translate copies periodically inside the other plots to
+            // avoid rows of repeated silhouettes on the hillside.
+            const bool measured = i%8 == 4 && j%8 == 4;
+            const int col = measured ? i/8 : choose(i+1.);
+            const int row = measured ? j/8 : choose(j+1.);
+            const double dx = measured ? 0. : rng.uniform(0,width);
+            const double dz = measured ? 0. : rng.uniform(0,width);
+            for (const auto& root : plots[8*row+col]) {
+                const double x = std::fmod(root.x-col*width+dx, width);
+                const double z = std::fmod(root.z-row*width+dz, width);
+                append(i, j, i*tile.cell()+x, j*tile.cell()+z, std::array{root});
+            }
+        } else {
+            const double x = i + step*rng.uniform(.12,.88), z = j + step*rng.uniform(.12,.88);
+            const int col = choose(x), row = choose(z);
+            const auto& plot = plots[8*row+col];
+            if (!plot.empty()) append(i, j, x*tile.cell(), z*tile.cell(), plot);
+        }
     }
     return count;
 }
