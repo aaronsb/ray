@@ -345,6 +345,7 @@ private:
         float aperture, focus, exposure;
         bool paused, adapts, centered, walking, flying, journey, cartesian, looking;
         SpectralView spectrum;
+        uint64_t opticalPieces = 0, groupedTriangles = 0;
     };
     bool trackClockRuns() const;
     CameraSample view() const;
@@ -688,6 +689,7 @@ private:
     struct MeshRange {  // One local-space mesh inside the shared buffers
         uint32_t vertBase, vertCount;
         uint32_t triBase, triCount;
+        std::vector<parametric::OpticalPiece> opticalPieces{};
     };
     std::vector<MeshRange> m_meshRanges;
     uint32_t m_surfaceMesh = UINT32_MAX;
@@ -874,6 +876,7 @@ private:
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
+    uint64_t m_opticalPieces = 0, m_groupedTriangles = 0;
     std::string m_gaussianFile;
     std::vector<parametric::Suspension> m_suspensions; // drops and ice, then those of the scene
     std::vector<std::string> m_suspensionNames;

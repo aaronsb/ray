@@ -73,7 +73,7 @@ void RayRenderer::WorldTree::learnPlants() {
                 list.push_back({corner(t.v0), corner(t.v1), corner(t.v2), t.materialId});
             }
             SplatLevels built;
-            built.build(list, [](const QVector3D&) { return 0u; });
+            built.build(list, [](const QVector3D&) { return 0u; }, range.opticalPieces);
             for (const auto& level : built.levels)
                 if (level.count <= 300) {
                     plants[m].assign(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);

@@ -1358,7 +1358,7 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
     }
     m_meshBounds.push_back({box.min.x, box.min.y, box.min.z, triBase,
                             box.max.x, box.max.y, box.max.z, uint32_t(tris.size())});
-    m_meshRanges.push_back({vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size())});
+    m_meshRanges.push_back({vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size()), mesh.opticalPieces});
     return uint32_t(m_meshRanges.size() - 1);
 }
 

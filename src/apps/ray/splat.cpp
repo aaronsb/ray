@@ -1888,6 +1888,7 @@ bool RayRenderer::showLevels(bool on) {
     std::map<uint32_t, LevelPass::Asset> assets;
     std::vector<SplatLevels::Splat> all;
     std::map<uint32_t, std::future<SplatLevels>> building;
+    m_opticalPieces = m_groupedTriangles = 0;
     for (const auto &[mesh, n] : copies) {
         if (n < 8) continue; // the ground stays triangles
         const auto &range = m_meshRanges[mesh];
@@ -1900,9 +1901,9 @@ bool RayRenderer::showLevels(bool on) {
             for (const auto &p : {triangles.back().a, triangles.back().b, triangles.back().c})
                 for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[j]), hi[j] = std::max(hi[j], p[j]);
         }
-        building[mesh] = std::async(std::launch::async, [list = std::move(triangles)] {
+        building[mesh] = std::async(std::launch::async, [list = std::move(triangles), &range] {
             SplatLevels built;
-            built.build(list, packNormal);
+            built.build(list, packNormal, range.opticalPieces);
             return built;
         });
         auto &asset = assets[mesh];
@@ -1912,6 +1913,8 @@ bool RayRenderer::showLevels(bool on) {
     for (auto &[mesh, result] : building) {
         SplatLevels built = result.get();
         auto &asset = assets[mesh];
+        m_opticalPieces += built.opticalPieces;
+        m_groupedTriangles += built.groupedTriangles;
         printf("Levels of mesh %u, %u copies:", mesh, copies[mesh]);
         for (auto &l : built.levels) {
             printf(" %u (%.3f)", l.count, l.sigma);

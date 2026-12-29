@@ -137,6 +137,33 @@ without partial transparency. Photons that cast caustics still treat the
 surface as whole, and so does the planar mirror in a captured Gaussian
 scene. Ray does not read other maps, such as bump.
 
+### Group triangles for distant views
+
+A repeated OBJ mesh can suggest which faces should become a single
+Gaussian at the finest optical level. For example, these OBJ comments
+group the first six triangles and another four starting at index 10.
+
+```obj
+# ray-piece-v1 0 6
+# ray-piece-v1 10 4
+```
+
+Each standalone comment gives a zero-based first triangle and positive
+count in file order after fan triangulation. Comments may precede or
+follow faces. Supply up to 65,536 ordered, nonoverlapping ranges per
+mesh. Each range must fit and use a single material. Any invalid range
+discards all hints for that mesh with a diagnostic. Leave gaps between
+distinct surfaces by grouping each separately. Unlisted triangles keep
+the usual pairing of adjacent faces.
+
+Ray computes area, centre, covariance and facing from the displaced
+vertices for both display levels and shadow summaries. Close tracing
+keeps every triangle. When active, `view-sample` reports
+`opticalPieces.groups` and `opticalPieces.triangles` across the shared
+meshes built for display, counting each mesh once regardless of how
+many instances are visible. For scatter resources, check for
+`scatter-pieces-v1` under `planet` in `--forms` before emitting hints.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

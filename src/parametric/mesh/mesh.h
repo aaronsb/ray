@@ -3,9 +3,12 @@
 // Triangle mesh primitive with vertex/index buffers
 // Supports loading from OBJ files
 
+#include "optical_piece.h"
 #include "../number.h"
 #include "../types.h"
 #include <algorithm>
+#include <charconv>
+#include <cstdio>
 #include <vector>
 #include <string>
 #include <fstream>
@@ -60,6 +63,7 @@ class Mesh {
 public:
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;
+    std::vector<OpticalPiece> opticalPieces;
 
     // Compute bounds
     void computeBounds(Vec3& outMin, Vec3& outMax) const {
@@ -327,13 +331,34 @@ public:
         // get smooth averaged normals instead of per-face duplicates
         std::map<std::tuple<uint32_t, uint32_t, uint32_t>, uint32_t> seen;
 
+        // Hints may precede their faces. Bound storage independently of
+        // the declared indices and validate the complete set after reading.
+        const char* badHint = nullptr;
         std::string line;
         while (std::getline(file, line)) {
             std::istringstream iss(line);
             std::string prefix;
             iss >> prefix;
 
-            if (prefix == "v") {
+            if (prefix == "#") {
+                if (badHint || !(iss >> prefix) || prefix != "ray-piece-v1") continue;
+                auto number = [&](uint32_t& out) {
+                    std::string word;
+                    if (!(iss >> word)) return false;
+                    const auto end = word.data() + word.size();
+                    const auto result = std::from_chars(word.data(), end, out);
+                    return result.ec == std::errc{} && result.ptr == end;
+                };
+                OpticalPiece hint{};
+                const auto& hints = mesh.opticalPieces;
+                if (!number(hint.first) || !number(hint.count) || !hint.count || (iss >> prefix))
+                    badHint = "expected FIRST and positive COUNT";
+                else if (hints.size() >= 65536) badHint = "more than 65536 groups";
+                else if (!hints.empty() && uint64_t(hints.back().first) + hints.back().count > hint.first)
+                    badHint = "unordered or overlapping ranges";
+                else mesh.opticalPieces.push_back(hint);
+            }
+            else if (prefix == "v") {
                 float x, y, z;
                 iss >> x >> y >> z;
                 positions.push_back({x, y, z});
@@ -430,6 +455,23 @@ public:
                     });
                 }
             }
+        }
+
+        for (const auto& hint : mesh.opticalPieces) {
+            if (badHint) break;
+            const uint64_t end = uint64_t(hint.first) + hint.count;
+            if (end > mesh.triangles.size()) {
+                badHint = "range exceeds triangle count";
+                break;
+            }
+            const auto first = mesh.triangles.begin() + hint.first;
+            if (std::any_of(first + 1, first + hint.count,
+                            [&](const Triangle& t) { return t.materialId != first->materialId; }))
+                badHint = "range crosses materials";
+        }
+        if (badHint) {
+            std::fprintf(stderr, "Ignoring all ray-piece-v1 hints in %s (%s). Using mesh triangles.\n", path.c_str(), badHint);
+            mesh.opticalPieces.clear();
         }
 
         // Compute normals if not provided

@@ -2,6 +2,7 @@
 // Ever coarser Gaussian sets for one mesh. Level 0 has a Gaussian per flat
 // piece, such as a leaf. Each further level merges groups of four and keeps
 // their total area, place, spread and the directions they face.
+#include "../../parametric/mesh/optical_piece.h"
 #include <QVector3D>
 #include <algorithm>
 #include <array>
@@ -41,6 +42,7 @@ struct SplatLevels {
     };
     std::vector<Splat> splats;
     std::vector<Level> levels;
+    uint32_t opticalPieces = 0, groupedTriangles = 0;
 
     struct Piece {
         QVector3D at;
@@ -65,21 +67,29 @@ struct SplatLevels {
             }
         return p;
     }
-    static Piece merge(const Piece* p, size_t n) {
+    // For an authored range, read the final, possibly bent triangles
+    // twice rather than allocating a second array proportional to its size.
+    template <class Read> static Piece moments(size_t n, Read read) {
         Piece out;
         double x[3]{};
         for (size_t i = 0; i < n; ++i) {
-            out.area += p[i].area;
-            for (int j = 0; j < 3; ++j) x[j] += p[i].area * p[i].at[j];
-            for (int k = 0; k < 6; ++k) out.facing[k] += p[i].facing[k];
+            const auto& p = read(i);
+            out.area += p.area;
+            for (int j = 0; j < 3; ++j) x[j] += p.area * p.at[j];
+            for (int k = 0; k < 6; ++k) out.facing[k] += p.facing[k];
         }
+        if (!(out.area > 0)) return {};
         out.at = QVector3D(float(x[0] / out.area), float(x[1] / out.area), float(x[2] / out.area));
         for (size_t i = 0; i < n; ++i) {
-            const auto d = p[i].at - out.at;
+            const auto& p = read(i);
+            const auto d = p.at - out.at;
             for (int a = 0, k = 0; a < 3; ++a)
-                for (int b = a; b < 3; ++b, ++k) out.cov[k] += p[i].area / out.area * (p[i].cov[k] + double(d[a]) * d[b]);
+                for (int b = a; b < 3; ++b, ++k) out.cov[k] += p.area / out.area * (p.cov[k] + double(d[a]) * d[b]);
         }
         return out;
+    }
+    static Piece merge(const Piece* p, size_t n) {
+        return moments(n, [p](size_t i) -> const Piece& { return p[i]; });
     }
 
     // Order the pieces so that each run of 4^k of them makes one good splat.
@@ -150,13 +160,30 @@ struct SplatLevels {
         return {w[0] * w[1] + w[1] * w[2] + w[0] * w[2], axes};
     }
 
-    template <class Pack> void build(const std::vector<Triangle>& triangles, Pack&& packNormal) {
+    // Ranges have been checked against this mesh at OBJ load. Uncovered
+    // faces retain the original pairing rule, up to the next group boundary.
+    template <class Pack> void build(const std::vector<Triangle>& triangles, Pack&& packNormal,
+                                     const std::vector<parametric::OpticalPiece>& groups = {}) {
         std::map<uint32_t, std::vector<Piece>> pieces;
+        auto next = groups.begin();
         for (size_t i = 0; i < triangles.size(); ++i) {
             const auto& t = triangles[i];
+            if (next != groups.end() && i == next->first) {
+                const size_t count = next->count;
+                ++next;
+                const auto p = moments(count, [&](size_t j) { return piece(triangles[i + j]); });
+                if (p.area > 0) {
+                    pieces[t.material].push_back(p);
+                    ++opticalPieces;
+                    groupedTriangles += uint32_t(count);
+                }
+                i += count - 1;
+                continue;
+            }
             Piece p = piece(t);
             // The two halves of a flat quad are one piece.
-            if (i + 1 < triangles.size() && triangles[i + 1].material == t.material) {
+            if (i + 1 < triangles.size() && (next == groups.end() || i + 1 < next->first) &&
+                triangles[i + 1].material == t.material) {
                 const auto& u = triangles[i + 1];
                 int shared = 0;
                 for (const auto& v : {t.a, t.b, t.c})
