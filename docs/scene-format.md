@@ -1000,7 +1000,7 @@ Each edge must exceed one radius, be at most two radii and remain
 distinct from the other edge in single precision. A missing or zero
 thickness selects the original thin sheet.
 
-Each column has uniform extinction through its height, with the same
+By default a column has uniform extinction through its height, with the same
 total vertical optical depth as the thin sheet. Ray clips the path at
 the eye, the solid surface and the two spherical boundaries. It samples
 four equal steps on each visible half chord. Each step uses the map at
@@ -1014,6 +1014,28 @@ see the material above as well as the attenuated surface below. For
 balls with a positive thickness the camera limit is 1.000002 radii.
 The wheel scales the gap above the surface when orbiting a target
 inside such a ball.
+
+With `sheet-profile`, a finite band can also carry four fractions of
+its vertical optical depth in order of increasing radius.
+
+```lisp
+(sheet "layer.png" (radius 1.0001) (thickness .00004)
+  (profile .05 .2 .35 .4) (depth 2) (drift .00003) (albedo .9 .92 .96))
+```
+
+Each quarter spans the same radial distance. In the example the
+outermost quarter accounts for 40% of the depth. A ray going straight
+out from the middle sees 75% of the column. Each fraction must be
+between zero and one. Ray normalizes the sum if it lies within one
+millionth of unity and rejects larger errors. It reports the applied
+values as `sheet.fractions` in the camera sample.
+
+For each view or light segment Ray intersects the three internal
+spheres and weights the path length in each quarter by its relative
+extinction. A ray grazing the edge may cross only the outermost quarter.
+The horizontal map and detail filter still use the full geometric
+footprint. The radial integral is exact for constant lateral depth.
+Lighting within a step and scattering still use the approximation above.
 
 With `sheet-detail` in the same capability list, a finite band can
 include `(detail "tile.png" 4096)`. Supply an even number from 2 to

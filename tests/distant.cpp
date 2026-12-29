@@ -238,6 +238,7 @@ static void followFocus() {
     refuse([](auto& v) {v.sphere.sheet->drift *= 2;});
     refuse([](auto& v) {v.sphere.sheet->thickness = .0001;});
     refuse([](auto& v) {v.picture.sheet.digest = "changed";});
+    refuse([](auto& v) {v.sphere.sheet->fractions = std::array<double,4>{.1,.2,.3,.4};});
     old.sphere.sheet->thickness = view.sphere.sheet->thickness = .001;
     old.sphere.sheet->repeats = view.sphere.sheet->repeats = 512;
     old.picture.detail = view.picture.detail = {12,64,64,"tile"};
@@ -453,6 +454,31 @@ int main(int count, char** argument) {
             check(std::abs(pass-std::exp(-.5*path/.02)) < 2e-5 && std::isfinite(color.x),
                   "grazing chord crosses both halves or misses",pass);
         }
+        // Resolve each radial boundary in double precision independently
+        // of the shader's four horizontal samples. Include an empty quarter.
+        const std::array<double,4> fractions{.1,0,.35,.55};
+        body.sheet->fractions = fractions;
+        const auto optical = [&](double impact, double base, double h, double until) {
+            double sum = 0;
+            for (int i=0; i<4; ++i) {
+                const double low = std::min(until,base+.25*i*h);
+                const double high = std::min(until,base+.25*(i+1)*h);
+                sum += fractions[i]*(chord(high,impact)-chord(low,impact))*4/h;
+            }
+            return .5*sum;
+        };
+        g = upload(1,0);
+        for (double impact : {1.1,1.189,1.192,1.198,1.202,1.207,1.211}) {
+            const double x = impact/4;
+            const auto [color,pass] = probe({x,0,-std::sqrt(1-x*x)});
+            const double expected = std::exp(-2*optical(impact,1.19,.02,1.21));
+            check(std::abs(pass-expected) < 2e-5 && std::isfinite(color.x),
+                  "both halves through a profiled band",pass-expected);
+        }
+        g.sun = {.8,0,.6};
+        check(std::abs(probe(center).first.y-.6*std::exp(-.5-optical(.8,1.19,.02,1.21))) < 2e-6,
+              "oblique surface shadow integrates the same fractions",probe(center).first.y);
+        body.sheet->fractions.reset();
         g = upload(2,0);
         g.sun = {.8,0,.6};
         const double path = chord(1.21,.8)-chord(1.19,.8);
@@ -470,6 +496,19 @@ int main(int count, char** argument) {
         body.sheet->thickness = .00002466;
         body.sheet->depth = .5;
         const double h = body.sheet->thickness, base = body.sheet->ratio-.5*h, top = base+h;
+        body.sheet->fractions = fractions;
+        for (int i=-10; i<=110; ++i) {
+            const double r = base+h*i/100.;
+            eye.at[2] = r;
+            g = upload(1,0);
+            const double tau = optical(0,base,h,r);
+            const auto down = probe(center).first;
+            const auto [up,pass] = probe({0,0,1});
+            check(std::abs(down.y-std::exp(-.5-tau)) < 1e-5 &&
+                  std::abs(pass-std::exp(tau-.5)) < 1e-5 && std::isfinite(up.x),
+                  "eye inside a thin profiled band, including the empty layer",pass);
+        }
+        body.sheet->fractions.reset();
         for (int i=-10; i<=110; ++i) {
             const double eyeRadius = base+h*i/100., fraction = std::clamp(i/100.,0.,1.);
             eye.at[2] = eyeRadius;
@@ -937,6 +976,15 @@ int main(int count, char** argument) {
                       "band extends the bound and only positive thickness is reported",thickness);
             }
             const auto band = start+fields+"(thickness .0001)";
+            parametric::SceneData layered;
+            check(parametric::SceneLoader::loadString(band+"(profile 0 .2 .3 .5)))",layered,base) &&
+                  distant::report(layered.distant,{map})["spheres"][0]["sheet"]["fractions"].toArray() ==
+                      QJsonArray{0,.2,.3,.5},"load radial depth shares in increasing radius order",0);
+            check(refused(band+"(profile .2 .2 .2)))",base,"takes 4 numbers") &&
+                  refused(band+"(profile .2 .2 .2 .2)))",base,"sum to one") &&
+                  refused(band+"(profile -.1 .2 .3 .6)))",base,"out of its range") &&
+                  refused(start+fields+"(profile 0 0 0 1)))",base,"needs positive thickness"),
+                  "only finite bands support four normalized fractions",0);
             parametric::SceneData tiled;
             check(parametric::SceneLoader::loadString(band+"(detail a.png 16384)))",tiled,base) &&
                   tiled.distant[0].sheet->repeats == 16384,"load an even count of detail repeats",0);
@@ -1051,7 +1099,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool sheetBand = false, sheetDetail = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, sheetProfile = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -1062,6 +1110,10 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "sheet-profile") {
+                    sheetProfile = true;
+                    continue;
+                }
                 if (name == "distant" && part == "sheet-detail") {
                     sheetDetail = true;
                     continue; // optional tile inside a finite sheet
@@ -1177,7 +1229,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
-        check(sheetBand && sheetDetail, "distant sheet thickness and detail",0);
+        check(sheetBand && sheetDetail && sheetProfile, "distant sheet thickness, detail and profile",0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);

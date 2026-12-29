@@ -33,8 +33,9 @@ struct Body {
     float depth = 0, phase = 0, thickness = 0;
     uint32_t detail = 0;
     float repeats = 0, sheetOffset = 0, diagonal = 0;
+    float density[4]{1,1,1,1}; // extinction relative to the vertical mean
 };
-static_assert(sizeof(Body) == 160);
+static_assert(sizeof(Body) == 176);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -123,6 +124,9 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
         b.sheet = sheet;
         b.sheetRadius = float(d.sheet->ratio);
         b.thickness = float(d.sheet->thickness);
+        if (d.sheet->fractions) {
+            for (int i=0; i<4; ++i) b.density[i] = float(4*(*d.sheet->fractions)[i]);
+        }
         // Resolve the radial offset before narrowing. A float distance
         // from the centre can span a narrow band in only a few steps.
         b.sheetOffset = float(to.far / d.radius - d.sheet->ratio);

@@ -81,3 +81,10 @@ For saved thermal profiles, run the `distant` CPU test and
 `python3 tests/thermal_emission.py OUTPUT` on Vulkan. Compare emitted
 radiance and camera gain against pixels on the ground and verify that
 a bright background stays black. Keep profile selection in the caller.
+
+For a distant layer, keep the upload layout in distant.h and
+distant_ball.glsl aligned. Exercise both halves, rays starting inside
+and oblique shadows with the distant test. Compare profile changes at
+the same camera holds using the application deck journey. Preserve
+unprofiled scenes, including the thin sheet. Providers supply optical
+fractions. Keep composition, pressure and phase calculations outside Ray.

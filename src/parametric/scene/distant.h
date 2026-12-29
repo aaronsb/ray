@@ -45,6 +45,7 @@ struct Distant {
         double thickness = 0; // full radial extent, in sphere radii
         std::string detail;
         int repeats = 0; // around the equator
+        std::optional<std::array<double,4>> fractions; // radial optical depth, inner quarter first
         double phase(double seconds) const { return std::remainder(drift * seconds, 2 * M_PI); }
     };
     std::optional<Sheet> sheet;

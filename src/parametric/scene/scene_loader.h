@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3)] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1167,14 +1167,17 @@ public:
             if (!seen.insert(p.head()).second) refuse(p, of + " has two of " + p.head());
             return p.head();
         };
-        const auto numbers = [&](const SExp& p, size_t count, double low, double high) {
-            if (p.size() != count + 1) refuse(p, p.head() + " takes " + std::to_string(count) + (count == 1 ? " number" : " numbers"));
-            std::array<double, 3> v{};
+        const auto readNumbers = [&](const SExp& p, size_t count, double low, double high, auto& v) {
+            if (count > v.size() || p.size() != count + 1) refuse(p, p.head() + " takes " + std::to_string(count) + (count == 1 ? " number" : " numbers"));
             for (size_t k = 0; k < count; ++k) {
                 if (!p[k + 1].isNumber()) refuse(p, p.head() + " takes numbers");
                 v[k] = p[k + 1].asNumber();
                 if (!(v[k] >= low && v[k] <= high)) refuse(p, "a number of " + p.head() + " is out of its range");
             }
+        };
+        const auto numbers = [&](const SExp& p, size_t count, double low, double high) {
+            std::array<double,3> v{};
+            readNumbers(p,count,low,high,v);
             return v;
         };
         const auto picture = [&](const SExp& p) {
@@ -1221,6 +1224,13 @@ public:
                     const auto part = read(p[j], fields, "sheet");
                     if (part == "radius") sheet.ratio = numbers(p[j], 1, 1, 2)[0];
                     else if (part == "thickness") sheet.thickness = numbers(p[j], 1, 0, 1)[0];
+                    else if (part == "profile") {
+                        auto& f = sheet.fractions.emplace();
+                        readNumbers(p[j], f.size(), 0, 1, f);
+                        const double total = f[0]+f[1]+f[2]+f[3];
+                        if (std::abs(total-1) > 1.e-6) refuse(p[j], "sheet profile must sum to one");
+                        for (auto& x : f) x /= total;
+                    }
                     else if (part == "detail") {
                         const auto& tile = p[j];
                         if (tile.size() != 3 || !tile[1].isSymbol() || !tile[2].isNumber())
@@ -1234,10 +1244,11 @@ public:
                     else if (part == "depth") sheet.depth = numbers(p[j], 1, 0, 100)[0];
                     else if (part == "drift") sheet.drift = numbers(p[j], 1, -1, 1)[0];
                     else if (part == "albedo") sheet.albedo = numbers(p[j], 3, 0, 1);
-                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional thickness and detail");
+                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional thickness, profile and detail");
                 }
-                if (fields.size() != 4 + fields.count("thickness") + fields.count("detail"))
+                if (fields.size() != 4 + fields.count("thickness") + fields.count("detail") + fields.count("profile"))
                     refuse(p, "sheet needs radius, depth, drift and albedo");
+                if (sheet.fractions && !sheet.thickness) refuse(p, "sheet profile needs positive thickness");
                 if (sheet.repeats && !sheet.thickness) refuse(p, "sheet detail needs positive thickness");
                 if (float(sheet.ratio) <= 1) refuse(p, "sheet radius must exceed the ball radius");
                 if (sheet.thickness > 0) {
