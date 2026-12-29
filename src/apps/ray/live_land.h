@@ -197,7 +197,7 @@ struct RayRenderer::LiveLand {
     };
     std::unique_ptr<Selection> selection;
     std::future<void> recoverRegion;
-    std::optional<Planet::Tile> openingHome, recoveryHome;
+    std::optional<Planet::Tile> openingHome, recoveryHome, approachHome;
     // A restored walker may be under a cloud whose shadow has not
     // reached the GPU yet. Follow the local light path through map handoff.
     QVector3D openingSun;

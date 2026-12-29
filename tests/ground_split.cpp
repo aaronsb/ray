@@ -245,7 +245,37 @@ static void horizonShadows() {
           "only displayed layered instances cast alongside the trees");
 }
 
+static void approach() {
+    struct Page { Tile tile; bool ready; };
+    const Tile home{4, 0, 12843, 15701};
+    Page root{{home.face, Planet::levels - 1, 0, 0}, true};
+    std::array<Page, 4 * (Planet::levels - 1)> children;
+    int count = 0;
+    auto prepare = [&](int stop, int refused) {
+        count = 0;
+        ground_split::approach(root, home,
+            [&](const Tile& t) { return t.level == refused && (t.x & 1) && (t.z & 1); },
+            [&](const Tile& t, const Page* parent) -> Page& {
+                const int l = parent->tile.level;
+                check(parent->ready && parent->tile == Tile{home.face, l, home.x >> l, home.z >> l},
+                      "only refine the ready branch above the landing");
+                check(t == parent->tile.child(count % 4), "prepare a complete sibling group");
+                return children[count++] = {t, t.level != stop};
+            });
+    };
+    prepare(-1, -1);
+    check(count == int(children.size()), "one group per level");
+    prepare(1, -1);
+    check(count == int(children.size()) - 4, "wait for the missing parent");
+    prepare(-1, 1);
+    check(count == int(children.size()) - 8, "skip the whole refused group");
+    root.ready = false;
+    prepare(-1, -1);
+    check(count == 0, "wait for the root");
+}
+
 int main() {
+    approach();
     horizonShadows();
     seams();
     using ground_split::castsOnLanding;

@@ -12,6 +12,25 @@ using Vec = Planet::Vec;
 constexpr float fine = 2.2f; // a tile splits when it is closer than this many times its width
 constexpr int room = 1536;   // slots for tiles, those included that have given way
 
+// Prepare just the branch under a planned surface arrival. An ordinary
+// split needs all four siblings. Descend only through a resident parent
+// and leave a refused group alone under memory pressure. This never
+// selects a tile for display or reserves a separate pool.
+template<class Node, class Barred, class Request>
+void approach(Node& root, const Planet::Tile& home, Barred barred, Request request) {
+    Node* parent = &root;
+    while (parent->ready && parent->tile.level > 0) {
+        const auto tile = parent->tile;
+        for (int i = 0; i < 4; ++i)
+            if (barred(tile.child(i))) return;
+        const int bit = tile.level - 1;
+        const int branch = int((home.x >> bit) & 1) + 2 * int((home.z >> bit) & 1);
+        Node* group[4];
+        for (int i = 0; i < 4; ++i) group[i] = &request(tile.child(i), parent);
+        parent = group[branch];
+    }
+}
+
 // A weather tile can shade the landing patch if its bounding sphere
 // intersects the ray from the eye toward the light. All lengths are in
 // the local frame. Pad the sphere by the radius of the receiving patch.

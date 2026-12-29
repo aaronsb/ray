@@ -1096,6 +1096,8 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         r.m_walkWaits.reset();
         r.m_waitToHover = false;
         journey.emplace(*place(), to, frame.radius, r.m_camera.filmScale);
+        approachHome.reset();
+        if (surface && regions) approachHome = Planet::under(at, 0);
     } else {
         journey.reset();
         going = to;
@@ -1333,6 +1335,23 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
             }
         }
         if (regions && !planet->scatter()->bareStream) wantFields(fields);
+        // The last 6% of a flight settles the look direction in place.
+        // Give the destination up to two seconds of CPU priority before
+        // the stop. Visible tiles retain their ordinary upload order.
+        if (!first && journey && approachHome && journey->progress() >= .82) {
+            for (Kind kind : {Ground, Forest}) {
+                if (kind == Forest && !vegetated()) continue;
+                auto& root = want(kind, Tile{approachHome->face, Planet::levels - 1, 0, 0});
+                ground_split::approach(root, *approachHome, [&](const Tile& t) {
+                    const auto* found = store->find(keyOf(kind, t));
+                    return found && store->barred(*found);
+                }, [&](const Tile& t, const Node* parent) -> Node& {
+                    auto& child = want(kind, t, parent);
+                    if (!child.ready) child.urgency.store(std::numeric_limits<float>::max(), std::memory_order_relaxed);
+                    return child;
+                });
+            }
+        }
         store->ask();
         // Everything is there before the first picture.
         pending = 0;
