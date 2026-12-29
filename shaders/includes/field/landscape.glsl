@@ -31,7 +31,7 @@ const int canopyCells = 512;
 layout(std430, binding=32) readonly buffer Shade {
     vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from shadeMiddle it holds
     vec4 shadeSun;   // the sun of the maps, and where places along its light count from
-    vec4 shadeMiddle; // x and z of the camera they were made for
+    vec4 shadeMiddle; // centre XZ, optional independent range for low cover
     vec4 cloudSun;    // the sun that the map of clouds was made for
     uvec2 shade[];
 };
@@ -144,7 +144,18 @@ bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstanc
 // its distance from here, so neither their edge nor a new map shows. Trees have
 // a function to go over to and start early. Ground has none, so it keeps the
 // shadows of trees as long as the maps are sure to hold them.
-float leftMaps(vec3 p, float from) { return shadePlace.w > 1. ? smoothstep(from,.85,length(p-pc.camPos)/shadePlace.w) : 0.; }
+float leftMaps(vec3 p, float from) {
+    if (shadePlace.w <= 1.) return 0.;
+    float away = length(p-pc.camPos);
+    if (shadeMiddle.z > 0.) {
+        // The map footprint is horizontal. Rising straight up keeps the
+        // ground beneath the viewer inside it. Fade the outer cells and
+        // the distant shadows independently.
+        float edge = distance(p.xz,shadeMiddle.xy)/shadePlace.w;
+        return max(smoothstep(.5,.95,edge),smoothstep(.5,1.,away/shadeMiddle.z));
+    }
+    return smoothstep(from,.85,away/shadePlace.w);
+}
 float leftMaps(vec3 p) { return leftMaps(p,.72); }
 
 // Blue from above, the ground's warm reflection from below, and the green

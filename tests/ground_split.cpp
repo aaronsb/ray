@@ -181,6 +181,16 @@ static void seams() {
 
 int main() {
     seams();
+    check(ground_split::moreCover(0, 83), "low cover arrived after empty map");
+    check(ground_split::moreCover(83, 221), "incomplete footprint filled in");
+    check(!ground_split::moreCover(221, 245), "turning near the page edge");
+    check(!ground_split::moreCover(221, 0), "keep valid shadows on ascent");
+    using ground_split::scatterReach;
+    check(scatterReach(1, 280, 0, 72), "fine support through local sun blend");
+    check(scatterReach(2, 500, 50, 197), "intermediate pages above small worlds");
+    check(!scatterReach(1, 110, 80, 72), "no extra horizontal fetches");
+    check(!scatterReach(1, 301, 0, 72), "release fine support beyond local light reach");
+    check(scatterReach(1, 390, 200, 405), "magnified views retain normal reach");
     parametric::PlanetSpec spec;
     spec.landforms = "plates", spec.sea = .71;
     const Planet planet = planetOf(spec);

@@ -430,7 +430,9 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
         for (const auto& p : list)
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
-    if (n.kind == Forest) forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
+    // Low, solid scatter shares page storage with stands, but has no crown.
+    if (n.kind == Forest && !(regions && planet->scatter()->bareStream))
+        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -603,6 +605,9 @@ void RayRenderer::LiveLand::make(Node& n) const {
     using Cell = std::array<int, 3>;
     std::map<uint32_t, std::map<Cell, std::vector<SplatLevels::Piece>>> fields;
     const float fieldWidth = n.fieldHome ? 16.f : std::ldexp(2.f, 2 * t.level); // 8, 32, 128... metres
+    // Preserve separate silhouettes in the first page of a small-only
+    // stream. The ordinary splat hierarchy merges them by projected size.
+    const bool compact = regions && planet->scatter()->bareStream && t.level == 1;
     // Each tree as a few Gaussians merged from its model.
     for (const auto& tree : n.plants) {
         float m[9];
@@ -620,7 +625,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
             }
             p.area = double(g.area) * tree.scale * tree.scale;
             for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
-            if (isSmall[tree.model] || t.level > 2) {
+            if (compact) {
+                add(p, g.material);
+                n.asset.fieldArea += float(p.area);
+            } else if (isSmall[tree.model] || t.level > 2) {
                 Cell cell{};
                 if (t.level < parametric::ScatterPatch::fieldLevel)
                     for (int j = 0; j < 3; ++j)
@@ -630,6 +638,8 @@ void RayRenderer::LiveLand::make(Node& n) const {
         }
     }
     n.fieldPieces = 0;
+    if (compact)
+        for (const auto& entry : pieces) n.fieldPieces += uint32_t(entry.second.size());
     for (const auto& [material, bins] : fields)
         for (const auto& [cell, group] : bins) {
             const auto merged = SplatLevels::merge(group.data(), group.size());
@@ -713,11 +723,10 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (regions) {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
-        if (t.level == 1) return n.away < std::min(reach,220.f)*scale*near;
-        if (t.level == 2) return n.away < 600.f*scale*closer(n)*near;
-        // Keep the number of surveyed tiles bounded at each octave.
-        const float range = t.level == 3 ? 2.25f : 1.75f;
-        return n.away < range*size*scale*closer(n)*near;
+        const float range = t.level == 1 ? std::min(reach,220.f)*scale*near :
+                            (t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f)*size)*scale*closer(n)*near;
+        if (planet->scatter()->bareStream) return ground_split::scatterReach(t.level, n.away, n.aside, range);
+        return n.away < range;
     }
     if (t.level == 1) return n.away < reach * near;
     return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
@@ -1036,6 +1045,7 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 16);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->nearStart + 8);
         dropMaps = !maps.empty(), dropNear = !nearWork.empty();
+        mappedCover = 0;
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
 }
@@ -2047,7 +2057,22 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // cameras and for all it writes.
     const bool held = !first && r.m_bakeViews > 1;
     const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
-    const bool stale = handoff || again || QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
+    // The first map may precede streamed geometry. Measure the radius
+    // covered by leaves and first-level pages, including genuine gaps.
+    const bool lowOnly = regions && planet->scatter()->bareStream;
+    const auto coverage = [&] {
+        float all = sketchReach;
+        bool supplied = false;
+        for (const auto* n : shown[Forest]) {
+            if (n->tile.level > 1) all = std::min(all, n->aside);
+            else if (!n->plants.empty() || !n->splats.levels.empty()) supplied = true;
+        }
+        return lowOnly && !supplied ? 0.f : all;
+    };
+    const float ready = lowOnly && maps.empty() && nearWork.empty() ? coverage() : 0.f;
+    const float drift = mappedCover > 0 ? std::clamp(.4f * mappedCover, 25.f, 250.f) : 250.f;
+    const bool stale = handoff || again || ground_split::moreCover(mappedCover, ready) ||
+                       QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
         // The scene moves together with its maps, unless it has things that
@@ -2072,20 +2097,18 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         mapped = eyeWorld;
         mappedSun = frame.fromScene(next, sun);
         mappedEarly = pending;
+        mappedCover = ready;
         // Trees of a tile are in use now, so the tile stays for long enough.
         WorldTree::Sketched sketched;
         for (const auto* n : shown[Forest])
             if (n->tile.level == 1 && n->away < sketchReach + 300 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
         const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
-        // The map holds as far as all trees are on it. Tiles may still be missing.
-        float all = sketchReach;
-        for (const auto* n : shown[Forest])
-            if (n->tile.level > 1) all = std::min(all, n->aside);
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
         const auto near = nextClouds ? nearGrid(nextSky, around, sun) : cloud_map::Grid();
         const auto closer = near.cell ? casting(nextSky, true, &sun, &near) : std::vector<Cast>();
-        const float valid = std::max(2.f, all - 100);
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
+        const float valid = std::max(2.f, lowOnly ? ready : coverage() - 100);
+        const float lowRange = lowOnly ? 2 * ground_split::lowLightReach : 0.f;
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
             nameThread("ray maps");
             QElapsedTimer timer;
             timer.start();
@@ -2093,10 +2116,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             const auto hills = timer.elapsed();
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart), fillPatch(closer, sun, near, spareMap + nearSpare, WorldTree::nearSide);
             const auto sky = timer.elapsed() - hills;
-            tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap);
+            tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap, lowRange);
             const auto trees = timer.elapsed() - sky - hills;
             std::vector<std::array<float, 4>> canopy;
-            const auto place = tree.fillCanopy(all, sketched, canopy);
+            // A page consisting entirely of low cover casts shadows but
+            // contributes no tall canopy above the observer.
+            const auto place = lowRange > 0 ? tree.fillCanopy(all, {}, canopy) : tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
             memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
             if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld\n", timer.elapsed(), hills, sky, trees);

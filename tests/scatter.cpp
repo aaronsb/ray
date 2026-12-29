@@ -364,6 +364,12 @@ int main() {
             CHECK(stones.size() == 1 && stones[0].model == 0);
             const auto hit = support.contact(x,z);
             for (int i = 0; i < 3; ++i) CHECK(std::abs(stones[0].at[i] - hit.point[i]) < .001);
+            // A coarse request already omits secondary detail. Even a
+            // primary outside the quarter sample must survive the first LOD.
+            page->resolved.front().rank = 3;
+            const auto parent = body.surface(Planet::under(up, 1), true);
+            const auto coarse = body.plants(parent, true);
+            CHECK(coarse.size() == 1 && coarse.front().model == stones.front().model);
             if (frozen) {
                 CHECK(hit.height == body.seaLevel());
                 const auto seabed = body.ground(tile, true);

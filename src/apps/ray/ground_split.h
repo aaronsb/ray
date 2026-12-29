@@ -32,6 +32,22 @@ inline QVector3D outside(const QVector3D& point, const QVector3D (&axis)[3], con
     return out;
 }
 
+// A small world's nominal cells cover fewer metres, but the ray-to-map
+// blend still ends at 280 m and local light queries reach 300 m. Extend
+// refinement vertically within the existing footprint. Keep the next
+// set of pages until the camera is beyond the local shadow transition.
+constexpr float lowLightReach = 300.f;
+// Refresh an early, empty map when page data arrives. Ignore small
+// changes at the edge of the footprint as the camera turns or rises.
+inline bool moreCover(float mapped, float ready) {
+    return ready > 0 && (mapped == 0 || ready > mapped + std::max(10.f, .25f * mapped));
+}
+inline bool scatterReach(int level, float away, float aside, float range) {
+    if (aside >= range) return false;
+    const float height = (level == 1 ? 1.f : 2.f) * lowLightReach;
+    return away < std::max(height, range);
+}
+
 // The line of a coast shows its corners long before the ground does. From high
 // above, a tile in the picture that has land and sea splits until its cells
 // are `coastPixels` wide.

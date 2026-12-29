@@ -1785,8 +1785,10 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile, bool fetch, bool* miss
                     }
                     const auto around = clear(child);
                     for (const auto& root : region->resolved) {
-                        // Stable nested 1/4 and 1/16 samples at L1 and L2.
-                        if (tile.level && patch->palette()[root.model].small() && (root.rank & (span * span - 1))) continue;
+                        // Bare streams already supply a reduced primary set at
+                        // L1. Keep those silhouettes. Rooted undergrowth still
+                        // uses nested 1/4 and 1/16 samples at L1 and L2.
+                        if (tile.level && !(patch->bareStream && tile.level == 1) && patch->palette()[root.model].small() && (root.rank & (span * span - 1))) continue;
                         const double u = child.west() + root.x, v = child.north() + root.z;
                         if (around && around->holds(clearing->place(direction(tile.face, u, v) * (datum + root.height)))) continue;
                         out.push_back({root.model, u, v, root.scale, root.turn});

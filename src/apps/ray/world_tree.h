@@ -85,7 +85,7 @@ struct RayRenderer::WorldTree {
     struct Sketch { const SplatLevels* splats; parametric::Transform at; };
     using Sketched = std::vector<Sketch>;
     std::array<float, 3> fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const;
-    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to) const;
+    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange = 0) const;
     void createCanopy();
     void createShade();
     // see lamps.cpp
