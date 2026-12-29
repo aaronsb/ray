@@ -59,6 +59,21 @@ distribution and material across the sloping footprint into Gaussians.
 This estimates canopy cover on first approach without fetching every
 128 m page. Individual identities and exact clearings resolve nearby.
 
+A single splat can give a narrow tree the colour of its trunk all the
+way to the tip. Ray checks each prototype's material sketches once per
+surveyed tile. If the vertical standard deviation exceeds eight times
+the lateral one, it groups sketches on either side of the mean height.
+Both groups must hold over 5% of the area and their centres must be at
+least the square root of their combined variances apart.
+
+At level 2 each qualifying root gets two splats. Each takes its group's
+share of area, mean height, spread and largest material. Coarser levels
+keep one splat per occupied footprint and sample the two materials in
+proportion to their areas, using the existing root selection draw.
+This leaves later placements and root counts unchanged. A small crown
+can still be less than a pixel wide. The test uses the mesh alone and
+does not infer species, growth or site suitability.
+
 `terrain.surfaceStream` reports cumulative `canopySurveys` and
 `canopyFailures`. For a detailed resident page, `groups` counts accepted
 placements by provider labels. Each crowded small-instance layer reserves

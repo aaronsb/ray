@@ -15,16 +15,17 @@ int main() {
         for (int k=0; k<6; ++k)
             plots[i].push_back({0,0,16.*(i%8)+1+2*k,16.*(i/8)+2+k,1,0,0});
     struct Crown { double area, x[3], xx[3]; };
-    struct Leaf { double area; uint32_t material; };
-    const std::vector<Crown> crowns{{3.,{0,4,0},{1,1,1}}};
+    using Leaf = SplatLevels::Splat;
+    std::vector<Crown> crowns{{3.,{0,4,0},{1,1,1}}};
     std::array<std::array<std::vector<Leaf>,2>,1> sketches{};
-    sketches[0][1].push_back({1,7});
+    sketches[0][1].push_back({{0,4,0},1,{},0,0,7});
     std::map<uint32_t,std::vector<SplatLevels::Piece>> pieces;
     const auto reduce = [&](double sea) {
         pieces.clear();
         return canopy_survey::reduce(plots,bed,sea,{0},crowns,sketches,pieces);
     };
     if (reduce(0) != 32*32*6) return 1;
+    const auto original = pieces.at(7);
     std::set<std::pair<int,int>> locations;
     std::array<int,1024> counts{};
     for (const auto& p : pieces.at(7)) {
@@ -41,6 +42,35 @@ int main() {
     bed.tile.level = 3;
     if (reduce(0) != 32*32) return 5;
     for (const auto& p : pieces.at(7)) if (p.area != 6*3*4) return 6;
+    // A slender mesh with distinct lower and upper material groups.
+    // The two parts must not add roots, move the next plant, or add area.
+    crowns[0] = {10.,{0,4,0},{.02,9,.02}};
+    sketches[0][1] = {
+        {{0,2,0}, 6, {.01f,0,0,1,0,.01f},0,0,7},
+        {{0,7,0}, 3, {.09f,0,0,.25f,0,.09f},0,0,8},
+        {{0,7,0}, 1, {.09f,0,0,.25f,0,.09f},0,0,9}};
+    if (reduce(0)!=1024 || pieces.size()!=2) return 11;
+    size_t total=0;
+    for (const auto& [id,group] : pieces)
+        for (const auto& p : group) {
+            if ((id!=7 && id!=8) || p.area!=240.) return 12;
+            ++total;
+        }
+    if (total!=1024) return 13;
+    bed.tile.level = 2;
+    if (reduce(0)!=6144 || pieces.size()!=2 || pieces.at(7).size()!=6144 || pieces.at(8).size()!=6144) return 14;
+    for (size_t i=0; i<6144; ++i) {
+        const auto& a=pieces.at(7)[i];
+        const auto& b=pieces.at(8)[i];
+        if (a.area!=6 || b.area!=4 || std::abs(a.at.y()-2)>.001 || std::abs(b.at.y()-7)>.001) return 15;
+        const auto midpoint = a.at + (b.at-a.at)*.4f;
+        if ((original[i].at-midpoint).length()>.0001f) return 16;
+        if (std::abs(a.cov[3]-1)>.001 || std::abs(b.cov[3]-.25)>.001 || std::abs(b.cov[0]-.09)>.001) return 17;
+    }
+    if (reduce(1) || !pieces.empty()) return 18;
+    for (auto& g : sketches[0][1]) g.at[1]=4;
+    if (reduce(0)!=6144 || pieces.size()!=1) return 19;
+    bed.tile.level = 3;
     for (auto& plot : plots) plot.clear();
     if (reduce(0)) return 7;
     bed.tile.level = 2;
