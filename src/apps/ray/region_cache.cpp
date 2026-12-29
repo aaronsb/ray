@@ -6,6 +6,8 @@
 #include <QJsonDocument>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <set>
 #include <thread>
 
 namespace {
@@ -76,6 +78,10 @@ QJsonObject RegionCache::Entry::Facts::nearest(const Page& page,const std::array
         const double x=p.x-at[0], z=p.z-at[1], d=x*x+z*z;
         if (d<least) best=i,least=d;
     }
+    return describe(page,best);
+}
+
+QJsonObject RegionCache::Entry::Facts::describe(const Page& page,size_t best) const {
     const auto& r=records[best];
     const auto& p=page.resolved[best];
     auto properties=labels[r.label].toObject();
@@ -319,13 +325,103 @@ bool RegionCache::focus(const Tile& tile) {
     return cache.count({tile.face,tile.x,tile.z,0}) != 0;
 }
 
-QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid) const {
+// Only explicit inspections search the resident L0 pages. Called with the
+// status lock held so home and neighbours describe one cache snapshot.
+QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at) const {
+    constexpr double radius=16;
+    constexpr int maxGroups=16;
+    const double size=tile.size();
+    struct Hit {
+        const Entry* entry;
+        Tile home;
+        size_t index;
+        double squared;
+        const char* id() const {
+            return entry->facts.names.constData()+entry->facts.records[index].id;
+        }
+        bool operator<(const Hit& other) const {
+            if (squared!=other.squared) return squared<other.squared;
+            return std::strcmp(id(),other.id())<0;
+        }
+    };
+    std::vector<Hit> hits;
+    int required=0,searched=0;
+    bool vertex=false;
+    for (int dz=-1;dz<=1;++dz) for (int dx=-1;dx<=1;++dx) {
+        // Observer in the adjacent square, before rotating to its own chart.
+        double x=at[0]-dx*size, z=at[1]-dz*size;
+        const double u=x-std::clamp(x,0.,size), v=z-std::clamp(z,0.,size);
+        if (u*u+v*v>radius*radius) continue;
+        Tile home{tile.face,0,tile.x+dx,tile.z+dz};
+        const bool offX=home.x<0 || home.x>=tile.count(), offZ=home.z<0 || home.z>=tile.count();
+        // Three squares meet at a cube vertex. The two direct neighbours
+        // still contribute, but this chart cannot certify the shortest path.
+        if (offX && offZ) { vertex=true; continue; }
+        ++required;
+        if (offX || offZ) {
+            const Tile edge{tile.face,0,offX ? tile.x : home.x,offZ ? tile.z : home.z};
+            const int side=offX ? (dx<0 ? 0 : 1) : (dz<0 ? 2 : 3);
+            home=edge.neighbor(side);
+            // Rotate the unfolded square until its entry edge points back
+            // at the original face. Sides are -x,+x,-z,+z.
+            constexpr int quarterTurn[]{2,3,1,0};
+            int back=side^1;
+            for (int turn=0;turn<3 && !(home.neighbor(back)==edge);++turn) {
+                const double oldX=x;
+                x=size-z;
+                z=oldX;
+                back=quarterTurn[back];
+            }
+            if (!(home.neighbor(back)==edge)) continue;
+        }
+        const auto it=cache.find({home.face,home.x,home.z,0});
+        if (it==cache.end() || it->second->loading) continue;
+        const auto& e=*it->second;
+        if (e.facts.records.size()!=e.page->resolved.size()) continue;
+        ++searched;
+        // Numeric label indices are local to a single reply. Find one
+        // winner per index before comparing labels between pages.
+        std::array<Hit,256> best{};
+        for (size_t i=0;i<e.facts.records.size();++i) {
+            const auto& p=e.page->resolved[i];
+            const double a=p.x-x, b=p.z-z, squared=a*a+b*b;
+            if (squared>radius*radius) continue;
+            const Hit hit{&e,home,i,squared};
+            auto& prior=best[e.facts.records[i].label];
+            if (!prior.entry || hit<prior) prior=hit;
+        }
+        for (const auto& hit:best) if (hit.entry) hits.push_back(hit);
+    }
+    std::stable_sort(hits.begin(),hits.end());
+    std::set<std::pair<QString,QByteArray>> seen;
+    QJsonArray groups;
+    for (const auto& hit:hits) {
+        const auto& facts=hit.entry->facts;
+        const auto label=facts.labels[facts.records[hit.index].label].toObject();
+        if (!seen.emplace(facts.revision,QJsonDocument(label).toJson(QJsonDocument::Compact)).second) continue;
+        if (groups.size()>=maxGroups) continue;
+        auto record=facts.describe(*hit.entry->page,hit.index);
+        record["home"]=address(hit.home);
+        record["distanceNominalM"]=std::sqrt(hit.squared);
+        groups.append(record);
+    }
+    const int omitted=int(seen.size())-int(groups.size());
+    QJsonObject out{{"nominalXZ",QJsonArray{at[0],at[1]}},{"radiusNominalM",radius},
+                    {"required",required},{"searched",searched},{"groups",groups},{"groupsOmitted",omitted},
+                    {"complete",searched==required && !vertex && !omitted}};
+    if (vertex) out["cubeVertex"]=true;
+    if (!groups.isEmpty()) out["nearest"]=groups.first();
+    return out;
+}
+
+QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid,bool inspect) const {
     std::lock_guard guard(lock);
     QJsonObject out{{"home",address(tile)},{"generated",qint64(generated)},{"released",qint64(evicted)},
                     {"resident",int(cache.size()-pending)},{"pending",qint64(pending)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
     out["canopySurveys"]=qint64(surveyed);
     out["canopyFailures"]=qint64(surveyFailures);
     if (!error.isEmpty()) out["error"]=error;
+    if (inspect) out["nearby"]=nearby(tile,at);
     const auto it=cache.find({tile.face,tile.x,tile.z,0});
     if (it!=cache.end() && !it->second->loading) {
         const auto& e=*it->second;

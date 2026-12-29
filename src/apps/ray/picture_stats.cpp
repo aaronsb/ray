@@ -120,7 +120,7 @@ RayRenderer::LiveLand::Vec RayRenderer::LiveLand::primaryToward() const {
 
 // Read settings from the materialized terrain. This path also runs while
 // recording, so point queries and graph resolution stay outside it.
-QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
+QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspect) const {
     QJsonObject out{{"gravityMps2",gravity}};
     if (r.m_epochSeconds) out["epochSeconds"] = *r.m_epochSeconds;
     if (r.m_sceneEpochSeconds) {
@@ -136,7 +136,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial) const {
         if (regions) {
             const auto home=Planet::under(radial ? *radial : camera(),0);
             const auto* source=planet->scatter();
-            auto info=regions->status(home,Planet::within(radial ? *radial : camera(),home),source->bareStream);
+            auto info=regions->status(home,Planet::within(radial ? *radial : camera(),home),source->bareStream,inspect);
             info["support"]=source->frozenStream ? "frozen-sea" : source->bareStream ? "ground" : "rooted";
             if (store) {
                 auto* resident=store->find(keyOf(Forest,home));
@@ -280,7 +280,7 @@ QJsonObject RayRenderer::cameraReport() const { return describeView(view(), fals
 
 // One observation of the lens. The legacy address omits roll and
 // cannot by itself distinguish two scaled scenes using the same carrier.
-QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) const {
+QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered, bool inspect) const {
     using namespace land_math;
     const auto size = v.pixels;
     const auto xyz = [](const QVector3D& a) { return Vec{a.x(),a.y(),a.z()}; };
@@ -317,7 +317,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered) cons
         }
     }
     if (m_land && m_land->planet && (m_ground || m_land->shoreline)) {
-        auto terrain = m_land->terrainSettings();
+        auto terrain = m_land->terrainSettings(nullptr,inspect);
         emissionReport(terrain,v.spectrum);
         result["terrain"] = terrain;
     }
@@ -438,7 +438,7 @@ QString RayRenderer::siteSample() const {
             }
             return value;
         };
-        terrain = m_land->terrainSettings(&axes.up);
+        terrain = m_land->terrainSettings(&axes.up,true);
         emissionReport(terrain,m_spectrum);
         if (m_falls) terrain["dynamics"] = m_falls->observations();
         terrain["radiusM"] = radius;
@@ -479,7 +479,7 @@ QString RayRenderer::siteSample() const {
 }
 
 QString RayRenderer::whereAmI() const {
-    auto sample = cameraReport();
+    auto sample = describeView(view(),false,true);
     reportDistant(sample);
     return QString::fromUtf8(QJsonDocument(sample).toJson(QJsonDocument::Compact));
 }

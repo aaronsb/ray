@@ -349,7 +349,7 @@ private:
     };
     bool trackClockRuns() const;
     CameraSample view() const;
-    QJsonObject describeView(const CameraSample&, bool rendered) const;
+    QJsonObject describeView(const CameraSample&, bool rendered, bool inspect = false) const;
     std::optional<CameraSample> m_submitted, m_restore;
     std::optional<bool> m_openingView; // reported before accepting commands
     void applyView(VkCommandBuffer cmd);

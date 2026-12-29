@@ -24,6 +24,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
             QByteArray names;
             std::vector<Record> records;
             void decode(const QJsonObject&,const Page&);
+            QJsonObject describe(const Page&,size_t) const;
             QJsonObject nearest(const Page&,const std::array<double,2>&) const;
         } facts;
         int secondary=0,limited=0;
@@ -42,6 +43,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     Tile observer{};
     // Ground measurements only. No placements or trees in this cache.
     std::map<Key,std::pair<QJsonArray,uint64_t>> measurements;
+    QJsonObject nearby(const Tile&,const std::array<double,2>&) const;
     static QByteArray readItems(const QJsonObject&,Page&);
     QJsonArray samplesFor(const Planet&,const Tile&,const Planet::Ground*);
     void resolve(const Planet&, const Tile&, bool, RegionWorker&, Entry&);
@@ -55,5 +57,5 @@ public:
     void cancel();
     void resume();
     bool focus(const Tile&);
-    QJsonObject status(const Tile&,const std::array<double,2>&,bool solid) const;
+    QJsonObject status(const Tile&,const std::array<double,2>&,bool solid,bool inspect=false) const;
 };

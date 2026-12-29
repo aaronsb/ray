@@ -135,6 +135,33 @@ form and height when supplied. Match the suffix to the full ID in
 position within the region. An entity across the edge may be closer.
 The HUD omits these rows while the page or its measurements are unavailable.
 
+For a search across region edges use `whereami` or `site-sample` (the
+session's `survey`). Look at `terrain.surfaceStream.nearby`. The existing
+`surfaceStream.nearest`, `groups` and digest still describe the current
+region. Automatic camera logs and the HUD skip the wider search.
+
+* `nearby.nominalXZ` gives the observer's position from the current
+  region corner. The search covers a disc of radius `radiusNominalM`
+  (16 inclusive) in this angular chart. Distances use nominal metres on
+  the unfolded cube faces, ignoring height. They can differ from physical
+  ground distances.
+* `nearby.nearest` gives the closest accepted placement found.
+  `nearby.groups` gives one closest placement for each distinct provider
+  label and revision, sorted by `distanceNominalM` then ID. Each record
+  has its own `home` (face, tile x, tile z) and `nominalXZ` measured
+  along increasing x and z from **that tile's** corner. The provider
+  supplies the ID, labels, measurements and any parent ID.
+* Compare `searched` with `required`. Only cached full-detail pages count.
+  Missing or loading pages and pages with unidentified accepted placements
+  make the search incomplete. The search never loads a missing page.
+  A disc touching a cube vertex also reports `cubeVertex` and incomplete
+  coverage. At most 16 groups are returned. `groupsOmitted` counts the rest.
+* `complete` requires full coverage and no omitted groups. An empty
+  `groups` array has no accompanying `nearest`. It rules out accepted
+  placements in the disc only when complete. The search cannot account
+  for placements withheld by a provider or rejected during acceptance.
+  Renderer residency and visibility are separate observations.
+
 ## Navigation overlay and movie capture
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,

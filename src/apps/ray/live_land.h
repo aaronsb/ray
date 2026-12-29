@@ -112,7 +112,7 @@ struct RayRenderer::LiveLand {
     WaveClock seaClock() const;
     parametric::Waves::Statistics seaStats, lakeStats;
     void makeWaves();
-    QJsonObject terrainSettings(const Vec* radial = nullptr) const;
+    QJsonObject terrainSettings(const Vec* radial = nullptr, bool inspect = false) const;
     Vec primaryToward() const;
     parametric::Waves seaWaves;
     parametric::Waves waves; // on all lakes

@@ -37,6 +37,12 @@ in the camera log. Keep route identity and persistence in the caller.
 Use `site-sample` for local terrain measurements. Preserve direct scene
 loading when no catalogue, application session or GUI controls are present.
 
+For surface inspection run the region_cache and region_worker tests.
+Check explicit whereami and site-sample near a page boundary. Automatic
+camera reports must skip the wider search. Keep distances in the stated
+chart units and report partial coverage without fetching new regions.
+Replay the mixed boundary walk with the application revisit journey.
+
 For observer persistence compare `whereami` and `view-sample`. The latter
 waits for the graphics queue only on request. Keep the GPU work out of
 automatic per-frame telemetry. Run `test_view_sample` in tests/live_splats.py
