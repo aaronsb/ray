@@ -2,15 +2,11 @@
 
 **[Explore Ray on GitHub Pages](https://splativerse.github.io/ray/)** · Watch a swinging diamond, compare lighting and dispersion, or [orbit a Gaussian scene in 3D](https://splativerse.github.io/ray/#splats).
 
-Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics.
-It is also the rendering engine for [Splativerse](https://github.com/splativerse/splativerse). A standalone scene needs no world graph. See the [engine boundary](docs/architecture.md#engine-and-application).
-Edit a scene, move the camera, or grab a swinging diamond. Ray stores indirect
-light on surfaces and keeps fine caustics in a separate photon map.
-It can [reuse camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal.
-Ray can [trace back to the lamp](docs/light-field.md#can-the-wall-see-the-lamp) through faceted or smooth glass.
-Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-can-also-lose-detail) whose corners missed the floor. The
-[light field guide](docs/light-field.md) shows what converges as you watch, and
-[How Ray draws a frame](docs/how-it-works.md) follows one picture through the engine.
+Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics. It powers [Splativerse](https://github.com/splativerse/splativerse) and can also [run scenes independently](docs/architecture.md#engine-and-application).
+
+Grab the diamond in the pendant scene, let it swing, and watch the patterns of light move across the floor. Ray stores indirect light on surfaces and tracks fine caustics in a separate photon map. [How Ray draws a frame](docs/how-it-works.md) follows a single image through the renderer.
+
+The [light field guide](docs/light-field.md) explains how Ray [reuses camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal and [traces light back to a lamp](docs/light-field.md#can-the-wall-see-the-lamp) through glass. The [dragon example](docs/dragon.md#why-the-floor-can-also-lose-detail) shows how sampling inside a triangle can recover a patch of sunlight that all three corners missed.
 
 [![A diamond swaying gently above ruby, emerald and sapphire](docs/media/pendant.gif)](docs/media/pendant-field.png)
 
