@@ -24,6 +24,9 @@ fallbacks to the caller.
 - For direct scene changes, compare the default with `RAY_RETAIN_DEVICE=0`.
   Check `test_reload` in tests/live_splats.py for device release, retention
   and fresh pixels. A held image cannot confirm the next camera pose.
+  For orbital gain changes run `distant` and the application’s
+  `tests/envelope_exposure.py` on a complete `./splat journey envelope`
+  recording. Compare the transition as well as the settled clips.
 - See [tools](tools/README.md) for standalone diagnostics including
   tools/liquid/fetch.py. Keep these available when adding session commands.
   Follow the [Splativerse programming guide](https://github.com/splativerse/splativerse/tree/main/programs)

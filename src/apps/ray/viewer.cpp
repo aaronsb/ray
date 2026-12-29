@@ -33,7 +33,7 @@ void Viewer::replace(QLayout& room, QWidget& view) {
 
 void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
     session.reuseWindow = [this, &session](std::unique_ptr<parametric::SceneData>& scene) {
-        if (!shown || !settings.capture.file.isEmpty() || !shown->canReplaceScene()) return false;
+        if (!shown || !settings.capture.file.isEmpty() || !shown->canReplaceScene(!session.launchRestore.isEmpty())) return false;
         shown->setDispersion(settings.dispersion.value_or(scene->physics.dispersion));
         shown->setExposure(session.exposure(), session.adapts(), session.centered());
         shown->showStats(session.statsShown());

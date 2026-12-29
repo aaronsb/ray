@@ -65,18 +65,21 @@ std::shared_ptr<distant::FocusGain> RayRenderer::focusExposure(const CameraSampl
     return {};
 }
 
-// Only a preview ending in a retained-device reload needs GPU-to-host
+// A focused view ending in a retained-device reload needs GPU-to-host
 // visibility. Queue one small buffer barrier before the ordinary drain.
 // No polling, extra wait, per-frame work or readback for fixed exposure.
-bool RayRenderer::drainForReplacement() {
+bool RayRenderer::drainForReplacement(bool withView) {
     const auto dev = m_window->device();
     const auto drain = [&] { return m_devFuncs->vkDeviceWaitIdle(dev) == VK_SUCCESS; };
     m_focusGain.reset();
-    if (!m_eyeAdapts || !m_sceneEpochSeconds || m_ground || !m_distant || !m_distant->focusSubmitted ||
+    if ((!withView && !m_sceneEpochSeconds) || !m_eyeAdapts || m_ground ||
+        !m_distant || !m_distant->focusSubmitted ||
         m_pendingEpoch || m_restore || m_exposureChanged || !m_submitted || m_submitted->frame != m_totalFrames ||
         m_needsImageTransition) return drain();
     auto state = focusExposure(*m_submitted);
     if (!state) return drain();
+    state->preview = m_sceneEpochSeconds.has_value();
+    if (!state->preview && !state->plainMap()) return drain();
 
     const auto pool = m_window->graphicsCommandPool();
     const VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,nullptr,
@@ -110,6 +113,7 @@ bool RayRenderer::drainForReplacement() {
 
 void RayRenderer::restoreFocusGain(VkCommandBuffer cmd) {
     const auto previous = std::move(m_focusGain);
+    if (!previous->preview && m_totalFrames) return;
     if (m_sceneEpochSeconds || m_totalFrames >= 120) return;
     const auto next = focusExposure(view());
     if (!next || !next->accepts(*previous)) return;

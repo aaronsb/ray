@@ -4538,12 +4538,12 @@ private:
     std::unique_ptr<RayRenderer> scene;
 };
 
-bool RayWindow::canReplaceScene() const {
+bool RayWindow::canReplaceScene(bool withView) const {
     if (!isExposed() || !isValid() || !showingScene() || m_renderer->exporting() ||
         qEnvironmentVariable("RAY_RETAIN_DEVICE") == "0" || qEnvironmentVariableIsSet("RAY_TEST_HIDE")) return false;
     // Session control runs on Qt's GUI thread. No more commands will be
     // submitted by the old renderer after the next scene has been queued.
-    return m_renderer->drainForReplacement();
+    return m_renderer->drainForReplacement(withView);
 }
 
 QVulkanWindowRenderer* RayWindow::createRenderer() {

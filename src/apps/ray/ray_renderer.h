@@ -133,7 +133,7 @@ public:
     void initSwapChainResources() override;
     void releaseSwapChainResources() override;
     void releaseResources() override;
-    bool drainForReplacement();
+    bool drainForReplacement(bool withView);
     void retireFor(RayRenderer& next);
     void startNextFrame() override;
 
@@ -1019,7 +1019,7 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool showingScene() const { return !m_scene && m_renderer && m_renderer->totalFrames(); }
-    bool canReplaceScene() const;
+    bool canReplaceScene(bool withView) const;
     bool setWalking(bool on);
     RayWindow();
     void resumeLook() { m_wantsPointer = true; if (isActive()) holdPointer(true); }

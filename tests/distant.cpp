@@ -232,6 +232,34 @@ static void followFocus() {
     refuse([](auto& v) {v.picture.digest = "repainted";});
     refuse([](auto& v) {v.ringDigest.clear();});
     refuse([](auto& v) {v.sphere.rings.reset();});
+    {
+        auto before = old, after = view;
+        before.preview = false;
+        after.epoch += 900;
+        after.sphere.turn += 15;
+        check(!after.accepts(before),"clock jump with rings remeasures",0);
+        before.sphere.rings.reset();
+        after.sphere.rings.reset();
+        check(after.accepts(before),"turn a static map on a direct clock jump",0);
+        const auto reject = [&](auto change) {
+            auto different = after;
+            change(different);
+            check(!different.accepts(before),"reject changed orbital exposure",0);
+        };
+        reject([&](auto& v) {v.epoch = before.epoch;});
+        reject([](auto& v) {v.epoch = std::numeric_limits<double>::infinity();});
+        reject([](auto& v) {v.sphere.turn = std::numeric_limits<double>::quiet_NaN();});
+        reject([](auto& v) {v.sphere.name += "2";});
+        reject([](auto& v) {v.sphere.light->strength *= 2;});
+        reject([](auto& v) {v.camera.filmScale *= .5f;});
+        reject([](auto& v) {v.picture.digest = "other";});
+        reject([](auto& v) {v.picture.relief = 1;});
+        reject([](auto& v) {v.adapts = false;});
+        after.epoch = before.epoch - 900;
+        check(after.accepts(before),"direct clock rewind",0);
+        before.preview = true;
+        check(!after.accepts(before),"live preview still requires the same epoch",0);
+    }
     old.sphere.sheet = Distant::Sheet{"map.png",1.1,.5,.01,{1,1,1}};
     old.picture.sheet = {9,16,8,"optical"};
     check(!view.accepts(old),"added sheet resets exposure",0);

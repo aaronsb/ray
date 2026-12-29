@@ -5,7 +5,7 @@
 
 namespace distant {
 
-// One-shot handoff from a completed focus preview to its resolved view.
+// One-shot handoff of a submitted view to the next scene.
 // Rebuilt assets may have new paths and texture indices. Identify the data
 // that was actually uploaded. Other spheres can move on the full reload.
 struct FocusGain {
@@ -21,10 +21,18 @@ struct FocusGain {
     float aperture, focus, stops;
     bool adapts, centered, cartesian;
     float gain = 0;
+    bool preview = true;
+
+    // A clock jump can turn a static texture under the same light. A
+    // surface with moving layers or relief needs a new measurement.
+    bool plainMap() const {
+        return !sphere.sheet && !sphere.rings && !sphere.veil && !picture.relief &&
+               picture.color && !picture.digest.isEmpty();
+    }
 
     bool accepts(const FocusGain& previous) const {
         if (!adapts || !previous.adapts || !(previous.gain > 0 && std::isfinite(previous.gain)) ||
-            epoch != previous.epoch || sun != previous.sun || centered != previous.centered ||
+            sun != previous.sun || centered != previous.centered ||
             cartesian != previous.cartesian || pixels != previous.pixels || stops != previous.stops ||
             aperture != previous.aperture || focus != previous.focus ||
             !camera.frame() || !previous.camera.frame() || camera.frame()->radius != previous.camera.frame()->radius ||
@@ -38,9 +46,15 @@ struct FocusGain {
         };
         const auto& a = sphere;
         const auto& b = previous.sphere;
+        if (previous.preview) {
+            if (epoch != previous.epoch || !(std::abs(a.turn-b.turn) <= 1e-9)) return false;
+        } else if (epoch == previous.epoch || !std::isfinite(epoch) || !std::isfinite(previous.epoch) ||
+                   !std::isfinite(a.turn) || !std::isfinite(b.turn) || !plainMap() || !previous.plainMap()) {
+            return false;
+        }
         if (a.name.empty() || a.name != b.name || a.at != b.at || a.radius != b.radius ||
             !(a.focus > 0) || a.focus != b.focus || a.color != b.color ||
-            !sameDirection(a.axis,b.axis) || !(std::abs(a.turn-b.turn) <= 1e-9) ||
+            !sameDirection(a.axis,b.axis) ||
             !a.light || !b.light || a.light->strength != b.light->strength ||
             !sameDirection(a.light->toward,b.light->toward) ||
             !sameDirection(camera.worldForward(),previous.camera.worldForward()) ||
