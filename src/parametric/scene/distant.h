@@ -48,6 +48,7 @@ struct Distant {
         std::optional<std::array<double,4>> fractions; // radial optical depth, inner quarter first
         std::optional<double> upperDrift; // outer two quarters, in radians per second
         std::optional<std::array<double,5>> flow; // shared drift, then two (amplitude, rate) pairs
+        bool depth16 = false; // base map stores the high and low bytes in R and G
         struct Flow { double phase, sine, cosine; };
         Flow flowAt(double seconds) const {
             const auto& [speed, a, rateA, b, rateB] = flow.value();

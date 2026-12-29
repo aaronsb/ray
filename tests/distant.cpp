@@ -239,6 +239,7 @@ static void followFocus() {
     ++view.picture.sheet.texture;
     check(view.accepts(old),"same sheet at another index",0);
     refuse([](auto& v) {v.sphere.sheet->drift *= 2;});
+    refuse([](auto& v) {v.sphere.sheet->depth16 = true;});
     refuse([](auto& v) {v.sphere.sheet->thickness = .0001;});
     refuse([](auto& v) {v.picture.sheet.digest = "changed";});
     refuse([](auto& v) {v.sphere.sheet->fractions = std::array<double,4>{.1,.2,.3,.4};});
@@ -1132,6 +1133,17 @@ int main(int count, char** argument) {
                   info["driftRadPerSec"] == -.1 && info["albedo"].toArray() == QJsonArray{.25,.5,1},
                   "applied sheet report",0);
             check(!info.contains("thicknessRatio"),"no thickness in a thin report",0);
+            check(!scene.distant[0].sheet->depth16 && !info.contains("precision"),"ordinary sheet keeps its report",0);
+            parametric::SceneData precise;
+            check(parametric::SceneLoader::loadString(start+"(precision 16)"+fields+"))",precise,base) &&
+                  precise.distant[0].sheet->depth16 &&
+                  distant::report(precise.distant,{map})["spheres"][0]["sheet"]["precision"] == 16 &&
+                  distant::report(precise.distant,{map})["spheres"][0]["sheet"]["rgbaSha256"] == "digest",
+                  "16-bit sheet reports its precision and original RGBA digest",0);
+            check(refused(start+fields+"(precision 8)))",base,"precision takes 16") &&
+                  refused(start+fields+"(precision 16 16)))",base,"precision takes 16") &&
+                  refused(start+fields+"(precision 16)(precision 16)))",base,"two of precision"),
+                  "only one explicit precision of 16 is supported",0);
             check(distant::report(scene.distant,{})["spheres"][0]["sheet"]["status"] == "unloaded",
                   "unavailable sheet report",0);
             for (double thickness : {0.,.0001}) {
@@ -1300,7 +1312,7 @@ int main(int count, char** argument) {
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
         bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
-        bool veilForm = false;
+        bool veilForm = false, sheetDepth16 = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -1313,6 +1325,10 @@ int main(int count, char** argument) {
             while (words >> part) {
                 if (name == "distant" && part == "veil") {
                     veilForm = true;
+                    continue;
+                }
+                if (name == "distant" && part == "sheet-depth16") {
+                    sheetDepth16 = true;
                     continue;
                 }
                 if (name == "distant" && part == "sheet-flow") {
@@ -1442,6 +1458,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
+        check(sheetDepth16, "distant 16-bit sheet depth",0);
         check(sheetBand && sheetDetail && sheetProfile && sheetShear && sheetFlow, "distant sheet thickness, detail, profile, shear and flow",0);
         check(veilForm,"ray --forms advertises distant veil",0);
         check(rotation, "distant focus preview",0);

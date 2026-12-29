@@ -86,6 +86,7 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
             const auto& s = *b.sheet;
             QJsonObject sheet{{"status","unloaded"},{"radiusRatio",s.ratio},{"depth",s.depth},
                               {"albedo",xyz(s.albedo)},{"driftRadPerSec",s.drift},{"phaseRad",s.phase(seconds)}};
+            if (s.depth16) sheet["precision"] = 16;
             if (s.upperDrift) {
                 sheet["upperDriftRadPerSec"] = *s.upperDrift;
                 sheet["upperPhaseRad"] = s.upperPhase(seconds);

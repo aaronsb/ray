@@ -210,11 +210,21 @@ inline void valueBlock(const float* texel, uint8_t* out) {
     for (int i = 0; i < 6; ++i) out[2 + i] = uint8_t(codes >> 8*i);
 }
 
-enum class Kind { Color, Value, Plain }; // three values, one from 0 to 1, or four bytes without blocks
+enum class Kind { Color, Value, Plain, Value16 }; // BC7, BC4, RGBA8 or R16
 inline int blockBytes(Kind kind) { return kind == Kind::Value ? 8 : 16; }
 
 // All blocks of one level. Colors arrive in linear light and leave as sRGB.
 inline std::vector<uint8_t> compressed(const Plane& plane, Kind kind) {
+    if (kind == Kind::Value16) {
+        // R16_UNORM is uncompressed. Pad only the end of the level so
+        // the next staging copy still starts on a four-byte boundary.
+        std::vector<uint8_t> out((plane.data.size()*2 + 3) & ~size_t(3));
+        for (size_t i = 0; i < plane.data.size(); ++i) {
+            const auto value = uint16_t(std::lround(std::clamp(plane.data[i], 0.f, 1.f)*65535));
+            std::memcpy(out.data() + 2*i, &value, sizeof(value));
+        }
+        return out;
+    }
     const int across = (plane.width + 3)/4, down = (plane.height + 3)/4, size = blockBytes(kind);
     std::vector<uint8_t> out(size_t(across)*down*size);
     sideBySide(down, [&](int by) {
@@ -244,6 +254,17 @@ inline Compressed compress(const std::vector<Plane>& planes, Kind kind) {
     Compressed out{kind, planes[0].width, planes[0].height, {}};
     for (const auto& p : planes) out.level.push_back(compressed(p, kind));
     return out;
+}
+
+// Decode RGBA8 into one linear channel before averaging across byte carries.
+inline Compressed sheetMap(int width, int height, const uint8_t* rgba, size_t stride, bool depth16) {
+    Plane scalar(width, height, 1);
+    for (int y = 0; y < height; ++y) {
+        const auto* row = rgba + y*stride;
+        for (int x = 0; x < width; ++x)
+            *scalar.at(x,y) = depth16 ? (256*row[4*x] + row[4*x+1])/65535.f : row[4*x]/255.f;
+    }
+    return compress(levels(std::move(scalar)), depth16 ? Kind::Value16 : Kind::Value);
 }
 
 } // namespace texture

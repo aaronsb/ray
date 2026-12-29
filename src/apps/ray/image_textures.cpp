@@ -64,7 +64,8 @@ void RayRenderer::createImageBuffer() {
     VkPhysicalDeviceFeatures features;
     functions->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
     if (!features.textureCompressionBC && (!paths.empty() || m_distant)) qWarning("This device reads no compressed pictures, using the material colors");
-    const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
+    const size_t limit = largest / 4;
+    const bool compressed = features.textureCompressionBC && limit;
 
     // All shaders name the array, and it needs an entry. Every device reads this one.
     std::vector<texture::Compressed> pictures{{texture::Kind::Plain, 1, 1, {{255, 255, 255, 255}}}};
@@ -89,7 +90,7 @@ void RayRenderer::createImageBuffer() {
 
     struct PictureUse { uint32_t color, mask; };
     std::vector<PictureUse> uses(std::max<size_t>(paths.size(), 1));
-    for (size_t i = 0; i < paths.size() && limit; ++i) {
+    for (size_t i = 0; i < paths.size() && compressed; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         // Drop the image's own alpha, or scaling would turn clear texels black.
         const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
@@ -114,7 +115,7 @@ void RayRenderer::createImageBuffer() {
     for (const auto& body : bodies) {
         const auto path = QString::fromStdString(body.picture);
         const auto [at, first] = kept.try_emplace(path);
-        if (first && !path.isEmpty() && limit) {
+        if (first && !path.isEmpty() && compressed) {
             const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
             if (image.isNull()) qWarning("Cannot read %s, using a plain color", qPrintable(path));
             else {
@@ -139,22 +140,27 @@ void RayRenderer::createImageBuffer() {
     }
     // Give all existing colour and relief maps first claim on the budget.
     // A sheet is an independent linear scalar, even when its file is RGB.
-    std::map<QString, distant::Surface::SheetMap> sheets;
-    const auto scalarMap = [&](const std::string& file) {
+    std::map<std::pair<QString,bool>, distant::Surface::SheetMap> sheets;
+    const auto scalarMap = [&](const std::string& file, bool depth16) {
         const auto path = QString::fromStdString(file);
-        const auto [at, first] = sheets.try_emplace(path);
+        const auto [at, first] = sheets.try_emplace(std::make_pair(path, depth16));
         if (first) {
+            if (depth16) {
+                VkFormatProperties properties;
+                functions->vkGetPhysicalDeviceFormatProperties(m_window->physicalDevice(), VK_FORMAT_R16_UNORM, &properties);
+                constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                          VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+                if ((properties.optimalTilingFeatures & required) != required) {
+                    qWarning("Cannot sample filtered R16 on this device, omitting sheet %s", qPrintable(path));
+                    return at->second;
+                }
+            }
             const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
             if (image.isNull()) {
                 qWarning("Cannot read %s, omitting this sheet map", qPrintable(path));
                 return at->second;
             }
-            texture::Plane scalar(image.width(), image.height(), 1);
-            for (int y = 0; y < image.height(); ++y) {
-                const auto* row = image.constScanLine(y);
-                for (int x = 0; x < image.width(); ++x) *scalar.at(x,y) = row[4*x] / 255.f;
-            }
-            const auto index = keep(texture::compress(texture::levels(std::move(scalar), {}), texture::Kind::Value), path);
+            const auto index = keep(texture::sheetMap(image.width(), image.height(), image.constBits(), image.bytesPerLine(), depth16), path);
             if (index) {
                 distant::Surface map;
                 map.identify(image);
@@ -165,10 +171,11 @@ void RayRenderer::createImageBuffer() {
     };
     // Reserve all base maps before spending any slots on close detail.
     for (size_t i = 0; i < bodies.size() && limit; ++i)
-        if (bodies[i].sheet) around[i].sheet = scalarMap(bodies[i].sheet->picture);
-    for (size_t i = 0; i < bodies.size() && limit; ++i)
+        if (const auto& sheet = bodies[i].sheet; sheet && (compressed || sheet->depth16))
+            around[i].sheet = scalarMap(sheet->picture, sheet->depth16);
+    for (size_t i = 0; i < bodies.size() && compressed; ++i)
         if (around[i].sheet.texture && bodies[i].sheet->repeats)
-            around[i].detail = scalarMap(bodies[i].sheet->detail);
+            around[i].detail = scalarMap(bodies[i].sheet->detail, false);
     if (m_distant) createDistantBuffer(std::move(around));
     // A different number of distant colour and relief maps should not force
     // every pass through the driver compiler again. Group small sky layouts
@@ -193,6 +200,7 @@ static VkFormat formatOf(texture::Kind kind) {
     switch (kind) {
         case texture::Kind::Color: return VK_FORMAT_BC7_SRGB_BLOCK;
         case texture::Kind::Value: return VK_FORMAT_BC4_UNORM_BLOCK;
+        case texture::Kind::Value16: return VK_FORMAT_R16_UNORM;
         case texture::Kind::Plain: return VK_FORMAT_R8G8B8A8_UNORM;
     }
     return VK_FORMAT_UNDEFINED;

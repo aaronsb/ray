@@ -118,6 +118,31 @@ static void testBlocks() {
     require(off < .012, "colors of stone");
 }
 
+static void testSheetMap() {
+    // An odd number of texels, padded rows and adjacent values across a byte carry.
+    const uint16_t depth[] = {0,1,2,255,256,257,32768,65534,65535};
+    uint8_t rgba[3*16]{};
+    Plane red(3,3,1);
+    for (int i = 0; i < 9; ++i) {
+        auto* pixel = rgba + 16*(i/3) + 4*(i%3);
+        pixel[0] = pixel[2] = uint8_t(depth[i] >> 8);
+        pixel[1] = uint8_t(depth[i]);
+        pixel[3] = 255;
+        red.data[i] = pixel[0]/255.f;
+    }
+    const auto fine = sheetMap(3,3,rgba,16,true);
+    require(fine.kind == Kind::Value16 && fine.level.size() == 2 &&
+            fine.level[0].size() == 20 && fine.level[1].size() == 4 && fine.bytes() == 24,
+            "R16 uploads align every mip level");
+    require(std::memcmp(fine.level[0].data(), depth, sizeof(depth)) == 0, "exact native R16 texels");
+    uint16_t mean;
+    std::memcpy(&mean, fine.level[1].data(), sizeof(mean));
+    require(mean == 18290, "R16 mip averages unquantized linear depth");
+    const auto plain = sheetMap(3,3,rgba,16,false);
+    require(plain.kind == Kind::Value && plain.level == compress(levels(red),Kind::Value).level,
+            "ordinary sheets and detail keep the red byte in BC4");
+}
+
 static void testLevels() {
     // The mean stays, also where a side is odd.
     for (auto [w, h] : {std::pair(256, 256), {37, 11}, {1, 7}, {300, 200}}) {
@@ -240,6 +265,7 @@ static void testFootprint() {
 
 int main() {
     testBlocks();
+    testSheetMap();
     testLevels();
     testFootprint();
     std::puts("textures hold");

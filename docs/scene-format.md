@@ -1023,6 +1023,19 @@ per second in [−1, 1]. Positive drift moves the map east relative to the
 ball. Ray uses the applied epoch, including live previews, and assumes
 zero when the scene has no epoch. Rewinding follows the same path.
 
+When `distant` lists `sheet-depth16`, a thin sheet or finite band can use
+`(precision 16)` to retain small differences in optical depth. Supply
+an RGBA8 PNG with the high byte in red, low byte in green, a copy of
+red in blue and alpha 255. Ray multiplies `depth` by
+`(256 * R + G) / 65535`. It averages this linear scalar for each mip
+level and uploads the result as uncompressed `R16_UNORM`. If the device
+cannot upload and filter this format, Ray warns and omits the sheet.
+
+```lisp
+(sheet "fine.png" (precision 16) (radius 1.012)
+  (depth 2) (drift .00003) (albedo .9 .92 .96))
+```
+
 The direct light crosses the layer on its way to the surface. Reflected
 light crosses again toward the camera. The sheet uses the rings' approximate
 single scattering law with RGB albedo components from 0 to 1. Both sides
@@ -1134,8 +1147,9 @@ a tile is too small to resolve, only the shared map contributes.
 With `sheet-detail` in the same capability list, a finite band can
 include `(detail "tile.png" 4096)`. Supply an even number from 2 to
 16,384. The tile wraps that many times around the equator and half as
-many times from pole to pole. Without `flow`, it follows the base map. Both use
-linear red in BC4. The detail multiplies the local depth by twice its
+many times from pole to pole. Without `flow`, it follows the base map.
+The detail always uses linear red in BC4, the default for the base map.
+The detail multiplies the local depth by twice its
 red value. A value of 0.5 leaves the depth unchanged. The same
 modifier applies on paths to the eye and to the light.
 
@@ -1149,7 +1163,9 @@ the base layer keeps its original depth.
 The sphere's `sheet` report gives `radiusRatio`, `depth`, `driftRadPerSec`,
 `phaseRad` (wrapped to ±π) and `albedo`. A finite band also reports
 `thicknessRatio`. A `loaded` status includes the same dimensions and
-decoded digest as a picture. An `unloaded` sheet leaves
+decoded digest as a picture. Only a sheet requesting 16 bits reports
+`precision` with value 16. Its `rgbaSha256` still covers the decoded
+RGBA8 rows before unpacking. An `unloaded` sheet leaves
 the underlying ball visible. A requested tile adds `sheet.detail` with
 `repeats`, its own `status` and, when loaded, `width`, `height` and
 `rgbaSha256`.
