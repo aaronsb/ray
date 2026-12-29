@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <cstdio>
+#include <cmath>
 
 using namespace parametric;
 using Tile=Planet::Tile;
@@ -26,6 +27,20 @@ QJsonObject reply(QJsonObject request) {
     if (face==0 && x==11 && z==11) items={{"diagonal",1,1,1}};
     if (face==0 && x==9 && z==10) items={{"unidentified",0,127,64}};
     if (face==2) items={{"folded",0,127,89}};
+    const auto last=Tile{face,0,0,0}.count()-1;
+    if ((x==0 || x==last) && (z==0 || z==last)) {
+        // Every corner page has a distinct label at the same offset.
+        labels={QJsonObject{{"face",face}}};
+        items={{"corner-"+QByteArray::number(face),0,x==0 ? 4.f : 124.f,z==0 ? 4.f : 124.f}};
+        if (face==0 && x==0 && z==0) {
+            labels.append(QJsonObject{{"kind","race"}});
+            items.push_back({"local",1,8,16.5f});
+        }
+        if (face==4 && x==last && z==0) {
+            labels.append(QJsonObject{{"kind","race"}});
+            items.push_back({"around",1,117,1});
+        }
+    }
     if (face==0 && x==12) {
         labels={};
         for (int i=0;i<17;++i) {
@@ -123,6 +138,32 @@ int main(int argc,char** argv) {
     CHECK(folded["complete"]==true && folded["nearest"]["id"]=="folded" && folded["nearest"]["distanceNominalM"]==2);
     const auto vertex=inspect({0,0,0,0},1,1);
     CHECK(vertex["complete"]==false && vertex["cubeVertex"]==true && vertex["required"]==3);
+
+    // A direct unfolding puts "around" at 19 m, outside the disc.
+    // Through face 2 it is 15 m away, closer than "local" at 15.5.
+    const Tile origin{0,0,0,0};
+    CHECK(fetch(origin) && fetch(origin.neighbor(0)));
+    const auto two=inspect(origin,8,1);
+    CHECK(two["searched"]==2 && two["complete"]==false);
+    CHECK(two["groups"][2]["id"]=="around" && two["groups"][2]["distanceNominalM"]==15);
+    CHECK(fetch(origin.neighbor(2)));
+    const auto three=inspect(origin,8,1);
+    CHECK(three["complete"]==true && three["searched"]==3 && three["cubeVertex"]==true);
+    CHECK(three["groups"][3]["id"]=="around" && three["groups"][3]["distanceNominalM"]==15);
+    CHECK(inspect(origin,16,0)["cubeVertex"]==true && !inspect(origin,16,1).contains("cubeVertex"));
+    // All eight vertices, each viewed from every incident chart.
+    const auto last=origin.count()-1;
+    for (int face=0;face<6;++face) for (int i:{0,1}) for (int j:{0,1}) {
+        const Tile home{face,0,i*last,j*last};
+        CHECK(fetch(home) && fetch(home.neighbor(i)) && fetch(home.neighbor(j+2)));
+        const auto result=inspect(home,i*128,j*128);
+        CHECK(result["complete"]==true && result["cubeVertex"]==true && result["required"]==3);
+        for (int n=0;n<3;++n) {
+            const auto hit=result["groups"][n].toObject();
+            CHECK(hit["distanceNominalM"].toDouble()==std::sqrt(32.));
+            if (n) CHECK(result["groups"][n-1]["id"].toString()<hit["id"].toString());
+        }
+    }
 
     // Walk from +x onto +y. Late jobs must not displace the old home or
     // the diagonal page across the seam while either is still in reach.

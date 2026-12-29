@@ -154,8 +154,10 @@ region. Automatic camera logs and the HUD skip the wider search.
 * Compare `searched` with `required`. Only cached full-detail pages count.
   Missing or loading pages and pages with unidentified accepted placements
   make the search incomplete. The search never loads a missing page.
-  A disc touching a cube vertex also reports `cubeVertex` and incomplete
-  coverage. At most 16 groups are returned. `groupsOmitted` counts the rest.
+  A disc touching a cube vertex reports `cubeVertex` and requires the three
+  incident pages. For each centre on another face, Ray compares the direct
+  path with the path unfolded through the third face and keeps the shorter
+  distance. At most 16 groups are returned. `groupsOmitted` counts the rest.
 * `complete` requires full coverage and no omitted groups. An empty
   `groups` array has no accompanying `nearest`. It rules out accepted
   placements in the disc only when complete. The search cannot account

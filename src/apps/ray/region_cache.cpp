@@ -353,7 +353,13 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
     };
     std::vector<Hit> hits;
     int required=0,searched=0;
-    bool vertex=false;
+    // A 16 m disc can touch at most one corner of a 128 m L0 page.
+    // Only a corner at the ends of both face axes is a cube vertex.
+    const auto gap=[&](int64_t i,double pos) {
+        return i==0 ? pos : i==tile.count()-1 ? size-pos : size;
+    };
+    const double vx=gap(tile.x,at[0]), vz=gap(tile.z,at[1]);
+    const bool vertex=vx*vx+vz*vz<=radius*radius;
     for (int dz=-1;dz<=1;++dz) for (int dx=-1;dx<=1;++dx) {
         // Observer in the adjacent square, before rotating to its own chart.
         double x=at[0]-dx*size, z=at[1]-dz*size;
@@ -361,9 +367,8 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
         if (u*u+v*v>radius*radius) continue;
         Tile home{tile.face,0,tile.x+dx,tile.z+dz};
         const bool offX=home.x<0 || home.x>=tile.count(), offZ=home.z<0 || home.z>=tile.count();
-        // Three squares meet at a cube vertex. The two direct neighbours
-        // still contribute, but this chart cannot certify the shortest path.
-        if (offX && offZ) { vertex=true; continue; }
+        // Three squares meet here. There is no fourth owner.
+        if (offX && offZ) continue;
         ++required;
         if (offX || offZ) {
             const Tile edge{tile.face,0,offX ? tile.x : home.x,offZ ? tile.z : home.z};
@@ -386,12 +391,25 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
         const auto& e=*it->second;
         if (e.facts.records.size()!=e.page->resolved.size()) continue;
         ++searched;
+        // The other face can also be reached through the third square.
+        // In its rotated chart, unfold the observer into the diagonally
+        // opposite quadrant about the shared corner. Its two distances
+        // from the axes exchange places. Count each centre only once.
+        const bool alternate=vertex && (offX || offZ);
+        const double cx=x<size/2 ? 0 : size, cz=z<size/2 ? 0 : size;
+        const double ax=cx+std::copysign(std::abs(z-cz),cx-size/2);
+        const double az=cz+std::copysign(std::abs(x-cx),cz-size/2);
         // Numeric label indices are local to a single reply. Find one
         // winner per index before comparing labels between pages.
         std::array<Hit,256> best{};
         for (size_t i=0;i<e.facts.records.size();++i) {
             const auto& p=e.page->resolved[i];
-            const double a=p.x-x, b=p.z-z, squared=a*a+b*b;
+            const double a=p.x-x, b=p.z-z;
+            double squared=a*a+b*b;
+            if (alternate) {
+                const double s=p.x-ax, t=p.z-az;
+                squared=std::min(squared,s*s+t*t);
+            }
             if (squared>radius*radius) continue;
             const Hit hit{&e,home,i,squared};
             auto& prior=best[e.facts.records[i].label];
@@ -415,7 +433,7 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
     const int omitted=int(seen.size())-int(groups.size());
     QJsonObject out{{"nominalXZ",QJsonArray{at[0],at[1]}},{"radiusNominalM",radius},
                     {"required",required},{"searched",searched},{"groups",groups},{"groupsOmitted",omitted},
-                    {"complete",searched==required && !vertex && !omitted}};
+                    {"complete",searched==required && !omitted}};
     if (vertex) out["cubeVertex"]=true;
     if (!groups.isEmpty()) out["nearest"]=groups.first();
     return out;
