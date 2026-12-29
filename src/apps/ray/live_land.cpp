@@ -1082,7 +1082,25 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
 
 void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
     const Place to = *std::exchange(going, {});
-    relocate(cmd, to.world(frame.radius));
+    const Vec destination = to.world(frame.radius);
+    // A cut from night to day can carry many stops of dark adaptation
+    // into the first daylight frames. Start from the requested compensation
+    // only when the primary disc crosses the local horizon completely.
+    // Eased flights, frame rebases and restored views do not pass through here.
+    const auto& sun = r.m_lights.sun;
+    if (r.m_eyeAdapts && sun.intensity >= .001f && r.m_worldTree) {
+        QVector3D toward;
+        sun.getDirection(toward[0], toward[1], toward[2]);
+        const auto elevationSine = [&](const Vec& at) {
+            return QVector3D::dotProduct(frame.turned(unit(at)), toward);
+        };
+        const float limb = std::sin(sun.angularRadius * float(M_PI / 180));
+        if (elevationSine(camera()) < -limb && elevationSine(destination) > limb) {
+            const float gain = std::exp2(r.m_exposure);
+            updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(gain), &gain, WorldTree::eyeGainOffset);
+        }
+    }
+    relocate(cmd, destination);
     r.m_camera.stand(frame, eyeWorld, to.forward(), to.right());
     r.m_walkWaits.reset();
     r.m_waitToHover = false;

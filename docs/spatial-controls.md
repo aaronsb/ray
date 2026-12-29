@@ -210,6 +210,19 @@ with `requestedSpectralMapping` when present. Check `exposureMode`,
 `exposureStops` and the lens at the same pose before comparing colors.
 A request alone supplies no evidence of an infrared or ultraviolet image.
 
+## Instant travel into daylight
+
+On a geographic `goto`, Ray checks the primary light against the local
+horizontal plane at each position. If its disc moves from fully below
+that plane to fully above it, the first adaptive frame starts from the
+requested exposure compensation. Metering then continues normally.
+This prevents a bright flash from carrying night gain into daylight.
+
+The test uses radial up and the angular radius of the primary. It
+does not predict local shade, eclipses, other lights or the horizon
+seen from high altitude. Fixed exposure, continuous flight, position
+rebasing and restoring an observer keep their existing behaviour.
+
 ## Fly through an empty frame
 
 A scene with a planet frame and ground turned off can also carry a free
