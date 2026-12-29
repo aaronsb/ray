@@ -12,6 +12,14 @@ using Vec = Planet::Vec;
 constexpr float fine = 2.2f; // a tile splits when it is closer than this many times its width
 constexpr int room = 1536;   // slots for tiles, those included that have given way
 
+// A weather tile can shade the landing patch if its bounding sphere
+// intersects the ray from the eye toward the light. All lengths are in
+// the local frame. Pad the sphere by the radius of the receiving patch.
+inline bool castsOnLanding(QVector3D delta, QVector3D toward, float radius, float patch) {
+    const float along = std::max(0.f, QVector3D::dotProduct(delta, toward));
+    return (delta - along * toward).lengthSquared() <= (radius + patch) * (radius + patch);
+}
+
 // Below the horizon of a place, also if things on it are as high as `top`.
 inline bool hidden(const Planet::Tile& tile, const Vec& from, double top = 9000, double datum = Planet::radius, double bottom = -500) {
     using land_math::dot;

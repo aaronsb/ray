@@ -181,6 +181,13 @@ static void seams() {
 
 int main() {
     seams();
+    using ground_split::castsOnLanding;
+    const QVector3D light(.8f,.6f,0);
+    check(castsOnLanding({8000,6000,0}, light, 50, 128), "oblique incoming light");
+    check(!castsOnLanding({-8000,-6000,0}, light, 50, 128), "tile behind the observer");
+    check(castsOnLanding({8000,6000,178}, light, 50, 128), "shadow touches landing footprint");
+    check(!castsOnLanding({8000,6000,179}, light, 50, 128), "unrelated weather can refine later");
+    check(castsOnLanding({}, light, 50, 128), "observer within cloud bounds");
     check(ground_split::moreCover(0, 83), "low cover arrived after empty map");
     check(ground_split::moreCover(83, 221), "incomplete footprint filled in");
     check(!ground_split::moreCover(221, 245), "turning near the page edge");

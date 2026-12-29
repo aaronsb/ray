@@ -189,6 +189,10 @@ struct RayRenderer::LiveLand {
     std::shared_ptr<RegionCache> regions;
     std::future<void> recoverRegion;
     std::optional<Planet::Tile> openingHome, recoveryHome;
+    // A restored walker may be under a cloud whose shadow has not
+    // reached the GPU yet. Follow the local light path through map handoff.
+    QVector3D openingSun;
+    bool openingSkyPending = false, nextSkyReady = false, openingSkyReady = false;
     uint64_t retiredRegions = 0;
     std::optional<Planet> planet; // instead of the flat land
     bool cloudless = false; // explicit zero cover excludes file clouds as well

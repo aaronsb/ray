@@ -726,7 +726,15 @@ loading notice visible while drawing the first frames. The home region
 must enter the draw list with its required small instances. During this
 wait, CPU workers prioritize the local terrain and scatter tiles and
 their visible siblings. Each subdivision requires the whole requested
-group. An empty region counts as ready. If detail is still missing after 1.5 seconds
+group. On a world with procedural weather the same priority applies to
+cloud tiles along the incoming light path. Ray waits for a shadow map
+made with those tiles before revealing the walker. Empty tiles count as
+ready. In the frame log, `walk-sky` is 0 while tiles are pending, 1
+while waiting for the map and 2 when its upload has been recorded.
+A snap moves the wind-displaced sky frame to the destination before
+choosing weather tiles. This preserves wind time across the move.
+
+If detail is still missing after 1.5 seconds
 from the first unsuccessful check, Ray logs a warning and reveals the
 progressive view. The receipt confirms the restored pose. Lighting and
 distant regions can still refine. Hidden frames carry `loading 1` in

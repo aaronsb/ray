@@ -788,11 +788,22 @@ void RayRenderer::LiveLand::visit(Node& n) {
             if (!hidden(n.tile.child(i), from, n.kind)) child[i] = &want(n.kind, n.tile.child(i), &n);
         // The branch under a restored walker cannot split until every
         // requested sibling is ready. Prioritize that work on the CPU only.
-        if (openingHome && (n.kind == Ground || n.kind == Forest) &&
-            n.tile.face == openingHome->face && n.tile.x == (openingHome->x >> n.tile.level) &&
-            n.tile.z == (openingHome->z >> n.tile.level))
-            for (auto* c : child)
-                if (c && !c->ready) c->urgency.store(std::numeric_limits<float>::max(), std::memory_order_relaxed);
+        if (openingHome) {
+            bool local;
+            if (aloft(n.kind)) {
+                // Follow the incident light in the cloud frame, including
+                // across face boundaries. Clear tiles count as ready.
+                const auto delta = middle(n) + r.cloudDrift() - eye;
+                const float patch = float(openingHome->size() * planet->metresPerNominal());
+                local = ground_split::castsOnLanding(delta, openingSun, n.radius(), patch);
+                if (local && !all) openingSkyPending = true;
+            } else local = n.tile.face == openingHome->face && n.tile.x == (openingHome->x >> n.tile.level) &&
+                           n.tile.z == (openingHome->z >> n.tile.level);
+            if (local) for (auto* c : child) if (c && !c->ready) {
+                c->urgency.store(std::numeric_limits<float>::max(), std::memory_order_relaxed);
+                if (aloft(n.kind)) openingSkyPending = true;
+            }
+        }
         for (auto* c : child) all &= !c || (c->ready && !(holdsTrees && n.kind == Forest && !c->tile.level));
         if (all) {
             n.split = now;
@@ -1047,7 +1058,15 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
     eyeWorld = at;
     r.jumped();
     if (movable()) {
-        move(cmd, Frame::above(eyeWorld, planet->referenceRadius()));
+        const auto destination = Frame::above(eyeWorld, planet->referenceRadius());
+        // A snap invalidates the previous shadow maps. Anchor the drifting
+        // sky before move() places clouds and update() ranks their tiles.
+        // Otherwise the first map samples weather around the departure.
+        if (weather) {
+            skyTime = r.m_windTime;
+            sky = destination.blown(windAxis, windTurn * skyTime);
+        }
+        move(cmd, destination);
         r.m_frameMoved = false;
         const float none = 0, far[4] = {1e9f, 1e9f, 1, 0};
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->shade, 4, &none, 12);
@@ -1139,8 +1158,11 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
     store->pin(!maps.empty() || !nearWork.empty()); // which read tiles
     if (regions) {
         const auto home = Planet::under(eyeWorld,0);
-        if (restoringWalk) openingHome = home;
-        else openingHome.reset();
+        if (restoringWalk) {
+            openingHome = home;
+            r.m_lights.sun.getDirection(openingSun[0], openingSun[1], openingSun[2]);
+            openingSun.normalize();
+        } else openingHome.reset();
         if (recoverRegion.valid() && recoverRegion.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
             recoverRegion = {};
         // A warm render leaf can outlive its inspection data. Restore one
@@ -1195,6 +1217,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         r.m_frameLog.step("choose");
         store->walk();
         fragmentSplits = 0;
+        openingSkyPending = false;
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
             if (k == Forest && !vegetated()) continue;
@@ -1203,6 +1226,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
                 if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;
                 Node& root = want(Kind(k), whole);
                 if (root.ready) visit(root);
+                else if (openingHome && aloft(Kind(k))) openingSkyPending = true;
             }
         }
         if (regions && !planet->scatter()->bareStream) wantFields(fields);
@@ -1301,6 +1325,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         r.m_frameLog.count("busy", store->working());
         r.m_frameLog.count("drawing", !maps.empty() || !nearWork.empty()); // maps, on threads of their own
         r.m_frameLog.count("mapped", mapsPublished());
+        if (openingHome && weather) r.m_frameLog.count("walk-sky", openingSkyReady ? 2 : openingSkyPending ? 0 : 1);
         r.m_frameLog.count("replanted", replanted);
         r.m_frameLog.count("moved", r.m_frameMoved);
     }
@@ -1315,6 +1340,7 @@ bool RayRenderer::LiveLand::lacking() const { return store->left(TileStore::Grou
 // A page can be resident before the siblings needed to replace its
 // coarse parent are ready. Test the actual draw set, including empty pages.
 bool RayRenderer::LiveLand::showingHome() const {
+    if (weather && !openingSkyReady) return false;
     const auto home = keyOf(Forest, Planet::under(eyeWorld, 0));
     for (const auto* n : shown[Forest])
         if (n->key == home)
@@ -2094,7 +2120,8 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     };
     const float ready = lowOnly && maps.empty() && nearWork.empty() ? coverage() : 0.f;
     const float drift = mappedCover > 0 ? std::clamp(.4f * mappedCover, 25.f, 250.f) : 250.f;
-    const bool stale = handoff || again || ground_split::moreCover(mappedCover, ready) ||
+    const bool needSky = openingHome && weather && !openingSkyPending && !openingSkyReady;
+    const bool stale = needSky || handoff || again || ground_split::moreCover(mappedCover, ready) ||
                        QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
@@ -2109,7 +2136,8 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const float want = std::max(50000.f, 2 * eye.y());
         const Vec blown = eyeSky;
         const double gone = std::sqrt(dot({blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}, {blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}));
-        nextClouds = weather && (next.at != frame.at || gone > .15 * cloudReach || want > 1.4f * cloudReach || want < .6f * cloudReach || mappedEarly ||
+        nextSkyReady = needSky;
+        nextClouds = weather && (needSky || next.at != frame.at || gone > .15 * cloudReach || want > 1.4f * cloudReach || want < .6f * cloudReach || mappedEarly ||
                                  r.cloudDrift().length() > 1500 || QVector3D::dotProduct(sun, next.fromScene(frame, cloudSun)) < .99998f);
         if (nextClouds) {
             nextSkyTime = r.m_windTime;
@@ -2175,6 +2203,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     std::vector<VkBufferCopy> parts{{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells}, {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};
     if (nextClouds) parts.insert(parts.end(), {{cloudStart, 16, 16}, {cloudStart + 16, head + cells, cloudBytes - 16}, {nearSpare, tree.nearStart, nearCell ? WorldTree::nearBytes : 16}});
     copyMaps(cmd, tree.canopy, parts);
+    if (nextSkyReady) openingSkyReady = true;
 }
 
 float RayRenderer::sheetsAbove() const { return m_land && m_land->high ? float(1 + m_land->rows[m_land->heaps == m_land->rows[0] ? 1 : 2] + 16 * m_land->heaps) : 0.f; }
