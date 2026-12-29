@@ -1,6 +1,7 @@
 // Cache the main splat view and one reflected view while the camera is still.
 // Ray's meshes, photon grid and Bullet simulation remain live every frame.
 #include "ray_renderer.h"
+#include "stand_transition.h"
 #include "splat_place.h"
 #include "splat_levels.h"
 #include "splat_room.h"
@@ -588,6 +589,7 @@ struct RayRenderer::LevelPass {
         float pixels, margin;
         float focus; // of the detail in the middle, this much
         uint32_t id; // of its level in the frame before, in lastLevel
+        uint8_t fade = 0;
     };
     std::vector<uint8_t> lastLevel; // by instance, then for the clouds and forest in `far`
     std::vector<Visible> visible;
@@ -736,18 +738,21 @@ struct RayRenderer::LevelPass {
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0) {
+            if (fade == 255) return;
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.soft ? a.cloudRadius : a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
             std::vector<uint32_t> needed;
+            for (const auto *n : r.m_land->blending)
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n));
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
@@ -894,7 +899,7 @@ struct RayRenderer::LevelPass {
             if (v.asset->fieldArea > 0) fieldSplats += levels[level].count;
             v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
-                out[drawn++] = {v.instance, first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
+                out[drawn++] = {v.instance, first, count, stand_transition::pack(alone, level, v.fade), v.margin};
                 count += groups;
             });
         }
@@ -940,7 +945,7 @@ struct RayRenderer::LevelPass {
                 }
                 // Use the actual emitted list, after hysteresis and capacity limits.
                 for (uint32_t i=0;i<drawn;++i)
-                    if (auto* row=findRow(out[i].instance)) row->level=int(out[i].alone>>1);
+                    if (auto* row=findRow(out[i].instance)) row->level=int(stand_transition::level(out[i].alone));
                 break;
             }
         }

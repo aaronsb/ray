@@ -40,6 +40,12 @@ in the camera log. Keep route identity and persistence in the caller.
 Use `site-sample` for local terrain measurements. Preserve direct scene
 loading when no catalogue, application session or GUI controls are present.
 
+For the crown-to-stand transition, run `forest_density` and the application
+check `python3 tests/shadow_range.py --leg crowns --output OUTPUT` from
+the application checkout. Review the ascent, descent and holds. Match
+changes to `mapped 1` in the frame log. Track average brightness over a
+patch separately from changes to individual pixels within it.
+
 For landscape shadows run `ground_split` and compare a fixed-exposure
 ascent and return. Use `RAY_LOG_LAND=1` to check shadow radius, casting
 pages and worker times. Compare sunlight on the ground with ambient

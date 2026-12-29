@@ -71,6 +71,7 @@ struct RayRenderer::LiveLand {
         uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
+        uint8_t fade = 0;                 // projected area withheld from the visible pass only
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         uint32_t bits() const { return uint32_t(tile.level) | ((tile.x + tile.z) & 1u) << 5; } // for a view of the tiles, see show.h
@@ -212,6 +213,7 @@ struct RayRenderer::LiveLand {
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
     std::vector<Node*> shown[kinds];
+    std::vector<Node*> blending; // resident parents used only by the visible pass
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
     bool tryWideMaps(WorldTree& tree, void*& data);
@@ -265,7 +267,8 @@ struct RayRenderer::LiveLand {
     bool splits(Node& n) const;
     ground_split::View view() const;
     std::pair<int, bool> groundAsked() const;
-    float closer(const Node& n) const;
+    float closer(const Node& n, bool hold) const;
+    float forestRange(const Node& n, bool hold) const;
     float magnified(const QVector3D& d, float radius) const;
     float magnified(const Node& n) const;
     bool hidden(const Tile& tile, const Vec& from, Kind kind) const; // below the horizon
@@ -363,6 +366,7 @@ struct RayRenderer::LiveLand {
     void move(VkCommandBuffer cmd, const Frame& to);
     void turnSun(const Frame& from, const Frame& to);
     void moveSky(VkCommandBuffer cmd);
+    uint32_t standingCount(const Node& n) const;
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
     float trade = 0; // whether a tile in view gives way to one that looks so many times as large

@@ -2,6 +2,7 @@
 #include "land_solids.h"
 #include "lens_contact.h"
 #include "forest_density.h"
+#include "stand_transition.h"
 #include "canopy_survey.h"
 #include <QElapsedTimer>
 #include <QFile>
@@ -320,6 +321,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     recoveryHome.reset();
     if (regions) regions->resume();
     for (auto& s : shown) s.clear();
+    blending.clear();
     rebuilt.clear();
     now = mappedAt = nearAt = 0, cloudReach = 0;
     dropMaps = dropNear = false;
@@ -726,17 +728,24 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
     if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine,
                                               planet ? planet->metresPerNominal() : 1.);
-    const float near = magnified(n);
+    const float range = forestRange(n, true);
+    if (regions && planet->scatter()->bareStream) return ground_split::scatterReach(t.level, n.away, n.aside, range);
+    return n.away < range;
+}
+
+float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
+    const auto& t = n.tile;
+    const float size = float(t.size());
+    const float near = hold ? magnified(n) : magnified(middle(n) - eye, n.radius());
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (regions) {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
-        const float range = t.level == 1 ? std::min(reach,220.f)*scale*near :
-                            (t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f)*size)*scale*closer(n)*near;
-        if (planet->scatter()->bareStream) return ground_split::scatterReach(t.level, n.away, n.aside, range);
-        return n.away < range;
+        if (t.level == 1) return std::min(reach, 220.f) * scale * near;
+        const float base = t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f) * size;
+        return base * scale * closer(n, hold) * near;
     }
-    if (t.level == 1) return n.away < reach * near;
-    return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
+    if (t.level == 1) return reach * near;
+    return (t.level == 2 ? sketchReach : 3.25f * size) * closer(n, hold) * near;
 }
 
 // A tile that nobody asks for any more keeps its place until another needs it,
@@ -752,11 +761,11 @@ float RayRenderer::LiveLand::magnified(const Node& n) const {
 // Forest in the middle of the picture shows single trees from further away. A
 // tile that has them keeps them for a while, or a small turn would switch it
 // back and forth.
-float RayRenderer::LiveLand::closer(const Node& n) const {
+float RayRenderer::LiveLand::closer(const Node& n, bool hold) const {
     if (focus.edge >= 1) return 1;
     const auto d = middle(n) - eye;
     const float share = (std::max(focus.at(d, n.radius()), soon.at(d, n.radius())) - focus.edge) / (1 - focus.edge);
-    return (1 + extra * share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
+    return (1 + extra * share) * (hold && n.split && n.split + 1 >= now ? 1.1f : 1.f);
 }
 
 // Tiles of ground that this frame asks for, and whether one is on its way.
@@ -775,6 +784,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
+    n.fade = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
     const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
@@ -812,6 +822,26 @@ void RayRenderer::LiveLand::visit(Node& n) {
             n.split = now;
             for (auto* c : child)
                 if (c) visit(*c);
+            // Only overlap adjacent crown and stand pages. Keep one cut
+            // for residency, identity and shadows. Hysteresis extends
+            // residency but must never change the blend at a fixed pose.
+            if (n.kind == Forest && n.tile.level == 3 && !n.pages.empty() &&
+                !(regions && planet->scatter()->bareStream)) {
+                // An empty survey cannot stand in for visible crowns or
+                // supply a canopy where the finer survey found a gap.
+                bool crowns = false;
+                for (const auto* c : child) {
+                    if (!c || c->split == now) return;
+                    crowns |= !c->pages.empty();
+                }
+                if (!crowns) return;
+                const auto coarse = stand_transition::coarse(n.away, forestRange(n, false));
+                if (coarse) {
+                    for (auto* c : child) c->fade = coarse;
+                    n.fade = 255 - coarse;
+                    blending.push_back(&n);
+                }
+            }
             return;
         }
     }
@@ -1288,6 +1318,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         store->send([&](TileStore::Tile& t) { place(cmd, node(t)), ++placedNow; }, [&] { return !first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000); }); // more while the first view fills in
         r.m_frameLog.step("choose");
         store->walk();
+        blending.clear();
         fragmentSplits = 0;
         openingSkyPending = false;
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
@@ -1697,6 +1728,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
         recoveryHome.reset();
         if (regions) regions->resume();
         for (auto& s : shown) s.clear();
+        blending.clear();
     }
     store->each([this](TileStore::Tile& t) { if (!t.pages.empty()) fill(node(t)); });
 }
@@ -1711,12 +1743,16 @@ void RayRenderer::LiveLand::fill(Node& n) {
 
 // ---- Light
 
+uint32_t RayRenderer::LiveLand::standingCount(const Node& n) const {
+    const bool layered = planet && planet->scatter() && planet->scatter()->layered;
+    return scatter_shadow::standingCount(n.trees, uint32_t(n.plants.size()), smallEach, layered, n.small);
+}
+
 std::vector<RayRenderer::WorldTree::Placed> RayRenderer::LiveLand::standing(const Frame& in) const {
     std::vector<WorldTree::Placed> all;
-    const bool layered = planet && planet->scatter() && planet->scatter()->layered;
     for (const auto* n : shown[Forest]) {
         if (n->tile.level) continue;
-        const auto count = layered ? n->plants.size() : n->trees;
+        const auto count = standingCount(*n);
         for (size_t i = 0; i < count; ++i)
             all.push_back({models[n->plants[i].model], placed(*n, n->plants[i], in), i >= n->trees});
     }
@@ -2237,7 +2273,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     scatter_shadow::Coverage horizon;
     if (maps.empty() && nearWork.empty())
         for (const auto* n : shown[Forest]) {
-            coverage.page(n->tile.level, n->away, n->aside, !n->plants.empty() || !n->splats.levels.empty());
+            coverage.page(n->tile.level, n->away, n->aside, n->tile.level ? !n->splats.levels.empty() : standingCount(*n) != 0);
             if (tree.wideShade && !lowOnly)
                 horizon.page(n->tile.level,n->away,n->aside,!n->splats.levels.empty());
         }

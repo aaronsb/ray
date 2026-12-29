@@ -60,6 +60,19 @@ A leaf far away is smaller than a pixel, and a ray would hit or miss it by chanc
 | Further away | One Gaussian for all trees on a cell of the ground, which is 16 m wide or more |
 | Tiles from 130 km in width | The color of the ground |
 
+As individual crowns recede, Ray transfers their projected area to the
+grouped stand over the last 22% of the normal refinement distance. The
+range varies with focus and lens. Tiles stay resident a little longer
+to avoid cycling as the camera moves. That extra distance never enters
+the blend. Each splat gets its share of area before opacity is computed.
+
+This transition needs a populated parent and four ready, unsplit
+children with some crown coverage among them. It uses the existing
+splat budget. The shadow pass still sees one level of the hierarchy.
+An empty survey, a late tile or a change to another level can still
+produce a visible step. A fresh shadow map can change brightness
+independently of the visible transition.
+
 Bushes, ferns and grass only grow up to 230 m from the camera.
 
 ## Sky and clouds

@@ -1,0 +1,20 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+
+namespace stand_transition {
+// Fraction of the projected area supplied by the parent. Finish the
+// handoff before the children can be released in either direction.
+inline uint8_t coarse(float distance, float range) {
+    if (range <= 0) return 255;
+    const float t = std::clamp((distance / range - .78f) / .22f, 0.f, 1.f);
+    return uint8_t(255.f * t*t*(3.f - 2.f*t) + .5f);
+}
+
+// Picked.alone becomes Run.count in cullLevels. Keep the low bit for
+// individual splats, then 16 bits of level and 8 bits of suppressed area.
+constexpr uint32_t pack(bool alone, uint32_t level, uint8_t fade) {
+    return uint32_t(alone) | ((level & 65535u) << 1) | (uint32_t(fade) << 17);
+}
+constexpr uint32_t level(uint32_t packed) { return (packed >> 1) & 65535u; }
+}

@@ -34,6 +34,12 @@ struct Coverage {
     }
 };
 
+// Only a leaf with a live small-instance slot draws its own low cover.
+// A reduced field page can own that cover when the slot is gone.
+inline uint32_t standingCount(uint32_t trees, uint32_t plants, uint32_t smallCapacity, bool layered, int slot) {
+    return layered && slot >= 0 ? std::min(plants, trees + smallCapacity) : trees;
+}
+
 // Both grids retain 24 bits for the mean. The outer one trades millimetres
 // for range. Square-root coding keeps narrow and broad spreads distinct.
 // Keep the two inverse operations in scatter_shadow.glsl in sync.

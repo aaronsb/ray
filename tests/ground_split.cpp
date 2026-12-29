@@ -239,6 +239,10 @@ static void horizonShadows() {
           "the two map weights meet inside their support");
     check(glsl::scatterExit(6000,32000)==0 && glsl::scatterExit(30000,32000)==0 &&
           glsl::scatterExit(32000,32000)==1,"direct light fades only at the outer edge");
+    using scatter_shadow::standingCount;
+    check(standingCount(4, 36, 24, true, -1) == 4 && standingCount(4, 36, 24, true, 0) == 28 &&
+          standingCount(4, 12, 24, true, 1) == 12 && standingCount(4, 36, 24, false, 0) == 4,
+          "only displayed layered instances cast alongside the trees");
 }
 
 int main() {

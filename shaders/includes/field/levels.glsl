@@ -13,7 +13,7 @@ struct LevelSplat {
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
 // One tree and the groups to test for it. A group is a splat of a coarse level
 // that stands for up to 64 finer ones, or for itself if the level is coarse.
-struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, and above the first bit alone holds the level
+struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, alone packs one flag, 16 level bits and 8 fade bits
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
 // How far one can see into the splats of the last frame, 0 for all the way. In
@@ -153,7 +153,7 @@ struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surfa
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
-bool placeLevel(uint index, uint instance, float margin, bool group, out PlacedLevel s) {
+bool placeLevel(uint index, uint instance, float margin, bool group, float displayShare, out PlacedLevel s) {
     LevelSplat a = levelSplat[index];
     float breath;
     MeshInstance inst = meshInstances[instance];
@@ -218,7 +218,9 @@ bool placeLevel(uint index, uint instance, float margin, bool group, out PlacedL
     // Its area counts where its ellipse is taken: seen along that ray.
     float slant = length(f.ray), facing = mix(abs(dot(s.n,f.ray))/slant,.5,s.spread), along = focal/f.scale;
     float shown = projectedArea(breath*a.area*scale2,facing,slant*along,along,focal);
-    float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
+    // Transfer area before extinction so overlapping crowns do not
+    // acquire a second, full-strength layer during a page transition.
+    float cover = shown*displayShare/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;
 }
@@ -234,7 +236,7 @@ void cullLevels(uint i) {
     Picked p = picked[lo];
     uint group = p.first + i-p.start;
     PlacedLevel unused;
-    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,unused)) return;
+    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,1.,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
     uint below = levelSplat[group].below, level = p.alone >> 1 << 8;

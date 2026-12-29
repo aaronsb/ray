@@ -2,11 +2,29 @@
 // edges, in a tile that lies turned or skewed, and beside a clearing. Where that
 // failed, each tile had a lighter seam around it.
 #include "forest_density.h"
+#include "stand_transition.h"
 #include <cstdio>
 #include <random>
 
 int main() {
     int bad = 0;
+    using namespace stand_transition;
+    if (coarse(780,1000) != 0 || coarse(1000,1000) != 255 || coarse(1200,1000) != 255) ++bad;
+    int previous = 0;
+    for (int distance = 700; distance <= 1100; ++distance) {
+        const auto fade = coarse(float(distance),1000);
+        if (fade < previous || fade - previous > 2) ++bad;
+        previous = fade;
+        for (bool alone : {false,true}) {
+            const auto packed = pack(alone,37,fade);
+            const unsigned count = alone ? 1 : 64;
+            const auto run = ((packed >> 1) << 8) | count; // cullLevels
+            if ((packed & 1u) != alone || level(packed) != 37 || (run & 255u) != count ||
+                ((run >> 8) & 65535u) != 37 || (run >> 24) != fade) ++bad;
+            const auto parent = pack(alone,4,255 - fade);
+            if ((run >> 24) + (parent >> 17) != 255) ++bad;
+        }
+    }
     std::mt19937 random(1);
     std::uniform_real_distribution<float> any(0, 1);
     constexpr int side = 65, many = 160000;
