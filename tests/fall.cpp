@@ -59,6 +59,43 @@ static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(s
 
 int main() {
     {
+        struct Weak : Ramp {
+            Vec gravity(const Vec&) const override { return {0, -.1, 0}; }
+        };
+        auto level = std::make_shared<Weak>();
+        level->at[1] = 24;
+        Fall f(level);
+        f.wait = true, f.bounce = 0;
+        f.release({{.3, .3, .3}, 917}, {-5, 34, 0});
+        run(f, 2);
+        const auto b = f.body(0);
+        printf("Weak gravity at %.3f s: y %.6f m, vy %.6f m/s, rests %d\n", b.age, b.at[1], b.velocity[1], b.rests);
+        check(!b.rests && std::abs(b.at[1] - 33.8) < .005 && std::abs(b.velocity[1] + .2) < .005,
+              "a released box keeps falling under weak gravity");
+        run(f, 18);
+        const auto end = f.body(0);
+        printf("After release at %.3f s: y %.6f m, rests %d\n", end.age, end.at[1], end.rests);
+        check(end.rests && std::abs(end.at[1] - 24.3) < .005, "it comes to rest on the ground");
+
+        // Jolt can report a speculative contact within 2 cm of the ground.
+        f.clear();
+        f.drop(Kind::Box, {4, 24 + Fall::box + .019, 5});
+        run(f, 2);
+        check(!f.running() && std::abs(f.body(0).at[1] - 24.3) < .002, "a nearby floor cannot hold a box across a gap");
+
+        f.clear();
+        f.drop(Kind::Box, {4, 24 + Fall::box, 5});
+        f.drop(Kind::Box, {4, 24 + 3 * Fall::box, 5});
+        run(f, 2);
+        check(!f.running() && std::abs(f.body(1).at[1] - 24.9) < .005, "a stack sleeps under weak gravity");
+    }
+    {
+        Fall f(std::make_shared<Space>());
+        f.drop(Kind::Box, {});
+        run(f, 2);
+        check(!f.running(), "a stationary box sleeps without gravity or support");
+    }
+    {
         struct Shallows : Ramp {
             std::optional<Fluid> fluid(const Vec&) const override {
                 return Fluid{{0,.04,0}, {0,1,0}, 1000.};

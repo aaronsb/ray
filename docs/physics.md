@@ -334,6 +334,54 @@ A later question to the simulation could be where awake bodies will be: a bound 
 
 A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four to eight times a second, as far ahead as its speed can take it in a quarter of a second. Four threads at most make the ground and its collision shapes beside the steps, for the body nearest to the camera first. If a body would reach ground that is not ready, it waits there and then goes on with the same speed. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
 
+In weak gravity a freely falling body can move so little that the solver
+would put it to sleep in midair. Ray keeps a slow, unsupported dry body
+awake under nonzero gravity. For partial immersion it checks the force
+left after buoyancy. A floor or a stack can support weight. A predicted
+contact across a gap larger than the solver tolerance cannot.
+
+The `fall` test releases a 60 cm box from 34 m above the datum with
+0.1 m/s² of gravity and bounce disabled. After two seconds its centre
+has fallen about 20 cm. It eventually rests at 24.30 m on a floor at
+24 m. A separate check starts only 19 mm above the floor. The test
+also checks that a supported stack and a stationary body in zero
+gravity can sleep.
+
+![A falling cube to the left of a tree. The crown darkens before the ground shadow reaches the trunk.](media/weak-gravity.jpg)
+
+In this recorded fall at 0.1 m/s² the tree is 255 m away. Read across
+at half-second intervals. The shadow crosses the crown before it
+reaches the ground at the trunk. The box used to stop after falling
+1.3 cm. With bounce enabled, the first upward velocity sample came
+at 14.47 s with the centre at 24.31 m.
+
+### How far does a falling box cast a shadow?
+
+![Each row shows the same crown. The diagnostic switches to blue with distance. The middle lighting view is darker than both neighbours.](media/body-receiver.png)
+
+Read down at 245, 250, 255 and 300 m from the aim point. Across each
+row, the first two views identify the splats and their sunlight source.
+Green and yellow indicate local samples. Blue indicates the shadow map.
+The other three views show the crown before, during and after the shadow.
+The crops are enlarged three times. This controlled scene keeps one
+aspen at the same size on screen by changing the focal length.
+
+Run `python3 tests/body_receiver.py output/crossing` from Ray with
+Vulkan, NumPy and Pillow. Use a new directory, or add `--review` to
+measure completed captures again. The test releases a 60 cm cube at
+1.62 m/s² beside the tree. It records the body's position around each
+capture and compares the crown with the view after removing the cube.
+A second patch outside the shadow checks for a change in overall light.
+
+In the illustrated run, peak loss in displayed luma on a 0–255 scale
+was 41.0, 41.3, 42.6 and 42.4 levels. By the last sample before removal
+the difference was under two levels in every row. The control changed
+by less than one. The 250 m switch applies to the distance from the
+camera to each sampled piece. The live body attenuates the light on
+both sides of it. This checks external shadows through 300 m at a
+fixed projected size. Self-shadowing and visibility at the horizon
+need separate measurements.
+
 The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover. To find out whether it is near one, it tests at most eight bounding balls, each around a group of bodies that lie close together. In a picture of 1833 x 997 pixels, 41 bodies add 1.3 ms to 10.8 ms on the graphics card, and a single box at rest adds nothing that can be measured. The parts of the shaders for all this would make them slower even where nothing falls, so they are left out there. The passes that light and show the picture have a second version with them. Ray makes these in the background when the land has settled, or at the first throw, and uses them while there is anything on the land. A driver that has not seen them yet takes 5 to 10 s. That is at the first start with a new version of Ray or of the driver. Closing Ray then waits for the shader that is being made, up to 6 s. The last thing you threw before that follows when they are ready, from where you are then.
 
 ### Limits

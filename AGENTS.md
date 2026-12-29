@@ -101,7 +101,10 @@ only. The launcher selects the worker. Run `region_worker`, `tile_store`,
 renderer residency separately on `./splat journey regions`. Keep static
 scatter, nonliving surfaces and standalone geometry working independently.
 
-For terrain dynamics use `land_solids` and `tests/local_solid.py OUTPUT`.
+For terrain dynamics use `fall`, `land_solids` and `tests/local_solid.py OUTPUT`.
+Run `python3 tests/body_receiver.py OUTPUT` for a moving physics shadow.
+Check the detail and rays passes separately. Use `--review` to rescore
+existing captures at 245, 250, 255 and 300 m without starting Ray.
 Keep authoring coordinates anchored through shader loading and rebasing.
 Report the liquid packet actually sampled by the fixed step. A clock
 preview must wait for support at that epoch before confirming the frame.

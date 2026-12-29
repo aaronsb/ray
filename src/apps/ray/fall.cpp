@@ -131,6 +131,7 @@ struct Contacts : JPH::ContactListener {
         uint32_t a, b; // body numbers from 1, 0 for the ground. a is a body
         JPH::Vec3 normal; // out of b
         JPH::RVec3 at;
+        float depth;
         bool fresh;
     };
     std::vector<Record> records;
@@ -142,7 +143,7 @@ struct Contacts : JPH::ContactListener {
         uint32_t i = uint32_t(a.GetUserData()), j = uint32_t(b.GetUserData());
         JPH::Vec3 normal = -m.mWorldSpaceNormal;
         if (!i) std::swap(i, j), normal = -normal;
-        records[k] = {i, j, normal, m.GetWorldSpaceContactPointOn2(0), fresh};
+        records[k] = {i, j, normal, m.GetWorldSpaceContactPointOn2(0), m.mPenetrationDepth, fresh};
     }
     void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings&) override { write(a, b, m, true); }
     void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings&) override { write(a, b, m, false); }
@@ -400,7 +401,7 @@ struct Fall::Impl {
     void displace(Item& i, double kg) {
         i.submerged.reset();
         i.drag.reset();
-        i.residual = JPH::Vec3::sZero();
+        i.residual = i.pull;
         i.fluid = solids->fluid(place(i), i.sigma);
         if (i.fluid) i.fluid->hullCenter = out(i.body->GetCenterOfMassPosition());
         const auto& liquid = i.fluid;
@@ -419,13 +420,7 @@ struct Fall::Impl {
         if (!(wet > 0)) return;
         const float ratio = float(liquid->density * total / kg);
         if (!(ratio > 0) || !std::isfinite(ratio)) return;
-        // Low gravity can keep a bobbing hull within the default sleep
-        // tolerance for an entire half-cycle. Wait for buoyant balance.
-        // A bed or another body may be carrying the remaining weight.
         i.residual = i.pull * (1.f - ratio * wet / total);
-        if (!i.supported && wet < total && i.pull.LengthSq() > 0 && i.speed.LengthSq() < .25f &&
-            std::abs(ratio * wet / total - 1.f) > .025f)
-            i.body->ResetSleepTimer();
         surfaceDrag(i, *liquid, normal.Normalized());
         // Keep Jolt's angular damping and buoyant torque. Use its legacy
         // still-fluid translation drag only when no surface drag was applied.
@@ -450,6 +445,11 @@ struct Fall::Impl {
             if (!i.hangs) {
                 const auto kg = i.kg;
                 displace(i, kg);
+                // In weak gravity even free fall can fit within Jolt's sleep
+                // tolerance. Wait for contact support or buoyant balance.
+                if (!i.supported && i.submerged.value_or(0.f) < 1.f && i.speed.LengthSq() < .25f &&
+                    i.residual.LengthSq() > .025f * .025f * i.pull.LengthSq())
+                    i.body->ResetSleepTimer();
                 // The instantaneous liquid impulse is not a collision.
                 i.speed = i.body->GetLinearVelocity();
                 i.body->AddForce(i.pull * float(kg));
@@ -481,11 +481,13 @@ struct Fall::Impl {
         for (auto r = first; r != last; ++r) {
             fresh |= r->fresh;
             if (!r->b) support[r->a - 1] += r->normal;
+            // Speculative contacts across an open gap cannot carry weight.
+            if (r->depth < -world.GetPhysicsSettings().mPenetrationSlop) continue;
             auto& a = items[r->a - 1];
-            if (a.submerged && a.residual.Dot(r->normal) < 0) a.supported = true;
+            if (a.residual.Dot(r->normal) < 0) a.supported = true;
             if (r->b) {
                 auto& b = items[r->b - 1];
-                if (b.submerged && b.residual.Dot(r->normal) > 0) b.supported = true;
+                if (b.residual.Dot(r->normal) > 0) b.supported = true;
             }
         }
         // Grass and soil give way a little under a ball, which holds its
