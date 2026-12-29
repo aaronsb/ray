@@ -25,8 +25,8 @@ struct FocusGain {
 
     // A clock jump can turn a static texture under the same light. A
     // surface with moving layers or relief needs a new measurement.
-    bool plainMap() const {
-        return !sphere.sheet && !sphere.rings && !sphere.veil && !picture.relief &&
+    bool staticMap() const {
+        return !sphere.sheet && (!sphere.rings || !ringDigest.isEmpty()) && !sphere.veil && !picture.relief &&
                picture.color && !picture.digest.isEmpty();
     }
 
@@ -49,14 +49,22 @@ struct FocusGain {
         if (previous.preview) {
             if (epoch != previous.epoch || !(std::abs(a.turn-b.turn) <= 1e-9)) return false;
         } else if (epoch == previous.epoch || !std::isfinite(epoch) || !std::isfinite(previous.epoch) ||
-                   !std::isfinite(a.turn) || !std::isfinite(b.turn) || !plainMap() || !previous.plainMap()) {
+                   !std::isfinite(a.turn) || !std::isfinite(b.turn) || !staticMap() || !previous.staticMap()) {
             return false;
         }
+        // During a direct clock step a slowly moving orbit can shift the
+        // pole and the light slightly even though the observer stays put.
+        // Allow one milliradian of drift on each unit vector only for a
+        // static map. Preview and observer directions stay strict.
+        const auto sameOrbit = [&](const auto& x, const auto& y) {
+            if (previous.preview) return sameDirection(x,y);
+            return std::hypot(x[0]-y[0], x[1]-y[1], x[2]-y[2]) <= 1e-3;
+        };
         if (a.name.empty() || a.name != b.name || a.at != b.at || a.radius != b.radius ||
             !(a.focus > 0) || a.focus != b.focus || a.color != b.color ||
-            !sameDirection(a.axis,b.axis) ||
+            !sameOrbit(a.axis,b.axis) ||
             !a.light || !b.light || a.light->strength != b.light->strength ||
-            !sameDirection(a.light->toward,b.light->toward) ||
+            !sameOrbit(a.light->toward,b.light->toward) ||
             !sameDirection(camera.worldForward(),previous.camera.worldForward()) ||
             !sameDirection(camera.worldUp(),previous.camera.worldUp())) return false;
         if (bool(a.rings) != bool(b.rings) ||

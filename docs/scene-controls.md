@@ -846,10 +846,12 @@ the background star can update as the scene resolves.
 
 A direct clock jump can also reuse gain when the new scene and view
 arrive together through `scene-view`. Only the first frame qualifies.
-The epoch must change, and the same decoded texture can turn around
-the same axis. The other camera and illumination checks still apply.
-Rings, veils, sheets and relief exclude this path. Live previews
-still require a matching final epoch and turn.
+The epoch must change. The same decoded map can rotate, and its pole
+and incident light direction can each drift by up to about one
+milliradian. Rings must keep the same decoded data and radii. A
+change in light strength, camera pose or lens requires a new reading.
+Veils, sheets and relief exclude this path. Live previews still
+require the same epoch, turn, pole and light direction.
 
 Ray reads the gain during the existing device drain. It applies a finite
 positive value once and resumes normal adaptation on the following frame.

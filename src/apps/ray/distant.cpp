@@ -79,7 +79,7 @@ bool RayRenderer::drainForReplacement(bool withView) {
     auto state = focusExposure(*m_submitted);
     if (!state) return drain();
     state->preview = m_sceneEpochSeconds.has_value();
-    if (!state->preview && !state->plainMap()) return drain();
+    if (!state->preview && !state->staticMap()) return drain();
 
     const auto pool = m_window->graphicsCommandPool();
     const VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,nullptr,
