@@ -482,14 +482,16 @@ void RayRenderer::WorldTree::createShade() {
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     constexpr auto properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    wideShade = r.m_land && r.m_ground && r.m_land->vegetated() &&
+    void* data = nullptr;
+    wideShade = r.m_land && r.m_ground && r.m_land->tiles() && r.m_land->vegetated() &&
                 !(r.m_land->regions && r.m_land->planet->scatter()->bareStream) &&
                 !qEnvironmentVariableIsSet("RAY_LOCAL_SHADE_ONLY") &&
-                r.m_window->physicalDeviceProperties()->limits.maxStorageBufferRange >= shadeBytes + wideShadeBytes &&
-                r.tryBuffer(shadeBytes + wideShadeBytes,usage,properties,shade,shadeMemory);
-    if (!wideShade) r.createBuffer(shadeBytes,usage,properties,shade,shadeMemory);
-    void* data = nullptr;
-    if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the shade");
+                r.m_land->tryWideMaps(*this, data);
+    if (!wideShade) {
+        r.createBuffer(shadeBytes,usage,properties,shade,shadeMemory);
+        if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS)
+            qFatal("Cannot map the shade");
+    }
     QVector3D sun;
     r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     fillShade(standing(), {}, sun, 0, {}, sun, data);
@@ -626,7 +628,12 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     if (m_land) {
         // Only the ground and plants that this view needs.
         count = 0;
-        auto add = [&](uint32_t i) { out[count] = t.instances[i], out[count++].mask = mask(i); };
+        // Authored instances have no representative in the scatter map.
+        // Keep them independently traceable past the local shadow handoff.
+        auto add = [&](uint32_t i) {
+            out[count] = t.instances[i];
+            out[count++].mask = mask(i) | (i < m_land->others ? 32u : 0u);
+        };
         for (uint32_t i = 0; i < m_land->others; ++i) add(i);
         for (uint32_t i = 0; i < m_falls->count(); ++i) add(m_falls->first + i);
         for (const auto* n : m_land->shown[LiveLand::Ground]) {

@@ -2159,18 +2159,61 @@ LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
     return frame;
 }
 
+// Reserve the expanded display and staging buffers together, before any
+// descriptor references the display. If either fails, release both before
+// retrying the original sizes. The mandatory maps have first claim.
+bool RayRenderer::LiveLand::tryWideMaps(WorldTree& tree, void*& data) {
+    const auto display = tree.shadeBytes + tree.wideShadeBytes;
+    const auto staging = stagingBytes() + tree.wideShadeBytes;
+    if (r.m_window->physicalDeviceProperties()->limits.maxStorageBufferRange < display) return false;
+    stats::Figures memory;
+    r.readMemory(memory);
+    auto budget = memory.vramBudget.value_or(0);
+    const auto used = memory.vram.value_or(0);
+    const int cap = qEnvironmentVariableIntValue("RAY_SHADE_BUDGET_MIB");
+    if (cap > 0) budget = std::min<uint64_t>(budget, uint64_t(cap) << 20);
+    const auto reserve = ShaderBudget::reserveBytes(budget);
+    const bool room = scatter_shadow::fits(budget, used, reserve, display, staging);
+    if (qEnvironmentVariableIsSet("RAY_LOG_LAND"))
+        printf("land shadow budget %llu MiB, used %llu, reserve %llu, maps %llu, %s\n",
+               (unsigned long long)(budget >> 20), (unsigned long long)(used >> 20),
+               (unsigned long long)(reserve >> 20), (unsigned long long)((display+staging) >> 20),
+               room ? "attempt wide" : "local only");
+    if (!room) return false;
+
+    constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    const auto dev = r.m_window->device();
+    auto* vk = r.m_devFuncs;
+    if (!r.createDirectBuffer(display, usage, tree.shade, tree.shadeMemory)) return false;
+    if (vk->vkMapMemory(dev, tree.shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS) {
+        if (r.createDirectBuffer(staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, spare, spareMemory)) {
+            void* mapped = nullptr;
+            if (vk->vkMapMemory(dev, spareMemory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
+                spareMap = static_cast<char*>(mapped);
+                return true;
+            }
+            vk->vkDestroyBuffer(dev, spare, nullptr);
+            vk->vkFreeMemory(dev, spareMemory, nullptr);
+        }
+        vk->vkUnmapMemory(dev, tree.shadeMemory);
+    }
+    spare = {}, spareMemory = {};
+    vk->vkDestroyBuffer(dev, tree.shade, nullptr);
+    vk->vkFreeMemory(dev, tree.shadeMemory, nullptr);
+    tree.shade = {}, tree.shadeMemory = {};
+    data = nullptr;
+    return false;
+}
+
 // Threads draw new maps into a second buffer, and the GPU copies them over.
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
     constexpr VkDeviceSize cells = VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16;
-    const VkDeviceSize wideStart = cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0);
+    const VkDeviceSize wideStart = stagingBytes();
     if (!spare) {
         constexpr auto properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if (tree.wideShade)
-            tree.wideShade = r.tryBuffer(wideStart + WorldTree::wideShadeBytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                         properties,spare,spareMemory);
-        if (!tree.wideShade) r.createBuffer(wideStart,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,properties,spare,spareMemory);
+        r.createBuffer(wideStart,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,properties,spare,spareMemory);
         void* p = nullptr;
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), spareMemory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the maps");
         spareMap = static_cast<char*>(p);

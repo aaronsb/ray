@@ -354,6 +354,22 @@ uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*len
 
 vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec3(1.) : showRamp[rays < 4u ? 2 : rays < 12u ? 1 : 0]; }
 
+// The block classifier excludes authored shadows from the bare camera
+// pass. In mixed blocks neither light map accounts for those occluders.
+bool sceneCasters() {
+    return hasLand && !bare && (ownMeshes > 0u || pc.numCSGRoots > 0u);
+}
+
+// Test only the missing component when blending between traced and mapped
+// light. Tracing terrain or vegetation again would double their occlusion.
+bool sceneBlocks(vec3 p, vec3 sun) {
+    uint saved = meshMask;
+    meshMask = authoredMeshes;
+    bool blocked = sunBlockedAlong(p,sun);
+    meshMask = saved;
+    return blocked;
+}
+
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
@@ -399,13 +415,17 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
     if (show == showRays) showHue = showRamp[6];
-    if (!land && far == 1.) return mapped;
+    bool authored = sceneCasters();
+    if (!land && far == 1. && !authored) return mapped;
+    if (authored && far > 0. && far < 1. && sceneBlocks(p,sun)) mapped = 0.;
     bool bare = far == 1. || (land && !shape && mapped < 0. && away > 1000.);
     if (bare) {
         bool sure;
         float hills = hillShade(p,sure);
         mapped = mapped < 0. ? 1. : mapped;
-        if (sure) return mapped*hills;
+        // A dark hillside can settle the answer. A sunlit one can still
+        // sit under a roof, so keep accumulating disk samples below.
+        if (sure && (!authored || hills == 0.)) return mapped*hills;
     }
     // Bare ground has about 4 rays for a place when its trees come late, all of
     // them lit, and at rest Ray stops drawing before new ones outweigh those. So
@@ -443,7 +463,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     if (sends) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
-        if (bare) meshMask = 8u;
+        if (bare) meshMask = 8u | authoredMeshes;
         // Few rays spread over the disk of the sun miss a thin part at its rim, and
         // the cell would count as dark, or lit, for certain. So on a shape three of
         // four rays go around the rim in turn. The fourth finds what covers only the

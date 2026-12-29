@@ -214,6 +214,7 @@ struct RayRenderer::LiveLand {
     std::vector<Node*> shown[kinds];
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
+    bool tryWideMaps(WorldTree& tree, void*& data);
     bool mapsPublished() const { return mappedAt && mappedAt == now; }
     bool changed = false; // other tiles or maps than in the last frame
     bool replanted = false; // among them some that rays meet
@@ -323,6 +324,7 @@ struct RayRenderer::LiveLand {
     // How the maps lie in the buffer that threads draw them into.
     static constexpr VkDeviceSize cloudStart = WorldTree::shadeBytes + 16 + VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16 + WorldTree::hillBytes;
     static constexpr VkDeviceSize cloudBytes = 16 + (VkDeviceSize(cloudSide) * cloudSide + softSide * softSide) * 16 + WorldTree::farBytes, nearSpare = cloudStart + cloudBytes;
+    VkDeviceSize stagingBytes() const { return cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0); }
     static std::vector<cloud_map::Drop> dropsOf(const std::vector<Cast>& clouds, size_t first, size_t step, const cloud_map::Light& light, const cloud_map::Grid& grid, float reach);
     static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     // A finer map around the eye, for the shade on land and water. It comes with

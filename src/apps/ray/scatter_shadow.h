@@ -10,6 +10,13 @@ constexpr int side = 2048;
 constexpr float cell = 32, radius = side*cell/2, margin = 512;
 constexpr int topStand = 9;
 
+// Only enlarge the grids if both fit after leaving room for scene growth.
+// Compare against remaining bytes so even a shrinking budget is safe.
+inline bool fits(uint64_t budget, uint64_t used, uint64_t reserve, uint64_t display, uint64_t staging) {
+    const auto room = budget - std::min(budget, used);
+    return room >= reserve && room-reserve >= display && room-reserve-display >= staging;
+}
+
 struct Coverage {
     float edge = radius, closest = 1e30f;
     static bool includes(int level, float away) {

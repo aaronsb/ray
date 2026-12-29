@@ -46,6 +46,12 @@ geometry in the controls. Compare the same flight with
 the inner grid without changing local ambient occlusion. Test a natural
 ridge with an oblique light before and beyond the last hill grid.
 Distinguish supported radius from actual objects casting inside it.
+Compare `RAY_SHADE_BUDGET_MIB=1024` against an uncapped launch. Inspect
+the startup event stream for the decision and both page counts in flight.
+On a Vulkan display run `python3 tests/distant_cast.py OUTPUT` with Pillow
+in a new evidence folder. Check the mesh, solid, lit tops, gap and lower
+roof at both low and steep incidence where applicable. Preserve the second
+light and the standalone Cornell reference.
 
 For surface inspection run the region_cache and region_worker tests.
 Check explicit whereami and site-sample near a page boundary. Automatic

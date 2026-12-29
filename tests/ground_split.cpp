@@ -194,6 +194,13 @@ static void horizonShadows() {
     check(!glsl::hillCertain(1e6f,12,-1e6f,0) && !glsl::hillCertain(20,12,1000,0),
           "missing support and soft edges require a ray");
     using namespace scatter_shadow;
+    constexpr uint64_t mib = 1ull << 20;
+    check(fits(4096*mib, 2624*mib, 1024*mib, 160*mib, 288*mib),
+          "both shadow maps fit at the reserve boundary");
+    check(!fits(4096*mib, 2624*mib+1, 1024*mib, 160*mib, 288*mib),
+          "fitting the display alone must not strand the staging buffer");
+    check(!fits(0,0,0,1,1) && !fits(100,101,0,1,1) && !fits(100,0,1,UINT64_MAX,1),
+          "unknown, overcommitted and oversized requests leave the local maps intact");
     Coverage h;
     h.page(0,10,0,true);
     h.page(4,3000,2700,false);
