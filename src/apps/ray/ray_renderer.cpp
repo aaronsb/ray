@@ -4562,6 +4562,8 @@ std::unique_ptr<RayRenderer> RayWindow::makeRenderer() {
     m_renderer->setInitialDispersion(m_initialDispersion);
     m_renderer->setInitialExposure(m_exposure, m_eyeAdapts, m_centered);
     m_renderer->setMappingRequest(m_mapping);
+    m_renderer->setOptics(m_optics);
+    m_renderer->setWindscreen(m_windscreen);
     return renderer;
 }
 

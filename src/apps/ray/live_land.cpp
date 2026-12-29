@@ -1,5 +1,6 @@
 #include "live_land.h"
 #include "land_solids.h"
+#include "lens_contact.h"
 #include "forest_density.h"
 #include "canopy_survey.h"
 #include <QElapsedTimer>
@@ -983,6 +984,56 @@ std::optional<Spot> RayRenderer::LiveLand::spot() const {
     const auto here = place();
     if (!here) return {};
     return Spot{here->latitude, here->longitude, here->height, here->height - planet->surface(unit(camera()), 2)};
+}
+
+float RayRenderer::LiveLand::lensContact() const {
+    if (!planet || !store) return 0;
+    const auto world = camera();
+    const double radius = std::sqrt(dot(world, world)), height = radius - planet->referenceRadius();
+    if (!(radius > 0)) return 0;
+    if ((sea || !lakes.empty()) && lens_contact::immersed(*planet, packet, bool(sea), unit(world), height)) return 1;
+    if (!weather || height < 0 || height > Weather::highest) return 0;
+
+    // Use the resident weather geometry, before screen-dependent merging.
+    // Undo the same bulk drift, sky rotation and instance transforms as
+    // the display. Ignore individual shader puffs' rolling and breathing.
+    const QVector3D here = r.m_camera.position() - r.cloudDrift();
+    const auto local = [&](const parametric::Transform& transform) {
+        float m[12];
+        transform.localFromWorld(m);
+        return placeIn(m, here);
+    };
+    const uint32_t drops = r.suspensionRow("drops");
+    double beta = 0;
+    // visit() computes distance to each padded box in the drifting sky.
+    // Skip coarse coverage proxies. Only the nearby sheets and storms
+    // (at most HighClouds::mostPuffs each) carry local weather detail.
+    for (const auto* n : shown[High]) {
+        if (n->away > 0 || n->tile.level > parametric::HighClouds::finest || n->splats.levels.empty()) continue;
+        const auto at = local(placed(*n, sky));
+        const auto& fine = n->splats.levels.front();
+        for (uint32_t i = fine.first; i < fine.first + fine.count; ++i) {
+            const auto& p = n->splats.splats[i];
+            if (p.material != suspended + drops && p.material != suspended + heap + drops) continue;
+            beta += lens_contact::extinction(at, p.at, p.shape, .5 * p.area); // undo pieceOf
+        }
+    }
+    if (heaps == drops)
+        for (const auto* n : shown[Sky]) {
+            if (n->away > 0 || n->tile.level != Weather::cloudLevel) continue;
+            for (const auto& c : n->plants) {
+                if (!(c.scale > 0)) continue;
+                const auto at = local(placed(*n, c, sky));
+                const auto& model = Weather::models()[c.model];
+                if (at.lengthSquared() > 4 * (model.wide * model.wide + model.tall * model.tall)) continue;
+                // The instance multiplies optical area by scale^2 and volume by scale^3.
+                for (const auto& p : model.puffs)
+                    beta += lens_contact::extinction(at, p.at, p.shape, p.area) / c.scale;
+            }
+        }
+    // Display gain: attenuation over a reference 100 m at the local
+    // droplet concentration. The weather models supply no rain flux.
+    return float(-std::expm1(-100 * beta));
 }
 
 bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ease, bool surface) {

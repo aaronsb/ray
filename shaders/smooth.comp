@@ -10,7 +10,8 @@ layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
 layout(rgba16f,binding=2) writeonly uniform image2D next;
-layout(push_constant) uniform Push { ivec2 size; float share; uint pass; vec2 ahead; float edge; };
+layout(push_constant) uniform Push { ivec2 size; float share; uint pass; vec2 ahead; float edge; uint profile;
+    vec2 centre; vec4 flow[2]; };
 #include "show.glsl"
 #include "body_history.glsl"
 
@@ -65,6 +66,66 @@ vec3 smoothEdge(ivec2 q) {
     return at(p+max(push,lone)*across);
 }
 
+// Optical effects are applied to the current display after history and
+// before the HUD. Do not feed them back into the meter or history.
+layout(std430,binding=3) readonly buffer DiscSignal { float disc[3]; };
+
+float ghost(vec2 d, float radius) {
+    float r = length(d)/radius;
+    return (1.-smoothstep(.77,1.07,r))*(.4+.6*smoothstep(.35,.88,r));
+}
+
+vec3 instrument(vec2 pixel, vec3 rgb) {
+    vec3 light = vec3(disc[0],disc[1],disc[2]);
+    float peak = max(max(light.r,light.g),light.b);
+    if (peak <= .0001) return rgb;
+    vec3 tint = mix(light/peak,vec3(1.),.18);
+    float gain = peak/(peak+8.);
+    vec2 p = (pixel-.5*vec2(size))/float(size.y);
+    vec2 star = (centre-.5*vec2(size))/float(size.y);
+    vec2 d = p-star;
+    float r = length(d);
+    // A wide veil plus a narrow inner halo. The response is continuous
+    // from a thin gap in cloud to an unobstructed disc.
+    vec3 glare = tint*(.29/(1.+220.*r*r) + .41/(1.+5200.*r*r));
+    if (profile == 2u) {
+        float ray = min(abs(d.y),abs(.8660254*abs(d.x)-.5*abs(d.y)));
+        glare += tint*.23*exp2(-ray*510.-r*15.);
+        float angle = smoothstep(.01,.28,length(star));
+        glare += angle*(vec3(.087,.038,.018)*ghost(p+.48*star,.073)
+                       +vec3(.013,.062,.052)*ghost(p+1.15*star,.035)
+                       +vec3(.036,.048,.083)*ghost(p+1.58*star,.142));
+    }
+    return rgb+(1.-rgb)*gain*glare;
+}
+// A staggered pair of droplet layers. Each layer moves as one sheet of
+// glass, while variation in size and pinning breaks up the little beads.
+vec3 beads(vec2 pixel, vec3 colour, vec4 flow, float seed) {
+    if (flow.w <= .001) return colour;
+    vec2 p = (pixel-.5*vec2(size))/float(size.y);
+    vec2 site = (p-flow.xy)*flow.z + seed;
+    vec2 cell = floor(site);
+    uvec2 id = uvec2(ivec2(cell));
+    uint h = id.x*0x9e3779b9u + id.y*0x85ebca6bu;
+    h = (h^(h>>16))*0x7feb352du;
+    h = (h^(h>>15))*0x846ca68bu;
+    h ^= h>>16;
+    vec2 jitter = vec2(h&255u,(h>>8)&255u)/255.-.5;
+    float radius = .034+.114*pow(float((h>>16)&255u)/255.,2.);
+    float wet = smoothstep(.0,.24,flow.w-.77*float(h>>24)/255.);
+    vec2 d = (fract(site)-.5-.62*jitter)/radius;
+    d.y *= .84;
+    float r2 = dot(d,d);
+    if (r2 >= 1. || wet == 0.) return colour;
+    float rim = smoothstep(.36,.9,r2);
+    vec2 shift = d*min(18.,radius/flow.z*float(size.y)*1.8);
+    vec3 refracted = at(pixel-shift);
+    vec2 glint = d-vec2(-.32,-.48);
+    float shine = .29*exp2(-21.*dot(glint,glint))+.09*max(0.,d.y)*rim;
+    vec3 drop = refracted*(1.-.29*rim)+shine;
+    return mix(colour,drop,.86*wet*(1.-smoothstep(.7,1.,r2)));
+}
+
 void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
@@ -95,6 +156,10 @@ void main() {
     vec4 made = texelFetch(last,q,0);
     float help = smoothstep(.08,.3,1./historyFrames(made.a));
     vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
+    vec2 pixel = vec2(q)+.5;
+    if (profile != 0u) color = instrument(pixel,color);
+    if (flow[0].w > 0.) color = beads(pixel,color,flow[0],0.);
+    if (flow[1].w > 0.) color = beads(pixel,color,flow[1],571.);
     if (show == showFocus) color = paintFocus(vec2(q)+.5,color);
     imageStore(picture,q,vec4(color,1.));
 }

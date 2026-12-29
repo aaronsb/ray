@@ -2214,6 +2214,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;
+    v.plane = {};
     if (drawsSun()) {
         QVector3D sun;
         m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
@@ -2224,10 +2225,23 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
             const float reach = 1.2f * v.focal * std::tan(qDegreesToRadians(m_lights.sunAngularRadius())) / (ahead * ahead) + 4;
             // This pass has no other use for the plane, and the sorting of the next frame wants none.
             v.plane = {.5f * v.width + v.focal * at.x() / ahead, .5f * v.height + v.focal * at.y() / ahead, reach * reach, 0};
+            if (m_opticsProfile && opticsSupported()) {
+                const float radius = v.focal * std::tan(qDegreesToRadians(m_lights.sunAngularRadius()));
+                v.plane.setW(3.14159265f * radius * radius / (ahead * ahead * ahead));
+            }
         }
     }
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    if (m_opticsProfile && opticsSupported()) {
+        m_discCentre = v.plane.toVector2D();
+        v.pass = 8;
+        // Read the same immutable disc and splat planes. Pass 7 does not
+        // access the indirect dispatch header. smoothEdges inserts the
+        // compute barrier before reading this result.
+        vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
+        vk->vkCmdDispatch(cmd, 1, 1, 1);
+    }
     p.seenFrame = uint32_t(m_totalFrames), p.seenView = m_restView;
     v.plane = {};
     p.closes = true;

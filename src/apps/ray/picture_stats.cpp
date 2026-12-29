@@ -8,6 +8,7 @@
 #include "hud.h"
 #include "standpoint.h"
 #include "show.h"
+#include "sonus/sonus.h"
 #include <QTimer>
 #include <QJsonDocument>
 #include <QVulkanFunctions>
@@ -80,10 +81,17 @@ SpectralView RayRenderer::spectralView() const {
     return view;
 }
 
+bool RayRenderer::windscreenSupported() const {
+    return m_land && m_camera.frame() && sonus::Observer::supported();
+}
+
 RayRenderer::CameraSample RayRenderer::view() const {
     return {m_camera, m_window->swapChainImageSize(), m_totalFrames, m_trackTime,
             m_render.aperture, m_render.focusDistance, m_exposure, !trackClockRuns(), m_eyeAdapts, m_centered,
             m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking(), m_spectrum,
+            {m_opticsProfile, m_wetLens}, opticsSupported(),
+            {m_windscreen, windscreenSupported(), m_liquidContact, m_airSpeed},
+            static_cast<RayWindow*>(m_window)->pointerEaseMs(),
             m_levelPass ? m_opticalPieces : 0, m_levelPass ? m_groupedTriangles : 0,
             windy() && m_land && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
 }
@@ -330,6 +338,9 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered, bool
         emissionReport(terrain,v.spectrum);
         result["terrain"] = terrain;
     }
+    result["optics"] = v.optics.report(v.opticsSupported);
+    result["windscreen"] = v.windscreen.report();
+    result["pointerEaseMs"] = v.pointerEaseMs;
     result["spectralMapping"] = v.spectrum.name();
     const auto& requested = rendered ? v.spectrum.request : m_requestedMapping;
     if (!requested.name.isEmpty()) result["requestedSpectralMapping"] = requested.name;
@@ -376,7 +387,7 @@ QByteArray RayRenderer::observerReport() const {
     QJsonObject pose;
     for (auto k : {"sample","scene","sceneSerial","frame","epochSeconds","sceneEpochSeconds","epochScope",
                    "position","forward","up","focalLengthMm","address","navigation",
-                   "spectralMapping","requestedSpectralMapping","spectralScope","emissionWavelengthNm","spectralFallback",
+                   "optics","windscreen","pointerEaseMs","spectralMapping","requestedSpectralMapping","spectralScope","emissionWavelengthNm","spectralFallback",
                    "cartesian","body","bodyCenter","bodyRadius","metresPerUnit",
                    "latitudeDeg","longitudeDeg","heightM","headingDeg","pitchDeg","rollDeg","terrain"})
         if (live.contains(k)) pose[k] = live[k];

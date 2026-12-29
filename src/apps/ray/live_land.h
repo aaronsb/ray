@@ -141,6 +141,7 @@ struct RayRenderer::LiveLand {
     std::optional<Spot> spot() const;
     bool showingHome() const;
     Vec camera() const; // on the planet, and it may have moved since the last frame
+    float lensContact() const; // local liquid exposure, 0 (dry) to 1 (immersed)
     bool go(const Place& to, std::string* remark, bool ease = false, bool surface = false);
     std::optional<Journey> journey;
     std::optional<CartesianFlight> crossing;

@@ -159,6 +159,43 @@ Click the viewer before using [its keys](#commands-and-keys). The
 Viewpoints and physics scenes can assign their own keys, which the terminal
 shows under `scene`.
 
+### Display optics
+
+Type `optics eye off` or `optics lens off` to change the display profile.
+The last argument independently enables a wet lens, for example
+`optics clear on`. Return to the default with `optics clear off`. In a
+Splativerse session prefix the command with `ray`. The request survives
+scene changes in the same viewer. Exposure, focus and aperture have
+their own controls.
+
+Check `optics` in `whereami` for the live view or in `view-sample` for
+the completed frame. `requestedProfile` and `requestedWetLens` record
+the choice. `profile` and `wetLens` give its effective values. The effect
+requires a visible-light terrain picture with active splat levels, zero
+aperture and a lens buffer. Other views report `supported` as false and
+use clear optics with the wet lens off.
+
+### Windscreen sound
+
+Use `windscreen on` to hear the rush of air and the patter of drops
+as you fly. Return to the default with `windscreen off`. This choice
+survives scene changes in the same viewer. Sound works independently
+of the wet lens and aperture. Ray records silent video and a camera log.
+
+In `whereami` and `view-sample`, the `windscreen` object reports
+`requested`, `supported` and `enabled`. Support requires a planet frame
+with terrain and a build with Qt Multimedia. The command remains
+available on silent builds, including those configured with
+`-DRAY_AUDIO=OFF`. These report `supported` and `enabled` as false.
+On an audio build, `enabled` means the viewer accepted the request in
+this scene. Check the terminal for warnings if no 48 kHz stereo
+output is available.
+
+The wet lens and sound share two inputs. `liquidContact` ranges from
+0 for dry air to 1 for immersion. `airSpeedMps` measures speed relative
+to the air in metres per second. Both read zero when neither effect
+is active.
+
 ## Commands and keys
 
 Keys, Developer controls, the terminal, the command line of the editor and
@@ -242,6 +279,9 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `stop-flight` | `["stop-flight"]` | Keep the current camera pose during a flight. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
+| `optics PROFILE on/off` | `["optics","lens",false]` | Choose clear, eye or lens and switch the wet lens on or off independently. The request stays across scene changes. Check whereami for support and the active settings. |
+| `windscreen on/off` | `["windscreen",true]` | Switch windscreen sound on or off independently of the display optics. Off by default. Check whereami for audio support and the active setting. |
+| `pointer-ease [MS]` | `["pointer-ease",6]` | Set mouse look and orbit easing in milliseconds. Omit MS to restore the local preference. MS is a whole number from 0 to 20, and may be left out. |
 | `keys` | `["keys"]` | Print the active Ray shortcuts. |
 | `record NAME` | `["record","journey"]` | Start a named MP4 and camera log, inspect status or stop and finalize. |
 | `barrier TOKEN` | `["barrier","ready"]` | Echo a token after earlier viewer commands have returned. |
@@ -357,6 +397,12 @@ Ray reads the optional global profile at `$SPLATIVERSE_SETTINGS/config.json`, no
 Choose `look` or `picker` for the initial mode. The same button handles selection and holding. Choose `left`, `right` or `middle` and a duration from 300 through 10000 milliseconds. Esc always frees the pointer.
 
 During mouse look and right-drag orbit, Ray sums pointer movement until the next frame. `easeMs` defaults to 0, so the whole movement applies in that frame. Try 6 for slight smoothing. Values from 1 through 20 set the decay time in milliseconds. At most half of each new movement carries into the next frame. Releasing the button or reversing direction settles the turn without further easing.
+
+Use `pointer-ease 6` to try a new value while the viewer runs.
+`pointer-ease 0` disables easing. `pointer-ease` without a value returns
+to the preference loaded when the window opened. The override survives
+scene changes and leaves the file untouched. The camera report gives
+the effective value in `pointerEaseMs`.
 
 ## Walk through a scene
 

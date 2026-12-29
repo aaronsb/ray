@@ -267,6 +267,18 @@ set_source_files_properties(src/apps/ray/shader_cache.cpp PROPERTIES COMPILE_DEF
 target_compile_definitions(rbc PRIVATE RAY_SHADER_DIR="${SHADER_BINARY_DIR}")
 target_link_libraries(rbc PUBLIC Qt6::Widgets PRIVATE Qt6::Network raycore ray_physics ray_fall ray_solids ray_land)
 
+# Only the optional audio sink requires Multimedia. The observer and
+# deterministic synth also build on silent and headless hosts.
+option(RAY_AUDIO "Build windscreen audio when Qt Multimedia is available" ON)
+if(RAY_AUDIO)
+    find_package(Qt6Multimedia QUIET)
+    if(TARGET Qt6::Multimedia)
+        target_sources(rbc PRIVATE src/apps/ray/sonus/sonus.cpp)
+        target_compile_definitions(rbc PUBLIC RAY_SONUS=1)
+        target_link_libraries(rbc PRIVATE Qt6::Multimedia)
+    endif()
+endif()
+
 # The optional probe needs Qt's matching private native-window interface.
 # Ordinary builds have no dependency on the Wayland SDK or its scanner.
 option(RAY_WAYLAND_FEEDBACK "Build the Wayland presentation feedback diagnostic" OFF)
@@ -551,6 +563,9 @@ if(BUILD_TESTING)
     add_executable(texture_test tests/texture.cpp)
     target_link_libraries(texture_test PRIVATE Threads::Threads)
     add_test(NAME texture COMMAND texture_test)
+    add_executable(sonus_test tests/sonus.cpp)
+    add_test(NAME sonus COMMAND sonus_test)
+
     add_executable(shader_budget_test tests/shader_budget.cpp)
     add_test(NAME shader_budget COMMAND shader_budget_test)
     add_executable(pipeline_file_test tests/pipeline_file.cpp src/apps/ray/pipeline_file.cpp)

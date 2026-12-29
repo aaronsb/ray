@@ -45,6 +45,9 @@ class Viewer {
     bool navigation = false;
     QString hudMode, hudBackground;
     SpectralRequest requestedMapping;
+    DisplayOptics requestedOptics;
+    bool requestedWindscreen = false;
+    std::optional<int> pointerEase;
     QVulkanInstance instance;
     QPointer<RayWindow> shown;
     // Qt creates the logical device after the window is exposed. Keep the

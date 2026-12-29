@@ -348,7 +348,7 @@ void RayRenderer::queuePointer(PointerHold::Point delta, const pointer::Motion::
 void RayRenderer::samplePointer(double intervalMs) {
     if (!m_walking || travelling() || exporting() || m_capturePending || m_bakeView || m_restore) return clearPointer();
     const auto count = m_motion.events();
-    const auto ease = static_cast<RayWindow*>(m_window)->gesture().controls.easeMs;
+    const auto ease = static_cast<RayWindow*>(m_window)->pointerEaseMs();
     const auto turns = m_motion.sample(intervalMs, ease, [this](const pointer::Motion::Turn& turn) {
         const float left = float(-turn.x * .0025), down = float(turn.y * .0025);
         if (turn.pivot) circleTarget(*turn.pivot, left, -down);

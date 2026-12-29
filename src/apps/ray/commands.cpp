@@ -2,6 +2,7 @@
 // it, and the texts that come from it.
 #include "commands.h"
 #include "closest.h"
+#include "display_optics.h"
 #include "columns.h"
 #include "place.h"
 #include "scene_files.h"
@@ -84,6 +85,14 @@ Argument hudMode() {
     a.wrong = [](const QString& text) { return hudModes().contains(text) ? QString() : "Choose " + hudModes().join(", ") + "."; };
     return a;
 }
+Argument opticsProfile() {
+    Argument a = word("PROFILE");
+    a.choices = DisplayOptics::profiles;
+    a.wrong = [](const QString& text) {
+        return DisplayOptics::profiles().contains(text) ? QString() : "Choose " + DisplayOptics::profiles().join(", ") + ".";
+    };
+    return a;
+}
 Argument landing() {
     Argument a = word("LANDING");
     a.choices = [] { return QStringList{"surface"}; };
@@ -155,6 +164,14 @@ const std::vector<Command>& table() {
                   "Rises under trees and at night, and falls in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "automatic exposure", 1}}, &landscape,
          "While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now."},
+        {"optics", "view", "Display optics", "Choose clear, eye or lens and switch the wet lens on or off independently.",
+         {opticsProfile(),onOff()}, "optics lens off", {}, nullptr,
+         "The request stays across scene changes. Check whereami for support and the active settings."},
+        {"windscreen", "view", "Windscreen sound", "Switch windscreen sound on or off independently of the display optics.",
+         {onOff()}, "windscreen on", {}, nullptr,
+         "Off by default. Check whereami for audio support and the active setting."},
+        {"pointer-ease", "view", "Pointer easing", "Set mouse look and orbit easing in milliseconds. Omit MS to restore the local preference.",
+         {optional(whole("MS",0,20))}, "pointer-ease 6"},
         {"keys", "view", "Keys", "Print the active Ray shortcuts.", {}, "keys"},
         {"record", "files", "Record movie", "Start a named MP4 and camera log, inspect status or stop and finalize.",
          {word("NAME")}, "record journey"},

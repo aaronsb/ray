@@ -3,6 +3,8 @@
 //   commands_test docs/scene-controls.md           compares
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
+#include "../src/apps/ray/display_optics.h"
+#include "../src/apps/ray/windscreen.h"
 #include "../src/apps/ray/epoch_blend.h"
 #include "../src/apps/ray/scene_files.h"
 #include <QTemporaryDir>
@@ -422,6 +424,37 @@ int main(int argc, char** argv) {
 
     CHECK((press("F2", {}, {false}) == QJsonArray{"stats", true}) && (press("F2", {}, {true}) == QJsonArray{"stats", false}));
     CHECK(typedAs("stats", {"stats"}) && typedAs("stats off", {"stats", false}) && refusedWith("stats maybe", "on or off"));
+
+    CHECK(typedAs("optics clear on", {"optics","clear",true}) && typedAs("optics eye off", {"optics","eye",false}) &&
+          typedAs("optics lens off", {"optics","lens",false}));
+    CHECK(refusedWith("optics fog off","Choose clear, eye, lens") && refusedWith("optics eye","needs more") &&
+          refusedWith("optics eye wet","on or off") && !refusal({"optics","lens","off"}).isEmpty());
+    CHECK(complete("optics le").first == "optics lens");
+    const auto clear = DisplayOptics{}.report(true);
+    CHECK(clear["profile"] == "clear" && clear["wetLens"] == false && clear["supported"] == true);
+    const DisplayOptics wet{2,true};
+    const auto fallback = wet.report(false);
+    CHECK(fallback["requestedProfile"] == "lens" && fallback["requestedWetLens"] == true &&
+          fallback["profile"] == "clear" && fallback["wetLens"] == false && fallback["supported"] == false);
+    CHECK(wet.report(true)["profile"] == "lens" && wet.report(true)["wetLens"] == true);
+
+    CHECK(typedAs("windscreen on", {"windscreen",true}) && typedAs("windscreen off", {"windscreen",false}));
+    CHECK(refusedWith("windscreen","needs more") && refusedWith("windscreen maybe","on or off") &&
+          !refusal({"windscreen","on"}).isEmpty());
+    CHECK(WindscreenSample{}.report()["enabled"] == false);
+    WindscreenSample sound{true,false,.5f,8.f};
+    const auto silent = sound.report();
+    CHECK(silent["requested"] == true && silent["enabled"] == false && silent["supported"] == false);
+    sound.supported = true;
+    const auto active = sound.report();
+    CHECK(active["enabled"] == true && active["liquidContact"] == .5 && active["airSpeedMps"] == 8);
+    sound.requested = false;
+    CHECK(sound.report()["enabled"] == false);
+
+    CHECK(typedAs("pointer-ease", {"pointer-ease"}) && typedAs("pointer-ease 0", {"pointer-ease",0}) &&
+          typedAs("pointer-ease 20", {"pointer-ease",20}));
+    CHECK(refusedWith("pointer-ease -1","whole number") && refusedWith("pointer-ease 21","whole number") &&
+          refusedWith("pointer-ease 2.5","whole number") && !refusal({"pointer-ease",true}).isEmpty());
 
     // Typed lines.
     CHECK(typedAs("exposure -1", {"exposure", -1}) && typedAs("  exposure +1.5   off ", {"exposure", 1.5, false}));

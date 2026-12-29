@@ -93,7 +93,47 @@ void drawContact(uint triangle) {
 
 vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); } // the images hold transmittance
 
+// One group integrates exposed light reaching the lens. Use the same
+// transmittance as pass 7. Empty and hidden disc samples contribute zero.
+// The indirect dispatch header is idle after projection (lensCount at word
+// three is still used by feedback). Keep the result entirely on the GPU.
+shared vec3 discSum[256];
+void measureDisc() {
+    uint lane = gl_LocalInvocationIndex;
+    float reach = sqrt(view.plane.z);
+    int stride = max(1, int(ceil(reach / 32.)));
+    int radius = min(32, int(ceil(reach / float(stride))));
+    int side = 2 * radius;
+    vec3 signal = vec3(0.);
+    for (int k = int(lane); k < side*side; k += 256) {
+        ivec2 pixel = ivec2(floor(view.plane.xy)) + stride * (ivec2(k%side,k/side) - radius) + stride/2;
+        if (any(lessThan(pixel,ivec2(0))) || any(greaterThanEqual(pixel,imageSize(splat)))) continue;
+        uint j = 4u*(uint(pixel.y)*view.width + uint(pixel.x));
+        if (primary[j+3u] == 0u) continue;
+        float solid = gathered(imageLoad(geometry,pixel)).a;
+        float through = imageLoad(splat,pixel).a;
+        float share = discOpen(solid)*discShare(through,uintBitsToFloat(primary[j+1u]),solid);
+        signal += (share/discBehind)*unpackLight(primary[j+3u]);
+    }
+    discSum[lane] = signal;
+    barrier();
+    for (uint halfCount = 128u; halfCount > 0u; halfCount >>= 1u) {
+        if (lane < halfCount) discSum[lane] += discSum[lane+halfCount];
+        barrier();
+    }
+    if (lane == 0u) {
+        vec3 mean = discSum[0]*(float(stride*stride)/max(view.plane.w,1.));
+        header[0] = mean.r;
+        header[1] = mean.g;
+        header[2] = mean.b;
+    }
+}
+
 void main() {
+    if (view.pass==8u) {
+        measureDisc();
+        return;
+    }
     if(view.pass==5u) {
         drawContact(gl_WorkGroupID.x*256u+gl_LocalInvocationIndex);
         return;

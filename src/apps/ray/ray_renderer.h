@@ -1,6 +1,8 @@
 #pragma once
 
 #include "commands.h"
+#include "display_optics.h"
+#include "windscreen.h"
 #include "shader_cache.h"
 #include "spectral_profile.h"
 #include "shader_timing.h"
@@ -27,6 +29,7 @@ namespace distant { struct Surface; }
 #include <QJsonObject>
 #include <QtMath>
 #include <array>
+#include <QVector2D>
 #include <QVector3D>
 #include <QTimer>
 #include <QPointer>
@@ -277,6 +280,13 @@ public:
     std::function<qint64()> movieTime;
     void navigationOverlay(bool on);
     void setMappingRequest(const SpectralRequest& request);
+    void setOptics(DisplayOptics request) {
+        m_opticsProfile = request.profile;
+        m_wetLens = request.wetLens;
+    }
+    bool opticsSupported() const { return drawsSun() && m_land && !m_spectrum.emission() && m_lensBuffer; }
+    void setWindscreen(bool on) { m_windscreen = on; }
+    bool windscreenSupported() const;
     QJsonObject cameraReport() const;
     QByteArray observerReport() const;
     QString renderedView() const;
@@ -345,6 +355,10 @@ private:
         float aperture, focus, exposure;
         bool paused, adapts, centered, walking, flying, journey, cartesian, looking;
         SpectralView spectrum;
+        DisplayOptics optics;
+        bool opticsSupported;
+        WindscreenSample windscreen;
+        int pointerEaseMs;
         uint64_t opticalPieces = 0, groupedTriangles = 0;
         // Independent of the track, astronomical epoch and any anchored waves.
         std::optional<double> windTime;
@@ -747,6 +761,11 @@ private:
     void jumped(); // the camera is somewhere else now, which is no flight
     void describe(stats::Figures& to); // all that is no matter of frames
     bool m_showFigures = false, m_hudSolid = false;
+    QVector2D m_discCentre{};
+    int m_opticsProfile = 0;
+    bool m_wetLens = false;
+    bool m_windscreen = false;
+    float m_liquidContact = 0, m_airSpeed = 0;
     SpectralRequest m_requestedMapping;
     SpectralView m_spectrum; // evaluated for the recorded frame
     SpectralView spectralView() const;
@@ -996,6 +1015,8 @@ public:
     void resumeLook() { m_wantsPointer = true; if (isActive()) holdPointer(true); }
     bool looking() const { return m_wantsPointer; }
     const pointer::Gesture& gesture() const { return m_gesture; }
+    void setPointerEase(std::optional<int> ms) { m_pointerEase = ms; }
+    int pointerEaseMs() const { return m_pointerEase.value_or(m_gesture.controls.easeMs); }
     bool steeredBy(int key) const; // while the picture has the pointer
     // Lets this widget around the window take the mouse and the keys for it.
     // Otherwise the desktop gives the keyboard to the window on a click, and
@@ -1028,6 +1049,14 @@ public:
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
     void setExposure(float stops, bool adapts, bool centered) { m_exposure = stops, m_eyeAdapts = adapts, m_centered = centered; }
+    void setOptics(DisplayOptics request) {
+        m_optics = request;
+        if (m_renderer) m_renderer->setOptics(request);
+    }
+    void setWindscreen(bool on) {
+        m_windscreen = on;
+        if (m_renderer) m_renderer->setWindscreen(on);
+    }
     void setMappingRequest(const SpectralRequest& request) {
         m_mapping = request;
         if (m_renderer) m_renderer->setMappingRequest(request);
@@ -1071,6 +1100,8 @@ private:
     class Surface;
     std::unique_ptr<RayRenderer> makeRenderer();
     RayRenderer* m_renderer = nullptr;
+    DisplayOptics m_optics;
+    bool m_windscreen = false;
     SpectralRequest m_mapping; // session request survives replacing the renderer
     QPointF m_lastMousePos;
     enum class Drag { None, Look, Orbit, Pan, Ground, Grab };
@@ -1089,6 +1120,7 @@ private:
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
     pointer::Gesture m_gesture;
+    std::optional<int> m_pointerEase;
     QPointF m_pressAt;
     std::optional<RayCamera::Vec> m_dragPivot;
     QSet<int> m_walkKeys;

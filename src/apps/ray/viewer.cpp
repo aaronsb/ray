@@ -100,7 +100,10 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
         // Set scene file if specified
         const float spread = settings.dispersion.value_or(scene->physics.dispersion);
         window.setScene(session.path, std::move(scene), start, session.launchRestore);
+        window.setPointerEase(pointerEase);
         window.setMappingRequest(requestedMapping);
+        window.setOptics(requestedOptics);
+        window.setWindscreen(requestedWindscreen);
 
         window.setRefinementBudget(settings.budgetMs);
         window.setExposure(session.exposure(), session.adapts(), session.centered());
@@ -227,6 +230,24 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                 const bool going = to && renderer->goTo(*to, &remark, args[0] == "fly-to", args.size() > 2 && args[2] == "surface");
                 session.remark = QString::fromStdString(remark);
                 return going;
+            }
+            if (args[0] == "optics") {
+                requestedOptics = {int(DisplayOptics::profiles().indexOf(args[1].toString())), args[2].toBool()};
+                window.setOptics(requestedOptics);
+                if (!renderer->opticsSupported()) session.remark = "Optics saved for a supported view.";
+                return true;
+            }
+            if (args[0] == "windscreen") {
+                requestedWindscreen = args[1].toBool();
+                window.setWindscreen(requestedWindscreen);
+                if (requestedWindscreen && !renderer->windscreenSupported())
+                    session.remark = "Windscreen sound unavailable. Request saved for a supported view.";
+                return true;
+            }
+            if (args[0] == "pointer-ease") {
+                pointerEase = args.size() > 1 ? std::optional<int>(args[1].toInt()) : std::nullopt;
+                window.setPointerEase(pointerEase);
+                return true;
             }
             if (args[0] == "keys") {
                 session.remark = commands::keyLine(renderer->here()).trimmed();
