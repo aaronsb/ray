@@ -502,6 +502,8 @@ private:
     std::function<VkPipeline()> pipelineMaker(shaderTiming::Pass pass, VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
+    void recordNotice(const QString& text, bool hold);
+    QElapsedTimer m_openingSurface; // warm the restored walking view before its first receipt
     void releaseScene(RayRenderer* next);
     QTimer m_noticeAgain;
     bool m_toldPreparing = false, m_toldGrowing = false;

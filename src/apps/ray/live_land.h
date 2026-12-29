@@ -138,6 +138,7 @@ struct RayRenderer::LiveLand {
     bool movable() const; // the origin can follow the camera
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
+    bool showingHome() const;
     Vec camera() const; // on the planet, and it may have moved since the last frame
     bool go(const Place& to, std::string* remark, bool ease = false, bool surface = false);
     std::optional<Journey> journey;

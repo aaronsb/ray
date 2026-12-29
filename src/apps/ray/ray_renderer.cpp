@@ -480,8 +480,15 @@ bool RayRenderer::preparing() const {
 // A notice needs no scene shader. During a switch the display pipeline can
 // keep presenting the previous picture, with a short status strip below.
 void RayRenderer::showNotice(const QString& text) {
-    const QSize size = m_window->swapChainImageSize();
     const bool hold = !m_needsImageTransition && m_presentPipeline;
+    recordNotice(text, hold);
+    if (m_presentation) m_presentation->request(hold ? "held" : "loading", 0, m_scenePath);
+    m_window->frameReady();
+    lookAgain();
+}
+
+void RayRenderer::recordNotice(const QString& text, bool hold) {
+    const QSize size = m_window->swapChainImageSize();
     const int strip = hold ? std::min(40, size.height()) : size.height();
     const int top = size.height() - strip;
     std::vector<VkClearRect> marks;
@@ -529,9 +536,6 @@ void RayRenderer::showNotice(const QString& text) {
     const VkClearAttachment ink{VK_IMAGE_ASPECT_COLOR_BIT, 0, {{{.85f, .87f, .9f, 1.f}}}};
     if (!marks.empty()) m_devFuncs->vkCmdClearAttachments(cmd, 1, &ink, uint32_t(marks.size()), marks.data());
     m_devFuncs->vkCmdEndRenderPass(cmd);
-    if (m_presentation) m_presentation->request(hold ? "held" : "loading", 0, m_scenePath);
-    m_window->frameReady();
-    lookAgain();
 }
 
 // Soon, without drawing at full speed beside the compiler.
@@ -987,8 +991,11 @@ void RayRenderer::startNextFrame() {
         if (!token.isEmpty() && !restoreView(token, reason))
             qWarning("Rejected scene command: %s", qPrintable(reason));
     }
+    // Apply the saved pose once. Keep it still while ordinary terrain
+    // updates and GPU submissions prepare the first visible local page.
+    const bool opening = !m_totalFrames || m_openingSurface.isValid();
+    const bool restoring = m_restore.has_value() || m_openingSurface.isValid();
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
-    const bool restoring = m_restore.has_value();
     const bool advance = !restoring && !m_bakeView && m_exportPath.isEmpty();
     if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
         m_meshInstances.clear();
@@ -1027,7 +1034,7 @@ void RayRenderer::startNextFrame() {
     if (advance && m_ground && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
     if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (bodiesShow()) m_bodyShaders.inFlight |= 1u << m_window->currentFrame();
-    if (m_motion.pending()) samplePointer(interval);
+    if (m_motion.pending() && !restoring) samplePointer(interval);
     if (advance && travelling()) m_land->fly(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0.);
     else if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60, now);
     // Compose with this frame's sampled controls before following the focus.
@@ -1120,9 +1127,13 @@ void RayRenderer::startNextFrame() {
         m_frameLog.count("recorded-frame", submitted.frame);
         m_frameLog.count("handoff-ns", FrameLog::monotonicNs());
     }
-    if (m_presentation) m_presentation->request("frame", submitted.frame, m_scenePath, cameraReport());
+    const bool loading = m_openingSurface.isValid();
+    if (m_presentation) {
+        if (loading) m_presentation->request("loading", 0, m_scenePath);
+        else m_presentation->request("frame", submitted.frame, m_scenePath, cameraReport());
+    }
     m_window->frameReady();
-    if (!exporting() && m_window->isExposed() && m_window->isValid() &&
+    if (!loading && !exporting() && m_window->isExposed() && m_window->isValid() &&
         m_window->swapChainImageSize() == submitted.pixels)
         m_submitted = submitted;
     else
@@ -1132,10 +1143,10 @@ void RayRenderer::startNextFrame() {
         m_timeFirstSubmit = false;
         shaderTiming::event("submitted", 0);
     }
-    if (restoring) {
-        m_restore.reset();
+    if (restoring) m_restore.reset();
+    if (restoring && !loading) {
         const bool completed = m_submitted && m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) == VK_SUCCESS;
-        if (m_totalFrames == 1) m_openingView = completed;
+        if (opening) m_openingView = completed;
         else emit static_cast<RayWindow*>(m_window)->viewRestored(completed);
     }
     m_frameLog.step("between"); // until the next frame, in whose line it shows
@@ -1144,7 +1155,11 @@ void RayRenderer::startNextFrame() {
     if (m_frameLog) printf("frame %.2f %.2f %.2f %.2f %.2f %s%s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
                           (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes), m_frameLog.take().c_str());
     m_frameNotes.clear();
-    if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
+    if (loading) {
+        m_window->requestUpdate();
+        return;
+    }
+    if (opening) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
         // Read back only after Qt has submitted the final frame of this stop.
         if (exporting() && !m_readbackQueued) {
@@ -3089,6 +3104,9 @@ void RayRenderer::buildAccelerationStructures() {
 }
 
 void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
+    const bool openingWalk = !m_totalFrames && m_needsImageTransition && !m_capturePending && !m_captureFrames &&
+        m_restore && m_restore->walking && !m_restore->flying && !m_restore->cartesian &&
+        m_ground && m_land && m_land->regions && m_land->vegetated();
     QSize sz = m_window->swapChainImageSize();
 
     if (m_needsImageTransition) {
@@ -3576,6 +3594,19 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
         0, 1, &ready, 0, nullptr, 0, nullptr);
 
+    // Never wait for global convergence. A barred page, a failed
+    // provider or a tight device budget must still allow exploration.
+    if (openingWalk || m_openingSurface.isValid()) {
+        if (!m_land->showingHome()) {
+            if (openingWalk) m_openingSurface.start();
+            if (!m_openingSurface.hasExpired(1500)) {
+                if (m_frameLog) m_frameLog.count("loading", 1);
+                return recordNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."), false);
+            }
+            qWarning("Revealing saved view while local detail is still loading");
+        }
+        m_openingSurface.invalidate();
+    }
     VkClearValue clear[2]{};
     clear[1].depthStencil = {1.f, 0};
     VkRenderPassBeginInfo begin{};

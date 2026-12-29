@@ -717,6 +717,15 @@ Wait for the same `Ray restored view` receipt before accepting the restore.
 The option applies only to the opening scene. Older viewers accept
 `restore-view` over stdin after drawing their initial view.
 
+For a saved walk on streamed terrain with scatter models, Ray keeps the
+loading notice visible while drawing the first frames. The home region
+must enter the draw list with its required small instances. An empty
+region counts as ready. If detail is still missing after 1.5 seconds
+from the first unsuccessful check, Ray logs a warning and reveals the
+progressive view. The receipt confirms the restored pose. Lighting and
+distant regions can still refine. Hidden frames carry `loading 1` in
+the frame log and retain their frame numbers for GPU timing.
+
 When a focus preview ends, a retained Vulkan device can carry the last
 completed adaptive exposure into `scene-view` or the first `restore-view`
 in the next scene. The restore must arrive within the first 120 frames and match

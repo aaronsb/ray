@@ -1299,6 +1299,16 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
 // Whether a kind of tile has more in view than it has slots.
 bool RayRenderer::LiveLand::lacking() const { return store->left(TileStore::Ground) < 0 || store->left(TileStore::Trees) < 0 || store->left(TileStore::Clouds) < 0; }
 
+// A page can be resident before the siblings needed to replace its
+// coarse parent are ready. Test the actual draw set, including empty pages.
+bool RayRenderer::LiveLand::showingHome() const {
+    const auto home = keyOf(Forest, Planet::under(eyeWorld, 0));
+    for (const auto* n : shown[Forest])
+        if (n->key == home)
+            return !n->missingLeaf && (n->plants.size() <= n->trees || n->small >= 0);
+    return false;
+}
+
 // Grass and ferns only show close by.
 void RayRenderer::LiveLand::wantGrass() {
     if (regions) {
