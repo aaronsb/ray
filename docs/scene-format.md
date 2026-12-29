@@ -957,6 +957,7 @@ are fine. Other plants, and the ground itself, stay as they were.
 | `light` | the sun of the scene | A star of its own, as in `(light (toward 1 0 0.2) (strength 385))`: the way from the ball to that star along the axes of the planet, and its light against that of the sun of the scene, both outside the air. Another planet of the same star needs it |
 | `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
 | `sheet` | | One spherical scattering layer with its own depth map and eastward drift |
+| `veil` | | A homogeneous spherical shell with constant optical properties |
 
 Use `whereami` or `view-sample` to inspect the distant spheres in the
 loaded scene. The `distant` object appears when the scene has any spheres.
@@ -981,6 +982,30 @@ texture was accepted, in which case `reliefRange` gives its range in radii.
 For a sphere with its own `light`, `distant.spheres` includes the
 normalized `lightTowardWorld` vector and relative `lightStrength`.
 Spheres inheriting the shared sun omit these fields.
+
+When `ray --forms` lists `veil` under `distant`, a sphere can carry a
+uniform shell. It works with or without a picture or a sheet.
+
+```lisp
+(distant example (at 0 0 60000000) (r 5000000) (color .15 .12 .09)
+  (veil (inner 1.015) (outer 1.025) (depth .12) (albedo .7 .8 .9)))
+```
+
+Both distances are ratios to the sphere radius. The shell starts at
+or above 1 and ends at or below 2. The outer radius must exceed the
+inner radius in single precision. If the sphere has a `sheet`, the
+veil starts at or above the sheet's outer face. Set `depth` to the
+optical depth of one radial crossing, positive and at most 100.
+Each RGB channel of `albedo` gives a scattering fraction from 0 to 1.
+Three zeros give pure absorption. Omit the veil for an empty shell.
+The sphere report lists `veil.innerRatio`, `veil.outerRatio`,
+`veil.depth` and `veil.albedo`.
+
+Ray attenuates light passing through the shell on its way to the sphere
+or sheet and again on the way to the eye. A camera can enter the shell.
+The single-scattering estimate uses isotropic scattering and the sphere's
+shadow. It omits multiple scattering and shadows cast onto the veil by
+sheets and rings. The unresolved point representation omits the veil.
 
 When `ray --forms` lists `sheet` under `distant`, a scene can add a thin
 layer above a ball. The layer also works in a frame with `(ground off)`.

@@ -48,6 +48,9 @@ struct FocusGain {
         if (bool(a.rings) != bool(b.rings) ||
             (a.rings && (ringDigest.isEmpty() || ringDigest != previous.ringDigest ||
                          a.rings->inner != b.rings->inner || a.rings->outer != b.rings->outer))) return false;
+        if (bool(a.veil) != bool(b.veil) ||
+            (a.veil && (a.veil->inner != b.veil->inner || a.veil->outer != b.veil->outer ||
+                        a.veil->depth != b.veil->depth || a.veil->albedo != b.veil->albedo))) return false;
         const auto& p = previous.picture;
         if (bool(a.sheet) != bool(b.sheet)) return false;
         const auto sameMap = [](const Surface::SheetMap& x, const Surface::SheetMap& y) {

@@ -35,8 +35,10 @@ struct Body {
     float repeats = 0, sheetOffset = 0, diagonal = 0;
     float density[4]{1,1,1,1}; // extinction relative to the vertical mean
     float upperPhase = 0, padding[3]{}; // std430 array stride is a multiple of 16
+    float veilTint[3]{}, veilInner = 0;
+    float veilOuter = 0, veilDepth = 0, veilOffset = 0, veilPadding = 0;
 };
-static_assert(sizeof(Body) == 192);
+static_assert(sizeof(Body) == 224);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -121,6 +123,13 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
     const Turned turned = d.rings ? ringsTurned(d.axis, to.toward, d.rings->outer / to.far / eye.pixel) : Turned{d.axis, 1};
     put(turned.flat, b.flat), b.thin = float(turned.thin);
     std::copy(d.color.begin(), d.color.end(), b.color);
+    if (d.veil) {
+        b.veilInner = float(d.veil->inner);
+        b.veilOuter = float(d.veil->outer);
+        b.veilDepth = float(d.veil->depth);
+        b.veilOffset = float(to.far / d.radius - d.veil->outer);
+        std::copy(d.veil->albedo.begin(), d.veil->albedo.end(), b.veilTint);
+    }
     if (d.sheet && sheet && d.sheet->depth > 0) {
         b.sheet = sheet;
         b.sheetRadius = float(d.sheet->ratio);

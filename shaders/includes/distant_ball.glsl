@@ -116,6 +116,12 @@ struct DistantBody {
     float density[4];  // relative extinction, inner quarter first
     float upperPhase;  // same as phase unless the outer half drifts independently
     float padding[3];
+    vec3 veilTint;     // single-scattering albedo of a homogeneous outer shell
+    float veilInner;
+    float veilOuter;
+    float veilDepth;   // radial optical depth
+    float veilOffset;  // far minus veilOuter, subtracted in double precision
+    float veilPadding;
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
@@ -126,6 +132,17 @@ float distantDetail(uint index, float u, float v, float dx, float dy, float pixe
 float sheetLongitude(DistantBody b, vec3 n) {
     float x = dot(n,b.zero), y = dot(n,cross(b.pole,b.zero));
     return (x*x+y*y > 1.e-12 ? atan(y,x) : 0.)-b.phase;
+}
+
+// Sunlight reaching anything below the veil crosses exactly one half.
+// The difference of squared radii avoids subtracting long, near-equal
+// distances for a thin shell. Points on the solid can use the same law.
+float veilAbove(DistantBody b, vec3 p) {
+    vec3 nearest = p-dot(p,b.sun)*b.sun;
+    float impact2 = dot(nearest,nearest);
+    float outer = sqrt(max(0.,b.veilOuter*b.veilOuter-impact2));
+    float inner = sqrt(max(0.,b.veilInner*b.veilInner-impact2));
+    return b.veilDepth*(b.veilOuter+b.veilInner)/max(1.e-12,outer+inner);
 }
 
 // A zero-thickness sheet, with the same slab scattering law as the rings.
@@ -143,6 +160,7 @@ float sheetCrossing(DistantBody b, vec3 n, vec3 ray, float span, float sunWide, 
     float depth = distantSheetDepth(b,n,span);
     vec3 p = n*b.sheetRadius;
     float incoming = distantShade(p,b.sun,sunWide);
+    if (b.veilDepth > 0.) incoming *= exp(-veilAbove(b,p));
     if (lit < 0. && incoming > 0.) incoming *= sheetSun(b,p,span);
     sent = b.tint*(incoming*distantScatter(depth,lit,facing));
     return exp(-depth/max(.001,abs(facing)));
@@ -279,6 +297,42 @@ float bandMean(float a, float b) {
     return exp(-min(a,b))*(delta < .001 ? 1.-.5*delta : (1.-exp(-delta))/delta);
 }
 
+// Inside the shell the light path can leave the material and enter it
+// again. Compute the gap from the chord coordinate, including for a very
+// thin shell at a grazing angle.
+float veilSun(DistantBody b, vec3 p, float gap, float area) {
+    float middle = -dot(p,b.sun);
+    BandChord c = bandChord(middle,gap,area,middle*middle+gap);
+    return b.veilDepth*(c.inbound+c.outbound)/(b.veilOuter-b.veilInner);
+}
+
+// Isotropic single scattering in units of a white Lambert surface at
+// normal incidence (pi / 4 pi). The inner sphere can eclipse the light.
+// The incoming path ignores shadows from other scattering layers.
+float veilCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest,
+                   vec3 ray, float sunWide, OUT(vec3) sent) {
+    const int steps = 4;
+    float width = b.veilOuter-b.veilInner;
+    float area = width*(b.veilOuter+b.veilInner);
+    float travel = inbound ? c.inbound : c.outbound;
+    float step_ = travel/float(steps), depth = b.veilDepth*step_/width;
+    float sign_ = inbound ? -1. : 1.;
+    float start = inbound ? c.full-travel : travel;
+    vec3 p = nearest+(sign_*(c.tip-start))*ray;
+    float before = veilSun(b,p,start*(2.*c.tip-start),area);
+    float light = 0.;
+    for (int i=1; i<=steps; ++i) {
+        float s = inbound ? c.full-float(steps-i)*step_ : float(steps-i)*step_;
+        vec3 next = nearest+(sign_*(c.tip-s))*ray;
+        float after = veilSun(b,next,s*(2.*c.tip-s),area);
+        light += exp(-float(i-1)*depth)*bandMean(before,depth+after)*distantShade(.5*(p+next),b.sun,sunWide);
+        before = after;
+        p = next;
+    }
+    sent = (.25*depth*light)*b.veilTint;
+    return exp(-depth*float(steps));
+}
+
 // For each step, sample extinction at the midpoint and sunlight at both
 // ends. s measures distance inward from the outer edge on either half.
 float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 ray,
@@ -293,6 +347,7 @@ float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 
     vec3 p = nearest+offset*ray;
     float distance_ = max(0.,middle+offset)/b.sheetRadius;
     float before = bandSun(b,p,start*(2.*c.tip-start),pixel*distance_,distance_,1);
+    if (b.veilDepth > 0.) before += veilAbove(b,p);
     for (int i=1; i<=steps; ++i) {
         float s = inbound ? c.full-float(steps-i)*step_ : float(steps-i)*step_;
         offset = sign_*(c.tip-s);
@@ -300,6 +355,7 @@ float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 
         vec3 at = .5*(p+next);
         distance_ = max(0.,middle+offset)/b.sheetRadius;
         float after = bandSun(b,next,s*(2.*c.tip-s),pixel*distance_,distance_,1);
+        if (b.veilDepth > 0.) after += veilAbove(b,next);
         float mid = max(0.,distance_-.5*step_/b.sheetRadius);
         float depth = bandSegment(b,cuts,inbound ? s-step_ : s,step_,normalize(at),pixel*mid,mid,ray,b.thickness);
         light += pass*2.*depth*bandMean(before,depth+after)*distantShade(at,b.sun,sunWide);
@@ -342,12 +398,28 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
         for (int k=0; k<rays; ++k) {
             vec3 ray = rays == 1 ? dir : normalize(dir+((float(k%side_)+.5)*fine-.5)*across+((float(k/side_)+.5)*fine-.5)*down);
             float middle = b.far*dot(b.toward,ray);
-            if (middle <= 0. && (b.thickness > 0. ? b.sheetOffset >= .5*b.thickness : b.far >= b.sheetRadius)) continue;
+            if (middle <= 0. && b.veilOffset >= 0. &&
+                (b.thickness > 0. ? b.sheetOffset >= .5*b.thickness : b.far >= b.sheetRadius)) continue;
             vec3 nearest = middle*ray+eye;
             float past = length(nearest);
             // How wide the pixel is where the ray passes the edge.
             float wide = fine*pixel*sqrt(max(1.e-12,b.far*b.far-min(past*past,1.))), covers = clamp((1.-past)/wide+.5,0.,1.);
             if (middle <= 0.) covers = 0.;
+            // The optional veil encloses every sheet. Composite its near
+            // half before the sheet, and the far half only in the openings.
+            float frontPass = 1., sheetCover = 0.;
+            BandChord veil;
+            if (b.veilDepth > 0.) {
+                float r = b.veilOuter;
+                float gap = -b.veilOffset*(r+b.far);
+                float tip2 = b.far < 2.*r ? middle*middle+gap : (r-past)*(r+past);
+                veil = bandChord(middle,gap,(r-b.veilInner)*(r+b.veilInner),tip2);
+                if (veil.inbound > 0.) {
+                    vec3 sent = vec3(0.,0.,0.);
+                    frontPass = veilCrossing(b,veil,true,nearest,ray,sunWide,sent);
+                    ball = ball+sent;
+                }
+            }
             float through = 1.;
             if (b.thickness > 0.) {
                 float r = b.sheetRadius, h = .5*b.thickness;
@@ -359,35 +431,45 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
                 vec3 sent = vec3(0.,0.,0.);
                 if (c.inbound > 0.) {
                     through = bandCrossing(b,c,true,nearest,ray,middle,fine*pixel,sunWide,sent);
-                    ball = ball+sent;
+                    ball = ball+frontPass*sent;
                 }
                 float backPass = 1.;
                 if (c.outbound > 0. && covers < 1.) {
                     backPass = bandCrossing(b,c,false,nearest,ray,middle,fine*pixel,sunWide,sent);
-                    ball = ball+(1.-covers)*through*sent;
+                    ball = ball+(1.-covers)*frontPass*through*sent;
                 }
-                cover += part*round_*(1.-covers)*(1.-through*backPass);
-            } else if (b.sheet != 0u) {
+                sheetCover = (1.-covers)*(1.-through*backPass);
+            } else if (b.sheet != 0u && past < b.sheetRadius+.5*wide) {
                 float r = b.sheetRadius;
                 float halfChord = sqrt(max(0.,r*r-past*past));
                 float edge = clamp((r-past)/wide+.5,0.,1.);
-                if (edge <= 0.) continue;
                 vec3 sent = vec3(0.,0.,0.);
                 float nearT = middle-halfChord, farT = middle+halfChord;
                 if (nearT > 0.) {
                     vec3 normal = normalize(nearest-halfChord*ray);
                     through = sheetCrossing(b,normal,ray,fine*pixel*nearT/r,sunWide,sent);
-                    ball = ball+edge*sent;
+                    ball = ball+edge*frontPass*sent;
                 }
                 // The opposite side shows beyond the limb, or from inside.
                 float backPass = 1.;
                 if (farT > 0. && covers < 1.) {
                     vec3 normal = normalize(nearest+halfChord*ray);
                     backPass = sheetCrossing(b,normal,ray,fine*pixel*farT/r,sunWide,sent);
-                    ball = ball+(edge-covers)*through*sent;
+                    ball = ball+(edge-covers)*frontPass*through*sent;
                 }
-                cover += part*round_*(edge-covers)*(1.-through*backPass);
+                sheetCover = (edge-covers)*(1.-through*backPass);
             }
+            if (b.veilDepth > 0.) {
+                float open_ = max(0.,(1.-covers)-sheetCover);
+                float backPass = 1.;
+                if (veil.outbound > 0. && open_ > 0.) {
+                    vec3 sent = vec3(0.,0.,0.);
+                    backPass = veilCrossing(b,veil,false,nearest,ray,sunWide,sent);
+                    ball = ball+open_*frontPass*sent;
+                }
+                sheetCover += open_*(1.-frontPass*backPass);
+            }
+            cover += part*round_*sheetCover;
             if (covers <= 0.) continue;
             float in_ = sqrt(max(0.,1.-past*past)), far = middle-in_;
             cover += part*round_*covers;
@@ -395,7 +477,8 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             vec3 n = normalize(nearest-in_*ray);
             float incidence = dot(n,sun);
             if (incidence <= 0.) continue;
-            float lit = through;
+            float lit = through*frontPass;
+            if (b.veilDepth > 0.) lit *= exp(-veilAbove(b,n));
             if (b.thickness > 0.) {
                 float r = b.sheetRadius, h = .5*b.thickness;
                 lit *= exp(-bandSun(b,n,((r-1.)+h)*(r+1.+h),fine*pixel*far/r,far/r,b.detail == 0u ? 1 : 8));

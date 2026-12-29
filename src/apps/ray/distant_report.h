@@ -77,6 +77,11 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
             sphere["lightTowardWorld"] = xyz(b.light->toward);
             sphere["lightStrength"] = b.light->strength;
         }
+        if (b.veil) {
+            const auto& v = *b.veil;
+            sphere["veil"] = QJsonObject{{"innerRatio",v.inner},{"outerRatio",v.outer},
+                                         {"depth",v.depth},{"albedo",xyz(v.albedo)}};
+        }
         if (b.sheet) {
             const auto& s = *b.sheet;
             QJsonObject sheet{{"status","unloaded"},{"radiusRatio",s.ratio},{"depth",s.depth},

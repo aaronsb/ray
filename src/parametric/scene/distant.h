@@ -51,13 +51,22 @@ struct Distant {
         double upperPhase(double seconds) const { return std::remainder(upperDrift.value_or(drift) * seconds, 2 * M_PI); }
     };
     std::optional<Sheet> sheet;
+    // Homogeneous outer layer, with inner and outer distances in body radii.
+    struct Veil {
+        double inner = 1, outer = 1, depth = 0;
+        Vec albedo{};
+    };
+    std::optional<Veil> veil;
     double reach() const {
-        return std::max(rings ? rings->outer : radius, sheet ? radius * (sheet->ratio + .5 * sheet->thickness) : radius);
+        return std::max({radius, rings ? rings->outer : 0.,
+                         sheet ? radius * (sheet->ratio + .5 * sheet->thickness) : 0.,
+                         veil ? radius * veil->outer : 0.});
     }
+    bool hasVolume() const { return veil || (sheet && sheet->thickness > 0); }
     // A finite layer can lie inside the usual camera margin. Stay clear
     // of the solid and the renderer's 1.000001 visibility cutoff.
     double cameraLimit() const {
-        return radius * (sheet && sheet->thickness > 0 ? 1.000002 : 1.001);
+        return radius * (hasVolume() ? 1.000002 : 1.001);
     }
 
     // The way from its middle to the place where longitude and latitude are 0.

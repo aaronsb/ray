@@ -236,7 +236,7 @@ void RayRenderer::zoom(float delta) {
         const auto target = m_camera.worldTarget();
         for (const auto& b : m_distant->bodies) {
             if (distant::away(b.at,target).far >= b.radius) continue;
-            if (!b.sheet || b.sheet->thickness == 0) return m_camera.zoom(delta,float(1.02*b.radius));
+            if (!b.hasVolume()) return m_camera.zoom(delta,float(1.02*b.radius));
             // Scale the gap above the solid. Scaling distance to the
             // target can skip the entire layer in a single wheel step.
             const auto range = distant::zoomRange(b,target,m_camera.worldForward());

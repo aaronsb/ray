@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3) [(upper-drift radians-per-second)]] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (veil (inner ratio) (outer ratio) (depth n) (albedo r g b)), (sheet file (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3) [(upper-drift radians-per-second)]] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1215,6 +1215,20 @@ public:
             else if (key == "color") {
                 const auto c = numbers(p, 3, 0, 1);
                 d.color = {float(c[0]), float(c[1]), float(c[2])};
+            } else if (key == "veil") {
+                auto& veil = d.veil.emplace();
+                std::set<std::string> fields;
+                for (size_t j = 1; j < p.size(); ++j) {
+                    const auto part = read(p[j], fields, "veil");
+                    if (part == "inner") veil.inner = numbers(p[j], 1, 1, 2)[0];
+                    else if (part == "outer") veil.outer = numbers(p[j], 1, 1, 2)[0];
+                    else if (part == "depth") veil.depth = numbers(p[j], 1, 0, 100)[0];
+                    else if (part == "albedo") veil.albedo = numbers(p[j], 3, 0, 1);
+                    else refuse(p[j], "veil takes inner, outer, depth and albedo");
+                }
+                if (fields.size() != 4) refuse(p, "veil needs inner, outer, depth and albedo");
+                if (float(veil.inner) >= float(veil.outer)) refuse(p, "veil edges must be distinct in single precision, inner before outer");
+                if (float(veil.depth) <= 0) refuse(p, "veil depth must be positive in single precision");
             } else if (key == "sheet") {
                 auto& sheet = d.sheet.emplace();
                 if (p.size() < 2 || !p[1].isSymbol()) refuse(p, "sheet needs a picture file");
@@ -1286,6 +1300,11 @@ public:
         }
         if (!seen.count("at") || !seen.count("r")) refuse(expr, "distant " + d.name + " needs a place and a radius, such as (at 384400000 0 0) (r 1737400)");
         if (d.rings && !(d.rings->inner >= d.radius && d.rings->outer > d.rings->inner)) refuse(expr, "rings begin outside of the ball, and their outer edge is further out than the inner one");
+        if (d.veil && d.sheet) {
+            const double half = .5 * d.sheet->thickness;
+            if (d.veil->inner < d.sheet->ratio + half || float(d.veil->inner) < float(d.sheet->ratio) + float(half))
+                refuse(expr, "veil must lie outside the sheet");
+        }
         data_.distant.push_back(std::move(d));
     }
 

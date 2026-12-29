@@ -246,6 +246,15 @@ static void followFocus() {
     refuse([](auto& v) {v.sphere.sheet->repeats *= 2;});
     refuse([](auto& v) {v.sphere.sheet->upperDrift = 0.;});
     refuse([](auto& v) {v.picture.detail.digest = "changed";});
+    old.sphere.veil = Distant::Veil{1.2,1.3,.5,{1,.5,0}};
+    check(!view.accepts(old),"adding an optical veil resets exposure",0);
+    view.sphere.veil = old.sphere.veil;
+    check(view.accepts(old),"unchanged veil",0);
+    refuse([](auto& v) {v.sphere.veil.reset();});
+    refuse([](auto& v) {v.sphere.veil->depth *= 2;});
+    refuse([](auto& v) {v.sphere.veil->inner += .01;});
+    refuse([](auto& v) {v.sphere.veil->outer += .01;});
+    refuse([](auto& v) {v.sphere.veil->albedo[1] = .6;});
     EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
     check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&
@@ -443,11 +452,56 @@ int main(int count, char** argument) {
         g = upload(0,0);
         check(g.sheet == 0 && probe(center).first.y > .99,"unloaded sheet leaves the sphere intact",0);
 
+        // Blue scatters once in the veil. At normal incidence integrating
+        // exp(-2*tau)/4 from 0 to .4 gives the blue excess over green.
+        const auto chord = [](double r, double impact) {return std::sqrt(std::max(0.,r*r-impact*impact));};
+        body.veil = Distant::Veil{1.3,1.4,.4,{0,0,1}};
+        g = upload(0,0);
+        const auto haze = probe(center).first;
+        check(std::abs(haze.y-std::exp(-.8)) < 1e-6 &&
+              std::abs(haze.z-haze.y-.125*(1-std::exp(-.8))) < 1e-6,"sun and eye cross the veil",haze.z);
+        g.sun = {.8,0,.6};
+        const double slant = 4*(chord(1.4,.8)-chord(1.3,.8));
+        check(std::abs(probe(center).first.y-.6*std::exp(-.4-slant)) < 1e-6,
+              "oblique incident light crosses the curved layer",slant);
+        g.sun = {0,0,-1};
+        check(probe(center).first.z == 0,"sphere shields the veil at night",0);
+        for (double thickness : {0.,.02}) {
+            body.sheet->thickness = thickness;
+            g = upload(1,0);
+            const auto combined = probe(center).first;
+            check(std::abs(combined.x-std::exp(-.8)) < 1e-5 && std::abs(combined.y-std::exp(-1.8)) < 1e-5,
+                  "both incident and returning sheet light cross the veil",combined.x);
+            for (double impact : {1.1,1.26,1.33,1.405}) {
+                const double x = impact/4;
+                const auto [color,pass] = probe({x,0,-std::sqrt(1-x*x)});
+                const double veilPath = 8*(chord(1.4,impact)-chord(1.3,impact));
+                const double sheetPath = thickness > 0 ? (chord(1.21,impact)-chord(1.19,impact))/thickness
+                                       : impact < 1.2 ? 1.2/chord(1.2,impact) : 0;
+                check(std::abs(pass-std::exp(-veilPath-sheetPath)) < 2e-5 && (color.z > 0) == (impact < 1.4),
+                      "layered transmission and scatter beyond the solid limb",pass);
+            }
+        }
+        eye.at = {0,0,1.35};
+        eye.forward = {0,0,1};
+        g = upload(0,0);
+        check(g.reach > 4,"veil remains visible facing away from the sphere",g.reach);
+        const auto outward = probe({0,0,1});
+        check(std::abs(probe(center).first.y-std::exp(-.6)) < 1e-6 &&
+              std::abs(outward.second-std::exp(-.2)) < 1e-6 && outward.first.z > 0,
+              "inward and outward paths starting halfway into a veil",outward.second);
+        eye.at = {0,0,1.1};
+        g = upload(0,0);
+        check(std::abs(probe({0,0,1}).second-std::exp(-.4)) < 1e-6,
+              "looking outward across the entire veil",g.veilOffset);
+        eye.at = {0,0,4};
+        eye.forward = {0,0,-1};
+        body.veil.reset();
+
         // Compare the same shader with exact Beer paths through uniform
         // material. Red scatters, green sees only the lit white surface.
         body.sheet->thickness = .02;
         g = upload(1,0);
-        const auto chord = [](double r, double impact) {return std::sqrt(std::max(0.,r*r-impact*impact));};
         for (double impact : {1.1,1.189,1.195,1.205,1.211}) {
             const double x = impact/4;
             const auto [color,pass] = probe({x,0,-std::sqrt(1-x*x)});
@@ -999,6 +1053,26 @@ int main(int count, char** argument) {
         check(upright.zero() == z, "without a turn longitude 0 lies as on the planet", upright.zero()[2]);
         const std::string body = "(distant a (at 1000000000 0 0) (r 1000000)";
         {
+            const auto start = "(planet (seed 1) (ground off))" + body;
+            const std::string veil = "(veil (inner 1.1) (outer 1.25) (depth .4) (albedo .25 .5 1))";
+            const std::string sheet = "(sheet \"b.png\" (depth .1) (drift 0) (albedo 1 0 0) ";
+            parametric::SceneData scene;
+            const bool valid = parametric::SceneLoader::loadString(start+veil+sheet+"(radius 1.1)))",scene,base);
+            check(valid && scene.distant[0].veil && scene.distant[0].reach() == 1250000,
+                  "tangent sheet and outer veil expand the visible radius",0);
+            const auto info = distant::report(scene.distant,{})["spheres"][0]["veil"].toObject();
+            check(info["depth"] == .4 && info["innerRatio"] == 1.1 && info["outerRatio"] == 1.25 &&
+                  info["albedo"].toArray() == QJsonArray{.25,.5,1},"applied veil report",0);
+            check(refused(start+"(veil (inner 1) (outer 1.2) (depth .1)))",base,"veil needs"),"missing albedo",0);
+            check(refused(start+"(veil (inner 1) (outer 1.00000001) (depth .1) (albedo 1 0 0)))",
+                          base,"veil edges"),"collapsed veil",0);
+            check(refused(start+"(veil (inner 1) (outer 1.2) (depth 0) (albedo 1 0 0)))",
+                          base,"veil depth"),"empty veil",0);
+            check(refused(start+veil+sheet+"(radius 1.11)))",base,"veil must lie outside") &&
+                  refused(start+sheet+"(radius 1.099) (thickness .01))"+veil+")",base,"veil must lie outside"),
+                  "overlap with sheet or band refused in either order",0);
+        }
+        {
             const std::string start = "(planet (seed 1) (ground off))" + body + " (sheet \"b.png\" ";
             const std::string fields = "(radius 1.03) (depth 2) (drift -.1) (albedo .25 .5 1)";
             parametric::SceneData scene;
@@ -1166,6 +1240,7 @@ int main(int count, char** argument) {
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
         bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool veilForm = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -1176,6 +1251,10 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "veil") {
+                    veilForm = true;
+                    continue;
+                }
                 if (name == "distant" && part == "sheet-shear") {
                     sheetShear = true;
                     continue;
@@ -1300,6 +1379,7 @@ int main(int count, char** argument) {
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
         check(sheetBand && sheetDetail && sheetProfile && sheetShear, "distant sheet thickness, detail, profile and shear",0);
+        check(veilForm,"ray --forms advertises distant veil",0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);
