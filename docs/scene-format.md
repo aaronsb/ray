@@ -1054,6 +1054,27 @@ The horizontal map and detail filter still use the full geometric
 footprint. The radial integral is exact for constant lateral depth.
 Lighting within a step and scattering still use the approximation above.
 
+When `distant` lists `sheet-shear`, a finite band with a profile can
+also specify a second drift rate.
+
+```lisp
+(sheet "layer.png" (radius 1.0001) (thickness .00004)
+  (profile .05 .2 .35 .4) (depth 2)
+  (drift .00003) (upper-drift 0) (albedo .9 .92 .96))
+```
+
+Here the lower two quarters move east and the upper two stay fixed
+relative to the ball. Both rates use signed radians per second in
+[−1, 1]. Omit `upper-drift` to move all four quarters together.
+Each phase comes from its rate times the applied epoch. The sheet
+report adds `upperDriftRadPerSec` and `upperPhaseRad` (wrapped to ±π)
+only when the upper rate is supplied.
+
+A step spanning both halves uses the same midpoint and footprint for
+each phase. Ray weights the two map samples by the optical path in
+their respective quarters, for both viewing and lighting. Each half
+carries its own copy of the same pattern, including any detail tile.
+
 With `sheet-detail` in the same capability list, a finite band can
 include `(detail "tile.png" 4096)`. Supply an even number from 2 to
 16,384. The tile wraps that many times around the equator and half as

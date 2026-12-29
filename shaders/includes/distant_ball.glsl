@@ -114,6 +114,8 @@ struct DistantBody {
     float sheetOffset; // far minus sheetRadius, subtracted in double precision
     float diagonal;    // projected frame diagonal at unit distance
     float density[4];  // relative extinction, inner quarter first
+    float upperPhase;  // same as phase unless the outer half drifts independently
+    float padding[3];
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
@@ -219,7 +221,7 @@ float bandCut(float tip, float diameter, float inset) {
     return inside <= 0. ? tip : area/(tip+sqrt(inside));
 }
 vec3 bandCuts(DistantBody b, float tip) {
-    if (b.density[0] == 1. && b.density[1] == 1. && b.density[2] == 1. && b.density[3] == 1.)
+    if (b.phase == b.upperPhase && b.density[0] == 1. && b.density[1] == 1. && b.density[2] == 1. && b.density[3] == 1.)
         return vec3(0.,0.,0.);
     float d = 2.*b.sheetRadius+b.thickness;
     return vec3(bandCut(tip,d,.25*b.thickness),bandCut(tip,d,.5*b.thickness),bandCut(tip,d,.75*b.thickness));
@@ -227,11 +229,24 @@ vec3 bandCuts(DistantBody b, float tip) {
 
 // Integrate the radial profile exactly within a horizontal texture sample.
 // The physical footprint still uses the full segment, even across a gap.
-float bandLength(DistantBody b, vec3 cuts, float start, float width) {
+float bandSegment(DistantBody b, vec3 cuts, float start, float width, vec3 n, float span,
+                  float distance_, vec3 direction, float unit) {
     float x = clamp(cuts.x-start,0.,width);
     float y = clamp(cuts.y-start,0.,width);
     float z = clamp(cuts.z-start,0.,width);
-    return x*b.density[3]+(y-x)*b.density[2]+(z-y)*b.density[1]+(width-z)*b.density[0];
+    float upper = x*b.density[3]+(y-x)*b.density[2];
+    // Merge equal phases in the original summation order. Most segments
+    // use just one lookup even with distinct phases.
+    bool together = b.phase == b.upperPhase;
+    float lower = (together ? upper : 0.)+(z-y)*b.density[1]+(width-z)*b.density[0];
+    vec3 path = (width/b.sheetRadius)*direction;
+    float depth = 0.;
+    if (lower > 0.) depth = (lower/unit)*bandDepth(b,n,span,distance_,path);
+    if (!together && upper > 0.) {
+        b.phase = b.upperPhase;
+        depth += (upper/unit)*bandDepth(b,n,span,distance_,path);
+    }
+    return depth;
 }
 
 // Optical depth from the surface or a scatterer out to the light.
@@ -244,13 +259,13 @@ float bandSun(DistantBody b, vec3 p, float gap, float span, float distance_, int
     float depth = 0.;
     if (c.inbound > 0.) {
         vec3 n = normalize(p+.5*c.inbound*b.sun);
-        depth = bandLength(b,cuts,c.full-c.inbound,c.inbound)*bandDepth(b,n,span,distance_,(c.inbound/b.sheetRadius)*b.sun);
+        depth = bandSegment(b,cuts,c.full-c.inbound,c.inbound,n,span,distance_,b.sun,1.);
     }
     if (c.outbound > 0.) {
         float step_ = c.outbound/float(samples);
         for (int i=0; i<samples; ++i) {
             vec3 n = normalize(p+(middle+c.tip-(float(i)+.5)*step_)*b.sun);
-            depth += bandLength(b,cuts,float(i)*step_,step_)*bandDepth(b,n,span,distance_,(step_/b.sheetRadius)*b.sun);
+            depth += bandSegment(b,cuts,float(i)*step_,step_,n,span,distance_,b.sun,1.);
         }
     }
     return depth/b.thickness;
@@ -286,8 +301,7 @@ float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 
         distance_ = max(0.,middle+offset)/b.sheetRadius;
         float after = bandSun(b,next,s*(2.*c.tip-s),pixel*distance_,distance_,1);
         float mid = max(0.,distance_-.5*step_/b.sheetRadius);
-        float weighted = bandLength(b,cuts,inbound ? s-step_ : s,step_);
-        float depth = (weighted/b.thickness)*bandDepth(b,normalize(at),pixel*mid,mid,(step_/b.sheetRadius)*ray);
+        float depth = bandSegment(b,cuts,inbound ? s-step_ : s,step_,normalize(at),pixel*mid,mid,ray,b.thickness);
         light += pass*2.*depth*bandMean(before,depth+after)*distantShade(at,b.sun,sunWide);
         pass *= exp(-depth);
         p = next;

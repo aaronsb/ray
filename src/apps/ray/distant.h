@@ -34,8 +34,9 @@ struct Body {
     uint32_t detail = 0;
     float repeats = 0, sheetOffset = 0, diagonal = 0;
     float density[4]{1,1,1,1}; // extinction relative to the vertical mean
+    float upperPhase = 0, padding[3]{}; // std430 array stride is a multiple of 16
 };
-static_assert(sizeof(Body) == 176);
+static_assert(sizeof(Body) == 192);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -137,6 +138,7 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
         }
         b.depth = float(d.sheet->depth);
         b.phase = float(d.sheet->phase(seconds));
+        b.upperPhase = float(d.sheet->upperPhase(seconds));
         std::copy(d.sheet->albedo.begin(), d.sheet->albedo.end(), b.tint);
     }
     const double chord = 2 * std::sin(std::min(pi, angle + 4 * eye.pixel) / 2);

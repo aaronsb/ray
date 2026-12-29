@@ -244,6 +244,7 @@ static void followFocus() {
     old.picture.detail = view.picture.detail = {12,64,64,"tile"};
     check(view.accepts(old),"unchanged repeating detail",0);
     refuse([](auto& v) {v.sphere.sheet->repeats *= 2;});
+    refuse([](auto& v) {v.sphere.sheet->upperDrift = 0.;});
     refuse([](auto& v) {v.picture.detail.digest = "changed";});
     EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
@@ -478,6 +479,39 @@ int main(int count, char** argument) {
         g.sun = {.8,0,.6};
         check(std::abs(probe(center).first.y-.6*std::exp(-.5-optical(.8,1.19,.02,1.21))) < 2e-6,
               "oblique surface shadow integrates the same fractions",probe(center).first.y);
+
+        // Opposite rates put a patch on only one half of the column.
+        // The view takes four steps and the oblique shadow just one.
+        body.sheet->upperDrift = -.01;
+        const double lower = optical(.8,1.19,.02,1.2);
+        const double upper = optical(.8,1.19,.02,1.21)-lower;
+        for (double seconds : {40.,-40.,40.}) {
+            g = upload(2,seconds);
+            const auto normal = probe(center).first;
+            const double share = seconds > 0 ? .9 : .1;
+            check(std::abs(normal.y-std::exp(-share)) < 2e-6 && std::abs(normal.x-1) < 2e-6,
+                  "view, scatter and shadow follow the same drifting half on rewind",normal.y);
+            g.sun = {.8,0,.6};
+            const double expected = .6*std::exp(-.5*share-(seconds > 0 ? upper : lower));
+            check(std::abs(probe(center).first.y-expected) < 2e-6,
+                  "one oblique light sample spans both phases",probe(center).first.y);
+        }
+        g = upload(2,200);
+        for (double impact : {1.189,1.198,1.202}) {
+            const double x = impact/4;
+            const double expected = std::exp(-2*(optical(impact,1.19,.02,1.21)-optical(impact,1.19,.02,1.2)));
+            const double pass = probe({x,0,-std::sqrt(1-x*x)}).second;
+            check(std::abs(pass-expected) < 2e-5,"only outer material visible on both grazing halves",pass);
+        }
+        g = upload(2,1e12);
+        check(std::abs(g.upperPhase-std::remainder(-1e10,2*M_PI)) < 1e-6,
+              "wrap the independent epoch before narrowing",g.upperPhase);
+        body.sheet->fractions = std::array<double,4>{.25,.25,.25,.25};
+        body.sheet->upperDrift = 0.;
+        g = upload(2,-40);
+        check(std::abs(probe(center).first.y-std::exp(-.5)) < 2e-6,
+              "stationary outer half of a uniform profile",probe(center).first.y);
+        body.sheet->upperDrift.reset();
         body.sheet->fractions.reset();
         g = upload(2,0);
         g.sun = {.8,0,.6};
@@ -508,6 +542,13 @@ int main(int count, char** argument) {
                   std::abs(pass-std::exp(tau-.5)) < 1e-5 && std::isfinite(up.x),
                   "eye inside a thin profiled band, including the empty layer",pass);
         }
+        body.sheet->upperDrift = -.01;
+        eye.at[2] = base+.5*h;
+        g = upload(2,40);
+        check(std::abs(probe({0,0,1}).second-std::exp(-.45)) < 1e-5 &&
+              std::abs(probe(center).first.y-std::exp(-.45)) < 1e-5,
+              "an eye at the interface sees clear material below and a shadow from above",probe(center).first.y);
+        body.sheet->upperDrift.reset();
         body.sheet->fractions.reset();
         for (int i=-10; i<=110; ++i) {
             const double eyeRadius = base+h*i/100., fraction = std::clamp(i/100.,0.,1.);
@@ -546,6 +587,14 @@ int main(int count, char** argument) {
         check(g.detail == 3 && std::abs(probe(center).first.y-std::exp(-2.)) < 1e-5,
               "uniform detail modulates both view and shadow",probe(center).first.y);
         const double period = 2*M_PI/body.sheet->repeats;
+        body.sheet->fractions = fractions;
+        body.sheet->upperDrift = -.01;
+        g = upload(1,.25*period/body.sheet->drift,4);
+        check(std::abs(probe(center).first.y-std::exp(-1.8)) < 1e-5,
+              "opposite detail strips in view and surface shadow",probe(center).first.y);
+        body.sheet->upperDrift.reset();
+        body.sheet->fractions.reset();
+        g = upload(1,0,3);
         const auto depthAt = [&](glsl::vec3 n, double tiles) {
             return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0});
         };
@@ -985,6 +1034,23 @@ int main(int count, char** argument) {
                   refused(band+"(profile -.1 .2 .3 .6)))",base,"out of its range") &&
                   refused(start+fields+"(profile 0 0 0 1)))",base,"needs positive thickness"),
                   "only finite bands support four normalized fractions",0);
+            const auto single = distant::report(layered.distant,{map},false,5)["spheres"][0]["sheet"].toObject();
+            check(!single.contains("upperDriftRadPerSec") && !single.contains("upperPhaseRad"),
+                  "a profile alone retains the single drift report",0);
+            for (double rate : {0.,.2}) {
+                parametric::SceneData shear;
+                const auto text = band+"(upper-drift "+std::to_string(rate)+")(profile 0 .2 .3 .5)))";
+                check(parametric::SceneLoader::loadString(text,shear,base),"load optional upper drift",rate);
+                const auto report = distant::report(shear.distant,{map},false,-50)["spheres"][0]["sheet"].toObject();
+                check(report["driftRadPerSec"] == -.1 && report["phaseRad"] == std::remainder(5.,2*M_PI) &&
+                      report["upperDriftRadPerSec"] == rate && report["upperPhaseRad"] == std::remainder(-50*rate,2*M_PI),
+                      "two applied phases including explicit zero",rate);
+            }
+            check(refused(band+"(upper-drift 0)))",base,"needs a profile") &&
+                  refused(start+fields+"(profile 0 0 0 1)(upper-drift .1)))",base,"needs positive thickness") &&
+                  refused(band+"(profile 0 0 0 1)(upper-drift -1.01)))",base,"out of its range") &&
+                  refused(band+"(profile 0 0 0 1)(upper-drift 0)(upper-drift 0)))",base,"two of upper-drift"),
+                  "upper drift requires a finite profile and a single valid rate",0);
             parametric::SceneData tiled;
             check(parametric::SceneLoader::loadString(band+"(detail a.png 16384)))",tiled,base) &&
                   tiled.distant[0].sheet->repeats == 16384,"load an even count of detail repeats",0);
@@ -1099,7 +1165,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool sheetBand = false, sheetDetail = false, sheetProfile = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -1110,6 +1176,10 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "sheet-shear") {
+                    sheetShear = true;
+                    continue;
+                }
                 if (name == "distant" && part == "sheet-profile") {
                     sheetProfile = true;
                     continue;
@@ -1229,7 +1299,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
-        check(sheetBand && sheetDetail && sheetProfile, "distant sheet thickness, detail and profile",0);
+        check(sheetBand && sheetDetail && sheetProfile && sheetShear, "distant sheet thickness, detail, profile and shear",0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);

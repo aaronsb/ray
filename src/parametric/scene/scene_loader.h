@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3)] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(profile f0 f1 f2 f3) [(upper-drift radians-per-second)]] [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1243,12 +1243,14 @@ public:
                     }
                     else if (part == "depth") sheet.depth = numbers(p[j], 1, 0, 100)[0];
                     else if (part == "drift") sheet.drift = numbers(p[j], 1, -1, 1)[0];
+                    else if (part == "upper-drift") sheet.upperDrift = numbers(p[j], 1, -1, 1)[0];
                     else if (part == "albedo") sheet.albedo = numbers(p[j], 3, 0, 1);
-                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional thickness, profile and detail");
+                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional thickness, profile, upper-drift and detail");
                 }
-                if (fields.size() != 4 + fields.count("thickness") + fields.count("detail") + fields.count("profile"))
+                if (!fields.count("radius") || !fields.count("depth") || !fields.count("drift") || !fields.count("albedo"))
                     refuse(p, "sheet needs radius, depth, drift and albedo");
                 if (sheet.fractions && !sheet.thickness) refuse(p, "sheet profile needs positive thickness");
+                if (sheet.upperDrift && !sheet.fractions) refuse(p, "sheet upper-drift needs a profile");
                 if (sheet.repeats && !sheet.thickness) refuse(p, "sheet detail needs positive thickness");
                 if (float(sheet.ratio) <= 1) refuse(p, "sheet radius must exceed the ball radius");
                 if (sheet.thickness > 0) {

@@ -46,7 +46,9 @@ struct Distant {
         std::string detail;
         int repeats = 0; // around the equator
         std::optional<std::array<double,4>> fractions; // radial optical depth, inner quarter first
+        std::optional<double> upperDrift; // outer two quarters, in radians per second
         double phase(double seconds) const { return std::remainder(drift * seconds, 2 * M_PI); }
+        double upperPhase(double seconds) const { return std::remainder(upperDrift.value_or(drift) * seconds, 2 * M_PI); }
     };
     std::optional<Sheet> sheet;
     double reach() const {
