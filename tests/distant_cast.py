@@ -37,19 +37,46 @@ def capture(folder, name, distance, up=.6):
     focal = 24 * distance / 150
     # A lower roof receives the mesh shadow across part of its top.
     roof = '(shape (box (at 28 28 -24) (half 16 5 9)) chalk)' if name == "roof" else ''
+    def sample(x, y, z, radius=2):
+        # Project an interior point with the actual aspect ratio. Ground is
+        # around 24 m here. Stay clear of both the silhouette and penumbra.
+        depth = distance - .8*(y-25) - .6*z
+        scale = image.height * focal / (24 * depth)
+        u = round(image.width/2 + scale*x)
+        v = round(image.height/2 - scale*(.6*(y-25) - .8*z))
+        r = max(1, round(radius*scale))
+        assert r <= u < image.width-r and r <= v < image.height-r
+        return ImageStat.Stat(image.crop((u-r, v-r, u+r+1, v+r+1))).median
+
+    if name == "moving":
+        casters = """(track slide (key 0 -24) (key 2 24) (key 4 -24))
+(shape (box (at 0 35 $slide) (half 7 14 9)) chalk)"""
+    else:
+        casters = """(instance block (at 0 35 -24) chalk)
+(shape (box (at 0 35 24) (half 7 14 9)) chalk)"""
     scene.write_text(f"""(include "{Path('scenes/planet/bare.inc').resolve()}")
 (planet (seed 1) (height-map "{folder / 'dry.map'}" unit) (air 0) (cover 0) (bare .6 .6 .6))
 (sun (toward -1 0 {up}) (color 1 0 0) (intensity .6) (ambient 0) (radius .27))
 (directional (toward 1 0 .6) (color 0 0 1) (intensity .6) (shadow on))
 (material chalk (type diffuse) (rgb .75 .75 .75))
 (obj-mesh block "block.obj")
-(instance block (at 0 35 -24) chalk)
-(shape (box (at 0 35 24) (half 7 14 9)) chalk)
+{casters}
 {roof}
 (render (focal-length {focal}))
 (camera (at 0 {25 + .8*distance} {.6*distance}) (target 0 25 0))
 """)
     with Viewer(scene) as viewer:
+        if name == "moving":
+            # The same two patches swap roles and return. The secondary
+            # light independently confirms that the blocker actually moved.
+            rows = {}
+            for step, moment in (("start", 0), ("across", 2), ("back", 0)):
+                viewer.send("seek-tracks", moment)
+                image = viewer.image(folder / f"moving-{step}.png")
+                z = 24 if moment else -24
+                rows[step] = {"east": sample(21, 24, z, 1), "west": sample(-21, 24, z),
+                              "vacated": sample(21, 24, -z, 1), "gap": sample(21, 24, 0)}
+            return rows
         image = viewer.image(folder / f"{name}.png")
 
         def samples():
@@ -68,17 +95,6 @@ def capture(folder, name, distance, up=.6):
         assert camera["frame"] == "world" and camera["pixels"] == list(image.size)
         assert math.dist(camera["position"], (0, -.6*distance, radius+25+.8*distance)) < .1
         assert math.dist(camera["forward"], (0, .6, -.8)) < .001
-
-    def sample(x, y, z, radius=2):
-        # Project an interior point with the actual aspect ratio. Ground is
-        # around 24 m here. Stay clear of both the silhouette and penumbra.
-        depth = distance - .8*(y-25) - .6*z
-        scale = image.height * focal / (24 * depth)
-        u = round(image.width/2 + scale*x)
-        v = round(image.height/2 - scale*(.6*(y-25) - .8*z))
-        r = max(1, round(radius*scale))
-        assert r <= u < image.width-r and r <= v < image.height-r
-        return ImageStat.Stat(image.crop((u-r, v-r, u+r+1, v+r+1))).median
 
     # At steep incidence the shadow only extends five metres past the
     # caster. A terrain-only horizon test sees the entire plain as sunlit.
@@ -100,9 +116,18 @@ def check(folder, baseline):
     views = {name: capture(folder, name, distance) for name, distance in (("near", 100), ("far", 2400))}
     views["high"] = capture(folder, "high", 2400, 5)
     views["roof"] = capture(folder, "roof", 2400)
+    views["moving"] = capture(folder, "moving", 2400)
     (folder / "samples.json").write_text(json.dumps(views, indent=2))
     for name, rows in views.items():
         print(name, rows)
+        if name == "moving":
+            for step, row in rows.items():
+                red, _, blue = row["gap"]
+                assert min(red, blue) > 40 and row["west"][2] < .5*blue, (step, row)
+                assert row["east"][2] > .65*blue and row["west"][0] > .65*red, (step, row)
+                if not baseline:
+                    assert row["east"][0] < .5*red and row["vacated"][0] > .65*red, (step, row)
+            continue
         if name == "roof":
             assert rows["exposed"][0] > 50 and rows["covered"][0] < .5*rows["exposed"][0], rows
             continue

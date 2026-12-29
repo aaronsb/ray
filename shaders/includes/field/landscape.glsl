@@ -300,6 +300,7 @@ float sunShareNow(vec3 p, vec3 sun) {
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
 bool moves(uint moved) { return sinceMove(pc.fieldFrame,moved) < lampFollows; }
 uint sunSlot(uint key, vec3 sun, uint late, uint moved, uint keep, out uint tag, out uvec2 rays) {
+    key ^= floatBitsToUint(cam.prevCamUp.w);
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
     uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
@@ -396,7 +397,7 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     }
     float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
     guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));
-    return bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius))*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
 
 // The share of the sun for a surface that a camera ray met. A cell in the

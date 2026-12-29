@@ -16,7 +16,12 @@ namespace forest_density {
 // ground holds the points of the tile in rows, as many as in a column. Its area
 // is shared out like that of the leaves, since the cells here are turned against
 // the tile, and at its edges hold less ground than others.
-inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands) {
+inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands, bool surveyed = false) {
+    // Surveyed stands already sum the leaf area of their plots. Compensate
+    // for the display opacity fit when projecting them into either light map.
+    // Legacy stands have a different area convention and keep their old fit.
+    constexpr float standOpacity = .47f;
+    splats.shadowAreaScale = stands && surveyed ? 1.f / standOpacity : 1.f;
     const QVector3D u = QVector3D::crossProduct(up, std::abs(up.x()) < .7f ? QVector3D(1, 0, 0) : QVector3D(0, 0, 1)).normalized(), v = QVector3D::crossProduct(u, up);
     const auto& finest = splats.levels[0];
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
@@ -78,7 +83,7 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
             // has no gaps, so it takes fewer leaves to cover as much ground.
             // Fitted to the trees that grow in eight places of the planet.
             over *= .956f, lift = .691f + .605f * std::log(std::max(.5f, over) / 10);
-            s.area *= .47f;
+            s.area *= standOpacity;
         }
         s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + lift + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
         s.spread = 2;

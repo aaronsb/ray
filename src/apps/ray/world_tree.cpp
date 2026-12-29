@@ -455,7 +455,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                 for (uint32_t i = 0; i < s.level.count; ++i) {
                     const auto& g = group->splats[s.level.first + i];
                     const float foot = (g.at[0] * s.v.x() + g.at[1] * s.v.y() + g.at[2] * s.v.z() + s.bv - head.v) / head.cell;
-                    if (foot > first - support / head.cell && foot < last + support / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, 1);
+                    if (foot > first - support / head.cell && foot < last + support / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, group->shadowAreaScale);
                 }
             }
             for (const auto& rec : standing) {

@@ -2361,6 +2361,10 @@ void sampleLight(uint i) {
             // Close splats already include scene geometry in their sun rays.
             if (sunny && sunKnown > 0. && length(piece-pc.camPos) > 250. &&
                 sceneCasters() && sceneBlocks(piece,sunward)) sunKnown = 0.;
+            // Moving bodies are absent from both the stored rays and the maps.
+            // Attenuate the final estimate once, including the crown fallback.
+            if (bodies && sunny && sunKnown > 0.)
+                sunKnown *= bodyShare(piece,sunward,T_MAX,tan(pc.sunAngularRadius));
             lampKey = i | 1u;
             lampSplat = true;
             float across = sqrt(max(max(placed.cov[0][0],placed.cov[1][1]),placed.cov[2][2]))*float(pc.height)/(cam.prevCamPos.w*length(pc.camPos-placed.p));

@@ -4,6 +4,7 @@
 #include "forest_density.h"
 #include "canopy_survey.h"
 #include <QElapsedTimer>
+#include <QFile>
 #include <QVulkanFunctions>
 #include <algorithm>
 #include <cmath>
@@ -435,7 +436,7 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
     n.splats.build(pieces, packNormal);
     // Low, solid scatter shares page storage with stands, but has no crown.
     if (n.kind == Forest && !(regions && planet->scatter()->bareStream))
-        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
+        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2, bool(regions));
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -2188,7 +2189,11 @@ bool RayRenderer::LiveLand::tryWideMaps(WorldTree& tree, void*& data) {
     if (vk->vkMapMemory(dev, tree.shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS) {
         if (r.createDirectBuffer(staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, spare, spareMemory)) {
             void* mapped = nullptr;
-            if (vk->vkMapMemory(dev, spareMemory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
+            // Exercise rollback with both real buffers bound and the display already mapped.
+            const auto refuse = qEnvironmentVariable("RAY_TEST_REFUSE_WIDE_MAP");
+            if (!refuse.isEmpty() && QFile::exists(refuse))
+                printf("land shadow simulated staging map refusal\n");
+            else if (vk->vkMapMemory(dev, spareMemory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
                 spareMap = static_cast<char*>(mapped);
                 return true;
             }

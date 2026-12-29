@@ -1,4 +1,5 @@
 #include "canopy_survey.h"
+#include "forest_density.h"
 #include <set>
 
 
@@ -25,6 +26,27 @@ int main() {
         return canopy_survey::reduce(plots,bed,sea,{0},crowns,sketches,pieces);
     };
     if (reduce(0) != 32*32*6) return 1;
+    // Check every hierarchy choice available to either shadow map. Six
+    // trees with 3 m² of leaf each occupy a 16 m plot on both pages.
+    const auto checkArea = [&](bool surveyed) {
+        SplatLevels page;
+        auto copy = pieces;
+        page.build(copy, packNormal);
+        std::vector<QVector3D> ground;
+        for (const auto& p : bed.point) ground.emplace_back(p[0],p[1],p[2]);
+        const bool grouped = bed.tile.level > 2;
+        forest_density::crowns(page, ground, {0,1,0}, grouped, surveyed);
+        for (const auto& level : page.levels) {
+            double area = 0;
+            for (uint32_t i = 0; i < level.count; ++i) area += page.splats[level.first+i].area;
+            const double plotsAcross = bed.tile.size()/16;
+            const double display = area / (plotsAcross*plotsAcross*18);
+            if (std::abs(display - (grouped ? .47 : 1.)) > 1e-5) return false;
+            if (std::abs(display*page.shadowAreaScale - (surveyed ? 1. : display)) > 1e-5) return false;
+        }
+        return !page.levels.empty();
+    };
+    if (!checkArea(true) || !checkArea(false)) return 20;
     const auto original = pieces.at(7);
     std::set<std::pair<int,int>> locations;
     std::array<int,1024> counts{};
@@ -40,8 +62,11 @@ int main() {
     if (locations.count({100,200})) return 10; // adjacent copies shift inside their plots
     if (reduce(1) || !pieces.empty()) return 4;
     bed.tile.level = 3;
+    for (auto& p : bed.point) p[0]*=2, p[2]*=2;
     if (reduce(0) != 32*32) return 5;
     for (const auto& p : pieces.at(7)) if (p.area != 6*3*4) return 6;
+    if (!checkArea(true) || !checkArea(false)) return 21;
+    for (auto& p : bed.point) p[0]*=.5f, p[2]*=.5f;
     // A slender mesh with distinct lower and upper material groups.
     // The two parts must not add roots, move the next plant, or add area.
     crowns[0] = {10.,{0,4,0},{.02,9,.02}};

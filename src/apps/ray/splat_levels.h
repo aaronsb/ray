@@ -43,6 +43,7 @@ struct SplatLevels {
     std::vector<Splat> splats;
     std::vector<Level> levels;
     uint32_t opticalPieces = 0, groupedTriangles = 0;
+    float shadowAreaScale = 1; // CPU light maps can use a different projected area from the display
 
     struct Piece {
         QVector3D at;

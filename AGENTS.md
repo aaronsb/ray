@@ -54,7 +54,11 @@ the startup event stream for the decision and both page counts in flight.
 On a Vulkan display run `python3 tests/distant_cast.py OUTPUT` with Pillow
 in a new evidence folder. Check the mesh, solid, lit tops, gap and lower
 roof at both low and steep incidence where applicable. Preserve the second
-light and the standalone Cornell reference.
+light and the standalone Cornell reference. Check the moving solid on
+both legs. Use `tests/crown_receiver.py OUTPUT` for grouped crowns and
+`tests/shade_refusal.py OUTPUT` to check local shadow recovery during
+resize and scene replacement. Use separate empty output directories.
+A simulated staging failure exercises rollback without exhausting VRAM.
 
 For surface inspection run the region_cache and region_worker tests.
 Check explicit whereami and site-sample near a page boundary. Automatic

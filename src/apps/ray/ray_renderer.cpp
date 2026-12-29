@@ -557,6 +557,10 @@ void RayRenderer::mark(VkCommandBuffer cmd, const char* ended) {
 }
 
 void RayRenderer::initSwapChainResources() {
+    if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) {
+        const auto size = m_window->swapChainImageSize();
+        printf("Vulkan swapchain %d x %d\n", size.width(), size.height());
+    }
     const bool retainedImage = m_storageImage != VK_NULL_HANDLE;
     createStorageImage();
     createDescriptorSet();
@@ -1498,6 +1502,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     }
     if (shapes) {
         const auto& before = m_csgScene;
+        bool moved = false;
         std::vector<char> glows(before.primitiveCount());
         for (const auto& node : before.nodes())
             if (node.type == uint32_t(parametric::CSGNodeType::Primitive))
@@ -1505,9 +1510,13 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         for (size_t i = 0; i < glows.size(); ++i) {
             if (!memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) &&
                 !memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))) continue;
-            anything = true;
+            moved = anything = true;
             if (!glows[i]) onlyLights = false;
         }
+        // Cached sun and lamp tests include these solids. Change their key
+        // without filling the entire landscape ray buffer on every step.
+        // A unit step would reuse the previous key of an adjacent splat.
+        if (moved && m_worldTree) m_worldTree->shapeRevision += 0x9e3779b9u;
     }
     if (shapes) {
         m_csgScene = std::move(frame.csg);
@@ -3333,6 +3342,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         hist.changes = m_field.changes;
         memcpy(&hist.changes.origin[3], &m_field.lightFrame, sizeof(uint32_t));
         hist.up[3] = float(m_forgot);
+        if (m_worldTree) memcpy(&hist.prevUp[3], &m_worldTree->shapeRevision, sizeof(uint32_t));
         hist.source = m_physics ? m_physics->scene().sourcePrimitive : UINT32_MAX;
         if (m_physics) {
             const auto& s = m_physics->scene();

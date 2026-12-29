@@ -21,6 +21,7 @@ struct RayRenderer::WorldTree {
     static constexpr uint32_t sunBudget = 1 << 19; // rays at once
     static constexpr VkDeviceSize sunBytes = 16 + (1 << 24) * 4ull + sunBudget * 32ull;
     bool sunStale = true;
+    uint32_t shapeRevision = 0; // tracked solids can move without rebuilding the meshes
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through
     std::vector<char> left;              // instances that no ray needs now, or empty
