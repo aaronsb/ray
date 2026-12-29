@@ -961,9 +961,11 @@ are fine. Other plants, and the ground itself, stay as they were.
 
 Use `whereami` or `view-sample` to inspect the distant spheres in the
 loaded scene. The `distant` object appears when the scene has any spheres.
-`count` covers all of them. `spheres` lists up to 16, the explicit focus
-first and then the others in scene order. This reports loaded inputs,
-including objects outside the field of view. Per-frame logs omit this list.
+`count` covers all of them. Normally `spheres` lists up to 16, the explicit
+focus first and then the others in scene order. A live [surface preview](scene-controls.md#preview-directional-lights-at-another-time)
+with `epoch-spheres` includes the complete set. The report covers loaded
+inputs, including objects outside the field of view. Per-frame movie logs
+omit this list.
 
 Each sphere has an `id`, world `center`, `radius`, unit `axis` and eastward
 `turnDeg`. Coordinates and radii use scene units. An explicit `focus` adds
@@ -982,6 +984,14 @@ texture was accepted, in which case `reliefRange` gives its range in radii.
 For a sphere with its own `light`, `distant.spheres` includes the
 normalized `lightTowardWorld` vector and relative `lightStrength`.
 Spheres inheriting the shared sun omit these fields.
+
+#### Optical depth maps
+
+A distant sphere accepts a uniform outer `veil` and one mapped `sheet`.
+Both are optional. The scene supplies the optical inputs. Ray samples
+them for the eye and for light reaching the sphere. A sheet can represent
+a supplied cloud layer. It does not create local terrain weather or
+calculate how much ice or gas is present.
 
 When `ray --forms` lists `veil` under `distant`, a sphere can carry a
 uniform shell. It works with or without a picture or a sheet.
@@ -1160,15 +1170,29 @@ It also fades to 1 as the cosine of latitude falls from 0.1 to zero.
 Ray allocates all base maps before detail tiles. If a tile cannot load,
 the base layer keeps its original depth.
 
+The [regional cloud comparison](https://github.com/splativerse/splativerse/blob/main/docs/reference/milestone-6.md#regional-clouds-in-ray)
+shows how 16-bit depth reduced visible contours in one supplied map. A
+1024 × 512 base map with mip levels costs about 1.33 MiB in R16 and
+0.33 MiB in BC4. Higher precision leaves the number of samples along a
+ray unchanged. Close views through a finite band at a shallow angle can
+still show streaks.
+
 The sphere's `sheet` report gives `radiusRatio`, `depth`, `driftRadPerSec`,
 `phaseRad` (wrapped to ±π) and `albedo`. A finite band also reports
 `thicknessRatio`. A `loaded` status includes the same dimensions and
 decoded digest as a picture. Only a sheet requesting 16 bits reports
 `precision` with value 16. Its `rgbaSha256` still covers the decoded
-RGBA8 rows before unpacking. An `unloaded` sheet leaves
-the underlying ball visible. A requested tile adds `sheet.detail` with
+RGBA8 rows before unpacking. A loaded sheet with zero depth has
+no optical effect. An `unloaded` sheet leaves the underlying ball visible. A requested tile adds `sheet.detail` with
 `repeats`, its own `status` and, when loaded, `width`, `height` and
 `rgbaSha256`.
+
+To check a time change, compare `sheet.phaseRad` (or `sheet.flow.phaseRad`
+for the shared map) with `sheet.rgbaSha256` and `precision`. A [live preview](scene-controls.md#preview-a-rotating-focus)
+can move the pattern while reusing the same texture. To change the
+underlying map, load a new scene.
+
+#### Surface relief
 
 A distant surface can also supply relief. A PNG with the text key
 `radiusHeightRange` uses RGB for colour and straight alpha for a linear
@@ -1183,7 +1207,15 @@ The sphere still sets coverage, the horizon, ring shadows and collision
 bounds. Unresolved points use the mean colour. If the scalar image exceeds
 the texture budget, the colour image still works.
 
-The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. Their centres stay fixed. An attached camera can [follow a rotating focus](scene-controls.md#preview-a-rotating-focus) in a groundless scene. Distant bodies cast no shadow on the planet or on each other. Mirrors and glass do not show them, and neither does a camera whose lens has an `aperture`.
+#### Visibility and motion
+
+Ray draws the local planet, clouds and air in front of distant spheres
+regardless of distance. A surface preview can move their centres with
+[`epoch-spheres`](scene-controls.md#preview-directional-lights-at-another-time).
+In a groundless scene an attached camera can [follow a rotating focus](scene-controls.md#preview-a-rotating-focus)
+while the centres stay fixed. Distant bodies cast no shadow on the planet
+or on each other. Mirrors, glass and cameras with a nonzero `aperture`
+omit distant bodies.
 
 `far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:
 
@@ -1364,12 +1396,17 @@ The editor, viewer and screenshot path share the same renderer.
 Use `(epoch -42.125)` to sample a fixed instant in seconds relative to
 the scene's time origin. The optional declaration accepts one finite
 decimal in the inclusive range −10¹² to 10¹². An explicit zero selects
-the origin. The instant stays fixed until another scene loads.
+the origin. The instant stays fixed during ordinary camera motion and
+animation playback. A host can request a [preview at another time](scene-controls.md#preview-directional-lights-at-another-time)
+in compatible scenes. During preview, `sceneEpochSeconds` retains the
+loaded instant, `epochSeconds` gives the applied instant and `epochScope`
+identifies the preview. A new scene resolves changes to the assets.
 
 Camera and terrain reports include `epochSeconds` only when the scene
 declares it. An applied [shoreline wind](landforms.md#shoreline-fetch)
-holds its waves at that instant. Camera tracks, physics, clouds and
-lakes keep their own clocks. In a rendered camera report, `timeSeconds`
+holds its waves at that instant. [Distant sheets](#optical-depth-maps)
+also use the epoch for drift. Camera tracks, physics, local terrain
+clouds and lakes keep their own clocks. In a rendered camera report, `timeSeconds`
 still refers to the animation track.
 
 Use `terrain.primaryTowardWorld` to check the applied primary direction

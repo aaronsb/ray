@@ -34,7 +34,8 @@ The [architecture guide](architecture.md) maps these features to code.
 | Collision geometry | Explicit bounds, an opted-in floor or [invisible boxes](physics.md#manipulating-bodies). Decorative CSG alone cannot catch a falling body. | [Outdoor dispenser](../scenes/physics/gumballs-outdoors.scene) |
 | Pendulum | A constrained bob with damping and a visual chain. Individual chain links have no independent simulation. | [Tour](../scenes/physics/pendant-tour.scene) |
 | Editor | Source tabs, dependency and relationship trees, checks, preview, commands and live controls. A new preview resets the simulation. | [Controls](scene-controls.md) |
-| Capture | PNG capture from a visible Vulkan viewer. The CLI can wait for a frame count. Animated scenes use elapsed time, so captures can differ between machines. | [Run and capture](../README.md#run-and-capture) |
+| Capture | PNG screenshots omit overlays. MP4 records the visible window with a separate camera log. Repeated movie frames can share a source sample. | [Run and capture](../README.md#run-and-capture) · [Movie timing](spatial-controls.md#navigation-overlay-and-movie-capture) |
+| Time | Authored tracks, physics and the session clock advance separately. A live epoch preview reuses the loaded assets. | [Commands and time](spatial-controls.md#commands-and-time) |
 
 ## Landscapes
 
@@ -42,7 +43,9 @@ A landscape is a scene of 32 or more mesh instances without physics or caustics,
 
 | Feature | Current behavior and limits | Example |
 | --- | --- | --- |
-| Planet | Ground, forest and clouds from a seed, on a ball with the size and air of the Earth, which are fixed. There is no ocean, lake, river or puddle, and no climate. Physics and meshes moved by tracks are refused. | [Planet](../scenes/planet/planet.scene), [tour to 400 km](../scenes/planet/tour.scene) |
+| Planet | Earth-sized by default. Dry height maps in vacuum and continuous liquid seas support a [specified radius](scene-format.md#dry-terrain-from-a-height-map). Scenes can set air density or provide a [clear gas column](scene-format.md#clear-gas-columns). The general `physics` form is unavailable on planets. | [Planet](../scenes/planet/planet.scene) · [Local solid](scene-format.md#a-mobile-solid-on-a-planet) |
+| Water | Seas can be liquid or frozen. Scenes can place lakes. Lake reflections use the current picture and assume a view from above. | [Continents](../scenes/planet/continents.scene) · [Lake](../scenes/planet/lake.scene) |
+| Distant spheres | One mapped scattering layer and an optional uniform outer veil per sphere. Finite bands support a radial profile, drift and repeating detail. At grazing angles streaks can remain. | [Optical depth maps](scene-format.md#optical-depth-maps) |
 | Splat levels | Plants change from triangles to ever fewer Gaussians with distance, without a fade. The middle of the picture keeps more detail. Mirrors and glass show triangles only, so distant trees are missing there. | [Ridge](../scenes/planet/ridge.scene), [spheres](../scenes/planet/spheres.scene) |
 | Landscape light | Cached rays to the sun nearby, maps of the shadows of plants, hills and clouds further away. Light from tree to tree and slope to slope is estimated. | [Forest](../scenes/planet/forest.scene), [snow at noon](../scenes/planet/noon.scene) |
 | Lamps | Up to 4,096 sources with light in lumens, beams and shadows. Those close together merge with distance. Lit ground gives light back, trees do not. Lamps light clouds from below, and leave the haze dark. Needs `haze` on the sun. | [Town](../scenes/planet/town.scene), [village](../scenes/planet/village.scene) |

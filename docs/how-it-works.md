@@ -154,7 +154,7 @@ This way has limits of its own. Writing one long run is fast, so a tile is finis
 
 Other things take other ways:
 
-- **A staging copy** brings textures in at the start, with their mip levels and compressed as BC7 or BC4, and, in each frame, the list of plants with their levels. The [light memory](how-light-gathers.md#lamps-that-move) of moving lamps goes back and forth between both memories this way.
+- **A staging copy** brings in textures and their mip levels at startup. Ray uses BC7 for colour, BC4 for ordinary masks and R16 for [16-bit optical depth](scene-format.md#optical-depth-maps). Each frame also brings in the list of plants and their levels. The [light memory](how-light-gathers.md#lamps-that-move) of moving lamps goes back and forth between both memories this way.
 - **Inside the commands** travel small things that change often: the camera, the lamps and the places of things that moved. Vulkan allows up to 64 KiB for one such update, and Ray strings several together.
 - **Corners and triangles** of meshes are in memory that the processor can write and that need not lie on the card. On the card used here this is system memory. The hardware does not need them to search, because its ray trees hold what it takes. Ray looks them up for the triangles that a ray has met.
 - **What the card makes itself** never leaves it: patches, cells, sun rays, depth and all pictures. Only a few counts come back.

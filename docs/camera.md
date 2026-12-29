@@ -27,7 +27,7 @@ flowchart LR
     Camera --> Readout[Optional window overlay]
 ```
 
-The route advances at most 0.1 seconds per frame, so the time left is camera time. An overloaded or hidden window may take longer. The path lifts above the surface and samples local terrain during low flight. It does not plan around individual trees or guarantee collision avoidance. The HUD and F2 statistics share a display pass. The HUD alone does not enable performance counters. Files saved from the framebuffer omit both. Use `hud translucent` to restore the lighter background.
+The route advances at most 0.1 seconds per frame, so the time left is camera time. An overloaded or hidden window may take longer. The path lifts above the surface and samples local terrain during low flight. It does not plan around individual trees or guarantee collision avoidance. The HUD and F2 statistics share a display pass. The HUD alone does not enable performance counters. PNG screenshots omit both. [Window recordings](spatial-controls.md#navigation-overlay-and-movie-capture) include both when visible. Use `hud translucent` to restore the lighter background.
 
 ## Find a moon in the picture
 

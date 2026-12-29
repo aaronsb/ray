@@ -4,6 +4,8 @@
 
 Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics. It powers [Splativerse](https://github.com/splativerse/splativerse) and can also [run scenes independently](docs/architecture.md#engine-and-application).
 
+[Run a standalone scene](#quick-start) · [Build for Splativerse](#build-for-splativerse) · [Fly and inspect a view](docs/spatial-controls.md) · [Read the scene format](docs/scene-format.md)
+
 Grab the diamond in the pendant scene, let it swing, and watch the patterns of light move across the floor. Ray stores indirect light on surfaces and tracks fine caustics in a separate photon map. [How Ray draws a frame](docs/how-it-works.md) follows a single image through the renderer.
 
 The [light field guide](docs/light-field.md) explains how Ray [reuses camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal and [traces light back to a lamp](docs/light-field.md#can-the-wall-see-the-lamp) through glass. The [dragon example](docs/dragon.md#why-the-floor-can-also-lose-detail) shows how sampling inside a triangle can recover a patch of sunlight that all three corners missed.
@@ -15,17 +17,23 @@ The [light field guide](docs/light-field.md) explains how Ray [reuses camera pat
 ## Quick start
 
 Build from the repository root. You need a C++17 compiler, CMake 3.20 or newer,
-Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
-CMake fetches Jolt Physics 5.7.0 once, checks its checksum and builds it. Set `JOLT_SOURCE` to a folder with its sources to build without a network.
+Qt 6 Core, Gui, Widgets and Network, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
+CMake fetches Jolt Physics 5.7.0 once, checks its checksum and builds it.
+For a local copy, pass `-DJOLT_SOURCE=/path/to/JoltPhysics` at configure time.
 The renderer needs a graphical session and a Vulkan device with ray queries,
 acceleration structures, deferred host operations and buffer device addresses.
 The shader target is Vulkan 1.2.
 
 ```sh
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --target ray scenecheck --parallel
+./build/scenecheck scenes/physics/pendant.scene
 ./build/ray --scene scenes/physics/pendant.scene --inspect
 ```
+
+`scenecheck` validates the file without a display. To skip the editor,
+open the same scene with `./build/ray --view --scene scenes/physics/pendant.scene`.
+These commands work with Ray alone.
 
 The first time a scene of a new kind is shown, the driver may compile shaders for a minute or two. The window shows a clock. Ray [saves compatible pipelines](docs/shader-startup.md) for subsequent launches.
 
@@ -42,6 +50,33 @@ Press **Ctrl+D** to hide or show **Developer controls**.
 Running `./build/ray` opens the gumball dispenser in the editor. **Space**
 drops a batch. **Ctrl+P** finds a scene. **Ctrl+B** previews changes from the
 open tabs. **Ctrl+Shift+B** checks them without restarting the scene.
+
+## Build for Splativerse
+
+For the full application, follow the [sibling build and first flight](https://github.com/splativerse/splativerse/blob/main/docs/tutorials/meadow-to-moon.md#build-the-siblings).
+For Ray's part, install Python 3 with NumPy before configuring and keep
+`scenes/planet` writable. From this repository, run
+
+```sh
+cmake -S . -B build
+cmake --build build --target ray planet_models wind_fetch --parallel 8
+./build/ray --forms
+./build/wind_fetch --forms
+```
+
+`planet_models` generates the plant and town assets. `wind_fetch` is a
+separate [CPU terrain probe](tools/README.md#terrain-measurement) for
+built-in terrain. Building just `ray` can leave a working viewer without
+the probe needed for surface queries. The launcher looks beside the
+selected Ray executable unless `SPLATIVERSE_TERRAIN_PROBE` names another
+probe. Check its `ray.terrain` output for `point`, `footprint` and
+`footprints` before running a surface survey.
+
+From the application checkout, run `./splat 190`. Use
+[the session controls](docs/spatial-controls.md#commands-and-time)
+to inspect the camera, preview time and record the flight. Ray draws
+[optical layers](docs/scene-format.md#optical-depth-maps) from the supplied
+maps and parameters. The provider chooses where material is present.
 
 ## Pick an experiment
 
@@ -132,7 +167,11 @@ sweep…** to capture the far side of the objects and include the sky.
 
 ## Check a change
 
+Build the default targets to include tests. For the planet examples,
+use the Python and NumPy setup [above](#build-for-splativerse).
+
 ```sh
+cmake --build build --parallel
 ./build/scenecheck scenes/physics/pendant.scene --dump
 ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
@@ -146,7 +185,7 @@ python3 tests/wide_splats.py
 python3 tests/textures.py
 ```
 
-The first two commands work without a visible window. Install `spirv-val`
+The build, scene check and CTest suite work without a visible window. Install `spirv-val`
 before configuring to include shader validation in CTest. The Python checks
 use a Vulkan display with validation enabled. The image checks also need Pillow.
 They start in this folder and test `build/ray`, or the program that `RAY_BIN` names.
@@ -171,6 +210,8 @@ Set `QT_FORCE_STDERR_LOGGING=1` when you run Ray with `--debug` and capture its 
 | See how rays and Gaussian splats share lighting work | [Illustrated explainer](docs/rays-and-splats.md) · [PDF](docs/rays-and-splats.pdf) |
 | Explore the renderer through full-size captures | [Scene gallery](docs/gallery.md) |
 | Navigate the editor, run a capture or drive Ray over stdin | [Workspace and controls](docs/scene-controls.md) |
+| Pilot the camera, pick a moon or record an overlay | [Flight and HUD](docs/camera.md) · [Inspection and recording](docs/spatial-controls.md) |
+| Supply a distant atmosphere, moving sheet or two wind speeds | [Optical depth maps](docs/scene-format.md#optical-depth-maps) · [Clock previews](docs/scene-controls.md#preview-a-rotating-focus) |
 | Fly around a planet, and learn how Ray makes it | [Planet](docs/planet.md) |
 | Write geometry, lights, cameras, expressions and tracks | [Scene format](docs/scene-format.md) |
 | Build a library of finishes and procedural patterns | [Materials](docs/materials.md) |
@@ -188,5 +229,3 @@ The program includes [Jolt Physics](LICENSES/JoltPhysics.txt), also under the MI
 
 See the [asset notes](scenes/assets/README.md) for the sources of the XYZ RGB
 Dragon and Martin Newell’s Utah teapot. The dragon has separate usage terms.
-
-[Camera flight and the optional HUD](docs/camera.md)

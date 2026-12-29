@@ -1,5 +1,56 @@
 # Inspecting a view
 
+## Commands and time
+
+In the standalone viewer, open the command line with the grave accent
+key or use the [terminal prompt](scene-controls.md#the-terminal). In a
+Splativerse session, the viewer and host terminal share a command line.
+Use the `ray` prefix there for renderer commands.
+
+| Goal | Standalone Ray | Splativerse session |
+| --- | --- | --- |
+| Show the camera and guides | `hud maximum` or **F11** to cycle | `ray hud maximum` |
+| Show pose and movie timecode | `overlay navigation on` | `ray overlay navigation on` |
+| Inspect the live camera | `whereami` | `ray whereami` |
+| Pause moving bodies or authored tracks | `pause` or `pause-tracks` in a compatible scene | `ray pause` or `ray pause-tracks` |
+| Choose a physical instant | Load a scene with [an explicit epoch](scene-format.md#scene-epoch) | `clock set 0` or `clock step +10m` |
+
+For example, in a [connected session](../README.md#build-for-splativerse)
+on system 190, enter each line separately. Wait for the surface to load
+after travel or a time change. Watch the light move for a few seconds
+before pausing.
+
+```text
+go p12 orbit
+clock set 0
+ray overlay standpoint on
+clock speed 3600
+clock play
+clock pause
+ray whereami
+```
+
+Here one elapsed second advances the requested time by an hour. A negative
+rate reverses it. `clock set 0` selects the physical origin. `clock reset`
+restores authored lighting. The session owns these commands. Moving the
+camera, running animation tracks and recording video each have their
+own timing.
+
+During playback, check `epochScope` and `epochSeconds` in the camera
+report. A [surface preview](scene-controls.md#preview-directional-lights-at-another-time)
+can update lights, anchored waves and, with matching support, the star
+field and distant spheres.
+
+In a supported groundless orbit, enter `clock frame focus` at a paused
+physical instant before playing. The camera [follows the focus](scene-controls.md#preview-a-rotating-focus)
+as its orientation and light change. Sheet drift uses the applied time
+while the loaded depth maps stay fixed. Use `clock pause` and wait for a
+new scene and restored camera before comparing regenerated maps or
+travelling. Use `clock frame world` to detach while paused. For unsupported
+playback, use paused steps. See the [Navigator clock guide](https://github.com/splativerse/navigator/blob/main/line/README.md#inspect-a-physical-instant).
+
+## Inspect frame timing
+
 The title reports **render fps** over half-second intervals. It counts
 rendered frames per elapsed second. A brief pause followed by quick
 frames still counts toward the elapsed time. An ellipsis means there
@@ -42,6 +93,8 @@ test feeds a timed tap, reversal and stop through the input queues with
 and without easing. It varies frame and event rates and moves the camera
 frame on a separate synthetic clock, including pause and reverse.
 Check the presentation probe separately for visible latency.
+
+## Select and orbit a body
 
 In a Splativerse session, try `go giant moons` in the `kinds` system.
 Use `ray hud maximum` to see the paths. Press Esc to release mouse look,
@@ -101,8 +154,12 @@ HUD visibility. Saved images stay clean.
 
 ![At longitude 179.9 east, night hatching stops at the limb](media/guide-standpoint.png)
 
-The supplier can put a JSON file next to a scene. For `p12.scene` its name
-is `p12.scene.standpoint.json`. Each path contains longitude and latitude
+Standpoint needs a planet with ground and a companion JSON file.
+For `p12.scene` its name is `p12.scene.standpoint.json`. Include at
+least one path with two or more points or a valid region raster.
+A list of lights alone cannot enable the overlay.
+
+Each path contains longitude and latitude
 pairs in degrees, east and north positive. Each light points toward a star in
 the same geographic frame. The sphere has north along +Y and the prime
 meridian on +Z. The shader reconstructs each camera ray from the lens and
@@ -122,9 +179,12 @@ diagonal strokes to the display. The clean frame retains its original
 materials. Navigator supplies its dark palette independently of the
 desktop theme, so changing a window preference preserves scene identity.
 
-The overlay uses a reference sphere and a snapshot of up to eight lights.
-It ignores local relief, buildings, clouds and eclipses. A space portrait
-or a studio scene has no mapped ground. The command reports that limitation.
+The overlay projects paths and regions onto a reference sphere. Its
+hatching shows night for up to eight supplied lights. During a surface
+preview, one or two ordered light slots follow the applied directions
+when their count matches the scene. Other layouts keep the directions
+in the file. The overlay ignores relief, buildings, clouds and eclipses.
+Use the rendered image to inspect a cloud shadow.
 
 ## Inspect nearby ground
 
@@ -199,9 +259,11 @@ visibility and cast shade. This diagnostic adds no GPU readback.
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,
 horizontal field of view and timecode. A surface view includes roll.
-The clock starts at activation and follows the playback timeline during
-recording. `overlay navigation off` removes it. `hud off` hides all the
-guides, including this one.
+The timer starts at activation and shows movie time during recording.
+Use `epochSeconds` in the camera report for the physical instant.
+Enabling either overlay with the HUD off selects the minimal readout.
+`overlay navigation off` removes just the navigation layer. `hud off`
+hides the guides together. **F2** toggles performance figures separately.
 
 With a visible view, use `record NAME`, `record status` and `record stop`.
 Choose a short name with letters, digits, underscores or hyphens. Ray

@@ -9,6 +9,10 @@ Run these commands from the repository root.
 ./build/ray --scene scenes/optics/glass-sphere.scene --frames 128 --screenshot ring.png
 ```
 
+Use [flight and HUD](camera.md) for camera shortcuts and
+[commands and time](spatial-controls.md#commands-and-time) for the difference
+between Ray's own prompt and a connected Splativerse session.
+
 ## Choose how to launch
 
 | Option | Effect |
@@ -68,7 +72,7 @@ A line of the log starts with `stats`, then keys and values take turns, such as 
 
 **F2** or `stats` writes the most important figures into the upper right corner of the window, also in full screen and without a terminal. **F2** again takes them away, and `stats on` and `stats off` do one or the other. They stay when the scene changes.
 
-They come four times a second. The frame rate, the longest frame and the times on the GPU are those of the last second, so they can differ a little from the terminal, which has what came since its last figures. A dash means that there is no value at the moment. The letters are 10 pixels high with their spacing. They grow in whole steps with the scale of the desktop, so they have twice the size at 200 %, and in a window of 2,000 lines or more they do at any scale. In a low window the last groups are left out. The figures are drawn on the window only. Saved pictures, captures and exports do not have them.
+They come four times a second. The frame rate, the longest frame and the times on the GPU are those of the last second, so they can differ a little from the terminal, which has what came since its last figures. A dash means that there is no value at the moment. The letters are 10 pixels high with their spacing. They grow in whole steps with the scale of the desktop, so they have twice the size at 200 %, and in a window of 2,000 lines or more they do at any scale. In a low window the last groups are left out. The figures are drawn on the window only. PNG screenshots and Gaussian exports omit them. [Window recordings](spatial-controls.md#navigation-overlay-and-movie-capture) include the visible figures.
 
 ## Preview the root scene
 
@@ -687,7 +691,7 @@ applied epoch, including reverse steps. Check `sheet.phaseRad` alongside
 the sphere's `turnDeg` to distinguish drift from rotation. A stale request, unmatched
 datum, invalid pole or light, or position inside the camera limit is
 refused before publishing a change. The limit is 1.001 radii, or
-1.000002 radii on a sphere with a positive [sheet thickness](scene-format.md#beyond-the-planet).
+1.000002 radii on a sphere with a positive [sheet thickness](scene-format.md#optical-depth-maps).
 
 Wait for the same `Ray epoch` completion receipt as for the light preview.
 Check `epochScope` is `focus-rotation-preview`, `sceneEpochSeconds` is
