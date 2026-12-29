@@ -2,6 +2,7 @@
 #include "body_groups.h"
 #include "ray_renderer.h"
 #include "splat_levels.h"
+#include "scatter_shadow.h"
 #include <array>
 #include <map>
 #include <optional>
@@ -80,12 +81,14 @@ struct RayRenderer::WorldTree {
     static constexpr VkDeviceSize nearBytes = 16 + VkDeviceSize(nearSide) * nearSide * 16;
     VkDeviceSize nearStart = 0;
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
+    static constexpr VkDeviceSize wideShadeBytes = scatter_shadow::side * scatter_shadow::side * 8ull;
+    bool wideShade = false;
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.
     struct Sketch { const SplatLevels* splats; parametric::Transform at; };
     using Sketched = std::vector<Sketch>;
     std::array<float, 3> fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const;
-    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange = 0) const;
+    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange = 0, float outer = 0, bool wide = false) const;
     void createCanopy();
     void createShade();
     // see lamps.cpp

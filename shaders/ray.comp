@@ -2343,10 +2343,11 @@ void sampleLight(uint i) {
                 float up = dot(facingViewer,above);
                 // Sunlight reaches beyond the local canopy grid. Let ambient
                 // occlusion switch to the crown estimate at its own edge.
-                float leaveSun = shadePlace.w > 0. ? leftMaps(placed.p,.5) : 1.;
+                float leaveLocal = shadePlace.w > 0. ? leftMaps(placed.p,.5) : 1.;
+                float leaveSun = shadeMiddle.w > 0. ? leaveDirect(placed.p,.5) : leaveLocal;
                 vec2 edge = abs((placed.p.xz-canopyPlace.xy)/(float(canopyCells)*canopyPlace.z)-.5);
                 float leaveSky = smoothstep(.38,.49,max(edge.x,edge.y));
-                crownOpen = vec2(crownSky(placed.crown,up),max(leaveSky,leaveSun));
+                crownOpen = vec2(crownSky(placed.crown,up),max(leaveSky,leaveLocal));
                 if (sunny) {
                     float along = dot(facingViewer,sunward), share = crownSun(placed.crown,up,dot(sunward,above),along);
                     sunKnown = (sunKnown < 0. ? share : mix(sunKnown,share,leaveSun))*mergedSun(along);

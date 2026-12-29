@@ -22,7 +22,7 @@ void aimSun(parametric::SunLight& sun, const QVector3D& toward) {
 // The ground bends down with distance from the middle, as on the Earth.
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
 constexpr uint32_t standMaterial = 0xffffff00u, suspended = 0xffffffc0u, heap = 16; // as in field/clouds.glsl
-constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
+constexpr int topStand = scatter_shadow::topStand; // from here on up, the color of the ground stands for forest
 using Land = parametric::Land;
 using Planet = parametric::Planet;
 using Vec = Planet::Vec;
@@ -1122,12 +1122,13 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
         r.m_frameMoved = false;
         const float none = 0, far[4] = {1e9f, 1e9f, 1, 0};
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->shade, 4, &none, 12);
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->shade, 4, &none, 44);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->hillStart + 12);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 0);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 16);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->nearStart + 8);
         dropMaps = !maps.empty(), dropNear = !nearWork.empty();
-        mappedCover = 0;
+        mappedCover = mappedWide = 0;
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
 }
@@ -2162,9 +2163,14 @@ LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
     constexpr VkDeviceSize cells = VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16;
+    const VkDeviceSize wideStart = cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0);
     if (!spare) {
-        r.createBuffer(cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, spare, spareMemory);
+        constexpr auto properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if (tree.wideShade)
+            tree.wideShade = r.tryBuffer(wideStart + WorldTree::wideShadeBytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                         properties,spare,spareMemory);
+        if (!tree.wideShade) r.createBuffer(wideStart,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,properties,spare,spareMemory);
         void* p = nullptr;
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), spareMemory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the maps");
         spareMap = static_cast<char*>(p);
@@ -2180,14 +2186,19 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // beyond individual crowns. Stop before very broad regional averages.
     const bool lowOnly = regions && planet->scatter()->bareStream;
     ground_split::ShadowCoverage coverage{lowOnly, sketchReach};
+    scatter_shadow::Coverage horizon;
     if (maps.empty() && nearWork.empty())
-        for (const auto* n : shown[Forest])
+        for (const auto* n : shown[Forest]) {
             coverage.page(n->tile.level, n->away, n->aside, !n->plants.empty() || !n->splats.levels.empty());
-    const float ready = coverage.ready();
+            if (tree.wideShade && !lowOnly)
+                horizon.page(n->tile.level,n->away,n->aside,!n->splats.levels.empty());
+        }
+    const float ready = coverage.ready(), outer = horizon.ready(ready);
     const float drift = mappedCover > 0 ? std::clamp(.4f * mappedCover, 25.f, 250.f) : 250.f;
     const bool needSky = openingHome && weather && !openingSkyPending && !openingSkyReady;
     const bool stale = needSky || handoff || again || ground_split::moreCover(mappedCover, ready) ||
                        (!lowOnly && mappedCover > 1.25f * coverage.reach()) ||
+                       ground_split::moreCover(mappedWide,outer) || mappedWide > 1.25f*outer ||
                        QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
@@ -2216,10 +2227,14 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         mappedEarly = pending;
         mappedCover = ready;
         // Trees of a tile are in use now, so the tile stays for long enough.
-        WorldTree::Sketched sketched, casters;
+        mappedWide = outer;
+        WorldTree::Sketched sketched, casters, distant;
         for (const auto* n : shown[Forest]) {
             const auto level = n->tile.level;
-            if (!coverage.includes(level, n->away) || n->splats.levels.empty()) continue;
+            if (n->splats.levels.empty()) continue;
+            if (outer && scatter_shadow::Coverage::includes(level,n->away))
+                distant.push_back({&n->splats, placed(*n, next)});
+            if (!coverage.includes(level, n->away)) continue;
             casters.push_back({&n->splats, placed(*n, next)});
             // Keep the ambient and litter grid at its original local resolution.
             if (!lowOnly && level == 1 && n->away < sketchReach + 300)
@@ -2231,7 +2246,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const auto closer = near.cell ? casting(nextSky, true, &sun, &near) : std::vector<Cast>();
         const float valid = std::max(2.f, lowOnly ? ready : ready - 100);
         const float lowRange = lowOnly ? 2 * ground_split::lowLightReach : 0.f;
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), casters = std::move(casters), ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), casters = std::move(casters), distant = std::move(distant), outer, wideStart, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
             nameThread("ray maps");
             QElapsedTimer timer;
             timer.start();
@@ -2239,15 +2254,17 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             const auto hills = timer.elapsed();
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart), fillPatch(closer, sun, near, spareMap + nearSpare, WorldTree::nearSide);
             const auto sky = timer.elapsed() - hills;
-            tree.fillShade(all, casters, sun, valid, around, cloudedBy, spareMap, lowRange);
+            tree.fillShade(all, casters, sun, valid, around, cloudedBy, spareMap, lowRange, outer);
             const auto trees = timer.elapsed() - sky - hills;
+            if (outer) tree.fillShade(all, distant, sun, outer, around, cloudedBy, spareMap+wideStart, 0, outer, true);
+            const auto wideTime = timer.elapsed() - sky - hills - trees;
             std::vector<std::array<float, 4>> canopy;
             // A page consisting entirely of low cover casts shadows but
             // contributes no tall canopy above the observer.
             const auto place = tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
             memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
-            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld, shadow radius %.0f m, %zu pages\n", timer.elapsed(), hills, sky, trees, valid, casters.size());
+            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld, shadow radius %.0f m, %zu pages, horizon %lld ms, %.0f m, %zu pages\n", timer.elapsed(), hills, sky, trees, valid, casters.size(), wideTime, outer, distant.size());
         }));
     }
     if (maps.empty()) return;
@@ -2271,7 +2288,9 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // local frame above already dirties its instances in move().
     changed = true;
     constexpr VkDeviceSize head = WorldTree::canopyHead;
-    copyMaps(cmd, tree.shade, {{0, 0, WorldTree::shadeBytes}});
+    std::vector<VkBufferCopy> shadows{{0, 0, WorldTree::shadeBytes}};
+    if (mappedWide) shadows.push_back({wideStart, WorldTree::shadeBytes, WorldTree::wideShadeBytes});
+    copyMaps(cmd, tree.shade, shadows);
     std::vector<VkBufferCopy> parts{{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells}, {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};
     if (nextClouds) parts.insert(parts.end(), {{cloudStart, 16, 16}, {cloudStart + 16, head + cells, cloudBytes - 16}, {nearSpare, tree.nearStart, nearCell ? WorldTree::nearBytes : 16}});
     copyMaps(cmd, tree.canopy, parts);

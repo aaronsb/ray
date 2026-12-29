@@ -342,15 +342,16 @@ void RayRenderer::WorldTree::createCanopy() {
 // A cell holds how much leaf its ray of light crosses, and the mean and
 // spread of the place along the ray. treeShade in field/landscape.glsl reads
 // it, softly and without a ray.
-void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange) const {
+void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange, float outer, bool wide) const {
     const QVector3D u = QVector3D::crossProduct(above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
     std::vector<std::future<void>> work;
-    constexpr int side = shadeSide;
-    struct { float u, v, cell, on, sun[3], from, middle[4], clouds[4]; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0, {middle.x(), middle.z(), lowRange}, {cloudSun.x(), cloudSun.y(), cloudSun.z()}};
+    const int side = wide ? scatter_shadow::side : shadeSide;
+    struct { float u, v, cell, on, sun[3], from, middle[4], clouds[4]; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0, {middle.x(), middle.z(), lowRange, outer}, {cloudSun.x(), cloudSun.y(), cloudSun.z(), middle.y()}};
+    static_assert(sizeof(head) == 64);
     // Places along the light count from here, since they have few bits.
     // A wide map can span more than 8 km. Count either way from the
     // observer so a page at one end cannot clip depth at the other.
-    if (valid > LiveLand::sketchReach) head.from = QVector3D::dotProduct(middle, sun);
+    if (wide || valid > LiveLand::sketchReach) head.from = QVector3D::dotProduct(middle, sun);
     else if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
     else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0].at.px, sketched[0].at.py, sketched[0].at.pz}, sun);
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
@@ -379,9 +380,10 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
         // Reuse the same area-preserving hierarchy as the visible page.
         // Only combine pieces smaller than a shadow texel on a wide map.
         s.level = group->levels.front();
-        if (valid > LiveLand::sketchReach)
+        if (wide || valid > LiveLand::sketchReach)
             for (const auto& level : group->levels) {
-                if (level.sigma > 2 * valid / side) break;
+                // Keep sub-cell openings between distinct clumps on the outer map.
+                if (level.sigma > (wide ? .35f*scatter_shadow::cell : 2 * valid / side)) break;
                 s.level = level;
             }
         for (uint32_t i = 0; i < s.level.count; ++i) {
@@ -395,15 +397,19 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     }
     if (head.on && valid) head.on = valid;
     constexpr float tall = 60; // a plant reaches this far from its foot
-    if (head.on) {
+    if (wide) {
+        head.cell = scatter_shadow::cell;
+        head.u = QVector3D::dotProduct(middle,u)-scatter_shadow::radius;
+        head.v = QVector3D::dotProduct(middle,v)-scatter_shadow::radius;
+    } else if (head.on) {
         head.cell = (std::max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * tall) / side;
         head.u = lo[0] - tall;
         head.v = lo[1] - tall;
     }
     struct Cell { float amount = 0; double place = 0, square = 0; };
-    memcpy(to, &head, sizeof(head));
-    if (!head.on) return; // treeShade checks the header before reading any cells
-    auto* packed = reinterpret_cast<uint32_t*>(static_cast<char*>(to) + sizeof(head));
+    if (!wide) memcpy(to, &head, sizeof(head));
+    if (!wide && !head.on) return; // the outer map can be the only one in use
+    auto* packed = reinterpret_cast<uint32_t*>(static_cast<char*>(to) + (wide ? 0 : sizeof(head)));
     const int strips = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
@@ -419,13 +425,17 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                            a.z() * (p.shape[2] * b.x() + p.shape[4] * b.y() + p.shape[5] * b.z());
                 };
                 // Widened a little by the cell and by the disk of the sun.
-                const float grow = .3f * head.cell * head.cell;
+                const float grow = (wide ? .15f : .3f) * head.cell * head.cell;
                 const float uu = along(lu, lu) + grow, vv = along(lv, lv) + grow, uv = along(lu, lv), det = uu * vv - uv * uv;
                 const float a = (bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, b = (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f;
                 const float place = bs + QVector3D::dotProduct(at, ls), far = along(ls, ls);
                 const int ru = int(2.5f * std::sqrt(uu) / head.cell) + 1, rv = int(2.5f * std::sqrt(vv) / head.cell) + 1;
                 // Leaves that face any way show half of their area.
-                const float peak = .5f * p.area * scale2 / (6.2831853f * std::sqrt(det));
+                float peak = .5f * p.area * scale2 / (6.2831853f * std::sqrt(det));
+                if (wide) {
+                    if (std::abs(place-head.from) > scatter_shadow::radius+scatter_shadow::margin) return;
+                    peak = scatter_shadow::clumped(peak,(uu-grow)*(vv-grow)-uv*uv,det);
+                }
                 for (int j = std::max(first, int(std::lround(b)) - rv); j <= std::min(last - 1, int(std::lround(b)) + rv); ++j)
                     for (int i = std::max(0, int(std::lround(a)) - ru); i <= std::min(side - 1, int(std::lround(a)) + ru); ++i) {
                         const float du = (i - a) * head.cell, dv = (j - b) * head.cell;
@@ -436,18 +446,20 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                         c.amount += t, c.place += double(t) * place, c.square += double(t) * (double(place) * place + far);
                     }
             };
+            // A merged stand can span several rows of workers.
+            const float support = wide ? scatter_shadow::margin : tall;
             for (size_t k = 0; k < sketched.size(); ++k) {
                 const auto* group = sketched[k].splats;
                 const auto& s = groups[k];
-                if ((s.high - head.v + tall) / head.cell < first || (s.low - head.v - tall) / head.cell > last) continue;
+                if ((s.high - head.v + support) / head.cell < first || (s.low - head.v - support) / head.cell > last) continue;
                 for (uint32_t i = 0; i < s.level.count; ++i) {
                     const auto& g = group->splats[s.level.first + i];
                     const float foot = (g.at[0] * s.v.x() + g.at[1] * s.v.y() + g.at[2] * s.v.z() + s.bv - head.v) / head.cell;
-                    if (foot > first - tall / head.cell && foot < last + tall / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, 1);
+                    if (foot > first - support / head.cell && foot < last + support / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, 1);
                 }
             }
             for (const auto& rec : standing) {
-                const auto& plant = rec.low ? sketches[rec.mesh][1] : plants[rec.mesh];
+                const auto& plant = wide || rec.low ? sketches[rec.mesh][1] : plants[rec.mesh];
                 const float foot = (QVector3D::dotProduct({rec.at.px, rec.at.py, rec.at.pz}, v) - head.v) / head.cell;
                 if (plant.empty() || foot < first - tall / head.cell || foot > last + tall / head.cell) continue;
                 const auto at = seen(rec.at);
@@ -456,10 +468,10 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
             }
             auto* out = packed + 2 * size_t(first) * side;
             for (const auto& c : cells) {
-                // The place to 24 bits, over 16 km, then the spread and the amount.
+                // Preserve the old depth encoding on the detail grid.
                 const double mean = c.amount > 0 ? c.place / c.amount : 0;
                 const float spread = c.amount > 0 ? float(std::sqrt(std::max(.04, c.square / c.amount - mean * mean))) : 1;
-                *out++ = uint32_t(std::clamp((mean - head.from + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
+                *out++ = scatter_shadow::pack(mean-head.from,spread,wide);
                 *out++ = uint32_t(std::clamp(c.amount * 4096, 0.f, 4294967040.f));
             }
         }));
@@ -467,8 +479,15 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
 }
 
 void RayRenderer::WorldTree::createShade() {
-    r.createBuffer(shadeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, shade, shadeMemory);
+    constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    constexpr auto properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    wideShade = r.m_land && r.m_ground && r.m_land->vegetated() &&
+                !(r.m_land->regions && r.m_land->planet->scatter()->bareStream) &&
+                !qEnvironmentVariableIsSet("RAY_LOCAL_SHADE_ONLY") &&
+                r.m_window->physicalDeviceProperties()->limits.maxStorageBufferRange >= shadeBytes + wideShadeBytes &&
+                r.tryBuffer(shadeBytes + wideShadeBytes,usage,properties,shade,shadeMemory);
+    if (!wideShade) r.createBuffer(shadeBytes,usage,properties,shade,shadeMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the shade");
     QVector3D sun;

@@ -41,7 +41,11 @@ For landscape shadows run `ground_split` and compare a fixed-exposure
 ascent and return. Use `RAY_LOG_LAND=1` to check shadow radius, casting
 pages and worker times. Compare sunlight on the ground with ambient
 light on crowns separately. Keep low cover, a clearing and standalone
-geometry in the controls.
+geometry in the controls. Compare the same flight with
+`RAY_LOCAL_SHADE_ONLY=1` and without. Verify that direct shadows cross
+the inner grid without changing local ambient occlusion. Test a natural
+ridge with an oblique light before and beyond the last hill grid.
+Distinguish supported radius from actual objects casting inside it.
 
 For surface inspection run the region_cache and region_worker tests.
 Check explicit whereami and site-sample near a page boundary. Automatic

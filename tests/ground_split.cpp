@@ -8,6 +8,13 @@
 // is never renewed, nor how long tiles take. RAY_LOG_LAND=1 shows those.
 #include "focus.h"
 #include "ground_split.h"
+#include "scatter_shadow.h"
+#include "glsl.h"
+namespace glsl {
+using uint = unsigned;
+#include "../shaders/includes/field/scatter_shadow.glsl"
+#include "../shaders/includes/field/hill_query.glsl"
+}
 #include "ground_seam.h"
 #include <array>
 #include <atomic>
@@ -179,7 +186,56 @@ static void seams() {
             verify({face,3,e==0 ? 0 : e==1 ? last : 4211, e==2 ? 0 : e==3 ? last : 1234},e);
 }
 
+static void horizonShadows() {
+    check(glsl::hillCertain(-160,12,3000,0) && glsl::hillCertain(160,12,3000,0),
+          "a known ridge can settle both occlusion and sunlight");
+    check(!glsl::hillCertain(3000,768,1000,.01f) && !glsl::hillCertain(-3000,768,1000,1),
+          "a fading or clamped hill sample cannot suppress terrain rays");
+    check(!glsl::hillCertain(1e6f,12,-1e6f,0) && !glsl::hillCertain(20,12,1000,0),
+          "missing support and soft edges require a ray");
+    using namespace scatter_shadow;
+    Coverage h;
+    h.page(0,10,0,true);
+    h.page(4,3000,2700,false);
+    check(h.ready(5900)==0,"standing instances and empty pages alone need no coarse grid");
+    h.page(7,23000,22000,true);
+    check(h.ready(5900)>30000 && h.includes(7,23000),"a distant stand supports the outer grid");
+    check(!h.includes(0,0) && !h.includes(7,radius+margin) && !h.includes(topStand+1,1000),
+          "hierarchy and distance bound the additional work");
+    h.page(5,8000,7800,false);
+    check(h.ready(5900)>30000,"an empty opening does not end the shadow map");
+    h.page(topStand+1,22000,21000,false);
+    check(h.ready(5900)==0,"the only caster is outside the supported area");
+    h.page(6,13000,12000,true);
+    check(h.ready(5900)==21000-margin,"stop before the first unsupported page");
+    h.page(topStand+1,5600,4900,false);
+    check(h.ready(5900)==0,"do not replace a sharper, longer map");
+
+    check(pack(0,2,false)==(4u<<24 | 8388608u) && pack(-8192,.5,false)==(1u<<24),
+          "near grid precision and extent are unchanged");
+    for (float at : {-49000.f,-21500.f,0.f,27000.f,43000.f}) {
+        const auto code = pack(at,4,true);
+        check(std::abs(glsl::scatterShare(code,4096,at,true)-std::exp(-.375f))<1e-6,
+              "the shader finds the centre of a distant caster on either side of the eye");
+        check(glsl::scatterShare(code,4096,at-100,true)<.48 &&
+              glsl::scatterShare(code,4096,at+100,true)>.9999,
+              "a receiver facing the sun lies in front of the caster");
+        check(glsl::scatterShare(code,0,at-100,true)==1,"clear cells are exactly transparent");
+    }
+    const auto broad = pack(10000,256,true);
+    check(glsl::scatterShare(broad,4096,10256,true)>.88 && glsl::scatterShare(broad,4096,10256,true)<.9,
+          "outer depth spread exceeds the original byte range");
+    check(clumped(.1f,1,1)==.1f && clumped(.1f,1,10000)<.06f,
+          "sub-cell opacity preserves gaps without thinning resolved casters");
+    check(glsl::scatterBlend(3000,5900)==0 && glsl::scatterBlend(4500,5900)>0 &&
+          glsl::scatterBlend(4500,5900)<1 && glsl::scatterBlend(5500,5900)==1,
+          "the two map weights meet inside their support");
+    check(glsl::scatterExit(6000,32000)==0 && glsl::scatterExit(30000,32000)==0 &&
+          glsl::scatterExit(32000,32000)==1,"direct light fades only at the outer edge");
+}
+
 int main() {
+    horizonShadows();
     seams();
     using ground_split::castsOnLanding;
     const QVector3D light(.8f,.6f,0);

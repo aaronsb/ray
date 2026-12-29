@@ -31,8 +31,8 @@ const int canopyCells = 512;
 layout(std430, binding=32) readonly buffer Shade {
     vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from shadeMiddle it holds
     vec4 shadeSun;   // the sun of the maps, and where places along its light count from
-    vec4 shadeMiddle; // centre XZ, optional independent range for low cover
-    vec4 cloudSun;    // the sun that the map of clouds was made for
+    vec4 shadeMiddle; // centre XZ, independent low cover range, outer grid support
+    vec4 cloudSun;    // cloud light direction, then centre Y of the outer shade grid
     uvec2 shade[];
 };
 #include "clouds.glsl"
@@ -212,30 +212,49 @@ bool ofLand(uint surface) {
     return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
 }
 
-const int shadeSide = 4096;
+#include "scatter_shadow.glsl"
+const int shadeSide = 4096, wideShadeSide = 2048;
 
-// Share of the sun between the plants, -1 outside the map.
+// The local sky and litter grid still use leftMaps. Direct light leaves
+// only at the end of the outer grid when distant pages are available.
+float leaveDirect(vec3 p, float from) {
+    return shadeMiddle.w > 0. ? scatterExit(distance(p.xz,shadeMiddle.xy),shadeMiddle.w) : leftMaps(p,from);
+}
+
+float shadeAt(vec2 at, float place, bool wide) {
+    int side = wide ? wideShadeSide : shadeSide;
+    ivec2 c = ivec2(floor(at));
+    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(side-1)))) return -1.;
+    vec2 f = at-vec2(c);
+    float share = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        uvec2 cell = shade[(wide ? shadeSide*shadeSide : 0) + q.y*side+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        share += w.x*w.y*scatterShare(cell.x,cell.y,place,wide);
+    }
+    return share;
+}
+
+// Share of the sun between the plants, -1 outside both maps.
 float treeShade(vec3 p, vec3 sun) {
-    if (shadePlace.w > 1. && distance(p.xz,shadeMiddle.xy) > shadePlace.w) return -1.;
-    // A sun that moves leaves the map behind, a little until it is made anew.
+    float radius = distance(p.xz,shadeMiddle.xy);
+    if (shadeMiddle.w > 0. ? radius > shadeMiddle.w : (shadePlace.w > 1. && radius > shadePlace.w)) return -1.;
     if (dot(sun,shadeSun.xyz) < .9994) return -1.;
     sun = shadeSun.xyz;
     vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
-    vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
-    ivec2 c = ivec2(floor(at));
-    if (shadePlace.w == 0. || any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(shadeSide-1)))) return -1.;
-    vec2 f = at-vec2(c);
-    float place = dot(p,sun)-shadeSun.w, share = 0.;
-    for (int k=0; k<4; ++k) {
-        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
-        uvec2 cell = shade[q.y*shadeSide+q.x];
-        vec2 w = mix(1.-f,f,vec2(o));
-        float mean = float(cell.x & 0xffffffu)/1024.-8192., spread = .5*float(cell.x >> 24);
-        // Leaves grow in clumps, which let more light by than an even spread.
-        float amount = .75*float(cell.y)/4096./(1.+exp(clamp(1.7*(place-mean)/spread,-40.,40.)));
-        share += w.x*w.y*exp(-amount);
+    float weight = shadeMiddle.w <= 0. ? 0. : (shadePlace.w > 1. ? scatterBlend(radius,shadePlace.w) : 1.);
+    float local = -1.;
+    if (weight < 1. && shadePlace.w > 0.) {
+        vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
+        local = shadeAt(at,dot(p,sun)-shadeSun.w,false);
     }
-    return share;
+    if (shadeMiddle.w <= 0. || (weight == 0. && local >= 0.)) return local;
+    vec3 d = p-vec3(shadeMiddle.x,cloudSun.w,shadeMiddle.y);
+    vec2 at = vec2(dot(d,u),dot(d,v))/32.+(.5*float(wideShadeSide)-.5);
+    float outer = shadeAt(at,dot(d,sun),true);
+    if (outer < 0.) return local;
+    return local < 0. ? outer : mix(local,outer,weight);
 }
 
 // The sun is a disk. Rays to all parts of it give shadows a soft edge that
@@ -374,7 +393,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // only use their rays.
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
-    if (mapped >= 0.) mapped = mix(mapped,1.,leftMaps(p));
+    if (mapped >= 0.) mapped = mix(mapped,1.,leaveDirect(p,.72));
     // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.

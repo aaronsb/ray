@@ -42,12 +42,13 @@ HillTop hillTop(vec2 p) {
 }
 // The edge widens a little with the cells and hides them.
 float hillEdge(float cell) { return 1.+.25*cell; }
+#include "hill_query.glsl"
 float hillShade(vec3 p, out bool sure) {
     sure = false;
     if (canopy[hillStart].w == 0.) return 1.;
     HillTop top = hillTop(p.xz);
     float above = p.y-top.height, edge = hillEdge(top.cell);
-    sure = abs(above) > 20.+1.5*top.cell;
+    sure = hillCertain(above,top.cell,top.height,top.beyond);
     return mix(smoothstep(-edge,edge,above),1.,top.beyond);
 }
 float hillShade(vec3 p) { bool sure; return hillShade(p,sure); }

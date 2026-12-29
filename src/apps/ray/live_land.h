@@ -346,6 +346,7 @@ struct RayRenderer::LiveLand {
     std::optional<Place> going;
     std::string body;          // its name in an address
     void arrive(VkCommandBuffer cmd);
+    float mappedWide = 0;
     float mappedCover = 0; // supported radius of the last directional shadow map
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun, cloudSun;
