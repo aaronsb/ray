@@ -1454,7 +1454,7 @@ int main(int count, char** argument) {
         }
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
-        bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
+        bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, iceRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
         bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, epochSheet = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         bool veilForm = false, sheetDepth16 = false;
         for (const std::string line : parametric::sceneForms) {
@@ -1575,6 +1575,10 @@ int main(int count, char** argument) {
                 }
                 if (name == "planet" && part == "radius-sea-full") {
                     seaRadius = true; // permitted combination of existing fields, exercised below
+                    continue;
+                }
+                if (name == "planet" && part == "radius-sea-ice") {
+                    iceRadius = true;
                     continue;
                 }
                 if (name == "planet" && part == "cover-zero") {
@@ -1784,12 +1788,31 @@ int main(int count, char** argument) {
                 check(parametric::SceneLoader::loadString(prefix + "(sea 1)" + air + ") " + solid, loaded, base)
                       && loaded.planetSpec.name() == "1-plates-sea1-r500000" && loaded.localSolid.has_value(),
                       "explicit sea datum and local material", 0);
+                for (bool facets : {false, true}) {
+                    parametric::SceneData frozen;
+                    const auto scene = prefix + "(sea 1) (ice .6 .7 .8)" + air +
+                        (facets ? "(solid-facets 1.309 .06))" : ")");
+                    check(parametric::SceneLoader::loadString(scene, frozen, base) &&
+                          frozen.planetSpec.name() == "1-plates-sea1-r500000" && frozen.planetSpec.ice &&
+                          frozen.planetSpec.solidFacets.has_value() == facets,
+                          "complete frozen sea with an explicit datum", 0);
+                }
             }
-            for (const auto& bad : {"(sea .4) (air 0)", "(sea 1) (air .7)", "(sea 1) (ice 1 1 1) (air 0)",
+            for (const auto& bad : {"(sea .4) (air 0)", "(sea 1) (air .7)", "(sea .95) (ice 1 1 1) (air 0)",
+                                   "(sea 1) (ice 1 1 1) (air .7)", "(sea 1) (air 0) (solid-facets 1.309 .06)",
+                                   "(sea 1) (ice 1 1 1) (gas (height 10001) (scatter .1 .2 .3) (absorb 0 0 0))",
                                    "(sea 1) (gas (height 10001) (scatter .1 .2 .3) (absorb 0 0 0))"}) {
                 parametric::SceneData rejected;
                 check(!parametric::SceneLoader::loadString(prefix + bad + ")", rejected, base),
                       "unsupported ocean calibration",0);
+            }
+            const std::string ice = "(obj-mesh covers \"covers.obj\") (planet (sea 1) (ice 1 1 1) (radius 500000) (air 0) ";
+            for (const auto& bad : {"(cover 0))", "(bare .3 .3 .3) (cover .1))", "(bare .3 .3 .3) (cover 0) (ground off))",
+                                   "(bare .3 .3 .3) (cover 0)) (sea-wind (at 4 -20) (toward 65) (speed 2))",
+                                   "(bare .3 .3 .3) (cover 0)) (lake (at 0 0) (r 100) water)"}) {
+                parametric::SceneData rejected;
+                check(!parametric::SceneLoader::loadString(ice + bad, rejected, base),
+                      "unsupported frozen sea calibration", 0);
             }
         }
         for (const auto field : {"at", "offset", "toward", "speed"})
@@ -1840,6 +1863,7 @@ int main(int count, char** argument) {
             }
         }
         check(seaRadius, "ray --forms advertises explicit radius on full seas", 0);
+        check(iceRadius, "ray --forms advertises explicit radius on frozen seas", 0);
         check(fullSea, "ray --forms advertises continuous sea coverage", 0);
         check(coverZero, "ray --forms advertises explicit zero cloud cover", 0);
         std::ifstream loader(count > 1 ? argument[1] : "src/parametric/scene/scene_loader.h");

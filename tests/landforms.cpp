@@ -198,6 +198,20 @@ int main() {
                 check(ice.plants(frozen).empty() && full.forest(liquid).empty(), "a full sea has no vegetation");
             }
         }
+        spec.bare = Planet::Small{.2f,.2f,.2f};
+        for (int radius : {100000, 4444066, 20000000}) {
+            spec.radiusM = radius;
+            const auto shell = planetOf(spec);
+            const Vec origin{0,0,double(radius)};
+            const auto tile = Planet::under(origin, 0);
+            const auto skin = shell.surface(tile), floor = shell.ground(tile);
+            check(shell.home() == origin && shell.referenceRadius() == radius &&
+                  shell.frozenSea() && shell.bodies().empty(), "ice datum without liquid");
+            check(skin.low == 0 && skin.high == 0 && skin.color.front() == *spec.ice &&
+                  skin.origin[2] + skin.point[0][2] == radius, "visible ice lies on the requested sphere");
+            check(shell.surface(origin, 2) == 0 && floor.high == -Planet::assumedDepth &&
+                  shell.water(origin, 2).depth == -shell.height(origin, 2), "estimated bed remains below ice");
+        }
     }
     // From few plates to many, and from little water to much. 6,000 places tell
     // a share to about .6 points, and the level comes from others.

@@ -420,9 +420,31 @@ ocean at a specified radius within the same range. For example,
 Its address starts with `1-plates-sea1-r10090199@`. The datum controls
 the ocean, atmosphere, wind anchor, reflection rays and collision surface.
 Choose vacuum or a clear gas column with at least 50 scale heights per
-radius. The seabed is estimated. A local solid can float here. Partial
-seas, frozen sheets, lakes, fixed geometry and clouds retain their
-existing radius restrictions.
+radius. The seabed is estimated. A local solid can float here.
+
+Check for `planet radius-sea-ice` separately before specifying the
+radius of a completely frozen sea. Use the same radius range and
+clear atmosphere options as for a liquid ocean. Keep ground on,
+use `bare` and set cloud cover to zero. For a scene under
+`scenes/planet`, try the following forms.
+
+```lisp
+(include "bare.inc")
+(planet (seed 1) (landforms plates) (sea 1) (radius 4444066)
+        (ice .62 .70 .78) (solid-facets 1.309 .06)
+        (bare .3 .2 .1) (air 0) (cover 0))
+(sun (azimuth 0) (elevation 12) (intensity 3.6))
+(camera (at 0 3 0) (target 0 1 -10))
+```
+
+The address starts with `1-plates-sea1-r4444066@`. Check
+`terrain.frozenSea` to confirm the phase. The ice surface lies on
+the reference sphere. A [static reflection](#static-reflections-on-a-solid-layer)
+is optional. Omit `solid-facets` for matte ice. Streamed pieces with
+`frozen-sea` support rest on the ice. The estimated 4,000 m depth
+gives no information about ice thickness. Skip `sea-wind` on this
+surface. Partial seas, lakes, fixed scenery and clouds still require
+the default radius.
 
 Read `terrain.referenceRadiusM` on live, rendered and site samples.
 `terrain.radiusM` describes the site footprint. Camera restoration checks

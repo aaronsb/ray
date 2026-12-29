@@ -112,10 +112,11 @@ struct PlanetSpec {
     // The angular map and uniform ocean are the two surfaces whose
     // geometry is independent of the nominal terrain calibration.
     bool scalableSurface() const {
-        if (!bare || ice || !lakes.empty()) return false;
-        if (heightMap) return sea == 0 && !gas && !seaWind;
-        return sea == 1 && !thermal && !solidFacets &&
-               (!gas || (radiusM && *radiusM >= 50 * gas->height));
+        if (!bare || !lakes.empty()) return false;
+        if (heightMap) return sea == 0 && !ice && !gas && !seaWind;
+        if (sea != 1 || thermal || (gas && !(radiusM && *radiusM >= 50 * gas->height))) return false;
+        // A frozen surface may use solid facets, but has no wind-driven liquid.
+        return ice ? !seaWind : !solidFacets;
     }
     std::string name() const {
         if (canonicalFrame) return "canonical";

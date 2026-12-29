@@ -90,6 +90,10 @@ int serve(bool frozen) {
         } else CHECK(!request.contains("halo"));
         // The east page is fetched coarse first, then detailed from cached cells.
         if (frozen) {
+            CHECK(request["radiusM"]==4444066);
+            const auto cells=request["cells"].toArray();
+            CHECK(cells.size()==64);
+            for (const auto cell : cells) CHECK(cell[3]==0 && cell[4]==0);
             CHECK(!request.contains("reliefM") && !request.contains("profileM"));
         } else if (request["home"]==QJsonArray{0,11,10}) {
             const auto cells=request["cells"].toArray(), relief=request["reliefM"].toArray();
@@ -261,6 +265,8 @@ int main(int argc,char** argv) {
     spec.scatter=frozen;
     spec.sea=1;
     spec.ice=Planet::Small{.7f,.8f,.9f};
+    spec.bare=Planet::Small{.3f,.2f,.1f};
+    spec.radiusM=4444066;
     const auto ice=planetOf(spec);
     RegionCache iceCache("frozen");
     CHECK(iceCache.region(ice,east,true,true) && iceCache.region(ice,east,true,false));

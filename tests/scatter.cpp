@@ -347,10 +347,12 @@ int main() {
         SceneData liquid, partial;
         CHECK(!SceneLoader::loadString(dry + "(planet (sea 1))", liquid, base, &error));
         CHECK(!SceneLoader::loadString(dry + "(planet (sea .5) (ice .7 .8 .9))", partial, base, &error));
-        for (bool frozen : {false, true}) {
+        const auto metricIce = icy + "(planet (radius 4444066) (air 0) (cover 0) (solid-facets 1.309 .06))";
+        for (const auto& terrain : {dry, icy, metricIce}) {
+            const bool frozen = terrain != dry;
             CHECK(stream("surface.json", frozen ? "frozen-sea" : "ground", shards));
             SceneData solid;
-            CHECK(SceneLoader::loadString(frozen ? icy : dry, solid, base, &error));
+            CHECK(SceneLoader::loadString(terrain, solid, base, &error));
             const auto body = planetOf(solid.planetSpec).withSurfaceSource(provider);
             CHECK(body.scatter()->bareStream && body.scatter()->frozenStream == frozen);
             CHECK(body.scatter()->palette().size() == 1 && body.scatter()->palette()[0].name == "shard");
@@ -375,6 +377,9 @@ int main() {
             CHECK(coarse.size() == 1 && coarse.front().model == stones.front().model);
             if (frozen) {
                 CHECK(hit.height == body.seaLevel());
+                const double radius = terrain == metricIce ? 4444066 : Planet::radius;
+                const auto& o = support.origin;
+                CHECK(std::abs(std::hypot(o[0]+hit.point[0],o[1]+hit.point[1],o[2]+hit.point[2])-radius) < .01);
                 const auto seabed = body.ground(tile, true);
                 CHECK(body.plants(seabed).empty());
                 Region submerged = *page;

@@ -408,7 +408,7 @@ public:
                                  !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
                                  data.csg.rootCount() || !data.patchInstances.empty() || !data.lights.lamps.empty() ||
                                  data.lights.pointLightCount() || data.lights.spotLightCount()))
-                throw std::runtime_error("radius requires bare airless height-map or continuous liquid sea (vacuum or gas with radius at least 50 scale heights), ground on, cover 0 and no fixed scenery");
+                throw std::runtime_error("radius requires bare airless height-map or continuous liquid or frozen sea (vacuum or gas with radius at least 50 scale heights), ground on, cover 0 and no fixed scenery");
             // Distant forms may precede the planet declaration.
             for (const auto& d : data.distant)
                 if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))
