@@ -84,7 +84,8 @@ RayRenderer::CameraSample RayRenderer::view() const {
     return {m_camera, m_window->swapChainImageSize(), m_totalFrames, m_trackTime,
             m_render.aperture, m_render.focusDistance, m_exposure, !trackClockRuns(), m_eyeAdapts, m_centered,
             m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking(), m_spectrum,
-            m_levelPass ? m_opticalPieces : 0, m_levelPass ? m_groupedTriangles : 0};
+            m_levelPass ? m_opticalPieces : 0, m_levelPass ? m_groupedTriangles : 0,
+            windy() && m_land && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
 }
 
 namespace {
@@ -298,6 +299,7 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered, bool
         {"aperture",v.aperture}, {"focusDistance",v.focus}, {"exposureStops",v.exposure},
         {"navigation",v.journey ? "journey" : v.walking ? (v.flying ? "flight" : "walk") : "camera"}};
     result["sceneSerial"] = m_sceneSerial;
+    if (v.windTime) result["windTimeSeconds"] = *v.windTime;
     if (v.opticalPieces)
         result["opticalPieces"] = QJsonObject{{"groups", qint64(v.opticalPieces)}, {"triangles", qint64(v.groupedTriangles)}};
     if (m_epochSeconds) result["epochSeconds"] = *m_epochSeconds;

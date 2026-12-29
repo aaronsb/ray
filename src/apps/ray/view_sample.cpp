@@ -83,6 +83,12 @@ bool RayRenderer::restoreView(const QString& token, QString& reason) {
         std::abs(o["filmScale"].toDouble() * o["focalLengthMm"].toDouble() - 24.) > .0001)
         return refuse("clock or lens.");
     next.seconds = o["timeSeconds"].toDouble();
+    // Older views and fixed local scenes leave the scene's wind alone.
+    if (o.contains("windTimeSeconds")) {
+        if (!between("windTimeSeconds", 0, 1e12)) return refuse("wind clock.");
+        if (world && windy() && m_land && m_land->movable())
+            next.windTime = o["windTimeSeconds"].toDouble();
+    }
     // Earlier fixed-clock samples have no pause field.
     next.paused = o["paused"].toBool(true);
     if ((o.contains("paused") && !o["paused"].isBool()) || (!next.paused && !m_scene))
@@ -140,6 +146,8 @@ bool RayRenderer::restoreView(const QString& token, QString& reason) {
 // restored image. Hold input, camera tracks and walking for that one frame.
 void RayRenderer::applyView(VkCommandBuffer cmd) {
     const auto& v = *m_restore;
+    // relocate() rebuilds the sky frame from this phase at the saved pose.
+    if (v.windTime) m_windTime = *v.windTime;
     if (m_scene) {
         m_trackTime = v.seconds;
         m_seeking = true;

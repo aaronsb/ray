@@ -346,6 +346,8 @@ private:
         bool paused, adapts, centered, walking, flying, journey, cartesian, looking;
         SpectralView spectrum;
         uint64_t opticalPieces = 0, groupedTriangles = 0;
+        // Independent of the track, astronomical epoch and any anchored waves.
+        std::optional<double> windTime;
     };
     bool trackClockRuns() const;
     CameraSample view() const;

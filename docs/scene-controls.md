@@ -721,6 +721,20 @@ Wait for the same `Ray restored view` receipt before accepting the restore.
 The option applies only to the opening scene. Older viewers accept
 `restore-view` over stdin after drawing their initial view.
 
+On a windy world with a movable terrain frame, Ray includes
+`windTimeSeconds` in live and rendered camera samples. The value records
+elapsed local wind time. On restore Ray uses it before relocating the sky
+and selecting cloud shadows. The wind clock advances again after reveal,
+even with a paused track. A saved zero starts at zero. Older tokens omit
+the field and leave the current scene wind alone. The frame log records
+the submitted value as `wind-us` in microseconds.
+
+Keep this clock separate from `timeSeconds`, `epochSeconds` and the
+liquid's `waveTimeSeconds`. Waves can follow the track or epoch while
+clouds drift independently. Opening a different scene without a camera
+token still uses the scene's starting wind. A restored wind phase does
+not preserve shadow maps or guarantee identical illumination as tiles load.
+
 For a saved walk on streamed terrain with scatter models, Ray keeps the
 loading notice visible while drawing the first frames. The home region
 must enter the draw list with its required small instances. During this

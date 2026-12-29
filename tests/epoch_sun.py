@@ -1,4 +1,5 @@
 """Exercise in-place lighting and anchored waves. Run with RAY_BIN set and a Vulkan display."""
+import base64
 import json
 import math
 from pathlib import Path
@@ -39,6 +40,26 @@ def exercise(folder):
             assert result["requestId"] == request
             return result
 
+        def restore(view):
+            token = base64.urlsafe_b64encode(json.dumps(view).encode()).decode().rstrip("=")
+            ray.send("restore-view", token)
+            return reply(["view-sample"])
+
+        # The scene has wind, but the anchored waves must stay on the epoch.
+        assert "windTimeSeconds" in first
+        old = dict(first)
+        del old["windTimeSeconds"]
+        for bad in [-1, "42", 1e16]:
+            restore(dict(first, windTimeSeconds=bad))
+            assert "Invalid view wind clock." in ray.output()
+        assert ray.output().count("Invalid view wind clock.") == 3
+        later = restore(dict(first, windTimeSeconds=1000002.25))
+        assert 1000002.25 <= later["windTimeSeconds"] < 1000012.25
+        assert restore(old)["windTimeSeconds"] >= later["windTimeSeconds"]
+        reset = restore(dict(first, windTimeSeconds=0))
+        assert 0 <= reset["windTimeSeconds"] < 10
+        assert reset["terrain"]["waveTimeSeconds"] == 5
+
         assert not update(1, 5, 20, x=0)["ok"]
         probe = update(2, 5, 5)
         assert probe["ok"], probe
@@ -49,6 +70,7 @@ def exercise(folder):
             assert sample["sceneSerial"] == serial
             assert sample["sceneEpochSeconds"] == 5 and sample["epochSeconds"] == -12.25
             assert sample["epochScope"] == "primary-light-preview"
+            assert sample["windTimeSeconds"] >= reset["windTimeSeconds"]
             t = sample["terrain"]
             assert t["waveClock"] == "epoch" and t["waveTimeSeconds"] == -12.25
             assert math.dist(t["primaryTowardWorld"], [-1, 0, 0]) < 1e-5

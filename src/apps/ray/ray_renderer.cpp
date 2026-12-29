@@ -1125,6 +1125,7 @@ void RayRenderer::startNextFrame() {
     if (m_frameLog) {
         m_frameLog.count("scene-serial", m_sceneSerial);
         m_frameLog.count("recorded-frame", submitted.frame);
+        if (submitted.windTime) m_frameLog.count("wind-us", std::llround(*submitted.windTime * 1e6));
         m_frameLog.count("handoff-ns", FrameLog::monotonicNs());
     }
     const bool loading = m_openingSurface.isValid();
