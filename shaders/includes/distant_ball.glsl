@@ -6,9 +6,11 @@
 // A ball smaller than a pixel would flicker, since a ray hits or misses it. So
 // it turns into a point with the same light, spread over some pixels.
 //
-// tests/distant.cpp compiles this too. Whoever includes it brings three functions:
+// tests/distant.cpp compiles this too. Whoever includes it brings four functions:
 //   float distantSheetDepth(DistantBody b, vec3 n, float span)
 //     vertical optical depth at this normal, filtered over an angular footprint
+//   float distantDetail(uint index, float u, float v, float dx, float dy, float pixel)
+//     repeating linear red, with a path gradient and a pixel footprint
 //   vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence)
 //     its diffuse response over this pixel. Negative incidence requests mean colour.
 //   float distantStrip(DistantBody b, float from, float to, OUT(vec3) color)
@@ -106,11 +108,16 @@ struct DistantBody {
     uint sheet;
     float depth;
     float phase;
-    float pad;
+    float thickness;
+    uint detail;
+    float repeats;
+    float sheetOffset; // far minus sheetRadius, subtracted in double precision
+    float diagonal;    // projected frame diagonal at unit distance
 };
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence);
 float distantStrip(DistantBody b, float from, float to, OUT(vec3) color);
 float distantSheetDepth(DistantBody b, vec3 n, float span);
+float distantDetail(uint index, float u, float v, float dx, float dy, float pixel);
 
 // An eastward turn of the pattern samples a longitude to the west.
 float sheetLongitude(DistantBody b, vec3 n) {
@@ -136,6 +143,130 @@ float sheetCrossing(DistantBody b, vec3 n, vec3 ray, float span, float sunWide, 
     if (lit < 0. && incoming > 0.) incoming *= sheetSun(b,p,span);
     sent = b.tint*(incoming*distantScatter(depth,lit,facing));
     return exp(-depth/max(.001,abs(facing)));
+}
+
+// Split a spherical band at closest approach. On each half the material
+// runs inward from the outer sphere a distance full. Keep only the parts
+// ahead of the observer. gap is the outer radius squared minus the squared
+// distance to the observer, and area the same difference for the inner
+// radius. Use differences of squares throughout: subtracting two roots
+// would lose most of a narrow layer at normal incidence.
+struct BandChord {
+    float tip, full, inbound, outbound;
+};
+BandChord bandChord(float middle, float gap, float area, float tip2) {
+    BandChord c;
+    c.tip = sqrt(max(0.,tip2));
+    float base = sqrt(max(0.,tip2-area));
+    c.full = base > 0. ? area/(c.tip+base) : c.tip;
+    float clipped = gap > 0. ? min(c.full,gap/max(1.e-20,c.tip+abs(middle))) : 0.;
+    c.inbound = middle > 0. ? max(0.,c.full-clipped) : 0.;
+    c.outbound = middle > 0. ? c.full : clipped;
+    return c;
+}
+
+// At thousands of repeats a texel may span only a microradian. Keep
+// the detail coordinates accurate across drivers. Reduce atan2 to
+// [-pi/8,pi/8] so the first omitted term is below 3e-9 radians.
+float bandAngle(float y, float x) {
+    float a = abs(x), b = abs(y);
+    float small = min(a,b), big = max(a,b);
+    if (big == 0.) return 0.;
+    bool turn = small > .41421356*big;
+    float t = turn ? (small-big)/(small+big) : small/big;
+    float z = t*t;
+    float f = 1./17.;
+    f = -1./15.+z*f;
+    f = 1./13.+z*f;
+    f = -1./11.+z*f;
+    f = 1./9.+z*f;
+    f = -1./7.+z*f;
+    f = 1./5.+z*f;
+    f = -1./3.+z*f;
+    float angle = t*(1.+z*f)+(turn ? .25*distantPi : 0.);
+    if (b > a) angle = .5*distantPi-angle;
+    if (x < 0.) angle = distantPi-angle;
+    return y < 0. ? -angle : angle;
+}
+
+// The repeating modulation shares the moving longitude of the base map.
+// Fade it out where meridians converge or the view spans a whole tile.
+// The projected path can be much longer than a pixel on a grazing ray.
+float bandDepth(DistantBody b, vec3 n, float span, float distance_, vec3 path) {
+    float depth = distantSheetDepth(b,n,span);
+    if (b.detail == 0u || depth == 0.) return depth;
+    vec3 east = cross(b.pole,n);
+    float up = dot(n,b.pole), latitudeScale = length(east);
+    float tiles = b.repeats/(2.*distantPi);
+    float across = tiles/max(.0001,latitudeScale);
+    float weight = smoothstep(0.,.10,latitudeScale)*(1.-smoothstep(.5,1.25,across*b.diagonal*distance_));
+    if (weight <= 0.) return depth;
+    float longitude = bandAngle(dot(n,cross(b.pole,b.zero)),dot(n,b.zero));
+    float u = .5*b.repeats+tiles*(longitude-b.phase);
+    float v = .25*b.repeats-tiles*bandAngle(up,latitudeScale);
+    east = east/latitudeScale;
+    float sample_ = distantDetail(b.detail,u,v,across*dot(path,east),tiles*dot(path,cross(east,n)),across*span);
+    return depth*(1.+weight*(2.*sample_-1.));
+}
+
+// Optical depth from the surface or a scatterer out to the light.
+// Resolve the slanted shadow on the solid with several samples. For
+// light reaching each scatterer use a filtered midpoint per half chord.
+float bandSun(DistantBody b, vec3 p, float gap, float span, float distance_, int samples) {
+    float middle = -dot(p,b.sun);
+    BandChord c = bandChord(middle,gap,2.*b.sheetRadius*b.thickness,middle*middle+gap);
+    float depth = 0.;
+    if (c.inbound > 0.) {
+        vec3 n = normalize(p+.5*c.inbound*b.sun);
+        depth = c.inbound*bandDepth(b,n,span,distance_,(c.inbound/b.sheetRadius)*b.sun);
+    }
+    if (c.outbound > 0.) {
+        float step_ = c.outbound/float(samples);
+        for (int i=0; i<samples; ++i) {
+            vec3 n = normalize(p+(middle+c.tip-(float(i)+.5)*step_)*b.sun);
+            depth += step_*bandDepth(b,n,span,distance_,(step_/b.sheetRadius)*b.sun);
+        }
+    }
+    return depth/b.thickness;
+}
+
+// Integrate exp(-optical depth) exactly when the depth along the light
+// path varies linearly over this step. This also resolves an opaque layer
+// whose lit skin occupies only a small fraction of the step.
+float bandMean(float a, float b) {
+    float delta = abs(a-b);
+    return exp(-min(a,b))*(delta < .001 ? 1.-.5*delta : (1.-exp(-delta))/delta);
+}
+
+// For each step, sample extinction at the midpoint and sunlight at both
+// ends. s measures distance inward from the outer edge on either half.
+float bandCrossing(DistantBody b, BandChord c, bool inbound, vec3 nearest, vec3 ray,
+                   float middle, float pixel, float sunWide, OUT(vec3) sent) {
+    const int steps = 4;
+    float travel = inbound ? c.inbound : c.outbound;
+    float step_ = travel/float(steps), pass = 1., light = 0.;
+    float sign_ = inbound ? -1. : 1.;
+    float start = inbound ? c.full-travel : travel;
+    float offset = sign_*(c.tip-start);
+    vec3 p = nearest+offset*ray;
+    float distance_ = max(0.,middle+offset)/b.sheetRadius;
+    float before = bandSun(b,p,start*(2.*c.tip-start),pixel*distance_,distance_,1);
+    for (int i=1; i<=steps; ++i) {
+        float s = inbound ? c.full-float(steps-i)*step_ : float(steps-i)*step_;
+        offset = sign_*(c.tip-s);
+        vec3 next = nearest+offset*ray;
+        vec3 at = .5*(p+next);
+        distance_ = max(0.,middle+offset)/b.sheetRadius;
+        float after = bandSun(b,next,s*(2.*c.tip-s),pixel*distance_,distance_,1);
+        float mid = max(0.,distance_-.5*step_/b.sheetRadius);
+        float depth = (step_/b.thickness)*bandDepth(b,normalize(at),pixel*mid,mid,(step_/b.sheetRadius)*ray);
+        light += pass*2.*depth*bandMean(before,depth+after)*distantShade(at,b.sun,sunWide);
+        pass *= exp(-depth);
+        p = next;
+        before = after;
+    }
+    sent = light*b.tint;
+    return pass;
 }
 
 // One of four rays through a pixel, in four rows and four columns.
@@ -169,14 +300,32 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
         for (int k=0; k<rays; ++k) {
             vec3 ray = rays == 1 ? dir : normalize(dir+((float(k%side_)+.5)*fine-.5)*across+((float(k/side_)+.5)*fine-.5)*down);
             float middle = b.far*dot(b.toward,ray);
-            if (middle <= 0. && b.far >= b.sheetRadius) continue;
+            if (middle <= 0. && (b.thickness > 0. ? b.sheetOffset >= .5*b.thickness : b.far >= b.sheetRadius)) continue;
             vec3 nearest = middle*ray+eye;
             float past = length(nearest);
             // How wide the pixel is where the ray passes the edge.
             float wide = fine*pixel*sqrt(max(1.e-12,b.far*b.far-min(past*past,1.))), covers = clamp((1.-past)/wide+.5,0.,1.);
             if (middle <= 0.) covers = 0.;
             float through = 1.;
-            if (b.sheet != 0u) {
+            if (b.thickness > 0.) {
+                float r = b.sheetRadius, h = .5*b.thickness;
+                float gap = (h-b.sheetOffset)*(r+b.far+h);
+                // Near the layer, use the eye distance directly. At large
+                // distances use the impact parameter to resolve the limb.
+                float tip2 = b.far < 2.*r ? middle*middle+gap : ((r-past)+h)*(r+past+h);
+                BandChord c = bandChord(middle,gap,2.*r*b.thickness,tip2);
+                vec3 sent = vec3(0.,0.,0.);
+                if (c.inbound > 0.) {
+                    through = bandCrossing(b,c,true,nearest,ray,middle,fine*pixel,sunWide,sent);
+                    ball = ball+sent;
+                }
+                float backPass = 1.;
+                if (c.outbound > 0. && covers < 1.) {
+                    backPass = bandCrossing(b,c,false,nearest,ray,middle,fine*pixel,sunWide,sent);
+                    ball = ball+(1.-covers)*through*sent;
+                }
+                cover += part*round_*(1.-covers)*(1.-through*backPass);
+            } else if (b.sheet != 0u) {
                 float r = b.sheetRadius;
                 float halfChord = sqrt(max(0.,r*r-past*past));
                 float edge = clamp((r-past)/wide+.5,0.,1.);
@@ -205,7 +354,10 @@ void distantSeen(DistantBody b, vec3 dir, vec3 across, vec3 down, float off2, fl
             float incidence = dot(n,sun);
             if (incidence <= 0.) continue;
             float lit = through;
-            if (b.sheet != 0u) lit *= sheetSun(b,n,fine*pixel*far/b.sheetRadius);
+            if (b.thickness > 0.) {
+                float r = b.sheetRadius, h = .5*b.thickness;
+                lit *= exp(-bandSun(b,n,((r-1.)+h)*(r+1.+h),fine*pixel*far/r,far/r,b.detail == 0u ? 1 : 8));
+            } else if (b.sheet != 0u) lit *= sheetSun(b,n,fine*pixel*far/b.sheetRadius);
             if (b.outer > 0. && towardSun != 0.) {
                 // The rings may stand between this place and the sun.
                 float away = -dot(n,b.pole)/towardSun;

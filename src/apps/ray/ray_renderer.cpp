@@ -4692,7 +4692,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
         float delta = event->angleDelta().y() / 120.0f;
         if (walking()) return m_renderer->changePace(delta);
         m_renderer->cancelJourney();
-        m_renderer->camera().zoom(delta, m_renderer->nearestZoom());
+        m_renderer->zoom(delta);
         m_renderer->markCameraMotion();
     }
 }

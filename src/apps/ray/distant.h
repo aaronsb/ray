@@ -7,6 +7,7 @@
 #include "../../parametric/scene/distant.h"
 #include "land_frame.h"
 #include <cstring>
+#include <limits>
 #include <optional>
 
 namespace distant {
@@ -29,9 +30,11 @@ struct Body {
     float sun[3]{}, strength = 1;
     float tint[3]{}, sheetRadius = 0;
     uint32_t sheet = 0;
-    float depth = 0, phase = 0, pad = 0;
+    float depth = 0, phase = 0, thickness = 0;
+    uint32_t detail = 0;
+    float repeats = 0, sheetOffset = 0, diagonal = 0;
 };
-static_assert(sizeof(Body) == 144);
+static_assert(sizeof(Body) == 160);
 constexpr size_t mostBodies = 64;
 constexpr int rows = 1024; // of the sums of a ring
 
@@ -98,7 +101,7 @@ inline Turned ringsTurned(const Vec& pole, const Vec& toward, double outerPixels
 // Nothing if it is not in view, or the eye is inside of it. `sun` is that of the
 // scene, for bodies without a light of their own.
 inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, const LandFrame& scene,
-                                const QVector3D& sun, uint32_t sheet = 0, double seconds = 0) {
+                                const QVector3D& sun, uint32_t sheet = 0, double seconds = 0, uint32_t detail = 0) {
     const Away to = away(d.at, eye.at);
     if (to.far <= d.radius * 1.000001) return {};
     const double angle = wide(d.reach(), to.far);
@@ -119,6 +122,15 @@ inline std::optional<Body> seen(const parametric::Distant& d, const Eye& eye, co
     if (d.sheet && sheet && d.sheet->depth > 0) {
         b.sheet = sheet;
         b.sheetRadius = float(d.sheet->ratio);
+        b.thickness = float(d.sheet->thickness);
+        // Resolve the radial offset before narrowing. A float distance
+        // from the centre can span a narrow band in only a few steps.
+        b.sheetOffset = float(to.far / d.radius - d.sheet->ratio);
+        if (detail && d.sheet->repeats) {
+            b.detail = detail;
+            b.repeats = float(d.sheet->repeats);
+            b.diagonal = float(2 * std::tan(eye.corner));
+        }
         b.depth = float(d.sheet->depth);
         b.phase = float(d.sheet->phase(seconds));
         std::copy(d.sheet->albedo.begin(), d.sheet->albedo.end(), b.tint);
@@ -138,11 +150,23 @@ inline double toNearest(const std::vector<parametric::Distant>& bodies, const Ve
 inline Vec outside(const std::vector<parametric::Distant>& bodies, Vec eye) {
     for (const auto& b : bodies) {
         const Away to = away(b.at, eye);
-        const double least = 1.001 * b.radius;
+        const double least = b.cameraLimit();
         if (to.far < least && to.far > 0)
             for (size_t k = 0; k < 3; ++k) eye[k] = b.at[k] - least * to.toward[k];
     }
     return eye;
+}
+
+// Distances back along the viewing ray from a target inside the ball to
+// the camera limit and the solid surface. The target can be off centre.
+inline std::pair<float,float> zoomRange(const parametric::Distant& b, const Vec& target, const Vec& forward) {
+    using namespace land_math;
+    const Vec d{target[0]-b.at[0],target[1]-b.at[1],target[2]-b.at[2]};
+    const double along = dot(d,forward), side2 = dot(d,d)-along*along;
+    const auto distance = [&](double r) { return float(along + std::sqrt(std::max(0.,r*r-side2))); };
+    // setDistance takes a float. Rounding inward can leave a camera at
+    // the wheel stop just inside the double-precision rotation guard.
+    return {std::nextafter(distance(b.cameraLimit()),std::numeric_limits<float>::infinity()),distance(b.radius)};
 }
 
 // ---- Lights in cells

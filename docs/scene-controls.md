@@ -685,8 +685,9 @@ in the same frame. Orbital guides, other sphere poses, the shared sun and
 all centres remain at the loaded instant. Each loaded `sheet` follows the
 applied epoch, including reverse steps. Check `sheet.phaseRad` alongside
 the sphere's `turnDeg` to distinguish drift from rotation. A stale request, unmatched
-datum, invalid pole or light, or position within 1.001 radii of a sphere
-is refused before publishing a change.
+datum, invalid pole or light, or position inside the camera limit is
+refused before publishing a change. The limit is 1.001 radii, or
+1.000002 radii on a sphere with a positive [sheet thickness](scene-format.md#beyond-the-planet).
 
 Wait for the same `Ray epoch` completion receipt as for the light preview.
 Check `epochScope` is `focus-rotation-preview`, `sceneEpochSeconds` is

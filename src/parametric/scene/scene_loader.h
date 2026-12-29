@@ -1155,7 +1155,7 @@ public:
     // (distant NAME (at x y z) (r m) (axis x y z) (turn degrees) (color r g b) (picture "a.png")
     //   (rings (inner m) (outer m) (picture "b.png")))
     void processDistant(const SExp& expr) {
-        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
+        static const std::string form = "distant takes a name, then (at x y z), (r meters) and, if wanted, (axis x y z), (turn degrees), (color r g b), (picture file), (sheet file (radius ratio) [(thickness ratio) [(detail file repeats)]] (depth n) (drift radians-per-second) (albedo r g b)), (light (toward x y z) (strength n)) (rings (inner meters) (outer meters) (picture file)), (track (center x y z) (u x y z) (v x y z)) and (focus metres-per-unit)";
         if (expr.size() < 2 || !expr[1].isSymbol()) refuse(expr, form);
         Distant d;
         d.name = expr[1].asSymbol();
@@ -1220,13 +1220,33 @@ public:
                 for (size_t j = 2; j < p.size(); ++j) {
                     const auto part = read(p[j], fields, "sheet");
                     if (part == "radius") sheet.ratio = numbers(p[j], 1, 1, 2)[0];
+                    else if (part == "thickness") sheet.thickness = numbers(p[j], 1, 0, 1)[0];
+                    else if (part == "detail") {
+                        const auto& tile = p[j];
+                        if (tile.size() != 3 || !tile[1].isSymbol() || !tile[2].isNumber())
+                            refuse(tile, "sheet detail takes a picture file and repeat count");
+                        const double n = tile[2].asNumber();
+                        if (!(n >= 2 && n <= 16384 && std::fmod(n, 2.) == 0))
+                            refuse(tile, "sheet detail needs an even repeat count from 2 to 16384");
+                        sheet.detail = fileBeside(tile[1], "sheet detail picture");
+                        sheet.repeats = int(n);
+                    }
                     else if (part == "depth") sheet.depth = numbers(p[j], 1, 0, 100)[0];
                     else if (part == "drift") sheet.drift = numbers(p[j], 1, -1, 1)[0];
                     else if (part == "albedo") sheet.albedo = numbers(p[j], 3, 0, 1);
-                    else refuse(p[j], "sheet takes radius, depth, drift and albedo");
+                    else refuse(p[j], "sheet takes radius, depth, drift, albedo and optional thickness and detail");
                 }
-                if (fields.size() != 4) refuse(p, "sheet needs radius, depth, drift and albedo");
+                if (fields.size() != 4 + fields.count("thickness") + fields.count("detail"))
+                    refuse(p, "sheet needs radius, depth, drift and albedo");
+                if (sheet.repeats && !sheet.thickness) refuse(p, "sheet detail needs positive thickness");
                 if (float(sheet.ratio) <= 1) refuse(p, "sheet radius must exceed the ball radius");
+                if (sheet.thickness > 0) {
+                    const double half = .5 * sheet.thickness;
+                    const float r = float(sheet.ratio), h = float(half);
+                    if (float(sheet.ratio - half) <= 1 || sheet.ratio + half > 2 ||
+                        r - h <= 1 || r + h > 2 || r - h == r + h)
+                        refuse(p, "sheet edges must be distinct in single precision, above 1 and at most 2");
+                }
             } else if (key == "picture") d.picture = picture(p);
             else if (key == "light") {
                 auto& light = d.light.emplace();

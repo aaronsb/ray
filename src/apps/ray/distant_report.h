@@ -16,7 +16,7 @@ struct Surface {
         uint32_t texture = 0;
         int width = 0, height = 0;
         QByteArray digest;
-    } sheet;
+    } sheet, detail;
 
     // The same RGBA8 rows that feed colour and relief, before compression.
     // Exclude any scanline padding. Shared pictures are identified once.
@@ -81,12 +81,19 @@ inline QJsonObject report(const std::vector<parametric::Distant>& bodies, const 
             const auto& s = *b.sheet;
             QJsonObject sheet{{"status","unloaded"},{"radiusRatio",s.ratio},{"depth",s.depth},
                               {"albedo",xyz(s.albedo)},{"driftRadPerSec",s.drift},{"phaseRad",s.phase(seconds)}};
-            if (i < maps.size() && maps[i].sheet.texture) {
-                const auto& map = maps[i].sheet;
-                sheet["status"] = "loaded";
-                sheet["width"] = map.width;
-                sheet["height"] = map.height;
-                sheet["rgbaSha256"] = QString::fromLatin1(map.digest);
+            if (s.thickness > 0) sheet["thicknessRatio"] = s.thickness;
+            const auto describe = [](QJsonObject& into, const Surface::SheetMap& map) {
+                if (!map.texture) return;
+                into["status"] = "loaded";
+                into["width"] = map.width;
+                into["height"] = map.height;
+                into["rgbaSha256"] = QString::fromLatin1(map.digest);
+            };
+            if (i < maps.size()) describe(sheet,maps[i].sheet);
+            if (s.repeats) {
+                QJsonObject detail{{"status","unloaded"},{"repeats",s.repeats}};
+                if (i < maps.size()) describe(detail,maps[i].detail);
+                sheet["detail"] = detail;
             }
             sphere["sheet"] = sheet;
         }

@@ -984,14 +984,59 @@ zero when the scene has no epoch. Rewinding follows the same path.
 The direct light crosses the layer on its way to the surface. Reflected
 light crosses again toward the camera. The sheet uses the rings' approximate
 single scattering law with RGB albedo components from 0 to 1. Both sides
-can show beyond the limb. The layer has no thickness or collision support.
-Unresolved point sources omit the sheet. Rings and sheets do not cast
-shadows on each other.
+can show beyond the limb. Unresolved point sources omit the sheet. Rings
+and sheets do not cast shadows on each other.
+
+When `distant` also lists `sheet-band`, an optional `thickness` gives
+the full radial width in units of the ball's radius. For example, on a
+ball of radius 5,000 km this band runs from 400 to 600 m above the surface.
+
+```lisp
+(sheet "layer.png" (radius 1.0001) (thickness .00004)
+  (depth 2) (drift .00003) (albedo .9 .92 .96))
+```
+
+Each edge must exceed one radius, be at most two radii and remain
+distinct from the other edge in single precision. A missing or zero
+thickness selects the original thin sheet.
+
+Each column has uniform extinction through its height, with the same
+total vertical optical depth as the thin sheet. Ray clips the path at
+the eye, the solid surface and the two spherical boundaries. It samples
+four equal steps on each visible half chord. Each step uses the map at
+its midpoint and interpolates optical depth toward the light between
+its ends. Light reaching a scatterer samples each half chord once.
+For the shadow on the solid, Ray takes eight steps when a detail tile
+is loaded and one otherwise. This approximates horizontal variation
+along long grazing paths. Ray omits multiple scattering and adds no
+collision surface. Inside the band, a camera can
+see the material above as well as the attenuated surface below. For
+balls with a positive thickness the camera limit is 1.000002 radii.
+The wheel scales the gap above the surface when orbiting a target
+inside such a ball.
+
+With `sheet-detail` in the same capability list, a finite band can
+include `(detail "tile.png" 4096)`. Supply an even number from 2 to
+16,384. The tile wraps that many times around the equator and half as
+many times from pole to pole. It moves with the base map. Both use
+linear red in BC4. The detail multiplies the local depth by twice its
+red value. A value of 0.5 leaves the depth unchanged. The same
+modifier applies on paths to the eye and to the light.
+
+The filter accounts for both the pixel and the projected length of each
+sample. To hide repetition at a distance, the modifier fades to 1 as
+the frame diagonal at that distance spans 0.5 to 1.25 local tile widths.
+It also fades to 1 as the cosine of latitude falls from 0.1 to zero.
+Ray allocates all base maps before detail tiles. If a tile cannot load,
+the base layer keeps its original depth.
 
 The sphere's `sheet` report gives `radiusRatio`, `depth`, `driftRadPerSec`,
-`phaseRad` (wrapped to ±π) and `albedo`. A `loaded` status includes the same
-dimensions and decoded digest as a picture. An `unloaded` sheet leaves
-the underlying ball visible.
+`phaseRad` (wrapped to ±π) and `albedo`. A finite band also reports
+`thicknessRatio`. A `loaded` status includes the same dimensions and
+decoded digest as a picture. An `unloaded` sheet leaves
+the underlying ball visible. A requested tile adds `sheet.detail` with
+`repeats`, its own `status` and, when loaded, `width`, `height` and
+`rgbaSha256`.
 
 A distant surface can also supply relief. A PNG with the text key
 `radiusHeightRange` uses RGB for colour and straight alpha for a linear

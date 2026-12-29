@@ -25,6 +25,13 @@ float distantSheetDepth(DistantBody b, vec3 n, float span) {
     return b.depth*distantHeight(b.sheet,uv,vec2(stepUV.x,0.),vec2(0.,stepUV.y),edge);
 }
 
+float distantDetail(uint index, float u, float v, float dx, float dy, float pixel) {
+    vec2 major = vec2(dx,dy);
+    if (length(major) <= pixel) major = vec2(pixel,0.);
+    vec2 minor = vec2(-major.y,major.x)*(pixel/max(1.e-12,length(major)));
+    return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(index)],pictureSampler)),vec2(u,v),major,minor).r;
+}
+
 vec3 distantPaint(DistantBody b, vec3 n, vec3 across, vec3 along, float incidence) {
     float light = incidence < 0. ? 1. : incidence;
     if (b.picture == 0u) return vec3(light);

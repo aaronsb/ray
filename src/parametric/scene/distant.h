@@ -42,11 +42,19 @@ struct Distant {
         std::string picture;
         double ratio = 1, depth = 0, drift = 0;
         Vec albedo{};
+        double thickness = 0; // full radial extent, in sphere radii
+        std::string detail;
+        int repeats = 0; // around the equator
         double phase(double seconds) const { return std::remainder(drift * seconds, 2 * M_PI); }
     };
     std::optional<Sheet> sheet;
     double reach() const {
-        return std::max(rings ? rings->outer : radius, sheet ? radius * sheet->ratio : radius);
+        return std::max(rings ? rings->outer : radius, sheet ? radius * (sheet->ratio + .5 * sheet->thickness) : radius);
+    }
+    // A finite layer can lie inside the usual camera margin. Stay clear
+    // of the solid and the renderer's 1.000001 visibility cutoff.
+    double cameraLimit() const {
+        return radius * (sheet && sheet->thickness > 0 ? 1.000002 : 1.001);
     }
 
     // The way from its middle to the place where longitude and latitude are 0.

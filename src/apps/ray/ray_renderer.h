@@ -172,7 +172,7 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
-    float nearestZoom() const; // how near the camera may come to what it circles
+    void zoom(float delta); // keep the camera outside the solid it circles
     // The driver still compiles, so letting go of this renderer would wait for it.
     bool preparing() const;
     float fps() const { return float(m_renderRate.fps()); }

@@ -87,7 +87,7 @@ struct EpochFocus {
             return refuse("The transformed camera is invalid.");
         for (const auto& b : bodies) {
             const auto delta = offset(eye,b.at);
-            const auto limit = b.radius*1.001;
+            const auto limit = b.cameraLimit();
             if (dot(delta,delta) < limit*limit)
                 return refuse("The camera would enter a distant sphere.");
         }

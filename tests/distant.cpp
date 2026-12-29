@@ -33,6 +33,12 @@ static float ringHides = 0; // evenly from the inner edge to the outer one
 float distantSheetDepth(DistantBody b, vec3 n, float) {
     return b.sheet == 1 || sheetLongitude(b,n) > .05 ? b.depth : 0;
 }
+// Texture 3 is twice the base depth. Texture 4 exposes half each tile.
+static float lastU, lastV, lastDx, lastDy;
+float distantDetail(uint index, float u, float v, float dx, float dy, float) {
+    lastU = u; lastV = v; lastDx = dx; lastDy = dy;
+    return index == 3 || u-floor(u) < .5 ? 1 : 0;
+}
 vec3 distantPaint(DistantBody, vec3, vec3, vec3, float incidence) { return incidence < 0 ? paint : paint * incidence; }
 float distantStrip(DistantBody b, float from, float to, vec3& color) {
     color = vec3(1, 1, 1);
@@ -230,7 +236,14 @@ static void followFocus() {
     ++view.picture.sheet.texture;
     check(view.accepts(old),"same sheet at another index",0);
     refuse([](auto& v) {v.sphere.sheet->drift *= 2;});
+    refuse([](auto& v) {v.sphere.sheet->thickness = .0001;});
     refuse([](auto& v) {v.picture.sheet.digest = "changed";});
+    old.sphere.sheet->thickness = view.sphere.sheet->thickness = .001;
+    old.sphere.sheet->repeats = view.sphere.sheet->repeats = 512;
+    old.picture.detail = view.picture.detail = {12,64,64,"tile"};
+    check(view.accepts(old),"unchanged repeating detail",0);
+    refuse([](auto& v) {v.sphere.sheet->repeats *= 2;});
+    refuse([](auto& v) {v.picture.detail.digest = "changed";});
     EpochFocus flip{1,{0,-1,0},0,*focus.light};
     const auto inverted = flip.follow(*attached,sky,reason);
     check(inverted && close(inverted->worldUp(),{0,-1,0},1e-12) &&
@@ -242,6 +255,28 @@ static void followFocus() {
     check(restored && close(restored->world(),start,1e-6) &&
           close(restored->worldForward(),camera.worldForward(),1e-12) &&
           close(restored->worldUp(),camera.worldUp(),1e-12), "reverse both changes",0);
+
+    Vec near = focus.at;
+    near[2] += focus.radius*1.0001;
+    camera.setDistance(float(focus.radius*1.0001));
+    camera.stand(LandFrame::above(near),near,{0,0,-1},{1,0,0});
+    focus.sheet = Distant::Sheet{"depth.png",1.0001,.5,0,{1,1,1}};
+    check(!request->follow(camera,sky,reason), "thin sheet retains the usual camera margin",0);
+    focus.sheet->thickness = .000025;
+    check(request->follow(camera,sky,reason) && distant::outside(sky,near) == near,
+          "rotate and move through a band below the usual margin",0);
+    const auto range = distant::zoomRange(focus,focus.at,{0,0,-1});
+    camera.zoom(1,range.first,range.second);
+    const auto radius = [&] {return distant::away(focus.at,camera.world()).far/focus.radius;};
+    check(std::abs(radius()-1-.0001*std::exp(-.1)) < 2e-7,"wheel scales the gap above the solid",radius());
+    camera.zoom(200,range.first,range.second);
+    check(std::abs(radius()-1.000002) < 2e-7 && request->follow(camera,sky,reason),
+          "rotation remains available at the wheel stop",radius());
+    near[2] = focus.at[2]+focus.radius;
+    camera.stand(LandFrame::above(near),near,{0,0,-1},{1,0,0});
+    check(!request->follow(camera,sky,reason) &&
+          std::abs(distant::away(focus.at,distant::outside(sky,near)).far/focus.radius-1.000002) < 1e-10,
+          "a band still keeps the camera outside the sphere",0);
 }
 
 int main(int count, char** argument) {
@@ -369,9 +404,9 @@ int main(int count, char** argument) {
         Distant body;
         body.radius = 1;
         body.sheet = Distant::Sheet{"depth.png",1.2,.5,.01,{1,0,0}};
-        const distant::Eye eye{{0,0,4},{0,0,-1},.0001,.5,false};
-        const auto upload = [&](uint texture, double seconds) {
-            const auto b = distant::seen(body,eye,plain,{0,0,1},texture,seconds).value();
+        distant::Eye eye{{0,0,4},{0,0,-1},.0001,.5,false};
+        const auto upload = [&](uint texture, double seconds, uint detail = 0) {
+            const auto b = distant::seen(body,eye,plain,{0,0,1},texture,seconds,detail).value();
             glsl::DistantBody g;
             std::memcpy(static_cast<void*>(&g), &b, sizeof(g));
             return g;
@@ -405,6 +440,102 @@ int main(int count, char** argument) {
         check(std::abs(g.phase-std::remainder(1e10,2*M_PI)) < 1e-6,"wrap the epoch before narrowing",g.phase);
         g = upload(0,0);
         check(g.sheet == 0 && probe(center).first.y > .99,"unloaded sheet leaves the sphere intact",0);
+
+        // Compare the same shader with exact Beer paths through uniform
+        // material. Red scatters, green sees only the lit white surface.
+        body.sheet->thickness = .02;
+        g = upload(1,0);
+        const auto chord = [](double r, double impact) {return std::sqrt(std::max(0.,r*r-impact*impact));};
+        for (double impact : {1.1,1.189,1.195,1.205,1.211}) {
+            const double x = impact/4;
+            const auto [color,pass] = probe({x,0,-std::sqrt(1-x*x)});
+            const double path = 2*(chord(1.21,impact)-chord(1.19,impact));
+            check(std::abs(pass-std::exp(-.5*path/.02)) < 2e-5 && std::isfinite(color.x),
+                  "grazing chord crosses both halves or misses",pass);
+        }
+        g = upload(2,0);
+        g.sun = {.8,0,.6};
+        const double path = chord(1.21,.8)-chord(1.19,.8);
+        check(std::abs(probe(center).first.y-.6*std::exp(-.5*path/.02)) < 1e-6,
+              "oblique illumination samples a different column",probe(center).first.y);
+        g = upload(2,10);
+        check(probe(center).first.y > .99,"drifting band leaves the meridian clear",0);
+        body.sheet->depth = 100;
+        g = upload(1,0);
+        check(std::abs(probe(center).first.x-1) < 1e-5,"opaque lit skin",probe(center).first.x);
+        g.sun = {0,0,-1};
+        check(probe(center).first.x == 0,"solid shadows the band",0);
+
+        body.sheet->ratio = 1.00009832;
+        body.sheet->thickness = .00002466;
+        body.sheet->depth = .5;
+        const double h = body.sheet->thickness, base = body.sheet->ratio-.5*h, top = base+h;
+        for (int i=-10; i<=110; ++i) {
+            const double eyeRadius = base+h*i/100., fraction = std::clamp(i/100.,0.,1.);
+            eye.at[2] = eyeRadius;
+            g = upload(1,0);
+            const auto down = probe(center).first;
+            const auto [up,pass] = probe({0,0,1});
+            const double outward = std::exp(-.5*(1-fraction));
+            check(std::abs(down.x-outward) < 1e-5 && std::abs(down.y-std::exp(-.5*(1+fraction))) < 1e-5 &&
+                  std::abs(up.x-(1-fraction)*outward) < 1e-5 && std::abs(pass-outward) < 1e-5,
+                  "continuous normal paths above, within and below a narrow band",down.x-outward);
+            const double impact = eyeRadius*.8;
+            const double toEye = chord(std::clamp(eyeRadius,base,top),impact)-chord(base,impact);
+            g.sun = {-.8,0,.6};
+            const auto oblique = probe({.8,0,-.6}).first;
+            const double incoming = chord(top,impact)-chord(base,impact);
+            check(std::abs(oblique.y-chord(1,impact)*std::exp(-.5*(toEye+incoming)/h)) < 1e-5,
+                  "oblique partial chord and full shadow",oblique.y);
+        }
+        eye.at[2] = top-.1*h;
+        eye.forward = {0,0,1};
+        const auto out = distant::seen(body,eye,plain,{0,0,1},1);
+        check(out && out->reach > 4,"outward view sees the upper half even with the centre behind",0);
+
+        double worst = 0;
+        for (int i=-8192; i<=8192; ++i) {
+            const double angle = M_PI*i/8192;
+            const double found = glsl::bandAngle(std::sin(angle),std::cos(angle));
+            worst = std::max(worst,std::abs(std::remainder(found-angle,2*M_PI)));
+        }
+        check(worst < 4e-7,"detail angles resolve small tile texels",worst);
+        body.sheet->repeats = 4096;
+        eye.forward = {0,0,-1};
+        eye.at[2] = top+h;
+        g = upload(1,0,3);
+        check(g.detail == 3 && std::abs(probe(center).first.y-std::exp(-2.)) < 1e-5,
+              "uniform detail modulates both view and shadow",probe(center).first.y);
+        const double period = 2*M_PI/body.sheet->repeats;
+        const auto depthAt = [&](glsl::vec3 n, double tiles) {
+            return glsl::bandDepth(g,n,1e-6,tiles*period/g.diagonal,{.0001,-.0002,0});
+        };
+        check(depthAt({0,0,1},0) == 1 && std::abs(glsl::lastDx-.0001/period) < 1e-6 &&
+              std::abs(glsl::lastDy-.0002/period) < 1e-6,"slanted path supplies both gradients",glsl::lastDx);
+        check(depthAt({0,1,0},0) == .5 && depthAt({0,0,1},1.5) == .5 &&
+              std::abs(depthAt({0,0,1},.875)-.75) < 1e-6,"neutral poles and continuous orbital fade",0);
+        depthAt({0,.5,std::sqrt(.75)},0);
+        check(std::abs(glsl::lastV-body.sheet->repeats/6.) < 1e-4,"half as many vertical repeats",glsl::lastV);
+        g = upload(1,0,0);
+        check(g.detail == 0 && std::abs(probe(center).first.y-std::exp(-1.)) < 1e-5,
+              "missing detail leaves the base intact",probe(center).first.y);
+        // The view is in a clear strip. The oblique light passes through
+        // the adjacent dense strip, even below the base. One repeat later
+        // and on rewind the same optical path must give the same shadow.
+        eye.at[2] = base-h;
+        const auto shade = [&](double phase) {
+            g = upload(1,phase/body.sheet->drift,4);
+            g.sun = {.8,0,.6};
+            return probe(center).first.y;
+        };
+        const double shadowed = shade(.03*period);
+        const double midpoint = .5*(chord(top,.8)+chord(base,.8))-.6;
+        const double split = shade(std::atan2(.8*midpoint,1+.6*midpoint));
+        check(std::abs(split-.6*std::exp(-.5*(chord(top,.8)-chord(base,.8))/h)) < 1e-5,
+              "a strip edge bisects the slanted shadow path",split);
+        check(std::abs(shadowed-.6*std::exp(-(chord(top,.8)-chord(base,.8))/h)) < 1e-5 &&
+              std::abs(shade(.25*period)-.6) < 1e-5 && shade(1.03*period) == shadowed &&
+              shade(-.97*period) == shadowed,"oblique detail shadow follows tile drift and rewind",shadowed);
     }
     {
         parametric::Distant ring;
@@ -793,8 +924,41 @@ int main(int count, char** argument) {
                   info["depth"] == 2 && info["radiusRatio"] == 1.03 && info["phaseRad"] == -.5 &&
                   info["driftRadPerSec"] == -.1 && info["albedo"].toArray() == QJsonArray{.25,.5,1},
                   "applied sheet report",0);
+            check(!info.contains("thicknessRatio"),"no thickness in a thin report",0);
             check(distant::report(scene.distant,{})["spheres"][0]["sheet"]["status"] == "unloaded",
                   "unavailable sheet report",0);
+            for (double thickness : {0.,.0001}) {
+                parametric::SceneData band;
+                const auto text = start+fields+"(thickness "+std::to_string(thickness)+")))";
+                check(parametric::SceneLoader::loadString(text,band,base) &&
+                      std::abs(band.distant[0].reach()-1e6*(1.03+.5*thickness)) < 1e-8 &&
+                      distant::report(band.distant,{map})["spheres"][0]["sheet"]["thicknessRatio"].toDouble(-1) ==
+                          (thickness > 0 ? thickness : -1),
+                      "band extends the bound and only positive thickness is reported",thickness);
+            }
+            const auto band = start+fields+"(thickness .0001)";
+            parametric::SceneData tiled;
+            check(parametric::SceneLoader::loadString(band+"(detail a.png 16384)))",tiled,base) &&
+                  tiled.distant[0].sheet->repeats == 16384,"load an even count of detail repeats",0);
+            check(distant::report(tiled.distant,{map})["spheres"][0]["sheet"]["detail"]["status"] == "unloaded",
+                  "unavailable detail reported separately",0);
+            map.detail = {8,64,32,"fine"};
+            const auto detail = distant::report(tiled.distant,{map})["spheres"][0]["sheet"]["detail"].toObject();
+            check(detail["status"] == "loaded" && detail["width"] == 64 && detail["height"] == 32 &&
+                  detail["repeats"] == 16384 && detail["rgbaSha256"] == "fine","loaded detail receipt",0);
+            check(refused(start+fields+"(detail a.png 2)))",base,"positive thickness") &&
+                  refused(band+"(detail a.png 3)))",base,"even repeat") &&
+                  refused(band+"(detail a.png 2.5)))",base,"even repeat") &&
+                  refused(band+"(detail a.png 16386)))",base,"even repeat") &&
+                  refused(band+"(detail a.png 0)))",base,"even repeat") &&
+                  refused(band+"(detail a.png)))",base,"repeat count"),"invalid detail refused",0);
+            check(refused(start+fields+"(thickness .06)))",base,"sheet edges") &&
+                  refused(start+fields+"(thickness .000000001)))",base,"sheet edges") &&
+                  refused(start+fields+"(thickness -.1)))",base,"out of its range") &&
+                  refused(start+fields+"(thickness .01)(thickness .01)))",base,"two of thickness") &&
+                  refused(start+"(radius 1.99)"+fields.substr(fields.find("(depth"))+"(thickness .03)))",base,"sheet edges") &&
+                  refused(start+"(thickness .01)"+fields.substr(fields.find("(depth"))+"))",base,"sheet needs radius"),
+                  "reject invalid or incomplete bands",0);
             check(refused(start + "(radius 1.1)))",base,"sheet needs radius") &&
                   refused(start + fields + " (depth 1)))",base,"two of depth") &&
                   refused(start + "(depth -1)))",base,"out of its range") &&
@@ -887,7 +1051,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, spectra = false, rotation = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, solidStream = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
                 spectra = true;
@@ -898,6 +1062,14 @@ int main(int count, char** argument) {
             words >> name, listed.insert(name);
             check(!refused("(" + name + ")", base, "Unknown scene form"), "the loader does not know the form " + name, 0);
             while (words >> part) {
+                if (name == "distant" && part == "sheet-detail") {
+                    sheetDetail = true;
+                    continue; // optional tile inside a finite sheet
+                }
+                if (name == "distant" && part == "sheet-band") {
+                    sheetBand = true;
+                    continue; // optional thickness inside sheet, exercised above
+                }
                 if (name == "distant" && part == "epoch-spheres") {
                     sphereFrame = true;
                     continue; // live command, not a scene form
@@ -1005,6 +1177,7 @@ int main(int count, char** argument) {
             }
         }
         check(solidFields == std::set<std::string>{"box"}, "local-solid only advertises a box", 0);
+        check(sheetBand && sheetDetail, "distant sheet thickness and detail",0);
         check(rotation, "distant focus preview",0);
         check(sphereFrame, "distant sphere preview",0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);

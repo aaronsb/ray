@@ -140,15 +140,14 @@ void RayRenderer::createImageBuffer() {
     // Give all existing colour and relief maps first claim on the budget.
     // A sheet is an independent linear scalar, even when its file is RGB.
     std::map<QString, distant::Surface::SheetMap> sheets;
-    for (size_t i = 0; i < bodies.size() && limit; ++i) {
-        if (!bodies[i].sheet) continue;
-        const auto path = QString::fromStdString(bodies[i].sheet->picture);
+    const auto scalarMap = [&](const std::string& file) {
+        const auto path = QString::fromStdString(file);
         const auto [at, first] = sheets.try_emplace(path);
         if (first) {
             const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
             if (image.isNull()) {
-                qWarning("Cannot read %s, omitting the sheet", qPrintable(path));
-                continue;
+                qWarning("Cannot read %s, omitting this sheet map", qPrintable(path));
+                return at->second;
             }
             texture::Plane scalar(image.width(), image.height(), 1);
             for (int y = 0; y < image.height(); ++y) {
@@ -162,8 +161,14 @@ void RayRenderer::createImageBuffer() {
                 at->second = {index, map.width, map.height, map.digest};
             }
         }
-        around[i].sheet = at->second;
-    }
+        return at->second;
+    };
+    // Reserve all base maps before spending any slots on close detail.
+    for (size_t i = 0; i < bodies.size() && limit; ++i)
+        if (bodies[i].sheet) around[i].sheet = scalarMap(bodies[i].sheet->picture);
+    for (size_t i = 0; i < bodies.size() && limit; ++i)
+        if (around[i].sheet.texture && bodies[i].sheet->repeats)
+            around[i].detail = scalarMap(bodies[i].sheet->detail);
     if (m_distant) createDistantBuffer(std::move(around));
     // A different number of distant colour and relief maps should not force
     // every pass through the driver compiler again. Group small sky layouts

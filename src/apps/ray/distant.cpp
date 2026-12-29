@@ -231,11 +231,19 @@ const std::vector<parametric::Distant>& RayRenderer::guideBodies() const {
 
 double RayRenderer::toDistant() const { return m_distant && m_camera.frame() ? distant::toNearest(m_distant->bodies, m_camera.world()) : 1e300; }
 
-float RayRenderer::nearestZoom() const {
-    if (m_distant && m_camera.frame())
-        for (const auto& b : m_distant->bodies)
-            if (distant::away(b.at, m_camera.worldTarget()).far < b.radius) return float(1.02 * b.radius);
-    return 1;
+void RayRenderer::zoom(float delta) {
+    if (m_distant && m_camera.frame()) {
+        const auto target = m_camera.worldTarget();
+        for (const auto& b : m_distant->bodies) {
+            if (distant::away(b.at,target).far >= b.radius) continue;
+            if (!b.sheet || b.sheet->thickness == 0) return m_camera.zoom(delta,float(1.02*b.radius));
+            // Scale the gap above the solid. Scaling distance to the
+            // target can skip the entire layer in a single wheel step.
+            const auto range = distant::zoomRange(b,target,m_camera.worldForward());
+            return m_camera.zoom(delta,range.first,range.second);
+        }
+    }
+    m_camera.zoom(delta);
 }
 
 void RayRenderer::keepOutside() {
@@ -262,7 +270,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
     struct Seen { float size, far; distant::Body body; size_t index; };
     std::vector<Seen> view;
     for (size_t i = 0; i < d.bodies.size(); ++i)
-        if (auto b = distant::seen(d.bodies[i], eye, scene, sun, d.pictures[i].sheet.texture, m_epochSeconds.value_or(0))) {
+        if (auto b = distant::seen(d.bodies[i], eye, scene, sun, d.pictures[i].sheet.texture, m_epochSeconds.value_or(0), d.pictures[i].detail.texture)) {
             b->picture = d.pictures[i].color, b->strip = d.strips[i];
             b->relief = d.pictures[i].relief, b->heightRange = d.pictures[i].range;
             const double far = distant::away(d.bodies[i].at, eye.at).far;

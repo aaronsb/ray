@@ -233,7 +233,10 @@ class RayCamera {
     }
     // No nearer than that. On a planet one may also circle something as far away
     // as another planet.
-    void zoom(float delta, float nearest = 1) { setDistance(std::clamp(m_distance * std::exp(-delta * .1f), nearest, m_body ? 1e15f : std::max(nearest, 50.f))); }
+    void zoom(float delta, float nearest = 1, float surface = 0) {
+        const float distance = surface + (m_distance - surface) * std::exp(-delta * .1f);
+        setDistance(std::clamp(distance, nearest, m_body ? 1e15f : std::max(nearest, 50.f)));
+    }
     // Goes there and looks on in the same direction.
     void place(const Vec& at) { m_body->at = at; }
     Vec worldTarget() const { return ahead(m_distance); }
