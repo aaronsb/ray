@@ -4,6 +4,7 @@
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
 #include "../src/apps/ray/display_optics.h"
+#include "../src/apps/ray/wet_lens.h"
 #include "../src/apps/ray/windscreen.h"
 #include "../src/apps/ray/epoch_blend.h"
 #include "../src/apps/ray/scene_files.h"
@@ -445,6 +446,40 @@ int main(int argc, char** argv) {
     CHECK(fallback["requestedProfile"] == "lens" && fallback["requestedWetLens"] == true &&
           fallback["profile"] == "clear" && fallback["wetLens"] == false && fallback["supported"] == false);
     CHECK(wet.report(true)["profile"] == "lens" && wet.report(true)["wetLens"] == true);
+
+    {
+        float flow[2][4]{};
+        WetLens lens;
+        lens.advance(.1f,0,100,flow);
+        CHECK(flow[0][3] == 0 && flow[1][3] == 0);
+        auto second = [&](float speed, int frames = 60) {
+            lens = {};
+            for (int i = 0; i < frames; ++i) lens.advance(1.f/frames,1,speed,flow);
+            return 9.f/flow[0][2]; // radial scale applied by smooth.comp
+        };
+        CHECK(second(0) == 1 && std::abs(flow[0][1]-.035f) < .0001f);
+        CHECK(flow[1][1] > 0 && flow[1][1] < flow[0][1]);
+        const float walk = second(1);
+        CHECK(walk > 1 && walk < 1.02f && flow[0][1] > 0 && flow[0][1] < .035f);
+        const float brisk = second(10);
+        CHECK(brisk > 1.1f && flow[0][1] == 0 && flow[1][1] == 0);
+        const float fast = second(100);
+        CHECK(fast > brisk && flow[0][0] == 1 && flow[0][1] == 0);
+        CHECK(std::abs(second(100,20)-fast) < .0001f);
+        // Continuous radial motion through the old spread limit, with
+        // staggered renewals so both sheets never vanish at the same time.
+        for (int i = 0; i < 600; ++i) {
+            const float before = flow[0][2];
+            lens.advance(1.f/60,1,100,flow);
+            CHECK(flow[0][2] < before || flow[0][3] < .1f);
+            CHECK(flow[0][2] >= 9.f/1.84f && flow[0][2] <= 9.f);
+            CHECK(flow[0][3] > .9f || flow[1][3] > .9f);
+        }
+        second(0);
+        const float centre = flow[0][1]*flow[0][2];
+        lens.advance(.1f,1,100,flow);
+        CHECK(std::abs(flow[0][1]*flow[0][2]-centre) < .0001f);
+    }
 
     CHECK(typedAs("windscreen on", {"windscreen",true}) && typedAs("windscreen off", {"windscreen",false}));
     CHECK(refusedWith("windscreen","needs more") && refusedWith("windscreen maybe","on or off") &&

@@ -175,6 +175,19 @@ requires a visible-light terrain picture with active splat levels, zero
 aperture and a lens buffer. Other views report `supported` as false and
 use clear optics with the wet lens off.
 
+From orbit the automatic meter checks sunlight passing through the
+atmospheric rim. This keeps a thin crescent from disappearing between
+meter samples. Use `exposure fixed 0` to compare atmospheric layers
+without camera adaptation. The current clear-air tables end at 100 km.
+
+On wet glass the drops slide down at rest and up to 0.5 m/s. By 2 m/s
+they spread out from the centre of the view. They move faster and stretch
+along that radius as you accelerate, even when flying sideways or climbing.
+This uses travel relative to the surface, so turning in place or waiting
+in a crosswind still lets the glass drain. Each drop bends the picture
+under it. Its highlight follows the visible primary star and fades when
+the light is blocked.
+
 ### Windscreen sound
 
 Use `windscreen on` to hear the rush of air and the patter of drops

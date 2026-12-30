@@ -4,6 +4,7 @@
 #include "show.h"
 #include "sonus/sonus.h"
 #include "shader_files.h"
+#include "wet_lens.h"
 #include <QVulkanDeviceFunctions>
 
 struct RayRenderer::SmoothPass {
@@ -25,10 +26,7 @@ struct RayRenderer::SmoothPass {
 
     // Integrate bounded screen flow with real elapsed time. Never let a
     // fast simulation clock or a camera cut fling beads across the image.
-    struct DropLayer {
-        float age = 0, x = 0, y = 0, spread = 1;
-    } drops[2]{{}, {2}};
-    float wetness = 0;
+    WetLens lens;
     qint64 lastContact = 0;
     RayCamera::Vec lastEye{};
     struct Push {
@@ -49,7 +47,7 @@ struct RayRenderer::SmoothPass {
         const bool visual = r.m_wetLens && r.opticsSupported() && r.m_camera.frame();
         const bool audible = r.m_windscreen && r.windscreenSupported();
         if (!audible) audio.stop();
-        if (!visual) wetness = 0;
+        if (!visual) lens = {};
         r.m_airSpeed = r.m_liquidContact = 0;
         if (!visual && !audible) {
             lastContact = 0;
@@ -63,9 +61,7 @@ struct RayRenderer::SmoothPass {
         const RayCamera::Vec delta{here[0]-lastEye[0], here[1]-lastEye[1], here[2]-lastEye[2]};
         if (!lastContact || elapsed > .5f || std::hypot(delta[0],delta[1],delta[2]) > 250.) {
             velocity = {};
-            wetness = 0;
-            drops[0] = {};
-            drops[1] = {2};
+            lens = {};
         } else if (elapsed > 0) {
             // Body-relative metres survive a terrain rebase. Changes in
             // gaze alone never accelerate the observer.
@@ -86,25 +82,7 @@ struct RayRenderer::SmoothPass {
             audio.update({QVector3D::dotProduct(v,r.m_camera.right()), QVector3D::dotProduct(v,r.m_camera.up()),
                           QVector3D::dotProduct(v,r.m_camera.forward()), float(std::clamp(air,0.,1.)), contact});
         }
-        if (!visual) return;
-        wetness += (contact-wetness)*(-std::expm1(-dt*(contact>wetness ? 5.f : .56f)));
-        if (wetness < .001f) return;
-        const QVector3D movement = v * (.48f / (6.f + v.length()));
-        auto along = [&](QVector3D axis) { return QVector3D::dotProduct(movement,axis); };
-        const float z = along(r.m_camera.forward());
-        for (int i = 0; i < 2; ++i) {
-            auto& layer = drops[i];
-            if ((layer.age += dt) >= 4.f) layer = {layer.age-4.f};
-            const float step = dt*(i ? .7f : 1.f);
-            layer.x += step*(z*layer.x - along(r.m_camera.right()));
-            layer.y += step*(z*layer.y + along(r.m_camera.up()) + .035f);
-            layer.spread = std::clamp(layer.spread*(1+z*step),.6f,1.55f);
-            auto& flow = push.flow[i];
-            flow[0] = layer.x;
-            flow[1] = layer.y;
-            flow[2] = (i ? 15.f : 9.f)/layer.spread;
-            flow[3] = wetness*std::min({1.f,layer.age*2.f,(4.f-layer.age)*2.f});
-        }
+        if (visual) lens.advance(dt, contact, velocity.length(), push.flow);
     }
 
     static void check(VkResult result) {
@@ -214,7 +192,7 @@ struct RayRenderer::SmoothPass {
         push.aheadX = float(ahead.x());
         push.aheadY = float(ahead.y());
         push.edge = focus.edge;
-        if (r.m_opticsProfile && r.opticsSupported()) {
+        if ((r.m_opticsProfile || r.m_wetLens) && r.opticsSupported() && !r.m_discCentre.isNull()) {
             push.profile = uint32_t(r.m_opticsProfile);
             push.centreX = r.m_discCentre.x();
             push.centreY = r.m_discCentre.y();

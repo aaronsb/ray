@@ -103,7 +103,7 @@ vec3 instrument(vec2 pixel, vec3 rgb) {
 vec3 beads(vec2 pixel, vec3 colour, vec4 flow, float seed) {
     if (flow.w <= .001) return colour;
     vec2 p = (pixel-.5*vec2(size))/float(size.y);
-    vec2 site = (p-flow.xy)*flow.z + seed;
+    vec2 site = (p-vec2(0.,flow.y))*flow.z + seed;
     vec2 cell = floor(site);
     uvec2 id = uvec2(ivec2(cell));
     uint h = id.x*0x9e3779b9u + id.y*0x85ebca6bu;
@@ -114,14 +114,25 @@ vec3 beads(vec2 pixel, vec3 colour, vec4 flow, float seed) {
     float radius = .034+.114*pow(float((h>>16)&255u)/255.,2.);
     float wet = smoothstep(.0,.24,flow.w-.77*float(h>>24)/255.);
     vec2 d = (fract(site)-.5-.62*jitter)/radius;
-    d.y *= .84;
+    if (dot(d,d) > 1.42 || wet == 0.) return colour;
+    // Stretch along the radius in flight and vertically while draining.
+    vec2 bead = p-d*(radius/flow.z);
+    vec2 radial = bead*inversesqrt(max(dot(bead,bead),1.e-8));
+    d -= .16*mix(vec2(0.,d.y),radial*dot(d,radial),flow.x);
     float r2 = dot(d,d);
-    if (r2 >= 1. || wet == 0.) return colour;
+    if (r2 >= 1.) return colour;
     float rim = smoothstep(.36,.9,r2);
+    // Refract from the completed history texture, never the output image.
     vec2 shift = d*min(18.,radius/flow.z*float(size.y)*1.8);
     vec3 refracted = at(pixel-shift);
-    vec2 glint = d-vec2(-.32,-.48);
-    float shine = .29*exp2(-21.*dot(glint,glint))+.09*max(0.,d.y)*rim;
+    vec3 shine = vec3(.09*max(0.,d.y)*rim);
+    if (centre != vec2(0.)) {
+        // The same exposed primary disc as the glare pass, even on Clear.
+        vec3 light = vec3(disc[0],disc[1],disc[2]);
+        vec2 sun = centre-.5*vec2(size)-bead*float(size.y);
+        vec2 glint = d-.56*sun*inversesqrt(max(dot(sun,sun),1.));
+        shine += .38*exp2(-21.*dot(glint,glint))*light/(light+8.);
+    }
     vec3 drop = refracted*(1.-.29*rim)+shine;
     return mix(colour,drop,.86*wet*(1.-smoothstep(.7,1.,r2)));
 }
