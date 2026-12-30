@@ -1,0 +1,7 @@
+/bench
+/trace
+/field
+/*.bin
+/*.ppm
+/final/
+/tall/

@@ -2,6 +2,7 @@
 
 | Question | Tool |
 | --- | --- |
+| Can a curved Gaussian replace several grass splats? | [Prairie flight and GPU measurements](curves/README.md) |
 | Does the sea cover a selected point? | [Terrain measurement](#terrain-measurement) |
 | How much open water lies upwind of a point? | [Shoreline map](#shoreline-map) |
 | How well does a Gaussian approximate the slopes inside a pixel? | [Slope comparison](liquid/slope.py) |
