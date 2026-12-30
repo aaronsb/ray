@@ -55,6 +55,10 @@ geometry in the controls. Compare the same flight with
 the inner grid without changing local ambient occlusion. Test a natural
 ridge with an oblique light before and beyond the last hill grid.
 Distinguish supported radius from actual objects casting inside it.
+For low cover compare the application's `./splat journey fragments`
+with `python3 tests/shadow_range.py --leg ice --output DIR`. Check
+the same ground pattern at equal pixel scales, the 250 m handoff and
+the cost of retaining compact pages as the camera rises.
 For a return after eviction use the application’s
 `python3 tests/shadow_range.py --leg revisit --output DIR`.
 [Track the installed source](docs/scene-format.md#follow-one-page-into-the-shadow-maps)

@@ -623,6 +623,17 @@ With `scatter-solid-stream` a bare scene can also choose `support` set
 to `ground` or `frozen-sea`. The latter requires continuous frozen water.
 Older static scenes and standalone geometry need no worker.
 
+For streamed low cover alone, the first compact page retains separate
+silhouettes for the light map. Within its horizontal footprint Ray
+keeps individual pages through 300 m and compact pages through 900 m
+of page distance. Magnification and page bounds can extend those
+ranges. The shadow on the receiver fades over the last half of the
+900 m slant range and also fades near the horizontal edge.
+With a valid map and no authored casters, splats blend from sampled
+sunlight to the map over 190–250 m. This leaves the local ray budget
+and map dimensions unchanged. Retaining pages longer can increase
+the number of field splats drawn during ascent.
+
 Ray passes the resource as an argument to the trusted worker. Each
 placement request names an owned cube-face region at level zero. The
 three-part `home` is the face and two indices. Each of the 64 rows in
@@ -751,8 +762,9 @@ Positive turns run east toward north. The bottom starts `burialM` below the
 rendered triangle at the placement. Only the centre is sampled, so a large
 piece can overhang a slope. `ground` skips wet sites. `frozen-sea` requires
 `ice` and positive sea coverage, and skips sites outside the frozen interface.
-It uses the filled tile, even over a deep bed. Existing radius rules still
-apply, including the nominal radius for frozen seas.
+It uses the filled tile, even over a deep bed. On a completely frozen
+sea the scene can supply the radius with `radius-sea-ice`. Older scenes
+that omit the radius keep the nominal sphere.
 
 Ray validates the snapshot at load. Use unique instance IDs with the same
 limits as scatter. Latitude is in [−90, 90], longitude in [−180, 180], turn in

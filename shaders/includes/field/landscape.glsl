@@ -377,7 +377,8 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     // From afar the map of shadows has to do, since it costs no ray. It lets more
     // light through than rays do, 9 to 28 % on two views of whole trees.
     float mapped = treeShade(p,sun);
-    if (length(p-pc.camPos) > 250.) {
+    float away = length(p-pc.camPos);
+    if (away > 250.) {
         if (show == showRays) showHue = showRamp[6];
         return mapped;
     }
@@ -397,7 +398,12 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     }
     float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
     guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));
-    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    float traced = (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    // The low cover map admits more light than a ray through the same
+    // fragments. Approach its estimate before the last traced sample.
+    if (shadeMiddle.z > 0. && mapped >= 0. && !sceneCasters())
+        return mix(traced,mapped,smoothstep(190.,250.,away));
+    return traced;
 }
 
 // The share of the sun for a surface that a camera ray met. A cell in the

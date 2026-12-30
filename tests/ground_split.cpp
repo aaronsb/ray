@@ -309,6 +309,9 @@ int main() {
     using ground_split::scatterReach;
     check(scatterReach(1, 280, 0, 72), "fine support through local sun blend");
     check(scatterReach(2, 500, 50, 197), "intermediate pages above small worlds");
+    check(scatterReach(2, 800, 50, 197), "compact cover survives through the shadow fade");
+    check(!scatterReach(2, 800, 197, 197), "compact cover stays inside its horizontal footprint");
+    check(!scatterReach(2, 900, 50, 197), "release compact pages when the shadow has faded");
     check(!scatterReach(1, 110, 80, 72), "no extra horizontal fetches");
     check(!scatterReach(1, 301, 0, 72), "release fine support beyond local light reach");
     check(scatterReach(1, 390, 200, 405), "magnified views retain normal reach");

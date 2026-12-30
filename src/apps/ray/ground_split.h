@@ -64,6 +64,10 @@ inline QVector3D outside(const QVector3D& point, const QVector3D (&axis)[3], con
 // refinement vertically within the existing footprint. Keep the next
 // set of pages until the camera is beyond the local shadow transition.
 constexpr float lowLightReach = 300.f;
+// Keep the compact pages for the whole shadow fade. The map starts
+// fading halfway through this range, after the last individual page
+// hands its silhouettes to the compact representation.
+constexpr float lowMapReach = 3 * lowLightReach;
 // Spend the fixed light grid on detail when close to the surface and on
 // a wider footprint when each pixel sees several metres of ground.
 constexpr float widestShade = 6000.f;
@@ -93,7 +97,7 @@ inline bool moreCover(float mapped, float ready) {
 }
 inline bool scatterReach(int level, float away, float aside, float range) {
     if (aside >= range) return false;
-    const float height = (level == 1 ? 1.f : 2.f) * lowLightReach;
+    const float height = level == 1 ? lowLightReach : lowMapReach;
     return away < std::max(height, range);
 }
 

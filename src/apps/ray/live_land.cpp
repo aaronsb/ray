@@ -2406,7 +2406,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const auto near = nextClouds ? nearGrid(nextSky, around, sun) : cloud_map::Grid();
         const auto closer = near.cell ? casting(nextSky, true, &sun, &near) : std::vector<Cast>();
         const float valid = std::max(2.f, lowOnly ? ready : ready - 100);
-        const float lowRange = lowOnly ? 2 * ground_split::lowLightReach : 0.f;
+        const float lowRange = lowOnly ? ground_split::lowMapReach : 0.f;
         maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), casters = std::move(casters), distant = std::move(distant), outer, wideStart, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
             nameThread("ray maps");
             QElapsedTimer timer;
