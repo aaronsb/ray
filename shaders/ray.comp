@@ -2299,7 +2299,7 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
 // pass 18 first averages the image under each one.
 void sampleLight(uint i) {
     if (i >= pc.sliceIndex) return;
-    uint base = 3u*i, surface, material, slot = 0u, merged = 0u, lod = 0u;
+    uint base = 3u*i, surface, material, slot = 0u, merged = 0u, detail = 0u;
     bool levels = thisPass == 25u, living = thisPass >= 17u && !levels, averaging = thisPass == 18u;
     vec3 p, n;
     PlacedLevel placed;
@@ -2309,9 +2309,10 @@ void sampleLight(uint i) {
         if (i/64u >= runCount) return;
         Run r = run[i/64u];
         merged = (r.count >> 8) & 127u;
-        if ((r.count & 32768u) != 0u) lod = r.count >> 16;
-        float displayShare = lod != 0u ? 1. : 1. - float(r.count >> 24) / 255.;
-        if (i%64u >= (r.count & 255u) || !placeLevel(r.first+i%64u,r.instance,r.margin,false,displayShare,placed)) return;
+        uint ranges = (r.count & 32768u) != 0u ? r.count >> 16 : 0u;
+        float displayShare = ranges != 0u ? 1. : 1. - float(r.count >> 24) / 255.;
+        if (i%64u >= (r.count & 127u) || !placeLevel(r.first+i%64u,r.instance,r.margin,false,displayShare,ranges,placed)) return;
+        if (show == 0u) detail = (r.count >> 7) & 1u;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
         // The same light in every frame, also when the tree or its tile comes
@@ -2453,7 +2454,7 @@ void sampleLight(uint i) {
         else if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
-        storeLevel(slot,placed,rgb,lod);
+        storeLevel(slot,placed,rgb,detail);
         return;
     }
     if (living) {

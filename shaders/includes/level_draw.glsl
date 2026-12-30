@@ -4,5 +4,5 @@
 struct LevelDraw {
     vec4 xx;   // xx, xy, xz, yy
     vec2 yy;   // yz, zz
-    uvec2 rgb; // three halves of RGB, then two range bytes or 0xffff for clouds
+    uvec2 rgb; // three halves of RGB, then detail flag or 0xffff for clouds
 };

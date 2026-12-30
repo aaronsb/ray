@@ -13,10 +13,14 @@ inline uint8_t coarse(float distance, float range) {
 }
 
 // Quantize down so the parent has taken over before children leave.
-// Zero means open-ended. Reserve 255 for clouds in the draw record.
+// Zero means open-ended.
 inline uint8_t rangeCode(float metres) {
     return uint8_t(std::clamp(int(std::floor(16 * std::log2(std::max(1.f,metres)))),1,254));
 }
+
+// cullLevels moves this bit to bit 7 of Run.count. Each group has
+// at most 64 splats. Keep the remaining bits for the two fade boundaries.
+constexpr uint32_t detailBit = 1u << 31;
 
 // Picked.alone becomes Run.count in cullLevels. The level already fits
 // in a byte in lastLevel. A band has 7 level bits, a marker and two

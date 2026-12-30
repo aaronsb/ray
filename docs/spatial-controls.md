@@ -249,24 +249,36 @@ and accepted counts, then compare an oblique view with one looking down.
 
 ### Compare terrain and forest transitions
 
-On this branch, launch with `RAY_TILE_DITHER=0` for the earlier tile
-handoff. Leave it unset for the screen-space comparison. With
-`RAY_LOG_FRAMES=1`, inspect `ground-blends` and `forest-blends` for
-overlapping parent counts. The latter includes the previous stand fade
-when dithering is off. These counts precede visibility filtering.
+The review build blends projected area before computing opacity for the
+first three forest transitions. Adjacent visible regional tiles use a
+common range at each of those levels. At the reference scale with room in
+the tree pool, Ray requests full trees to 300 m and blends their splats into
+sketches over roughly 216–290 m. Pixel scale, planet size and pressure on
+the existing pool can change this distance. This controls tree pages.
+Individual meshes can still become splats closer to the camera.
 
-At a terrain split the camera can see complementary samples of a ready
-parent and four ready, unsplit children. The same mask stays fixed at each
-output pixel as the observer moves. A late split after a visible wait
-starts with the parent and fades over ten frames. Contact, secondary rays
-and shadows use the ordinary terrain selection. Terrain supporting active
+The first two sketch levels add a fixed 4 × 4 Bayer pattern to the light
+returned by a crown. Contrast reaches ±6% when the smaller projected
+standard deviation reaches three pixels and disappears at one pixel.
+The pattern has no effect on alpha, silhouette or depth. Compare on a
+slow pan past a bright shoreline, then climb, pause and reverse.
+
+| Launch option | Comparison |
+| --- | --- |
+| Default | Forest blend and crown contrast, ordinary terrain |
+| `RAY_CROWN_DETAIL=0` | Same forest blend with the contrast pattern off |
+| `RAY_TILE_DITHER=0` | Previous forest range and stand fade, ordinary terrain |
+| `RAY_TILE_DITHER=1` | Also exchange opaque terrain samples in screen space |
+
+With `RAY_LOG_FRAMES=1`, inspect `ground-blends` and `forest-blends` for
+overlapping parent counts before visibility filtering. The latter also
+counts the previous stand fade when using the baseline.
+
+At a terrain split the optional mask gives the camera complementary
+samples of a ready parent and four ready, unsplit children. A late split
+after a visible wait fades over ten frames. Contact, secondary rays and
+shadows use the ordinary terrain selection. Terrain supporting active
 authored fragments keeps its original selection.
-
-The first three forest transitions use a distance band evaluated at
-each splat. Individual crowns and grouped sketches can have different
-centers and silhouettes. Look for grain, brightness changes and early
-loss of leaf detail on a climb and return. This switch does not control
-mesh-to-splat selection, low cover, water or cloud layers.
 
 ### Compare small-object budgets
 

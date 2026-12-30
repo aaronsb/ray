@@ -123,7 +123,7 @@ float mergedCost(float along) { float turned = .5-.5*along; return turned*(1.-.4
 float mergedSun(float along) { return 1.03+.34*mergedCost(along); }
 vec3 mergedSky(float along) { return vec3(1.005,1.06,1.085)+vec3(.24,.28,.24)*mergedCost(along); }
 
-struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
+struct Run { uint instance, first, count; float margin; }; // count in 7 bits, detail bit, then the level and fade
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
     uint sortGroups, sortY, sortZ, levelCount; // splats in view
@@ -153,7 +153,7 @@ struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surfa
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
-bool placeLevel(uint index, uint instance, float margin, bool group, float displayShare, out PlacedLevel s) {
+bool placeLevel(uint index, uint instance, float margin, bool group, float displayShare, uint ranges, out PlacedLevel s) {
     LevelSplat a = levelSplat[index];
     float breath;
     MeshInstance inst = meshInstances[instance];
@@ -170,6 +170,16 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
     float scale2 = dot(inst.l2w0.xyz,inst.l2w0.xyz);
     s.cov = turn*mat3(a.shape[0],a.shape[1],a.shape[2],a.shape[1],a.shape[3],a.shape[4],a.shape[2],a.shape[4],a.shape[5])*transpose(turn);
     vec3 d = s.p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
+    // Transfer projected area between translucent layers. Adjacent
+    // levels need not have matching centers or even matching silhouettes.
+    if (ranges != 0u) {
+        float metres = length(d);
+        uint inner = ranges & 255u, outer = ranges >> 8;
+        float arrived = inner == 0u ? 1. : smoothstep(.74,.995,metres*exp2(-float(inner)/16.));
+        float left = outer == 0u ? 0. : smoothstep(.74,.995,metres*exp2(-float(outer)/16.));
+        displayShare = arrived - left;
+        if (displayShare <= 0.) return false;
+    }
     if (dot(d,s.n) > 0.) s.n = -s.n;
     vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
@@ -236,10 +246,10 @@ void cullLevels(uint i) {
     Picked p = picked[lo];
     uint group = p.first + i-p.start;
     PlacedLevel unused;
-    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,1.,unused)) return;
+    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,1.,0u,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
-    uint below = levelSplat[group].below, level = p.alone >> 1 << 8;
+    uint below = levelSplat[group].below, level = (p.alone >> 1 << 8) | ((p.alone >> 31) << 7);
     run[slot] = (p.alone & 1u) != 0u ? Run(p.instance,group,1u | level,p.margin) : Run(p.instance,below >> 7,below & 127u | level,p.margin);
 }
 

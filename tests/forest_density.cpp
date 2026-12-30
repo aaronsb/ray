@@ -32,25 +32,20 @@ int main() {
         const float decoded = std::exp2(float(inner) / 16);
         if (!inner || outer >= 255 || inner >= outer || decoded > reach || decoded < .95f*reach) ++bad;
         for (unsigned ranges : {inner, inner << 8, inner | (outer << 8)}) {
-            for (bool alone : {false,true}) {
-                const unsigned packed = band(alone, 37, ranges);
+            for (bool alone : {false,true}) for (bool detail : {false,true}) {
+                const uint32_t packed = band(alone, 37, ranges) | (detail ? detailBit : 0);
                 const unsigned count = alone ? 1 : 64;
-                const unsigned run = (packed >> 1 << 8) | count;
-                if ((packed & 1u) != alone || level(packed) != 37 || (run & 255u) != count ||
-                    !(run & 32768u) || (run >> 16) != ranges || ((run >> 8) & 127u) != 37) ++bad;
+                const uint32_t run = (packed >> 1 << 8) | ((packed >> 31) << 7) | count;
+                if ((packed & 1u) != alone || level(packed) != 37 || (run & 127u) != count ||
+                    bool(run & 128u) != detail || !(run & 32768u) ||
+                    (run >> 16) != ranges || ((run >> 8) & 127u) != 37) ++bad;
             }
         }
     }
-    // Zero and full shares have no stray pixels. At any intermediate
-    // depth, both halves and the open-ended middle partition the screen.
-    for (int i = 0; i < 256; ++i) {
-        const float sample = (i + .5f) / 256.f;
-        for (int j = 0; j <= 100; ++j) {
-            const float upper = coarse(float(j), 50) / 255.f;
-            const float lower = coarse(float(j), 100) / 255.f;
-            if ((sample >= upper) + (sample >= lower && sample < upper) + (sample < lower) != 1) ++bad;
-        }
-    }
+    // At the default scale the first fade should start near the previous
+    // detail limit and finish before exhausting the request radius.
+    const float edge = std::exp2(float(rangeCode(300.f))/16);
+    if (.74f*edge < 210.f || .74f*edge > 220.f || .995f*edge < 285.f || edge > 300.f) ++bad;
     std::mt19937 random(1);
     std::uniform_real_distribution<float> any(0, 1);
     constexpr int side = 65, many = 160000;

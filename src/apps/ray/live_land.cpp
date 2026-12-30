@@ -14,6 +14,12 @@
 #include <limits>
 
 namespace {
+// Allow independent comparisons of opaque tile masks and splat coverage.
+bool blendCrowns() {
+    static const bool enabled = qEnvironmentVariable("RAY_TILE_DITHER") != "0";
+    return enabled;
+}
+
 // Near zenith and nadir the vertical component can round to exactly +/-1.
 // The horizontal components still carry the small angle away from vertical.
 void aimSun(parametric::SunLight& sun, const QVector3D& toward) {
@@ -769,8 +775,17 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (regions) {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
-        if (t.level == 1) return std::min(reach, 220.f) * scale * near;
+        const bool blend = blendCrowns() && !planet->scatter()->bareStream;
+        if (t.level == 1) return std::min(reach, blend ? 300.f : 220.f) * scale * near;
         const float base = t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f) * size;
+        // Tiles sharing a visible boundary must agree about where the
+        // sketch takes over. Keep per-tile focus for prefetch outside the
+        // view, and the original limits on the far side of the stand.
+        if (blend && t.level <= 3 && focus.edge < 1 && focus.covers(middle(n)-eye,n.radius())) {
+            const float bonus = t.level == 3 ? std::min(extra,.5f) : extra;
+            return base * scale * (1 + bonus) * near *
+                   (hold && n.split && n.split + 1 >= now ? 1.1f : 1.f);
+        }
         return base * scale * closer(n, hold) * near;
     }
     if (t.level == 1) return reach * near;
@@ -813,7 +828,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
-    static const bool dither = qEnvironmentVariable("RAY_TILE_DITHER") != "0";
+    static const bool ditherGround = qEnvironmentVariable("RAY_TILE_DITHER") == "1";
     n.fade = 0;
     n.band = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
@@ -866,7 +881,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
             // Keep the normal cut for contact, shadows and edge stitching.
             // A ready parent is still requested this frame, so its slot can
             // also serve camera rays while the four children take over.
-            if (dither && n.kind == Ground) {
+            if (ditherGround && n.kind == Ground) {
                 for (auto* c : child) if (!c || c->split == now) return;
                 // Keep authored fragments on the same triangles for
                 // appearance and contact, even beyond the normal reach.
@@ -884,7 +899,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
                 }
                 return;
             }
-            if (dither && n.kind == Forest && !n.pages.empty() && n.tile.level <= 3 &&
+            if (blendCrowns() && n.kind == Forest && !n.pages.empty() && n.tile.level <= 3 &&
                 !(regions && planet->scatter()->bareStream)) {
                 // The first boundary is between individual tree splats and
                 // the sketches of the same trees. Never fade into an empty
@@ -896,7 +911,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
                 }
                 if (!any) return;
                 const float range = forestRange(n,false);
-                if (n.away + 2*n.radius() < .5f*range) return;
+                if (n.away + 2*n.radius() < .68f*range) return;
                 const auto code = stand_transition::rangeCode(range);
                 n.band = code;
                 for (auto* c : child) c->band |= uint16_t(code) << 8;

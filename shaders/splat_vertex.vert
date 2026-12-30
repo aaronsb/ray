@@ -7,13 +7,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 #include "flatten.glsl"
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
-layout(location=4) flat out vec2 interval;
-// Matches stand_transition::rangeCode. Measure across the whole stand,
-// not once per tile. Shared depth ranges survive sorting and repacking.
-float parentShare(uint code, float distanceM) {
-    float range = exp2(float(code)/16.);
-    return smoothstep(.55,.98,distanceM/range);
-}
+layout(location=4) flat out float detail;
 layout(location=0) out vec2 uv;
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
@@ -39,7 +33,7 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
-    interval = vec2(0.,1.);
+    detail = 0.;
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
@@ -82,11 +76,8 @@ void main() {
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     lean = vec3(0.);
     uint lod = levels ? levelDraw[id].rgb.y >> 16 : 0u;
-    if (lod != 0u && lod != 65535u) {
-        float distanceM = length(d);
-        if ((lod & 255u) != 0u) interval.y = parentShare(lod & 255u,distanceM);
-        if ((lod >> 8) != 0u) interval.x = parentShare(lod >> 8,distanceM);
-    }
+    // Do not impose a texture on unresolved crowns at the horizon.
+    if (lod == 1u) detail = smoothstep(1.,3.,size.y);
     if (lod == 65535u) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));

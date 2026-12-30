@@ -1,6 +1,5 @@
 #version 460
-#include "tile_dither.glsl"
-layout(location=4) flat in vec2 interval;
+layout(location=4) flat in float detail;
 layout(location=0) in vec2 uv;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
@@ -11,11 +10,14 @@ layout(constant_id=1) const bool towardZero = true; // how the card rounds
 #include "splat_share.glsl"
 #include "splat_lean.glsl"
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
+// A zero-mean 4x4 Bayer pattern anchored to the viewport. Limit its
+// contrast to +/-6% of the local color. It never rejects a sample.
+float crownContrast(ivec2 pixel) {
+    ivec2 pair = ivec2(pixel.x ^ pixel.y,pixel.y) & 3;
+    int rank = 8*(pair.x & 1) + 4*(pair.y & 1) + 2*(pair.x >> 1) + (pair.y >> 1);
+    return (float(rank)-7.5)*.008;
+}
 void main() {
-    if (interval.x > 0. || interval.y < 1.) {
-        float sampleAt = tileSample(gl_FragCoord.xy);
-        if (sampleAt < interval.x || sampleAt >= interval.y) discard;
-    }
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths. The depth
         // buffer has dropped most of what is hidden, see traced_depth.glsl.
@@ -28,7 +30,9 @@ void main() {
     if (a<1./255.) discard;
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
-    rgb = vec4(a*color.rgb,covers);
+    vec3 light = color.rgb;
+    if (detail > 0.) light *= 1. + detail*crownContrast(ivec2(gl_FragCoord.xy));
+    rgb = vec4(a*light,covers);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;
