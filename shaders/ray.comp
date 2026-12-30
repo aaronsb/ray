@@ -2233,6 +2233,26 @@ layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
 #include "field/distant.glsl"
 
+// Project the stand centre onto the local tangent plane along the light.
+// Only fold a shadow into the same footprint when the displacement is
+// unresolved. Reserve shade code 31 so no stand can be read as a cloud.
+uint standShade(vec3 p, float height, vec3 above, vec3 sunward, float unmapped) {
+    float high = dot(sunward,above);
+    if (high <= 0. || unmapped <= 0.) return 0u;
+    vec3 d = p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
+    float z = dot(d,forward);
+    if (z <= 0.) return 0u;
+    vec3 drop = -sunward*(height/high);
+    vec3 plane = drop-d*(dot(drop,forward)/z);
+    vec2 pixels = vec2(dot(plane,right),dot(plane,down))*(float(pc.height)/cam.prevCamPos.w/z);
+    float weight = unmapped*smoothstep(.02,.22,high)*(1.-smoothstep(.65,2.,length(pixels)));
+    uint strength = uint(round(30.*weight));
+    if (strength == 0u) return 0u;
+    uvec2 offset = uvec2(round(7.5*pixels)+15.);
+    return (strength<<11) | (offset.y<<6) | (offset.x<<1);
+}
+
 void storeLevel(uint slot, PlacedLevel s, vec3 rgb, uint lod) {
     liveCenter[slot] = vec4(s.p,s.alpha);
     mat3 c = s.cov;
@@ -2353,6 +2373,10 @@ void sampleLight(uint i) {
                 float leaveSky = smoothstep(.38,.49,max(edge.x,edge.y));
                 crownOpen = vec2(crownSky(placed.crown,up),max(leaveSky,leaveLocal));
                 if (sunny) {
+                    if (placed.standHeight > 0. && show == 0u) {
+                        float unmapped = shadeMiddle.w > 0. || shadePlace.w > 0. ? leaveDirect(placed.p,.72) : 1.;
+                        detail |= standShade(placed.p,placed.standHeight,above,sunward,unmapped);
+                    }
                     float along = dot(facingViewer,sunward), share = crownSun(placed.crown,up,dot(sunward,above),along);
                     sunKnown = (sunKnown < 0. ? share : mix(sunKnown,share,leaveSun))*mergedSun(along);
                     merging = mergedSky(along);

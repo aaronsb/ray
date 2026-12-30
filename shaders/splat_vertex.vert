@@ -8,6 +8,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=4) flat out float detail;
+layout(location=5) flat out vec3 shade;
 layout(location=0) out vec2 uv;
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
@@ -77,7 +78,14 @@ void main() {
     lean = vec3(0.);
     uint lod = levels ? levelDraw[id].rgb.y >> 16 : 0u;
     // Do not impose a texture on unresolved crowns at the horizon.
-    if (lod == 1u) detail = smoothstep(1.,3.,size.y);
+    shade = vec3(0.);
+    if (lod != 65535u && (lod & 1u) != 0u) detail = smoothstep(1.,3.,size.y);
+    if (lod != 65535u && (lod >> 11) != 0u) {
+        vec2 pixels = (vec2((lod >> 1)&31u,(lod >> 6)&31u)-15.)/7.5;
+        // First order translation of the same Gaussian, in sigma units.
+        shade.xy = vec2(dot(pixels,axis),dot(pixels,vec2(-axis.y,axis.x)))/size;
+        shade.z = float(lod >> 11)*.012*(1.-smoothstep(.6,1.5,length(shade.xy)));
+    }
     if (lod == 65535u) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));

@@ -61,7 +61,12 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
     std::vector<Profile> profiles;
     profiles.reserve(models.size());
     for (auto m : models) profiles.push_back(profile(crowns[m], sketches[m][1]));
-    constexpr int step = 2;
+    // Keep a 16 m sample through the first stand page. The old jump
+    // from individual crowns to a 32 m footprint with sigma 14.7 m
+    // erased even large gaps. Widen groups gradually as they recede.
+    const int step = !single && tile.level <= 4 ? 1 : 2;
+    const double sigma = tile.level == 3 ? .20 : tile.level == 4 ? .28 :
+                         tile.level == 5 ? .36 : .46;
     const double width = step * tile.cell();
     const double multiplicity = width * width / (16 * 16);
     using namespace parametric::rules;
@@ -87,7 +92,7 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
             p.area = area * (single ? 1. : multiplicity);
             for (int a=0,k=0; a<3; ++a) for (int b=a; b<3; ++b,++k) {
                 p.cov[k] = (a==b ? lateral : 0.) + (vertical-lateral)*up[a]*up[b];
-                if (!single) p.cov[k] += .46*.46*(e[a]*e[b]+f[a]*f[b]);
+                if (!single) p.cov[k] += sigma*sigma*(e[a]*e[b]+f[a]*f[b]);
             }
             for (int k : {0,3,5}) p.facing[k] = p.area/3;
             pieces[material].push_back(p);

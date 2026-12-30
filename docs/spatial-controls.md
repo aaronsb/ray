@@ -250,12 +250,25 @@ and accepted counts, then compare an oblique view with one looking down.
 ### Compare terrain and forest transitions
 
 The review build blends projected area before computing opacity for the
-first three forest transitions. Adjacent visible regional tiles use a
+first five regional forest transitions. Adjacent visible regional tiles use a
 common range at each of those levels. At the reference scale with room in
 the tree pool, Ray requests full trees to 300 m and blends their splats into
 sketches over roughly 216–290 m. Pixel scale, planet size and pressure on
 the existing pool can change this distance. This controls tree pages.
 Individual meshes can still become splats closer to the camera.
+
+The first two grouped stand levels use up to 64 × 64 footprints per
+page. At the reference scale these span 16 and 32 m respectively.
+Coarser levels return to 32 × 32 footprints. These are display samples
+from the existing survey. Only one level supplies each shadow map.
+
+Outside direct shadow coverage, a surveyed stand can also shade the
+visible ground through its own Gaussian. Ray projects the estimated
+height of the foliage along the primary light and varies attenuation
+across the footprint. This approximation fades out by two pixels of
+separation or 1.5 standard deviations. It cannot draw a detached shadow.
+Compare with the same exposure and sun direction. For a stress test,
+`RAY_LOCAL_SHADE_ONLY=1` removes the outer shadow map.
 
 The first two sketch levels add a fixed 4 × 4 Bayer pattern to the light
 returned by a crown. Contrast reaches ±6% when the smaller projected
@@ -266,6 +279,7 @@ slow pan past a bright shoreline, then climb, pause and reverse.
 | Launch option | Comparison |
 | --- | --- |
 | Default | Forest blend and crown contrast, ordinary terrain |
+| `RAY_STAND_SHADOW=0` | Disable only the combined stand shadow outside map coverage |
 | `RAY_CROWN_DETAIL=0` | Same forest blend with the contrast pattern off |
 | `RAY_TILE_DITHER=0` | Previous forest range and stand fade, ordinary terrain |
 | `RAY_TILE_DITHER=1` | Also exchange opaque terrain samples in screen space |

@@ -464,8 +464,11 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
     // Low, solid scatter shares page storage with stands, but has no crown.
-    if (n.kind == Forest && !(regions && planet->scatter()->bareStream))
-        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2, bool(regions));
+    if (n.kind == Forest && !(regions && planet->scatter()->bareStream)) {
+        static const bool combine = qEnvironmentVariable("RAY_STAND_SHADOW") != "0";
+        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0),
+                               n.tile.level > 2, bool(regions), combine);
+    }
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -781,8 +784,8 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
         // Tiles sharing a visible boundary must agree about where the
         // sketch takes over. Keep per-tile focus for prefetch outside the
         // view, and the original limits on the far side of the stand.
-        if (blend && t.level <= 3 && focus.edge < 1 && focus.covers(middle(n)-eye,n.radius())) {
-            const float bonus = t.level == 3 ? std::min(extra,.5f) : extra;
+        if (blend && t.level <= 5 && focus.edge < 1 && focus.covers(middle(n)-eye,n.radius())) {
+            const float bonus = t.level >= 3 ? std::min(extra,.5f) : extra;
             return base * scale * (1 + bonus) * near *
                    (hold && n.split && n.split + 1 >= now ? 1.1f : 1.f);
         }
@@ -899,7 +902,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
                 }
                 return;
             }
-            if (blendCrowns() && n.kind == Forest && !n.pages.empty() && n.tile.level <= 3 &&
+            if (blendCrowns() && n.kind == Forest && !n.pages.empty() && n.tile.level <= (regions ? 5 : 3) &&
                 !(regions && planet->scatter()->bareStream)) {
                 // The first boundary is between individual tree splats and
                 // the sketches of the same trees. Never fade into an empty

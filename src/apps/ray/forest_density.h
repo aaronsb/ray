@@ -16,7 +16,7 @@ namespace forest_density {
 // ground holds the points of the tile in rows, as many as in a column. Its area
 // is shared out like that of the leaves, since the cells here are turned against
 // the tile, and at its edges hold less ground than others.
-inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands, bool surveyed = false) {
+inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands, bool surveyed = false, bool combine = true) {
     // Surveyed stands already sum the leaf area of their plots. Compensate
     // for the display opacity fit when projecting them into either light map.
     // Legacy stands have a different area convention and keep their old fit.
@@ -40,7 +40,7 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
     // Cells as wide as those of the map of leaves, or as the stands of a coarse tile.
     const float cell = std::max({6.7f, (hi[0] - lo[0]) / 62, (hi[1] - lo[1]) / 62});
     const int w = int((hi[0] - lo[0]) / cell) + 2, h = int((hi[1] - lo[1]) / cell) + 2;
-    struct Cell { float ground = 0, area = 0, high = 0, square = 0; };
+    struct Cell { float ground = 0, elevation = 0, area = 0, high = 0, square = 0; };
     std::vector<Cell> cells(size_t(w) * h);
     for (uint32_t i = finest.first; i < finest.first + finest.count; ++i) {
         const auto& s = splats.splats[i];
@@ -62,8 +62,12 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
                 const float x = q & 1 ? .75f : .25f, z = q >> 1 ? .75f : .25f;
                 const auto p = (1 - z) * ((1 - x) * at[0] + x * at[1]) + z * ((1 - x) * next[0] + x * next[1]);
                 const float a = (QVector3D::dotProduct(p, u) - lo[0]) / cell, b = (QVector3D::dotProduct(p, v) - lo[1]) / cell;
-                for (int k = 0; k < 4; ++k)
-                    cells[size_t(int(b) + (k >> 1)) * w + int(a) + (k & 1)].ground += quarter * (k & 1 ? a - int(a) : 1 - a + int(a)) * (k >> 1 ? b - int(b) : 1 - b + int(b));
+                for (int k = 0; k < 4; ++k) {
+                    auto& c = cells[size_t(int(b) + (k >> 1)) * w + int(a) + (k & 1)];
+                    const float weight = quarter * (k & 1 ? a - int(a) : 1 - a + int(a)) * (k >> 1 ? b - int(b) : 1 - b + int(b));
+                    c.ground += weight;
+                    c.elevation += weight * QVector3D::dotProduct(p, up);
+                }
             }
         }
     for (auto& s : splats.splats) {
@@ -73,6 +77,7 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
             const int x = int(a) + (k & 1), z = int(b) + (k >> 1);
             const float part = (k & 1 ? a - int(a) : 1 - a + int(a)) * (k >> 1 ? b - int(b) : 1 - b + int(b));
             const auto& c = cells[size_t(z) * w + x];
+            sum.elevation += part * c.elevation;
             sum.ground += part * c.ground, sum.area += part * c.area, sum.high += part * c.high, sum.square += part * c.square;
         }
         const float mean = sum.high / std::max(1e-6f, sum.area), tall = std::clamp(std::sqrt(std::max(.01f, sum.square / std::max(1e-6f, sum.area) - mean * mean)), .5f, 31.f);
@@ -86,7 +91,12 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
             s.area *= standOpacity;
         }
         s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + lift + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
+        // Above the crown tag carry the approximate height of its centre
+        // over the same ground samples. Slope can bias coarse cells, so
+        // bound the estimate in terms of the measured canopy spread.
         s.spread = 2;
+        if (combine && surveyed && stands && sum.ground > 0)
+            s.spread += std::clamp(on(s, up) - sum.elevation/sum.ground, 0.f, 6*tall);
     }
 }
 }
