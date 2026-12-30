@@ -3,6 +3,7 @@
 #include <EGL/eglext.h>
 #define GL_GLEXT_PROTOTYPES
 #include <GL/glcorearb.h>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <fstream>
@@ -15,9 +16,15 @@ inline void checkGL() {
 
 void connectGL() {
     auto devices = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+    auto deviceString = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+    const char* node = std::getenv("CURVES_RENDER_NODE");
     EGLDeviceEXT list[8]; EGLint n=0;
     if (!devices || !devices(8,list,&n)) throw std::runtime_error("EGL device discovery failed");
     for(int i=0;i<n;i++) {
+        if (node) {
+            const char* path = deviceString ? deviceString(list[i],EGL_DRM_RENDER_NODE_FILE_EXT) : nullptr;
+            if (!path || std::string(node) != path) continue;
+        }
         EGLDisplay d=eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT,list[i],nullptr);
         if(!eglInitialize(d,nullptr,nullptr) || !eglBindAPI(EGL_OPENGL_API)) continue;
         EGLint opts[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_BIT,EGL_NONE};
@@ -30,6 +37,7 @@ void connectGL() {
             return;
         }
     }
+    if (node) throw std::runtime_error(std::string("No EGL OpenGL 4.5 context on ")+node);
     throw std::runtime_error("No EGL OpenGL 4.5 context");
 }
 GLuint program(std::string defines, std::string vert, std::string frag) {

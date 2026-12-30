@@ -5,7 +5,7 @@
 **Keep the cubic as a compact description of a blade. Defer a general
 NURBS primitive in Ray.** Three rational spans matched eight ellipsoids
 in time and image error. A thin strip with a Gaussian across it nearly
-halved that time. Plain geometry cost even less on this GPU.
+halved that time. Plain geometry cost even less on both GPUs. See the [Radeon comparison](#does-the-result-hold-on-radeon).
 
 ![Blade, blooms and stand. Columns show geometry, ellipsoids, a directly evaluated rational curve and a Gaussian strip.](evidence/prairie.jpg)
 
@@ -59,6 +59,37 @@ ellipsoid with centre, symmetric covariance and RGB would cost 48 bytes,
 or 384 bytes for eight. **This test never allocated that chain.**
 Mode 1 builds ellipsoids from the animated controls in the vertex shader.
 A cached, precompiled chain can have a different cost.
+
+## Does the result hold on Radeon?
+
+Yes for the tall stand. The Radeon RX 7900 XTX (Mesa 26.3.1, OpenGL
+4.6) and the GeForce used identical field files, shaders and camera
+inputs. These are median GPU milliseconds at 1920 × 1080, including
+shadows. The first two columns use the same nine-sample protocol.
+The last column pools seven shuffled rounds of nine on Radeon.
+
+| Stand | RTX 4060 Ti | RX 7900 XTX | Radeon repeat |
+| --- | ---: | ---: | ---: |
+| Six ribbon segments | 1.67 | 0.55 | 0.57 |
+| Six Gaussian strip segments | 2.11 | 0.92 | 1.01 |
+| Three cubic spans | 3.88 | 1.99 | 2.03 |
+| Three rational spans | 3.94 | 2.09 | 2.12 |
+| Eight ellipsoids | 3.99 | 2.21 | 2.29 |
+
+The strip used under half the time of the direct rational sweep on
+both Radeon runs. The small differences between the two direct curves
+are less convincing, especially at 960 × 540 where [round timings
+varied](evidence/radeon-stand.csv). Driver, clocks and desktop activity
+were uncontrolled. Use relative costs within each run.
+
+A fixed distance for grouping would be misleading. At 95 px/m on
+Radeon the four-segment ribbon took 0.36 ms and groups took 0.64 ms.
+At 30 px/m both took about 0.28 ms. The [Radeon sweep](evidence/radeon.csv)
+found no convincing grouping advantage in those 1080p samples. The
+distant field still thickened abruptly. The 390 held views differed
+by at most 0.093 in RGB error relative to each device's own reference.
+All 2,316 recorded frames across the ten flight clips and two switching
+clips matched their requested poses and timing rows.
 
 ## Where to change detail
 
@@ -179,6 +210,11 @@ drawtext, Python with NumPy and Pillow, and DejaVu Sans. Use an empty
 scratch directory on a GPU host with roughly 12 GB free. The benchmark
 takes the first usable EGL device and prints its identity. Check it before
 interpreting the results. No display or listener is required.
+On a multi-GPU Linux host, inspect `ls -l /dev/dri/by-path` and export
+`CURVES_RENDER_NODE` with the matching render node, for example
+`/dev/dri/renderD128`. An unavailable requested node fails explicitly.
+Run `python3 stand.py` inside the reproduced `tall` folder to repeat the
+shuffled timing check.
 
 1. Build the [field exporter](field.md) from the Ray checkout root.
    Build and run [the CPU ray probes](trace.md) there.
