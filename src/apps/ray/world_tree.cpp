@@ -636,8 +636,19 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         };
         for (uint32_t i = 0; i < m_land->others; ++i) add(i);
         for (uint32_t i = 0; i < m_falls->count(); ++i) add(m_falls->first + i);
+        const auto terrain = [&](const LiveLand::Node& n) {
+            add(m_land->groundBase(n));
+            if (!n.band) return;
+            auto& instance = out[count-1];
+            // Ray queries expose this unused 24-bit SBT offset per hit.
+            // Only overlapping pages need candidate confirmation.
+            instance.instanceShaderBindingTableRecordOffset = n.band;
+            instance.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
+            if (n.band & 256u) instance.mask = 4u;
+        };
+        for (const auto* n : m_land->groundParents) terrain(*n);
         for (const auto* n : m_land->shown[LiveLand::Ground]) {
-            add(m_land->groundBase(*n));
+            terrain(*n);
             if (const auto* batch = m_land->fragmentsOn(*n))
                 for (const auto& group : batch->groups)
                     if (group.wanted) add(group.instance);

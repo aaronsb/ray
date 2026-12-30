@@ -590,6 +590,7 @@ struct RayRenderer::LevelPass {
         float focus; // of the detail in the middle, this much
         uint32_t id; // of its level in the frame before, in lastLevel
         uint8_t fade = 0;
+        uint16_t band = 0;
     };
     std::vector<uint8_t> lastLevel; // by instance, then for the clouds and forest in `far`
     std::vector<Visible> visible;
@@ -702,7 +703,7 @@ struct RayRenderer::LevelPass {
         float closest = 1e9f; // to a tree
         uint32_t smallSplats = 0, smallMeshes = 0;
         const bool meadow = r.m_land && r.m_land->planet && r.m_land->planet->scatter() && r.m_land->planet->scatter()->meadow;
-        const auto consider = [&](Spot &spot) {
+        const auto consider = [&](Spot &spot, uint16_t band = 0) {
             const uint32_t i = spot.instance;
             if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
             const auto &a = *spot.asset;
@@ -734,25 +735,29 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && visibleHere) ++plants, visible.push_back({i, &a, projected, r.m_levelMargin * radius, focus.at(d, radius), i});
+            if (far && visibleHere) {
+                if ((band >> 8) && d.length()-radius > std::exp2(float(band >> 8)/16)) return;
+                ++plants;
+                visible.push_back({i, &a, projected, r.m_levelMargin * radius, focus.at(d, radius), i, 0, band});
+            }
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0, uint16_t band = 0) {
             if (fade == 255) return;
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.soft ? a.cloudRadius : a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade, band});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
             std::vector<uint32_t> needed;
             for (const auto *n : r.m_land->blending)
-                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade, n->band);
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade, n->band);
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
@@ -770,7 +775,7 @@ struct RayRenderer::LevelPass {
                     if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, r.m_land->smallEach));
                 }
                 for (auto &spot : block.spots) {
-                    consider(spot);
+                    consider(spot, r.m_land->smallInstance(spot.instance) ? 0 : n->band);
                     if (!trim || !left[spot.instance]) needed.push_back(spot.instance);
                 }
             }
@@ -899,7 +904,7 @@ struct RayRenderer::LevelPass {
             if (v.asset->fieldArea > 0) fieldSplats += levels[level].count;
             v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
-                out[drawn++] = {v.instance, first, count, stand_transition::pack(alone, level, v.fade), v.margin};
+                out[drawn++] = {v.instance, first, count, v.band ? stand_transition::band(alone,level,v.band) : stand_transition::pack(alone,level,v.fade), v.margin};
                 count += groups;
             });
         }

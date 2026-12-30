@@ -342,7 +342,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     recoveryHome.reset();
     if (regions) regions->resume();
     for (auto& s : shown) s.clear();
-    blending.clear();
+    blending.clear(); groundParents.clear();
     rebuilt.clear();
     now = mappedAt = nearAt = 0, cloudReach = 0;
     dropMaps = dropNear = false;
@@ -737,6 +737,16 @@ void RayRenderer::LiveLand::rank(Node& n) const {
 
 // A tile gives way to four when its cells, or the Gaussians on them, would
 // look too wide from here.
+float RayRenderer::LiveLand::groundRange(const Node& n, bool hold) const {
+    static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
+    const auto v = view();
+    const auto d = middle(n)-eye;
+    const float radius = n.radius();
+    const bool seen = n.coast && v.share > 0 && v.sees(d,radius);
+    return ground_split::reach(n.tile,n.coast,seen,n.away,v.magnified(d,radius,hold),v.share,v.pixel,fine)
+         * float(n.tile.size() * (planet ? planet->metresPerNominal() : 1.));
+}
+
 bool RayRenderer::LiveLand::splits(Node& n) const {
     const auto& t = n.tile;
     if (!t.level) return false;
@@ -746,9 +756,7 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     using parametric::HighClouds;
     if (n.kind == High) return t.level > HighClouds::closest && n.away < (t.level == HighClouds::finest ? .6f : t.level == HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
-    static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
-    if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine,
-                                              planet ? planet->metresPerNominal() : 1.);
+    if (n.kind == Ground) return n.away < groundRange(n, n.split && n.split + 1 >= now);
     const float range = forestRange(n, true);
     if (regions && planet->scatter()->bareStream) return ground_split::scatterReach(t.level, n.away, n.aside, range);
     return n.away < range;
@@ -805,7 +813,9 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
+    static const bool dither = qEnvironmentVariable("RAY_TILE_DITHER") != "0";
     n.fade = 0;
+    n.band = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
     const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
@@ -848,9 +858,51 @@ void RayRenderer::LiveLand::visit(Node& n) {
         }
         for (auto* c : child) all &= !c || (c->ready && !(holdsTrees && n.kind == Forest && !c->tile.level));
         if (all) {
+            if (n.split != now && n.split + 1 != now)
+                n.arrived = n.seen && n.seen + 1 == now ? now : 0;
             n.split = now;
             for (auto* c : child)
                 if (c) visit(*c);
+            // Keep the normal cut for contact, shadows and edge stitching.
+            // A ready parent is still requested this frame, so its slot can
+            // also serve camera rays while the four children take over.
+            if (dither && n.kind == Ground) {
+                for (auto* c : child) if (!c || c->split == now) return;
+                // Keep authored fragments on the same triangles for
+                // appearance and contact, even beyond the normal reach.
+                if (wantedTiles) {
+                    const auto found = fragmentDescendants.find(n.key);
+                    if (found != fragmentDescendants.end() && (wantedTiles & found->second)) return;
+                }
+                auto share = stand_transition::coarse(n.away,groundRange(n,false));
+                if (n.arrived && now - n.arrived < 10)
+                    share = std::max(share,uint8_t(255 - 25*(now-n.arrived)));
+                if (share) {
+                    n.band = 256u | share;
+                    for (auto* c : child) c->band = share;
+                    groundParents.push_back(&n);
+                }
+                return;
+            }
+            if (dither && n.kind == Forest && !n.pages.empty() && n.tile.level <= 3 &&
+                !(regions && planet->scatter()->bareStream)) {
+                // The first boundary is between individual tree splats and
+                // the sketches of the same trees. Never fade into an empty
+                // survey or fade the separate undergrowth layer.
+                bool any = false;
+                for (auto* c : child) {
+                    if (!c || c->missingLeaf) return;
+                    any |= c->trees || !c->pages.empty();
+                }
+                if (!any) return;
+                const float range = forestRange(n,false);
+                if (n.away + 2*n.radius() < .5f*range) return;
+                const auto code = stand_transition::rangeCode(range);
+                n.band = code;
+                for (auto* c : child) c->band |= uint16_t(code) << 8;
+                blending.push_back(&n);
+                return;
+            }
             // Only overlap adjacent crown and stand pages. Keep one cut
             // for residency, identity and shadows. Hysteresis extends
             // residency but must never change the blend at a fixed pose.
@@ -1285,6 +1337,12 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         }
     };
     for (int k = 0; k < kinds; ++k) list(k, before[k]);
+    const auto parentCut = [&] {
+        std::vector<std::pair<uint64_t,uint16_t>> cut;
+        for (auto* n : groundParents) cut.emplace_back(n->stamp,n->band);
+        return cut;
+    };
+    const auto previousCut = parentCut();
     if (!fragmentTiles.empty()) chooseFragments();
     // Qt has waited for the last frame that had the place of this one.
     store->begin(now, now - std::min<uint64_t>(now, uint64_t(r.m_window->concurrentFrameCount())));
@@ -1349,7 +1407,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         store->send([&](TileStore::Tile& t) { place(cmd, node(t)), ++placedNow; }, [&] { return !first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000); }); // more while the first view fills in
         r.m_frameLog.step("choose");
         store->walk();
-        blending.clear();
+        blending.clear(); groundParents.clear();
         fragmentSplits = 0;
         openingSkyPending = false;
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
@@ -1448,6 +1506,11 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         list(Ground,after);
         if (first || after[0] != before[Ground][0]) stitch(cmd);
     }
+    // Dither weights change only the primary TLAS. Do not invalidate
+    // indirect lighting, rebuild terrain, or request extra shadow maps.
+    r.m_treeDirty |= previousCut != parentCut();
+    r.m_frameLog.count("ground-blends",groundParents.size());
+    r.m_frameLog.count("forest-blends",blending.size());
     const auto grounds = rebuilt.size();
     rebuild(cmd);
     r.m_frameLog.step("list");
@@ -1797,7 +1860,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
         recoveryHome.reset();
         if (regions) regions->resume();
         for (auto& s : shown) s.clear();
-        blending.clear();
+        blending.clear(); groundParents.clear();
     }
     store->each([this](TileStore::Tile& t) { if (!t.pages.empty()) fill(node(t)); });
 }

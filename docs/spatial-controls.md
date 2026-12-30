@@ -247,6 +247,27 @@ grain diameter on bare and frozen streams as organic cover. To compare
 two builds, hold the camera, lens and clock fixed, check the page digest
 and accepted counts, then compare an oblique view with one looking down.
 
+### Compare terrain and forest transitions
+
+On this branch, launch with `RAY_TILE_DITHER=0` for the earlier tile
+handoff. Leave it unset for the screen-space comparison. With
+`RAY_LOG_FRAMES=1`, inspect `ground-blends` and `forest-blends` for
+overlapping parent counts. The latter includes the previous stand fade
+when dithering is off. These counts precede visibility filtering.
+
+At a terrain split the camera can see complementary samples of a ready
+parent and four ready, unsplit children. The same mask stays fixed at each
+output pixel as the observer moves. A late split after a visible wait
+starts with the parent and fades over ten frames. Contact, secondary rays
+and shadows use the ordinary terrain selection. Terrain supporting active
+authored fragments keeps its original selection.
+
+The first three forest transitions use a distance band evaluated at
+each splat. Individual crowns and grouped sketches can have different
+centers and silhouettes. Look for grain, brightness changes and early
+loss of leaf detail on a climb and return. This switch does not control
+mesh-to-splat selection, low cover, water or cloud layers.
+
 ### Compare small-object budgets
 
 Set `RAY_SURFACE_SMALL` before opening a scene with a layered regional

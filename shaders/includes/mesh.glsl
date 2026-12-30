@@ -106,6 +106,8 @@ layout(constant_id = 13) const bool bodies = true;
 #endif
 const uint allMeshes = bodies ? 19u : 3u, heldMeshes = 3u, bodyMeshes = bodies ? 16u : 0u;
 const uint authoredMeshes = 32u;
+#include "tile_dither.glsl"
+vec2 tilePixel = vec2(0.);
 uint meshMask = allMeshes;
 uint seenMeshes = allMeshes; // for paths. Without bodies in passes that keep light, since these move on
 
@@ -120,7 +122,15 @@ bool hitWorldTree(vec3 ro, vec3 rd, float tMin, float tMax,
     rayQueryEXT query;
     rayQueryInitializeEXT(query, worldTree, gl_RayFlagsNoneEXT, mask, ro, tMin, rd, tMax);
     while (rayQueryProceedEXT(query)) {
-        // Only triangles that may have holes arrive here.
+        // During a terrain handoff only the camera sees both levels. The
+        // parent carries mask 4 alone. All other rays see the ordinary cut.
+        if ((mask & 4u) != 0u) {
+            uint lod = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query,false);
+            if (lod != 0u) {
+                bool parent = (lod & 256u) != 0u;
+                if ((tileSample(tilePixel)*255. < float(lod & 255u)) != parent) continue;
+            }
+        }
         MeshInstance inst = meshInstances[rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)];
 #ifdef MESH_CUTOUTS
         if (inst.materialId == 0xffffffffu &&

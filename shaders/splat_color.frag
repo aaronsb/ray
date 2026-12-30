@@ -1,4 +1,6 @@
 #version 460
+#include "tile_dither.glsl"
+layout(location=4) flat in vec2 interval;
 layout(location=0) in vec2 uv;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
@@ -10,6 +12,10 @@ layout(constant_id=1) const bool towardZero = true; // how the card rounds
 #include "splat_lean.glsl"
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
 void main() {
+    if (interval.x > 0. || interval.y < 1.) {
+        float sampleAt = tileSample(gl_FragCoord.xy);
+        if (sampleAt < interval.x || sampleAt >= interval.y) discard;
+    }
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths. The depth
         // buffer has dropped most of what is hidden, see traced_depth.glsl.

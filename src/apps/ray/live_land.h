@@ -71,6 +71,8 @@ struct RayRenderer::LiveLand {
         uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
+        uint16_t band = 0; // forest inner/outer ranges, or ground parent share
+        uint64_t arrived = 0; // first split after displaying a waiting parent
         uint8_t fade = 0;                 // projected area withheld from the visible pass only
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
@@ -213,6 +215,7 @@ struct RayRenderer::LiveLand {
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
     std::vector<Node*> shown[kinds];
+    std::vector<Node*> groundParents;
     std::vector<Node*> blending; // resident parents used only by the visible pass
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
@@ -264,6 +267,7 @@ struct RayRenderer::LiveLand {
     static Node& node(TileStore::Tile& t) { return static_cast<Node&>(t); }
     Node& want(Kind kind, const Tile& tile, const Node* parent = nullptr);
     void rank(Node& n) const;
+    float groundRange(const Node& n, bool hold) const;
     bool splits(Node& n) const;
     ground_split::View view() const;
     std::pair<int, bool> groundAsked() const;

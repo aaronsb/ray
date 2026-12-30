@@ -13,7 +13,7 @@ struct LevelSplat {
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
 // One tree and the groups to test for it. A group is a splat of a coarse level
 // that stands for up to 64 finer ones, or for itself if the level is coarse.
-struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, alone packs one flag, 16 level bits and 8 fade bits
+struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, alone packs the level and replacement ranges (stand_transition.h)
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
 // How far one can see into the splats of the last frame, 0 for all the way. In
