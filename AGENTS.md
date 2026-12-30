@@ -55,6 +55,10 @@ geometry in the controls. Compare the same flight with
 the inner grid without changing local ambient occlusion. Test a natural
 ridge with an oblique light before and beyond the last hill grid.
 Distinguish supported radius from actual objects casting inside it.
+For a return after eviction use the application’s
+`python3 tests/shadow_range.py --leg revisit --output DIR`.
+[Track the installed source](docs/scene-format.md#follow-one-page-into-the-shadow-maps)
+on the same recorded frame as the visible page.
 Compare `RAY_SHADE_BUDGET_MIB=1024` against an uncapped launch. Inspect
 the startup event stream for the decision and both page counts in flight.
 On a Vulkan display run `python3 tests/distant_cast.py OUTPUT` with Pillow

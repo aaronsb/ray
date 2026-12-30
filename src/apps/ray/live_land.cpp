@@ -58,6 +58,15 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (ball) {
         QElapsedTimer spent;
         spent.start();
+        if (r.m_frameLog && qEnvironmentVariableIsSet("RAY_LOG_SHADE_TILE")) {
+            const auto parts = qgetenv("RAY_LOG_SHADE_TILE").split(',');
+            bool f = false, i = false, j = false;
+            const Tile tile{parts.value(0).toInt(&f), 0, parts.value(1).toInt(&i), parts.value(2).toInt(&j)};
+            if (parts.size() == 3 && f && i && j && tile.face >= 0 && tile.face < 6 &&
+                tile.x >= 0 && tile.x < tile.count() && tile.z >= 0 && tile.z < tile.count())
+                shadeTrace = ShadeTrace{tile};
+            else qWarning("RAY_LOG_SHADE_TILE expects a level zero face,x,z");
+        }
         solidFacets = ball->solidFacets;
         planet.emplace(planetOf(*ball));
         if (ball->gas) gas.emplace(*ball->gas, planet->referenceRadius());
@@ -1447,6 +1456,18 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         r.m_frameLog.count("busy", store->working());
         r.m_frameLog.count("drawing", !maps.empty() || !nearWork.empty()); // maps, on threads of their own
         r.m_frameLog.count("mapped", mapsPublished());
+        if (shadeTrace) {
+            const auto* page = tracedPage();
+            r.m_frameLog.count("shade-visible", page ? page->tile.level : -1);
+        }
+        if (shadeTrace && mapsPublished()) {
+            // Report the inputs of the installed map, even if the source
+            // page has since split, merged or left the visible hierarchy.
+            r.m_frameLog.count("shade-lag", now - shadeTrace->submitted);
+            r.m_frameLog.count("shade-level", shadeTrace->level);
+            r.m_frameLog.count("shade-local", shadeTrace->local);
+            r.m_frameLog.count("shade-wide", shadeTrace->wide);
+        }
         if (openingHome && weather) r.m_frameLog.count("walk-sky", openingSkyReady ? 2 : openingSkyPending ? 0 : 1);
         r.m_frameLog.count("replanted", replanted);
         r.m_frameLog.count("moved", r.m_frameMoved);
@@ -1458,6 +1479,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
 
 // Whether a kind of tile has more in view than it has slots.
 bool RayRenderer::LiveLand::lacking() const { return store->left(TileStore::Ground) < 0 || store->left(TileStore::Trees) < 0 || store->left(TileStore::Clouds) < 0; }
+
+const RayRenderer::LiveLand::Node* RayRenderer::LiveLand::tracedPage() const {
+    const auto tile = shadeTrace->home;
+    for (int level = 0; level < Planet::levels; ++level) {
+        const Tile parent{tile.face, level, tile.x >> level, tile.z >> level};
+        if (auto* found = store->find(keyOf(Forest, parent)); found && store->showing(*found)) return &node(*found);
+    }
+    return nullptr;
+}
 
 // A page can be resident before the siblings needed to replace its
 // coarse parent are ready. Test the actual draw set, including empty pages.
@@ -2299,12 +2329,23 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     const float ready = coverage.ready(), outer = horizon.ready(ready);
     const float drift = mappedCover > 0 ? std::clamp(.4f * mappedCover, 25.f, 250.f) : 250.f;
     const bool needSky = openingHome && weather && !openingSkyPending && !openingSkyReady;
+    // A coarse parent may be ready with no pending work. As the last
+    // siblings arrive, light coverage can stay unchanged even though the
+    // trees directly under the observer have become individual instances.
+    // Retire that one coarse map once, after the ground has settled.
+    const auto showingLeaf = [&](uint64_t key) {
+        auto* page = store->find(key);
+        return page && store->showing(*page) && !node(*page).missingLeaf;
+    };
+    const bool resolved = coarseHome && !pending && maps.empty() && nearWork.empty() &&
+                          showingLeaf(*coarseHome) && *coarseHome == keyOf(Forest, Planet::under(eyeWorld, 0));
     const bool stale = needSky || handoff || again || ground_split::moreCover(mappedCover, ready) ||
                        (!lowOnly && mappedCover > 1.25f * coverage.reach()) ||
                        ground_split::moreCover(mappedWide,outer) || mappedWide > 1.25f*outer ||
                        QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
-    if (maps.empty() && nearWork.empty() && (first || (stale && now > std::max(mappedAt, nearAt) + 8))) {
+    if (maps.empty() && nearWork.empty() && (first || ((stale || resolved) && now > std::max(mappedAt, nearAt) + 8))) {
+        if (resolved && !stale && !first) r.m_frameLog.count("shade-arrived", 1);
         // The scene moves together with its maps, unless it has things that
         // cannot turn with it.
         next = frameForEye(held);
@@ -2328,16 +2369,33 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         mapped = eyeWorld;
         mappedSun = frame.fromScene(next, sun);
         mappedEarly = pending;
+        coarseHome.reset();
+        if (planet && vegetated()) {
+            const auto home = keyOf(Forest, Planet::under(eyeWorld, 0));
+            if (!showingLeaf(home)) coarseHome = home;
+        }
         mappedCover = ready;
         // Trees of a tile are in use now, so the tile stays for long enough.
         mappedWide = outer;
         WorldTree::Sketched sketched, casters, distant;
+        const auto* traced = shadeTrace ? tracedPage() : nullptr;
+        if (shadeTrace) {
+            *shadeTrace = ShadeTrace{shadeTrace->home, now, traced ? traced->tile.level : -1};
+            // Level zero contributes through standing(next) to both grids.
+            if (traced && !traced->tile.level && standingCount(*traced)) {
+                shadeTrace->local = true;
+                shadeTrace->wide = outer > 0;
+            }
+        }
         for (const auto* n : shown[Forest]) {
             const auto level = n->tile.level;
             if (n->splats.levels.empty()) continue;
-            if (outer && scatter_shadow::Coverage::includes(level,n->away))
+            if (outer && scatter_shadow::Coverage::includes(level,n->away)) {
                 distant.push_back({&n->splats, placed(*n, next)});
+                if (n == traced) shadeTrace->wide = true;
+            }
             if (!coverage.includes(level, n->away)) continue;
+            if (n == traced) shadeTrace->local = true;
             casters.push_back({&n->splats, placed(*n, next)});
             // Keep the ambient and litter grid at its original local resolution.
             if (!lowOnly && level == 1 && n->away < sketchReach + 300)

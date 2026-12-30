@@ -346,6 +346,15 @@ struct RayRenderer::LiveLand {
     std::atomic<float> nearTook{0}; // milliseconds on its thread, with the finer level
     bool nearClose = true;     // it has that level
     uint64_t mappedAt = 0;
+    // One source tile per diagnostic run. Only one map job can be in flight.
+    struct ShadeTrace {
+        Tile home;
+        uint64_t submitted = 0;
+        int level = -1;
+        bool local = false, wide = false;
+    };
+    std::optional<ShadeTrace> shadeTrace;
+    const Node* tracedPage() const;
     bool dropMaps = false;     // those in work are for another place
     bool again = false;        // new maps are due, whatever the camera does
     std::optional<Place> going;
@@ -353,6 +362,7 @@ struct RayRenderer::LiveLand {
     void arrive(VkCommandBuffer cmd);
     float mappedWide = 0;
     float mappedCover = 0; // supported radius of the last directional shadow map
+    std::optional<uint64_t> coarseHome; // one missing leaf at the shadow map centre
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun, cloudSun;
     VkBuffer spare{};

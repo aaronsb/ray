@@ -667,6 +667,32 @@ region. `terrain.scatter` measures the submitted frame across regions.
 and before GPU culling. Initial grouping counts alone do not measure
 how many Gaussians reached the display.
 
+### Follow one page into the shadow maps
+
+For a planet, copy the three integers in `terrain.surfaceStream.home`
+from `whereami`. Start a new run with `RAY_LOG_FRAMES=1` and
+`RAY_LOG_SHADE_TILE=face,x,z`, replacing the names with those numbers.
+The tile address is relative to the active planet. The trace follows
+its level-zero page and whichever ancestor currently represents it.
+
+* `shade-visible` is the current level. Zero means individual instances,
+  positive values mean a coarser page and −1 means no selected page.
+* On `mapped 1`, `shade-level` records the source level at submission.
+  `shade-lag` counts land updates until the map copy. `shade-local`
+  and `shade-wide` report inclusion in each map's input set. Carry
+  these values forward by scene and recorded frame until the next
+  copy. Start a new comparison on teleport or scene replacement.
+* A page can be visible and contribute to neither grid. Inclusion
+  alone says nothing about the shadow at a particular receiver.
+  Check the light, camera and image separately.
+
+When a coarse map at the observer's position outlasts the arrival
+of its detailed page, Ray schedules one replacement once the page is
+shown and pending work settles. A submission with `shade-arrived 1`
+identifies a refresh triggered solely by that arrival. The existing
+copy interval applies.
+Neighboring pages can still change independently.
+
 ### Local material on a solid surface
 
 Add `(surface-mix "ground.json")` to a planet with ground enabled.
