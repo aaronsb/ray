@@ -72,13 +72,18 @@ set(SHADERS
     blend_probe_color.frag
 )
 
+option(RAY_CONTINUOUS_GROUND "Evaluate filtered ground litter and rough diffuse soil" OFF)
+if(RAY_CONTINUOUS_GROUND)
+    set(GROUND_FLAGS -DCONTINUOUS_GROUND)
+endif()
+
 # Sets COMPILE to the commands that make `to` from ray.comp, with more options for glslc.
 function(compile_ray to)
     set(RAY ${SHADER_SOURCE_DIR}/ray.comp)
     if("-DPLAIN_TERRAIN" IN_LIST ARGN OR "-DMIXED_TERRAIN" IN_LIST ARGN)
         list(PREPEND OPTIMIZE --eliminate-dead-branches --eliminate-dead-functions --eliminate-dead-code-aggressive --compact-ids)
     endif()
-    set(COMMON ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
+    set(COMMON ${GROUND_FLAGS} ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
     if(SPIRV_OPT)
         set(COMPILE COMMAND ${GLSLC} -O0 ${COMMON} ${RAY} -o ${to}.raw
             COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${to}.raw -o ${to} PARENT_SCOPE)
@@ -113,9 +118,9 @@ endforeach()
 set(BODY_PASSES 0 6 25 5 7 11)
 foreach(PASS ${BODY_PASSES})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/bodies-${PASS}.spv)
-    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV})
+    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 ${GROUND_FLAGS} -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV})
     if(SPIRV_OPT)
-        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV}.raw
+        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 ${GROUND_FLAGS} -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV}.raw
             COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
     endif()
     add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")

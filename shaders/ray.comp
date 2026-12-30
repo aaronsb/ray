@@ -1300,7 +1300,7 @@ vec3 underWater(vec3 albedo, vec3 point, float distanceInWater, float bedReach) 
 float pixelCone() { return cam.prevCamPos.w*float(pc.pixelStride)/float(pc.height); }
 float metalCone = 0.; // the same for one of the rays that a rough metal sends out
 // A matte surface at the end of a path, still to be lit.
-struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
+struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through, variance; };
 
 // MAIN RENDER LOOP
 // ============================================================================
@@ -1626,7 +1626,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifdef LAKES
             if (below) floorColor = underWater(floorColor,hitPoint,t,bedReach);
 #endif
-            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.);
+            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.,0.);
             terminated = true;
             continue;
         }
@@ -1702,7 +1702,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifdef LAKES
                 if (below) matColor = underWater(matColor,hitPoint,t,bedReach);
 #endif
-                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.);
+                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.,0.);
                 terminated = true;
                 continue;
             }
@@ -1713,18 +1713,19 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         // Material id comes straight from the hit (per-triangle for meshes)
         Material mat = materials[hitMatId];
         uint matType = bare ? uint(MAT_DIFFUSE) : mat.type;
+        float variance = 0.;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
         if (hasImage(mat)) baseColor *= imageColor(mat.baseMap,hitInstance,hitFace,hitPoint,normal,ray.direction,width);
 #ifndef ROOM_FIELD
         if (manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u)
 #ifdef LAKES
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal,variance);
 #else
 #ifdef BODY_PASS
             baseColor = groundColor(seaLevelDepth > 0. && bounce == 0 ? ray.origin+seaLevelDepth*ray.direction : hitPoint,
-                                    hitInstance,hitFace,t,bounce == 0,normal);
+                                    hitInstance,hitFace,t,bounce == 0,normal,variance);
 #else
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal,variance);
 #endif
 #endif
         // Solid scatter shares the instancing slots but keeps its mesh material.
@@ -1760,7 +1761,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through,variance);
             terminated = true;
             continue;
         }
@@ -1864,7 +1865,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (hasLand && shapesMove && !ofLand(end.surface)) sunSurface = 0u;
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif
-        vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
+        vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary,end.variance);
 #ifdef LAKES
         if (mirrored && i == part) light = end.weight*airBetween(light/max(end.weight,vec3(1.e-6)),mirrorFrom,mirrorDir,mirrorFar);
 #endif
@@ -2436,7 +2437,7 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.),0.),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);

@@ -678,8 +678,13 @@ vec2 surfaceFractions(vec2 uv) {
                mix(mixSample(i+side),mixSample(i+side+1u),f.x),f.y);
 }
 
+#ifdef CONTINUOUS_GROUND
+#include "field/ground_material.glsl"
+#endif
+
 void soilSurface(vec3 at, vec3 up, float pixel, float amount, vec2 material,
-                 inout vec3 color, inout vec3 rise) {
+                 inout vec3 color, inout vec3 rise, out float variance) {
+    variance = 0.;
     vec4 earth = worldNoise(at,.25,152u);
     vec4 clod = worldNoise(at,.03125,153u);
     float resolved = 1.-smoothstep(.006,.020,pixel);
@@ -692,6 +697,9 @@ void soilSurface(vec3 at, vec3 up, float pixel, float amount, vec2 material,
     vec3 base = mix(soil,turf,mat)*(1.+.95*fleck);
     rise += amount*(.115*earth.xyz+.19*resolved*clod.xyz);
 
+#ifdef CONTINUOUS_GROUND
+    groundLitter(at,up,pixel,amount,mat,fines,base,rise,variance);
+#endif
     // Use two overlapping scales of irregular fragments. Exposed earth
     // shows embedded grit, while thatch gathers among the blades.
     if (pixel < .012) {
@@ -801,7 +809,8 @@ vec4 regionGrain(vec3 at, float pixel, float diameter) {
 // the size of a cell. Noise shifts the weights in between, so that borders look
 // natural, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
-vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
+vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n, out float variance) {
+    variance = 0.;
     MeshTriangle tri = meshTris[face];
     MeshInstance inst = meshInstances[instance];
     vec2 far = cornerWeights(instance,face,p);
@@ -931,7 +940,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         }
         if (amount > 0.) {
             soilDetail = amount*(1.-smoothstep(.012,.05,pixel))*(1.-smoothstep(24.,48.,away));
-            soilSurface(at,turn*up,pixel,soilDetail,fractions,color,rise);
+            soilSurface(at,turn*up,pixel,soilDetail,fractions,color,rise,variance);
         }
     }
     // Resolved grain on all solid ground, in the same wrapped world

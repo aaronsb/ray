@@ -185,7 +185,23 @@ uint sunSurface = 0u; // of a pixel in a landscape, which remembers its sun
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface);
 #endif
 
-vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
+// Oren-Nayar approximation for directly lit rough ground. The azimuth
+// term times sin(alpha) tan(beta) reduces to a projected dot product.
+float roughDiffuse(vec3 p, vec3 n, vec3 dir, float variance) {
+#ifdef CONTINUOUS_GROUND
+    if (variance > 0.) {
+        vec3 eye = normalize(pc.camPos-p);
+        float nv = max(0.,dot(n,eye)), nl = max(0.,dot(n,dir));
+        float corr = max(0.,dot(eye,dir)-nv*nl);
+        float a = 1.-.5*variance/(variance+.33);
+        float b = .45*variance/(variance+.09);
+        return a+b*corr/max(.2,max(nv,nl));
+    }
+#endif
+    return 1.;
+}
+
+vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo, float variance) {
     bool lampsOnly = thisPass == 21u || thisPass == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
@@ -221,6 +237,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
 #endif
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+        result *= roughDiffuse(p,n,dir,variance);
 #ifndef ROOM_FIELD
         if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif
@@ -266,13 +283,13 @@ vec3 causticLight(vec3 p, vec3 n, uint surface) {
 #ifndef ROOM_FIELD
 // A vacuum has no attenuation above the local horizon. The light uses
 // the same reference as the sun, but owns no disk or cached visibility.
-vec3 directionalGround(vec3 p, vec3 n, vec3 albedo) {
+vec3 directionalGround(vec3 p, vec3 n, vec3 albedo, float variance) {
     Light source = lights[pc.numLights];
     vec3 dir = normalize(source.direction);
     float cosine = litShare(n,dir);
     if (cosine <= 0. || dot(p+vec3(0.,airRadius,0.),dir) <= 0.) return vec3(0.);
     if (directionalShadow() && sunBlockedAlong(p,dir)) return vec3(0.);
-    return .85 * cosine * albedo * source.color * source.intensity / referenceSun.rgb;
+    return roughDiffuse(p,n,dir,variance) * .85 * cosine * albedo * source.color * source.intensity / referenceSun.rgb;
 }
 #endif
 
@@ -287,17 +304,17 @@ vec3 groundEmission(vec3 p, vec3 nm) {
 }
 #endif
 
-vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
+vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary, float variance) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
     // Live Gaussians cover this pixel. It only asks the field for light here.
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
-    vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
+    vec3 result = directDiffuse(p,n,albedo,variance) + albedo*indirect;
 #ifndef ROOM_FIELD
     if ((pc.fieldFlags & directionalFlag) != 0u && hasLand && primary && thisPass != 21u && thisPass != 23u &&
             (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u)
-        result += directionalGround(p,n,albedo);
+        result += directionalGround(p,n,albedo,variance);
     // Only the planetary ground mesh emits. Incident power here is already
     // absorbed, independent of the exposure, albedo and reflected illumination.
     if (hasLand && (groundThermal.x > 0. || groundThermal.y > 0.) &&
@@ -497,7 +514,7 @@ void updateSurface() {
 #ifndef ROOM_FIELD
             if (remembering) lampPlace = memoryPlace[memoryJob[job].slot[state]].xyz;
 #endif
-            light = directDiffuse(p,normal,albedo);
+            light = directDiffuse(p,normal,albedo,0.);
             if (any(isnan(light)) || any(isinf(light))) light = vec3(0.);
             // Bound rare near-emitter outliers before caching them across views.
             light *= min(1.,(remembering ? 16. : 4.)/max(.001,dot(light,vec3(.2126,.7152,.0722))));

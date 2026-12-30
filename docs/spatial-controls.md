@@ -230,6 +230,23 @@ turn at a cube face boundary. When a landing changes, the old pages
 outside that area become eligible for eviction. Protection does not
 cause a page to load. Check `searched` even when no jobs are pending.
 
+### Review continuous ground materials
+
+Configure a separate build with `-DRAY_CONTINUOUS_GROUND=ON` to try an
+additional scale of detail on terrain with authored or streamed soil.
+The default is off. The shader uses the existing fines and organic mat
+channels. It anchors flattened fibres and grains in the planet frame,
+filters their colour and slopes by projected pixel size and adds unresolved
+slope variance to an approximate Oren–Nayar response for direct sunlight
+and the secondary directional light. Lamps still see the changed albedo
+and normals. Ambient light and thermal emission keep their existing paths.
+
+This changes shading only. The layer has no collision, displacement,
+additional instances or independent shadows. It does not interpret the
+grain diameter on bare and frozen streams as organic cover. To compare
+two builds, hold the camera, lens and clock fixed, check the page digest
+and accepted counts, then compare an oblique view with one looking down.
+
 ### Inspect the submitted representation
 
 Set `RAY_SURFACE_SELECTION=1` before launching a streamed scene. In a
