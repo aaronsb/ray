@@ -19,12 +19,12 @@ inline bool fits(uint64_t budget, uint64_t used, uint64_t reserve, uint64_t disp
 
 struct Coverage {
     float edge = radius, closest = 1e30f;
-    static bool includes(int level, float away) {
-        return level > 0 && level <= topStand && away < radius+margin;
+    static bool includes(int level, float aside) {
+        return level > 0 && level <= topStand && aside < radius+margin;
     }
     void page(int level, float away, float aside, bool casts) {
         if (level > topStand) edge = std::min(edge,aside);
-        else if (casts && includes(level,away)) closest = std::min(closest,away);
+        else if (casts && includes(level,aside)) closest = std::min(closest,away);
     }
     float ready(float inner) const {
         // Leave several texels around the supported region for splat support

@@ -274,7 +274,26 @@ static void approach() {
     check(count == 0, "wait for the root");
 }
 
+// Rising above a grove, the sibling to the south enters the loose
+// horizon bound while the nearest part of it is still out of sight.
+static void risingHorizon() {
+    const Tile pending{1, 13, 5, 1}, grove{1, 13, 5, 0};
+    const Vec up = unit({-4661683.15934, 4033627.51970, 1612228.53338});
+    const auto hiddenAt = [&](double height) {
+        Vec eye = up;
+        for (auto& x : eye) x *= Planet::radius + height;
+        return [eye](const Tile& t) { return ground_split::hidden(t, eye); };
+    };
+    auto crossing = hiddenAt(869.56);
+    check(hiddenAt(820)(pending) && !crossing(pending), "the new page is requested during ascent");
+    check(ground_split::beyondHorizon(pending, crossing), "the waiting sibling can stay out of the cut");
+    check(!ground_split::beyondHorizon(grove, crossing), "keep the grove");
+    check(!ground_split::beyondHorizon(pending, hiddenAt(7000)), "even one exposed quadrant needs coverage");
+    check(!ground_split::beyondHorizon(Tile{}, crossing), "never subdivide a leaf");
+}
+
 int main() {
+    risingHorizon();
     approach();
     horizonShadows();
     seams();
@@ -292,20 +311,25 @@ int main() {
     ground_split::ShadowCoverage forest{false, 1800};
     check(forest.ready() == 0, "no directional shadow before casters arrive");
     forest.page(2, 800, 0, true);
-    check(forest.ready() == 5600 && forest.includes(2, 800), "crowns below an airborne camera still cast");
+    check(forest.ready() == 5600 && forest.includes(2, 800, 0), "crowns below an airborne camera still cast");
     forest.page(4, 3100, 3000, false);
-    check(forest.includes(4, 3100) && forest.ready() == 5600, "a resolved clearing doesn't end the stand");
+    check(forest.includes(4, 3100, 3000) && forest.ready() == 5600, "a resolved clearing doesn't end the stand");
     forest.page(5, 4400, 4200, true);
-    check(!forest.includes(5, 4400) && forest.ready() == 4200, "stop before unsupported pages");
+    check(!forest.includes(5, 4400, 4200) && forest.ready() == 4200, "stop before unsupported pages");
     forest.page(0, 1, 0, true);
-    check(forest.ready() == 1800 && !forest.includes(0, 1), "standing geometry casts once at local resolution");
+    check(forest.ready() == 1800 && !forest.includes(0, 1, 0), "standing geometry casts once at local resolution");
     ground_split::ShadowCoverage high{false, 1800};
     high.page(3, 7000, 0, true);
     check(high.reach() == 6000 && high.ready() == 0, "no false coverage beyond the map");
+    check(!high.includes(3, 7000, 0), "a dormant grid does not gather distant pages");
+    high.page(4, 6290, 0, true);
+    high.page(4, 7000, 3000, true);
+    check(high.ready() == 6000 && high.includes(4, 7000, 3000) && !high.includes(4, 9000, 6400),
+          "the first active map covers the horizontal disc even during descent");
     ground_split::ShadowCoverage low{true, 1800};
     low.page(1, 100, 0, true);
     low.page(2, 500, 400, true);
-    check(low.ready() == 400 && !low.includes(2, 500), "retain the low cover footprint");
+    check(low.ready() == 400 && !low.includes(2, 500, 400), "retain the low cover footprint");
     using ground_split::scatterReach;
     check(scatterReach(1, 280, 0, 72), "fine support through local sun blend");
     check(scatterReach(2, 500, 50, 197), "intermediate pages above small worlds");

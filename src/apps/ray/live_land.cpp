@@ -808,6 +808,14 @@ void RayRenderer::LiveLand::visit(Node& n) {
             if (const auto* found = store->find(keyOf(n.kind, n.tile.child(i))); found && store->barred(*found)) all &= hidden(n.tile.child(i), from, n.kind);
         for (int i = 0; i < 4 && all; ++i)
             if (!hidden(n.tile.child(i), from, n.kind)) child[i] = &want(n.kind, n.tile.child(i), &n);
+        // A pending page beyond the horizon must not replace the
+        // nearby landscape with a common, possibly empty ancestor.
+        if (planet && !aloft(n.kind)) {
+            for (auto*& c : child)
+                if (c && !c->ready && ground_split::beyondHorizon(c->tile, [&](const Tile& t) {
+                        return hidden(t, from, n.kind);
+                    })) c = nullptr;
+        }
         // The branch under a restored walker cannot split until every
         // requested sibling is ready. Prioritize that work on the CPU only.
         if (openingHome) {
@@ -2390,11 +2398,11 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         for (const auto* n : shown[Forest]) {
             const auto level = n->tile.level;
             if (n->splats.levels.empty()) continue;
-            if (outer && scatter_shadow::Coverage::includes(level,n->away)) {
+            if (outer && scatter_shadow::Coverage::includes(level,n->aside)) {
                 distant.push_back({&n->splats, placed(*n, next)});
                 if (n == traced) shadeTrace->wide = true;
             }
-            if (!coverage.includes(level, n->away)) continue;
+            if (!coverage.includes(level, n->away, n->aside)) continue;
             if (n == traced) shadeTrace->local = true;
             casters.push_back({&n->splats, placed(*n, next)});
             // Keep the ambient and litter grid at its original local resolution.

@@ -49,6 +49,17 @@ inline bool hidden(const Planet::Tile& tile, const Vec& from, double top = 9000,
     return away - .85 * tile.size() / Planet::radius > std::acos(std::min(1., low / far)) + std::acos(low / high);
 }
 
+// A large tile's bounding circle can cross the horizon well before
+// the tile itself. Keep the request in flight, but let its siblings
+// draw if the four tighter bounds still rule out every visible point.
+template<class Hidden>
+bool beyondHorizon(const Planet::Tile& tile, Hidden hidden) {
+    if (!tile.level) return false;
+    for (int i = 0; i < 4; ++i)
+        if (!hidden(tile.child(i))) return false;
+    return true;
+}
+
 // How far a point lies outside of a box, along each of its axes.
 inline QVector3D outside(const QVector3D& point, const QVector3D (&axis)[3], const QVector3D& lo, const QVector3D& hi) {
     QVector3D out;
@@ -84,7 +95,12 @@ struct ShadowCoverage {
     // At seven times the clearance a level plain is about eight degrees
     // below the horizon. Keep the map inside the packed depth range.
     float reach() const { return lowOnly ? local : std::clamp(7.f * nearest, local, widestShade); }
-    bool includes(int level, float away) const { return level > 0 && level <= lastLevel() && away < reach() + 300; }
+    // Altitude gates activation, but an active grid covers a horizontal
+    // disc. A sphere about a high camera would omit most of that disc.
+    bool includes(int level, float away, float aside) const {
+        const float distance = lowOnly || supplied >= reach() + 300 ? away : aside;
+        return level > 0 && level <= lastLevel() && distance < reach() + 300;
+    }
     float ready() const {
         if (!lowOnly && supplied >= reach() + 300) return 0;
         return supplied < 1e30f ? std::min(reach(), edge) : 0.f;
