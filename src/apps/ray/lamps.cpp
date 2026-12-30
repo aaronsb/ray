@@ -40,7 +40,7 @@ void RayRenderer::WorldTree::createLamps() {
     known = std::make_shared<Known>();
     if (!r.m_land) return;
     bounces = std::make_shared<Bounces>();
-    bounces->ground.emplace(r.m_land->land, r.m_land->planet, r.m_land->start);
+    bounces->ground.emplace(r.m_land->land, r.m_land->planet, r.m_land->placement);
 }
 
 void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
@@ -127,8 +127,8 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
     }
     if (r.m_land && r.m_land->planet)
         for (auto& l : all) {
-            l.at = narrow(r.m_land->frame.toScene(r.m_land->start.toWorld(wide(l.at))));
-            l.aim = narrow(r.m_land->frame.fromScene(r.m_land->start, wide(l.aim)));
+            l.at = narrow(r.m_land->frame.toScene(r.m_land->placement.toWorld(wide(l.at))));
+            l.aim = narrow(r.m_land->frame.fromScene(r.m_land->placement, wide(l.aim)));
         }
     // Lamps that were thrown are already in the scene as it stands now. In the
     // one of the start they would jump by meters, thousands of kilometers away.

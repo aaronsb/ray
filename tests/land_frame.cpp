@@ -16,6 +16,24 @@ double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] -
 } // namespace
 
 int main() {
+    {
+        const Place anchor{"site", -12, -171, 200, -90};
+        const auto site = anchor.localFrame(4444066.);
+        CHECK(apart(site.at, anchor.world(4444066.)) < 1e-6);
+        CHECK(apart(site.axis[0], place_math::Axes(anchor).north) < 1e-6);
+        const auto camera = Place{"site", -11.99, -171.02}.localFrame(4444066.);
+        const parametric::Transform local{24, 600, -16, 2, parametric::Quat::fromEulerXYZ(.3f, .7f, -.6f)};
+        const auto moved = camera.placed(site, local);
+        CHECK(moved.scale == 2);
+        CHECK(apart(camera.toWorld({moved.px, moved.py, moved.pz}), site.toWorld({24, 600, -16})) < .001);
+        float a[12], b[12];
+        local.worldFromLocal(a);
+        moved.worldFromLocal(b);
+        for (int k = 0; k < 3; ++k) {
+            const auto expected = camera.fromScene(site, {a[k], a[k+4], a[k+8]});
+            CHECK((expected - QVector3D(b[k], b[k+4], b[k+8])).length() < 1e-5);
+        }
+    }
     for (double datum : {100000., 4444066., 20000000.}) {
         const Place from{"dry", 0, 0, 10, 90, 0}, to{"dry", 0, 90, 10, 90, 0};
         const auto at = from.world(datum);

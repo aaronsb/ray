@@ -20,6 +20,7 @@ struct Place {
     static Place of(std::string body, const Vec& world, const Vec& forward, const Vec& top = {}, double radius = parametric::Planet::radius);
     Vec world(double radius = parametric::Planet::radius) const;
     Vec forward() const;
+    LandFrame localFrame(double radius) const; // level with this heading, +Z points back
     Vec right() const; // of a level picture
     bool operator==(const Place& o) const {
         return body == o.body && latitude == o.latitude && longitude == o.longitude && height == o.height && heading == o.heading && pitch == o.pitch;
@@ -92,6 +93,17 @@ inline Place::Vec Place::right() const {
     Vec out;
     for (int k = 0; k < 3; ++k) out[k] = c * axes.east[k] - s * axes.north[k];
     return out;
+}
+
+inline LandFrame Place::localFrame(double radius) const {
+    LandFrame frame;
+    frame.radius = radius;
+    frame.at = world(radius);
+    frame.axis[0] = right();
+    frame.axis[1] = place_math::Axes(*this).up;
+    frame.axis[2] = land_math::cross(frame.axis[0], frame.axis[1]);
+    frame.settle();
+    return frame;
 }
 
 inline std::string Place::text() const {

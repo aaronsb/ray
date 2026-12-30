@@ -704,7 +704,9 @@ struct RayRenderer::LevelPass {
         const bool meadow = r.m_land && r.m_land->planet && r.m_land->planet->scatter() && r.m_land->planet->scatter()->meadow;
         const auto consider = [&](Spot &spot) {
             const uint32_t i = spot.instance;
-            if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
+            // Static attachments also change render coordinates when the origin shifts.
+            if (r.m_meshInstances[i].moves || (r.m_land && i < r.m_land->authored.size()))
+                spot = place(i, *spot.asset);
             const auto &a = *spot.asset;
             const float scale = spot.scale, radius = a.radius * scale, vary = spot.vary;
             const auto d = spot.at - eye;

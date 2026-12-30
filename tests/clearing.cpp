@@ -82,6 +82,29 @@ int testLoader() {
     std::ofstream(folder / "covers.mtl") << "newmtl soil\nKd .1 .1 .1\n";
     std::ofstream(folder / "covers.obj") << "mtllib covers.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl soil\nf 1 2 3\n";
     const std::string covers = "(obj-mesh covers \"" + (folder / "covers.obj").string() + "\") ";
+    {
+        SceneData data;
+        const std::string base = covers + "(planet (seed 1)) ";
+        const std::string placement = "(planet (placement-origin -12 170 300 45 2)) ";
+        const auto why = read(base + placement + "(instance covers (at 3 4 5) (scale 3) file-materials) "
+                              "(clear (box 0 1 2 3) (margin 1)) (sun (haze 0.000025)) "
+                              "(lamp (at 1 2 3) (lumens 50) (rgb 1 1 1) (r 0.25) (beam 30) (aim 1 2 5))", data);
+        if (!why.empty()) return fprintf(stderr, "%s\n", why.c_str()), 1;
+        const auto& site = data.planetSpec.placementOrigin;
+        CHECK(site && site->latitude == -12 && site->longitude == 170 && site->height == 300 && site->yaw == 45);
+        CHECK(data.patchInstances.size() == 1 && data.patchInstances[0].x == 6 && data.patchInstances[0].scale == 6);
+        CHECK(data.clearing.size() == 1 && same(data.clearing[0], Box{-2, 0, 6, 8}));
+        CHECK(data.lights.lamps.size() == 1);
+        const auto& lamp = data.lights.lamps[0];
+        CHECK(lamp.at[1] == 4 && lamp.radius == .5f && lamp.lumens == 50 && lamp.aim[2] == 1);
+        for (const char* wrong : {"91 0 0 0 1", "0 -181 0 0 1", "1 2", "0 0 0 0 0"}) {
+            SceneData bad;
+            CHECK(!read(base + "(planet (placement-origin " + wrong + "))", bad).empty());
+        }
+        SceneData twice, free;
+        CHECK(!read(base + placement + placement, twice).empty());
+        CHECK(!read(base + placement + "(planet (ground off))", free).empty());
+    }
     for (const std::string world : {"(planet (seed 1)) ", "(land (seed 1)) "}) {
         SceneData data;
         CHECK(read(covers + world + "(clear (box -5 -6 7 8)) (let wide 2) (clear (margin $wide) (box 1.5 2 (+ 1 2) 4))", data).empty());

@@ -397,6 +397,29 @@ public:
             }
             if (data.localSolid && (!data.planet || !data.ground || (spec.radiusM && spec.sea != 1)))
                 throw std::runtime_error("local-solid needs a planet with ground on and a supported local frame");
+            if (spec.placementOrigin && (!data.ground || data.floor.enabled || data.csg.rootCount() ||
+                data.lights.pointLightCount() || data.lights.spotLightCount() || data.localSolid))
+                throw std::runtime_error("placement-origin needs ground and supports meshes, lamps and clearings only");
+            if (spec.placementOrigin) {
+                // Convert local lengths once. Directions and luminous flux are independent of scale.
+                const float scale = spec.placementOrigin->scale;
+                for (auto& mesh : data.patchInstances) {
+                    mesh.x *= scale;
+                    mesh.y *= scale;
+                    mesh.z *= scale;
+                    mesh.scale *= scale;
+                }
+                for (auto& lamp : data.lights.lamps) {
+                    for (int k = 0; k < 3; ++k) lamp.at[k] *= scale;
+                    lamp.radius *= scale;
+                }
+                for (auto& box : data.clearing) {
+                    box.x0 *= scale;
+                    box.z0 *= scale;
+                    box.x1 *= scale;
+                    box.z1 *= scale;
+                }
+            }
             if (spec.canonicalFrame && data.ground)
                 throw std::runtime_error("frame canonical needs (ground off)");
             if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
@@ -976,7 +999,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (surface-mix file), (bare r g b), (ice r g b), (solid-facets index rms-slope), (thermal base normal), (air density), (gas ...) (frame canonical) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (surface-mix file), (bare r g b), (ice r g b), (solid-facets index rms-slope), (thermal base normal), (air density), (gas ...) (frame canonical), (placement-origin latitude longitude height yaw scale) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "radius") spec.radiusM = int(number(p, "planet radius in metres", 100000, 20000000, true));
@@ -1083,6 +1106,14 @@ public:
                 spec.thermal = PlanetSpec::Thermal{
                     float(PhysicsScene::number(p[1], 0, 1.e12, "thermal base")),
                     float(PhysicsScene::number(p[2], 0, 1.e12, "thermal normal"))};
+            } else if (key == "placement-origin") {
+                PhysicsScene::arity(p, 5);
+                spec.placementOrigin = PlanetSpec::Placement{
+                    PhysicsScene::number(p[1], -90, 90, "placement latitude"),
+                    PhysicsScene::number(p[2], -180, 180, "placement longitude"),
+                    PhysicsScene::number(p[3], -1e7, 1e8, "placement height"),
+                    PhysicsScene::number(p[4], -360, 360, "placement yaw"),
+                    float(PhysicsScene::number(p[5], 1e-4, 1e4, "placement scale"))};
             } else if (key == "frame") {
                 if (p.size() != 2 || !p[1].isSymbol() || p[1].asSymbol() != "canonical")
                     refuse(p, "expected (frame canonical)");
@@ -1100,7 +1131,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, bare, ice, solid-facets, thermal, air, gas, frame and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

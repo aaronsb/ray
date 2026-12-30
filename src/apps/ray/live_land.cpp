@@ -75,8 +75,13 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         body = ball->name();
         cartesian = canonicalFrame = ball->canonicalFrame;
         frame = next = start = sky = nextSky = Frame::above(home, planet->referenceRadius());
+        placement = start;
+        if (const auto& origin = ball->placementOrigin) {
+            const Place site{body, origin->latitude, origin->longitude, origin->height, -origin->yaw};
+            placement = site.localFrame(start.radius);
+        }
         // Boxes stay where they are when the scene moves along.
-        if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
+        if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, placement.at, placement.axis[0], placement.axis[1], placement.axis[2])));
         if (const auto* scene=planet->scatter(); scene && !scene->stream.empty()) {
             regions=std::make_shared<RegionCache>(QString::fromStdString(scene->stream));
             if (qEnvironmentVariableIntValue("RAY_SURFACE_SELECTION")) selection=std::make_unique<Selection>();
@@ -173,6 +178,11 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     };
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
+    if (ball && ball->placementOrigin) {
+        authored.reserve(others);
+        for (uint32_t i = 0; i < others; ++i) authored.push_back(r.m_meshInstances[i].xform);
+        placeAuthored(frame);
+    }
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     if (ball) surfaceMix = ball->surfaceMix;
     if (ball && ball->fragments) {
@@ -968,6 +978,12 @@ void RayRenderer::LiveLand::sunFromStart() {
     turnSun(start, frame);
 }
 
+void RayRenderer::LiveLand::placeAuthored(const Frame& to) {
+    // Always use the original local transforms, even after a long trip.
+    for (size_t i = 0; i < authored.size(); ++i)
+        r.m_meshInstances[i].xform = to.placed(placement, authored[i]);
+}
+
 // Everything goes to its place in the new frame, and the sun reads differently
 // there. The camera knows its place on the planet. Nothing in the picture moves.
 void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
@@ -990,7 +1006,9 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
         const auto at = to.toScene(start.at);
         const auto turn = turnTo(wide(to.fromScene(start, {1, 0, 0})), wide(to.fromScene(start, {0, 1, 0})), wide(to.fromScene(start, {0, 0, 1})));
         const uint32_t first = gaussianAnchor.value_or(0), count = gaussianAnchor ? 1 : firstGround;
-        for (uint32_t i = first; i < first + count; ++i) r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
+        for (uint32_t i = std::max(first, others); i < first + count; ++i)
+            r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
+        placeAuthored(to);
         r.moveInstances(cmd, first, count);
     }
     if (store) {
@@ -1016,7 +1034,7 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
 }
 
 bool RayRenderer::LiveLand::movable() const {
-    return planet && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled;
+    return planet && others == authored.size() && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled;
 }
 
 RayRenderer::LiveLand::Vec RayRenderer::LiveLand::camera() const {

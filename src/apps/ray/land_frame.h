@@ -85,6 +85,13 @@ struct LandFrame {
     QVector3D turned(const Vec& v) const;
     QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
     Vec toWorld(QVector3D scene) const;
+    // A fixed mesh retains its own rotation and scale across camera origin changes.
+    parametric::Transform placed(const LandFrame& origin, const parametric::Transform& local) const {
+        const auto p = toScene(origin.toWorld({local.px, local.py, local.pz}));
+        const auto q = origin.turn;
+        const auto rotation = turn * parametric::Quat{-q.x, -q.y, -q.z, q.w} * local.rotation;
+        return {p.x(), p.y(), p.z(), local.scale, rotation.normalized()};
+    }
     QVector3D fromScene(const LandFrame& other, QVector3D direction) const; // how a direction of another frame reads here
 };
 

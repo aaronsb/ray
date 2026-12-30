@@ -983,6 +983,23 @@ terrain shadows and heat transport. A session can also
 [measure only the emitted light](scene-controls.md#measure-thermal-emission)
 at three wavelengths on bare terrain.
 
+### Geographic placement
+
+Add `(placement-origin 12 -40 305 90 2)` inside `planet` to place the
+scene's fixed mesh instances, lamps and vegetation clearings together.
+The arguments are latitude north and longitude east in degrees, height in
+metres above the reference sphere, yaw in degrees about local +Y, and
+uniform scale. Here a local metre spans two metres and +X points north.
+At zero yaw the axes are east, up and south. Height is independent of scale.
+Lamp radii scale with the mesh. Lumens stay fixed.
+
+One placement applies to the whole group, including forms loaded by
+`include`. The camera, sky, terrain and streamed scatter keep their original
+frames. The viewer restores the group's local transforms at each change
+of camera origin. The provider is responsible for fitting a rigid group to
+the terrain. Use ground on, with no floor, CSG, local-solid, point or spot
+lights. Omit the form for the usual scene coordinates.
+
 ### Clearing vegetation
 
 ```lisp

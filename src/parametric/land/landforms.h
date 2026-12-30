@@ -108,6 +108,11 @@ struct PlanetSpec {
     std::shared_ptr<const struct SurfaceMix> surfaceMix;
     std::shared_ptr<const struct FragmentPatch> fragments;
     std::shared_ptr<const struct ScatterPatch> scatter; // placement snapshot, independent of the terrain address
+    struct Placement {
+        double latitude, longitude, height, yaw; // degrees north, degrees east, metres above datum, degrees about +Y
+        float scale;
+    };
+    std::optional<Placement> placementOrigin;
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
     // The angular map and uniform ocean are the two surfaces whose
     // geometry is independent of the nominal terrain calibration.
