@@ -78,7 +78,19 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         // Boxes stay where they are when the scene moves along.
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
         if (const auto* scene=planet->scatter(); scene && !scene->stream.empty()) {
-            regions=std::make_shared<RegionCache>(QString::fromStdString(scene->stream));
+            // Fix the partition for the lifetime of the scene. Keep room
+            // for authored pages and at least eight nearby streamed pages.
+            uint32_t budget = 0;
+            if (scene->layered && qEnvironmentVariableIsSet("RAY_SURFACE_SMALL")) {
+                const int requested = qEnvironmentVariableIntValue("RAY_SURFACE_SMALL");
+                constexpr int base = Land::mostSmall * parametric::ScatterPatch::layerFactor;
+                if (requested >= base && requested <= int(smallCapacity / 8))
+                    budget = uint32_t(requested);
+                else
+                    qWarning("RAY_SURFACE_SMALL expects %d through %d",base,int(smallCapacity / 8));
+            }
+            if (budget) smallEach = budget;
+            regions=std::make_shared<RegionCache>(QString::fromStdString(scene->stream),budget);
             if (qEnvironmentVariableIntValue("RAY_SURFACE_SELECTION")) selection=std::make_unique<Selection>();
             planet.emplace(planet->withSurfaceSource(regions));
         }
@@ -190,7 +202,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         firstTree = uint32_t(r.m_meshInstances.size());
         for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
         firstSmall = uint32_t(r.m_meshInstances.size());
-        if (planet && planet->scatter() && planet->scatter()->layered)
+        if (smallEach == Land::mostSmall && patch && patch->layered)
             smallEach *= parametric::ScatterPatch::layerFactor;
         for (uint32_t i = 0; i < smallCapacity; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
     }

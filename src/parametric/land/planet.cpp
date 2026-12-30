@@ -1690,7 +1690,7 @@ std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& h
     return surfaceSource->region(*this, home, fetch, woodyOnly);
 }
 
-bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const {
+bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground, uint32_t smallBudget) const {
     region.resolved.clear();
     region.firstId.clear();
     region.secondaryAccepted=0;
@@ -1725,7 +1725,15 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) c
                                   float(item.scale), float(item.turn), float(hit.height),
                                   uint32_t(&item-region.items.data())}, item.id});
     }
-    constexpr size_t limits[]{Land::mostTrees, Land::mostSmall, (ScatterPatch::layerFactor - 1) * Land::mostSmall};
+    size_t limits[]{Land::mostTrees, Land::mostSmall, (ScatterPatch::layerFactor - 1) * Land::mostSmall};
+    if (smallBudget && patch->layered) {
+        // Only redistribute among eligible roots. Never budget by supplied
+        // count, since water and clearings can invalidate an entire group.
+        const size_t total = smallBudget;
+        const size_t primary = total / ScatterPatch::layerFactor;
+        limits[1] = total - std::min(total - primary, groups[2].size());
+        limits[2] = total - std::min(limits[1], groups[1].size());
+    }
     for (size_t i = 0; i < groups.size(); ++i) {
         auto& group = groups[i];
         std::sort(group.begin(), group.end(), [](const auto& a, const auto& b) {

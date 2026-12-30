@@ -273,6 +273,28 @@ int main() {
                 std::reverse(crowded.items.begin(),crowded.items.end());
             }
         }
+        {
+            Region shared = *sample;
+            // Extra room goes to established roots when no secondaries exist.
+            CHECK(live.prepareSurfaceRegion(shared,ground,Land::mostSmall*4));
+            CHECK(shared.resolved.size() == shared.items.size());
+            for (int i=0;i<7000;++i)
+                shared.items.push_back({"extra-"+std::to_string(i),"reed-A_2",1,x,z,.8,11,true});
+            CHECK(live.prepareSurfaceRegion(shared,ground,Land::mostSmall*4));
+            CHECK(shared.resolved.size() == Land::mostSmall*4 + 1);
+            CHECK(shared.secondaryAccepted == Land::mostSmall*3);
+            // A larger partition and an undersubscribed primary group.
+            CHECK(live.prepareSurfaceRegion(shared,ground,8000));
+            CHECK(shared.resolved.size() == 8001);
+            CHECK(shared.secondaryAccepted == 8000-Land::mostSmall-5);
+            std::vector<std::string> ids;
+            for (const auto& p : shared.resolved) ids.push_back(shared.items[p.sourceIndex].id);
+            std::reverse(shared.items.begin(),shared.items.end());
+            CHECK(live.prepareSurfaceRegion(shared,ground,8000));
+            CHECK(shared.resolved.size() == ids.size());
+            for (size_t i=0;i<ids.size();++i)
+                CHECK(ids[i] == shared.items[shared.resolved[i].sourceIndex].id);
+        }
         provider->snapshot = sample;
         bool missing = false;
         CHECK(live.plants(ground, false, &missing).empty() && provider->requests == 0 && missing);

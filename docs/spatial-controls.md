@@ -247,6 +247,27 @@ grain diameter on bare and frozen streams as organic cover. To compare
 two builds, hold the camera, lens and clock fixed, check the page digest
 and accepted counts, then compare an oblique view with one looking down.
 
+### Compare small-object budgets
+
+Set `RAY_SURFACE_SMALL` before opening a scene with a layered regional
+stream. Use a whole number from 6560 to 13120. Ray reserves 104,960
+small-object slots in total. At 6560 per page, 16 nearby pages fit.
+At 13120, eight fit. Other values leave the remainder unused. A larger
+per-page budget can bring distant transitions closer and increase the
+cost of rendering and shadowing nearby objects.
+
+With this option the primary group reserves one quarter of the page
+and the secondary group reserves the rest. Either group can use capacity
+left over by the other after contact checks. The partition stays fixed
+during the flight. Without the option the two groups retain separate
+limits of 1640 and 4920 with no borrowing. Authored placements keep their
+original admission limits.
+
+Check `terrain.surfaceStream.smallBudget` for the active override. The
+page digest describes provider output. Accepted counts, nearest placement
+and residency can differ across settings even with the same digest. This
+option leaves placement coordinates, tree limits and provider demand alone.
+
 ### Inspect the submitted representation
 
 Set `RAY_SURFACE_SELECTION=1` before launching a streamed scene. In a

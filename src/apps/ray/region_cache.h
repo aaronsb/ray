@@ -34,6 +34,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     mutable std::mutex lock;
     std::condition_variable published;
     std::map<Key,std::shared_ptr<Entry>> cache;
+    const uint32_t smallBudget;
     uint64_t stamp=0, generated=0, evicted=0, failures=0, pending=0;
     QString error;
     uint64_t surveyed = 0, surveyFailures = 0;
@@ -60,7 +61,7 @@ public:
         std::string digest;
         std::vector<Row> rows;
     };
-    explicit RegionCache(const QString& resource);
+    explicit RegionCache(const QString& resource, uint32_t smallBudget = 0);
     std::shared_ptr<const Page> region(const Planet&,const Tile&,bool fetch,bool coarse) override;
     // 64 sampled plots, regardless of area. These are distributions
     // for one render page, separate from authoritative L0 placements.

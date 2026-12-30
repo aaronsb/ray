@@ -145,7 +145,9 @@ class Planet {
     Planet withSurfaceSource(std::shared_ptr<SurfaceSource> provider) const;
     bool streamed(const Tile& home) const;
     std::shared_ptr<const SurfaceRegion> surfaceRegion(const Tile& home, bool fetch = false, bool woodyOnly = false) const;
-    bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const;
+    // A nonzero layered page budget lets either small group use spare
+    // capacity after both have their reserved share. Zero keeps legacy limits.
+    bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground, uint32_t smallBudget = 0) const;
 
     // Up is the direction from the center of the ball. The turn, in degrees,
     // is around it, from the x of the face: see axes().

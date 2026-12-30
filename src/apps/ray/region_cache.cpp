@@ -97,7 +97,7 @@ QJsonObject RegionCache::Entry::Facts::describe(const Page& page,size_t best) co
     return out;
 }
 
-RegionCache::RegionCache(const QString& resource) {
+RegionCache::RegionCache(const QString& resource, uint32_t budget) : smallBudget(budget) {
     const auto count=std::clamp(std::thread::hardware_concurrency()/4,1u,4u);
     for (unsigned i=0;i<count;++i) workers.emplace_back(std::make_unique<RegionWorker>(resource));
 }
@@ -264,7 +264,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     const auto bytes=readItems(reply,*page);
     const auto models=reply["models"].toArray();
     const auto count=page->items.size();
-    if (!planet.prepareSurfaceRegion(*page,ground))
+    if (!planet.prepareSurfaceRegion(*page,ground,smallBudget))
         throw std::runtime_error("Invalid surface records");
     if (reply.contains("facts")) entry.facts.decode(reply["facts"].toObject(),*page);
     entry.supplied=int(count);
@@ -468,6 +468,7 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
     std::lock_guard guard(lock);
     QJsonObject out{{"home",address(tile)},{"generated",qint64(generated)},{"released",qint64(evicted)},
                     {"resident",int(cache.size()-pending)},{"pending",qint64(pending)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
+    if (smallBudget) out["smallBudget"]=int(smallBudget);
     out["canopySurveys"]=qint64(surveyed);
     out["canopyFailures"]=qint64(surveyFailures);
     if (!error.isEmpty()) out["error"]=error;
