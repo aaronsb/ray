@@ -431,6 +431,23 @@ def test_traced_depth(directory):
             assert wrong == 0, "The depth buffer drops splats that show"
 
 
+def test_control_reply(directory):
+    """A host must see a whole reply even when terrain diagnostics share its pipe."""
+    class Probe(Viewer):
+        def start(self, scene):
+            self.send("is-the-scene-there")
+            super().start(scene)
+
+    scene = directory / "control.scene"
+    scene.write_text('(include "%s")\n' % MEADOW.with_name("forest.scene").resolve())
+    with patch.dict(os.environ):
+        os.environ.pop("RAY_LOG_FRAMES", None)
+        with Probe(scene, RAY_LOG_LAND="1", QT_MESSAGE_PATTERN="%{message}") as viewer:
+            viewer.wait(lambda: "land frame " in viewer.output() and "is-the-scene-there" in viewer.output())
+            reply, = (line for line in viewer.output().splitlines() if "is-the-scene-there" in line)
+            assert reply.startswith("Rejected scene command:"), reply
+
+
 def test_trees_come_late(directory):
     # The view rests on bare ground for 40 frames, and the sun lights it. Rays
     # from that time must not count once the trees are there. In still air Ray
@@ -632,5 +649,5 @@ if __name__ == "__main__":
                      test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
-                     test_traced_depth, test_same_light_at_every_start, test_trees_come_late):
+                     test_traced_depth, test_same_light_at_every_start, test_control_reply, test_trees_come_late):
             test(Path(temp))

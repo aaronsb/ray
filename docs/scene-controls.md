@@ -523,7 +523,10 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 
 The [table of commands](#commands-and-keys) has an example of each. The
 screenshot command writes a timestamped PNG in the working directory. A
-command that is refused says why on stderr.
+command that is refused says why on stderr. In this mode Ray line-buffers
+stdout even when frame logging is off. Hosts that merge the two streams
+can read the startup reply while terrain diagnostics are enabled. Process
+complete lines and keep any trailing partial line for the next read.
 
 What follows a `goto`, here or in several lines pasted at the prompt, waits until the camera has arrived, which takes one frame. After five seconds without a frame, for example in a hidden window, Ray goes on with the next command and says so.
 
