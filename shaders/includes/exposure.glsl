@@ -65,6 +65,15 @@ float exposureCoverage(float weighted, float area) {
     return max(weighted,area);
 }
 
+// Protect a resolved sunlit rim without metering an unresolved speck
+// or dimming an ordinary daylight view. Blend in stops like the meter.
+float exposureRim(float gain, float lit, float rows, float altitude, float peak) {
+    if (peak <= 0.f || gain <= exposureDay) return gain;
+    float limit = max(exposureDay,1.f/peak);
+    float weight = exposureRamp(rows-1.f)*exposureRamp(altitude-1.f)*exposureRamp(1.f-lit/exposureLit);
+    return gain*pow(min(1.f,limit/gain),weight);
+}
+
 // Follow the meter in log light. Response is measured in seconds. A single
 // frame of empty sky or glare must not move the iris by several stops.
 float exposureStep(float now, float want, float seconds) {

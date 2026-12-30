@@ -395,6 +395,39 @@ float subjectCoverage(float lit, float height, float rows) {
     return exposureSubject(lit,radius*rows,2.*radius,inside/(airRadius*airRadius),dot(light,vec3(.25,.65,.10)));
 }
 
+// The sparse display meter can miss a sunlit arc only a few pixels
+// thick. Sample the tangent column on the visible part of the rim
+// before tone mapping. The air density near a tangent at radius r
+// varies as exp(-x*x/(2*r*H)), giving a length of sqrt(2*pi*r*H).
+// This estimates highlights for the meter only, once per update.
+float rimLight(float height) {
+    vec3 eye = pc.camPos+vec3(0.,airRadius,0.);
+    vec3 up = normalize(eye), forward = normalize(pc.camTarget-pc.camPos);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), vertical = cross(right,forward);
+    float H = gasScatter.w > 0. ? gasScatter.w : 8000.;
+    float radius = airRadius+min(1.5*H,.5*airTop);
+    float ratio = radius/(airRadius+height), along = sqrt(max(0.,1.-ratio*ratio));
+    float range = (airRadius+height)*along;
+    float halfWay = sqrt(1.5707963*radius*H);
+    vec3 u = cross(up,right);
+    if (dot(u,u) < .01) u = cross(up,vertical);
+    u = normalize(u);
+    vec3 v = cross(up,u), sun, scale = airScale(sun);
+    vec2 halfFrame = .5*cam.prevCamPos.w*vec2(float(pc.width)/float(pc.height),1.);
+    float peak = 0.;
+    for (int i=0; i<16; ++i) {
+        float a = 6.2831853*float(i)/16.;
+        vec3 dir = ratio*(u*cos(a)+v*sin(a))-along*up;
+        vec2 ndc = abs(vec2(dot(dir,right),dot(dir,vertical)))/halfFrame;
+        float inside = smoothstep(0.,.1,dot(dir,forward)-max(ndc.x,ndc.y));
+        if (inside <= 0.) continue;
+        vec3 left = vec3(1.);
+        vec3 value = scale*airBetween(dir,range-halfWay,range+halfWay,sun,1.,left);
+        peak = max(peak,inside*max(value.r,max(value.g,value.b)));
+    }
+    return peak;
+}
+
 void adaptEye() {
     if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     float now = standColor[0].w > 0. ? standColor[0].w : 1.;
@@ -440,7 +473,12 @@ void adaptEye() {
     float lit = exposureCoverage(seen.y/seen.x,litCells/float(grid.x*grid.y));
     if (night > 0. && groundless == 0u && lit < exposureLit)
         lit = subjectCoverage(lit,height,float(grid.y));
-    float want = eyeSet.x*exposureWanted(thin,mean.x,mean.y,lit,most,night);
+    float gain = exposureWanted(thin,mean.x,mean.y,lit,most,night);
+    if (airThick > 0. && groundless == 0u && height > airTop && lit < exposureLit && gain > exposureDay) {
+        float rows = airRadius*float(grid.y)/(sqrt(height*(2.*airRadius+height))*cam.prevCamPos.w);
+        gain = exposureRim(gain,lit,rows,height/airTop,rimLight(height));
+    }
+    float want = eyeSet.x*gain;
     // Pass 30 has no slices. Its index carries the metering interval in microseconds.
     standColor[0].w = exposureStep(now,want,float(pc.sliceIndex)*1.e-6);
 }
@@ -516,7 +554,7 @@ vec3 airLight(vec3 dir, float far) {
     if (fromHigh()) {
         // From high up all air lies far off in a thin layer, which the blocks
         // miss. Little else is in view there, so each pixel follows its ray.
-        float layer = gasScatter.w > 0. ? airTop : 70000.;
+        float layer = airTop;
         float level = airRadius*dir.y+dot(pc.camPos,dir), over = high*(2.*airRadius+high);
         float groundInside = groundDiscriminant(dir,level,over);
         float inside = groundInside+layer*(2.*airRadius+layer);

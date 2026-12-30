@@ -24,6 +24,11 @@ int main() {
     const auto check = [&](bool ok, const char* what) {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
+    check(exposureRim(4000,0,8,10,.05f) < 21 && exposureRim(4000,0,8,10,.05f) > 19,
+          "a bright resolved crescent protects the image when the sparse grid misses it");
+    check(exposureRim(4000,0,8,10,0) == 4000 && exposureRim(4000,0,1,10,.1f) == 4000 &&
+          exposureRim(4000,0,8,1,.1f) == 4000 && exposureRim(4000,exposureLit,8,10,.1f) == 4000 &&
+          exposureRim(1,0,8,10,1) == 1, "leave darkness, small discs, low flight and daylight alone");
     // A moving limb can switch the meter between almost empty space and
     // bright sky. Sweep the cutoff and test a worst case at three rates.
     check(exposureWeight(.019f) == 0 && exposureWeight(.041f) == 1 &&
