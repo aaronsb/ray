@@ -20,12 +20,24 @@ struct Profile {
 
 template<class Crown>
 Profile profile(const Crown& c, const std::vector<SplatLevels::Splat>& sketch) {
-    // Reserve the second piece for slender silhouettes (over 8:1).
-    if (sketch.size()<2 || c.xx[1] <= 32*(c.xx[0]+c.xx[2])) return {};
+    if (sketch.size()<2) return {};
+    const bool slender=c.xx[1] > 32*(c.xx[0]+c.xx[2]);
+    // The coarse sketch retains separate material moments. A narrow
+    // support and a broad upper surface can have a squat combined fit.
+    // Partition by material in that case, even if some upper fragments
+    // dip below the mean. Keep the existing height fit for thin shapes.
+    const auto first=sketch.front().material;
+    if (!slender) {
+        const auto other=std::find_if(sketch.begin(),sketch.end(),
+            [first](const auto& g){ return g.material!=first; });
+        if (other==sketch.end()) return {};
+        for (const auto& g : sketch)
+            if (g.material!=first && g.material!=other->material) return {};
+    }
     Profile result;
     double largest[2]{};
     for (const auto& g : sketch) {
-        const int k = g.at[1] > c.x[1];
+        const int k = slender ? g.at[1] > c.x[1] : g.material!=first;
         auto& b = result.bands[k];
         const double a = g.area, h = g.at[1], x = g.at[0], z = g.at[2];
         b.area += a;
@@ -42,8 +54,18 @@ Profile profile(const Crown& c, const std::vector<SplatLevels::Splat>& sketch) {
         b.lateral /= b.area;
         b.area /= sum;
     }
+    if (result.bands[0].height>result.bands[1].height)
+        std::swap(result.bands[0],result.bands[1]);
     const auto& [low,high] = result.bands;
-    if (high.height-low.height < std::sqrt(low.vertical+high.vertical)) return {};
+    const double separation=high.height-low.height;
+    if (slender) {
+        if (separation < std::sqrt(low.vertical+high.vertical)) return {};
+    } else {
+        // A second splat is worthwhile only for a distinct wider top.
+        // Similar footprints and coincident coatings keep one splat.
+        if (high.lateral<=2.56*low.lateral ||
+            separation<=.35*std::sqrt(low.vertical+high.vertical)) return {};
+    }
     return result;
 }
 

@@ -118,6 +118,26 @@ int main() {
         if (std::abs(a.cov[3]-1)>.001 || std::abs(b.cov[3]-.25)>.001 || std::abs(b.cov[0]-.09)>.001) return 17;
     }
     if (reduce(1) || !pieces.empty()) return 18;
+    // A broad upper material with part of its area below the mesh mean.
+    // Compact input, reordered materials and a one-material control.
+    {
+        const Crown wide{10.,{0,4.5,0},{2.,4.,2.}};
+        std::vector<Leaf> top{
+            {{0,6,0},6,{3,0,0,1,0,3},0,0,8},
+            {{0,2,0},2,{.1f,0,0,2,0,.1f},0,0,7},
+            {{0,4,0},2,{1,0,0,.5f,0,1},0,0,8}};
+        const auto fit=canopy_survey::profile(wide,top);
+        if (!fit.split() || fit.bands[0].material!=7 || fit.bands[1].material!=8 ||
+            fit.bands[1].height!=5.5 || fit.bands[1].area!=.8 ||
+            fit.bands[1].lateral!=2.5 || fit.bands[1].vertical!=1.625) return 25;
+        std::swap(top[0],top[1]);
+        if (canopy_survey::profile(wide,top).bands[1].height!=5.5) return 26;
+        for (auto& g : top) g.shape[0]=g.shape[5]=1;
+        if (canopy_survey::profile(wide,top).split()) return 27;
+        top[0].shape[0]=top[0].shape[5]=.1f;
+        top[0].material=8;
+        if (canopy_survey::profile(wide,top).split()) return 28;
+    }
     for (auto& g : sketches[0][1]) g.at[1]=4;
     if (reduce(0)!=6144 || pieces.size()!=1) return 19;
     bed.tile.level = 3;
