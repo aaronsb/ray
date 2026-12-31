@@ -14,6 +14,9 @@ namespace {
 constexpr float eyeMeters = 1.6f, bodyMeters = 1.7f, radius = .25f, stepMeters = .4f;
 constexpr float walkSpeed = 2.2f, runSpeed = 5.5f, jumpHeight = .55f;
 constexpr float tick = 1.f / 120, far = 1e5f;
+// Additional broadphase bit for authored geometry. Far flight must
+// ignore the local safety plane and streamed ground in the old frame.
+constexpr int scenery = 1 << 8;
 constexpr float skin = .01f;           // gap kept to every surface, so that a sweep never starts inside one
 constexpr float walkable = .64f;       // upward part of the normal of the steepest floor, 50 degrees
 
@@ -102,12 +105,12 @@ struct Walker::Impl {
             for (auto& object : g.objects) world.removeCollisionObject(object.get());
     }
     btCollisionObject* floor = nullptr;
-    btCollisionObject* add(btCollisionShape* shape, const btTransform& pose) {
+    btCollisionObject* add(btCollisionShape* shape, const btTransform& pose, int extraGroup = 0) {
         auto object = std::make_unique<btCollisionObject>();
         object->setCollisionShape(shape);
         object->setWorldTransform(pose);
         object->setCollisionFlags(btCollisionObject::CF_STATIC_OBJECT);
-        world.addCollisionObject(object.get(), btBroadphaseProxy::StaticFilter, btBroadphaseProxy::DefaultFilter);
+        world.addCollisionObject(object.get(), btBroadphaseProxy::StaticFilter | extraGroup, btBroadphaseProxy::DefaultFilter);
         objects.push_back(std::move(object));
         return objects.back().get();
     }
@@ -161,27 +164,58 @@ struct Walker::Impl {
         return hit.hasHit() ? far * hit.m_closestHitFraction : -1;
     }
     // Move the body until it nearly touches something. Return whether it did.
-    bool sweep(btVector3& from, const btVector3& move, btVector3& normal) const {
+    bool sweep(btVector3& from, const btVector3& move, btVector3& normal, int mask = btBroadphaseProxy::AllFilter) const {
         const float length = move.length();
         if (length < 1e-7f) return false;
         const btVector3 ahead = move / length, to = from + move + skin * ahead;
         btCollisionWorld::ClosestConvexResultCallback hit(from, to);
+        hit.m_collisionFilterMask = mask;
         world.convexSweepTest(&body, btTransform(btQuaternion::getIdentity(), from),
                               btTransform(btQuaternion::getIdentity(), to), hit);
-        if (!hit.hasHit()) {
-            from += move;
-            return false;
+        float distance = length;
+        bool blocked = hit.hasHit();
+        if (blocked) {
+            distance = (length + skin) * hit.m_closestHitFraction - skin;
+            normal = hit.m_hitNormalWorld.normalized();
         }
-        from += ahead * std::max(0.f, (length + skin) * hit.m_closestHitFraction - skin);
-        normal = hit.m_hitNormalWorld.normalized();
-        return true;
+        // A person-sized convex cast can miss a kilometre-scale triangle.
+        // Back it up with a segment through the body and stop short of the
+        // face by the cylinder's support distance along its normal.
+        if (flies && (!instances.empty() || !solids.empty())) {
+            const float reach = length + bodyMeters;
+            const auto end = from + ahead * reach;
+            btCollisionWorld::ClosestRayResultCallback ray(from, end);
+            ray.m_collisionFilterMask = scenery;
+            world.rayTest(from, end, ray);
+            if (ray.hasHit()) {
+                const auto n = ray.m_hitNormalWorld.normalized();
+                const float incidence = -n.dot(ahead);
+                const float extent = std::abs(n.y()) * bodyMeters / 2 + std::hypot(n.x(), n.z()) * radius;
+                if (incidence > 1e-6f) {
+                    const float limit = reach * ray.m_closestHitFraction - (extent + skin) / incidence;
+                    if (limit < distance) {
+                        distance = limit;
+                        normal = n;
+                        blocked = true;
+                    }
+                }
+            }
+        }
+        from += blocked ? ahead * std::max(0.f, distance) : move;
+        return blocked;
     }
-    // Move, and turn what a surface stops into sliding along it.
-    btVector3 slide(btVector3 from, const btVector3& move, bool level) const {
+    // Move, and turn what a surface stops into sliding along it. Keep the
+    // displacement separately in distant flight, where a clear step may be
+    // too small to add to a float position.
+    btVector3 slide(btVector3 from, const btVector3& move, bool level, btVector3* delta = nullptr) const {
+        const auto origin = from;
         btVector3 left = move, normal, corner(0, 0, 0);
         for (int i = 0; i < 4; ++i) {
             const btVector3 start = from;
-            if (!sweep(from, left, normal)) break;
+            if (!sweep(from, left, normal, delta ? scenery : btBroadphaseProxy::AllFilter)) {
+                if (delta) *delta = (start - origin) + left;
+                return from;
+            }
             left -= from - start;
             // On foot, a steep surface is a wall and not a ramp.
             if (level && normal.y() < walkable) normal.setY(0);
@@ -196,6 +230,7 @@ struct Walker::Impl {
             corner = normal;
             if (left.dot(move) <= 0) break;
         }
+        if (delta) *delta = from - origin;
         return from;
     }
     // Something may have moved into the body, or the camera path ran too close to a wall.
@@ -306,7 +341,7 @@ size_t Walker::addInstance(size_t mesh, const Transform& transform) {
         const float s = w.scale * transform.scale;
         auto* shape = new btScaledBvhTriangleMeshShape(w.meshes[mesh], {s, s, s});
         w.shapes.emplace_back(shape);
-        object = w.add(shape, w.pose(transform));
+        object = w.add(shape, w.pose(transform), scenery);
     }
     w.instances.push_back(object);
     w.placed.push_back(transform);
@@ -340,7 +375,7 @@ void Walker::setShapes(const CSGScene& scene, const std::function<bool(uint32_t)
                 auto parts = w.shape(p);
                 auto* whole = parts.shapes.back().get();
                 whole->setLocalScaling({t.scale, t.scale, t.scale});
-                w.solids.push_back({i, std::move(parts), w.add(whole, w.pose(p, t))});
+                w.solids.push_back({i, std::move(parts), w.add(whole, w.pose(p, t), scenery)});
             }
         }
     } else {
@@ -506,8 +541,12 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     const auto advance = [&](float dt, const btVector3& stride) {
         w.remember();
         const float lift = w.shownY - w.eyeY();
-        if (clear && w.flies) w.floats = true, w.grounds = false, w.went = stride;
-        else w.advance(stride, in.jump || w.leap);
+        if (clear && w.flies) {
+            w.floats = true;
+            w.grounds = false;
+            if (w.instances.empty() && w.solids.empty()) w.went = stride;
+            else w.at = w.slide(w.at, stride, false, &w.went);
+        } else w.advance(stride, in.jump || w.leap);
         w.leap = false;
         // Ease over a step, but never lag behind a climb in flight.
         w.shownY = w.eyeY() + (w.flies ? lift : w.shownY - w.eyeY()) * std::exp(-18 * dt);

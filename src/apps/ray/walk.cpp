@@ -242,7 +242,7 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
         // there is known, and until then that place is far below a floor that
         // would throw the walker out into space.
         const auto eye = m_walker->eye();
-        if (m_camera.frame() && m_land && m_land->movable() && std::hypot(eye.x, eye.z) > 5e4f &&
+        if (m_camera.frame() && m_land && m_land->movable() && (std::hypot(eye.x, eye.z) > 5e4f || eye.y < -5e4f) &&
             !qEnvironmentVariableIsSet("RAY_FIXED_FRAME") && m_bakeViews <= 1)
             m_walkWaits = m_camera.frame()->at;
         else if (m_land) startWalker(); // in the air or on foot, as one arrives
@@ -260,7 +260,13 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
     const float lent = m_leant;
     if (lent != 0) leanHead(0);
     if (m_land) {
-        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
+        // During a long flight the local tangent plane can lag well behind
+        // the eye. Use radial clearance for speed and automatic landing.
+        const bool away = m_flying && m_ground && m_camera.frame() &&
+                          (std::hypot(before.x, before.z) > 50000 || before.y < -50000);
+        const auto radial = away ? m_land->spot() : std::nullopt;
+        const float ground = radial ? before.y - float(radial->above) : m_land->height(before.x, before.z);
+        const float above = radial ? float(radial->above) : before.y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
         // made, and from high up, a floor at the height of the ground will do.
         const bool solid = m_ground && m_falls->surround(*m_walker, above);
@@ -279,7 +285,7 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
         if (hero && m_ground) heroics(above, seconds);
         // The higher, the faster, or nobody would ever see the planet.
         // Near another ball that one counts.
-        m_walker->haste = float(std::clamp(std::min(m_ground ? double(m_walker->eye().y - ground) : 1e300, toDistant()) / 10, 1., 5e5));
+        m_walker->haste = float(std::clamp(std::min(m_ground ? double(above) : 1e300, toDistant()) / 10, 1., 5e5));
         if (m_launch) m_walker->haste = std::max(m_walker->haste, 8.f);
         if (!m_ground) m_walker->setFloor(-1e30f);
     }
@@ -292,7 +298,8 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
-    // A hundred kilometers from the origin of the scene nothing solid is near.
+    // Far from the frame origin, accumulate steps in double precision.
+    // The local terrain plane no longer applies, but authored walls do.
     const bool clear = m_walker->clear = m_flying && m_camera.frame() && std::hypot(before.x, before.y, before.z) > 1e5f;
     parametric::Vec3 went;
     m_walkBusy = m_walkInput.step(*m_walker, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)},

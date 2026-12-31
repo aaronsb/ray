@@ -174,6 +174,60 @@ int ledge(float h) {
     return 0;
 }
 
+// A flight step longer than the width of a column must hit the near face.
+// This wall is 10 km wide and 100 km tall, outside the local 100 km zone.
+int distantWall() {
+    const float h = 1.6f;
+    Walker w(h);
+    GPUVertex v[4]{};
+    for (int i = 0; i < 4; ++i) {
+        v[i].px = i & 1 ? 5000 : -5000;
+        v[i].py = i & 2 ? 50000 : -50000;
+    }
+    const GPUTriangle t[]{{0, 1, 2, 0}, {1, 3, 2, 0}};
+    Transform place;
+    place.py = 50000;
+    place.pz = -150000;
+    const auto wall = w.addInstance(w.addMesh(v, t, 2), place);
+    w.fly(true);
+    w.clear = true;
+    w.haste = 100000;
+    w.start({1100, 51000, -143000});
+    w.step(.1, {1}, 0, 0);
+    CHECK(w.went().z > -7000 && w.went().z < -6999);
+    w.step(.1, {1}, 0, 0);
+    CHECK(std::abs(w.went().z) < .1f);
+    w.step(.1, {-1}, 0, 0);
+    CHECK(near(w.went().z, 22000, .01f));
+    // An empty flight ignores the safety plane and preserves sub-float steps.
+    place.px = 30000;
+    w.moveInstance(wall, place);
+    w.setFloor(51000);
+    w.shift({1100, 51000, -143000});
+    w.step(.1, {1}, 0, 0);
+    CHECK(near(w.went().z, -22000, .01f));
+    w.haste = 1;
+    w.shift({0, 0, 6e11f});
+    w.step(.01, {1}, 0, 0);
+    CHECK(near(w.went().z, -.022f, 1e-6f));
+    // Keep pushing diagonally into the roof after a change of frame.
+    for (auto& pt : v) {
+        pt.pz = pt.py * .1f;
+        pt.py = 50000;
+    }
+    place.px = place.pz = 0;
+    w.addInstance(w.addMesh(v, t, 2), place);
+    w.setFloor(0);
+    w.start({0, 111000, 0});
+    w.haste = 10000;
+    for (int i = 0; i < 90; ++i) {
+        w.step(1. / 60, {1, 0, 0, true}, 0, 1.55334f);
+        CHECK(w.eye().y >= 100000);
+    }
+    CHECK(near(w.eye().y, 100000 + h, .1f));
+    return 0;
+}
+
 // Flight over a floor, faster with haste, that ends on the feet.
 int flight(float h) {
     const float u = h / 1.6f;
@@ -532,5 +586,5 @@ int form() {
 int main() {
     for (float h : {1.6f, .64f, 16.f})
         if (walk(h) || ledge(h) || flight(h) || land(h) || even(h)) return 1;
-    return resize() || pointer() || arrival() || gait() || weight() || form();
+    return distantWall() || resize() || pointer() || arrival() || gait() || weight() || form();
 }

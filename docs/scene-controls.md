@@ -365,7 +365,14 @@ Every view on a planet has an address of one line, such as `1@43.6907387,-10.043
 
 `goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. An address below the ground is accepted, with a warning.
 
-When a scene has fixed local geometry, Ray keeps the original tangent frame.
+Ordinary static mesh instances on planetary terrain stay at their original
+geographic positions as you travel around the planet. During manual flight
+the observer still collides with solid meshes far from the starting point.
+Camera cuts and scripted journeys place the camera directly and can cross
+a solid.
+
+Some scenes still require a fixed tangent frame, including those with
+local CSG shapes, a floor, point lights or spot lights.
 You can walk outside and use `fly-to` to climb straight into orbit. Keep
 both endpoints within 50 km of the frame origin in the horizontal plane
 and at most one planet radius above it. Below that plane the 50 km limit

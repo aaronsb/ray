@@ -1042,7 +1042,10 @@ One placement applies to the whole group, including forms loaded by
 frames. The viewer restores the group's local transforms at each change
 of camera origin. The provider is responsible for fitting a rigid group to
 the terrain. Use ground on, with no floor, CSG, local-solid, point or spot
-lights. Omit the form for the usual scene coordinates.
+lights. Omit the form to anchor ordinary static meshes on planetary terrain
+in the starting frame. The camera can still fly around the planet and
+return. See [travel limits](scene-controls.md)
+for scenes with fixed local objects.
 
 ### Clearing vegetation
 

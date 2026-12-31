@@ -72,8 +72,8 @@ class Walker {
     float haste = 1; // and this the speed of flight
     float ease = 0; // seconds until a new way or speed holds, 0 for at once
     float bounce = 0; // how much speed a fall leaves over
-    // Nothing solid is near. A flight then goes on without a look at the scene, and `went`
-    // has its way instead of `eye`: far out, a step is less than a float can add to a place.
+    // Far flight sweeps only authored scenery. Use went() instead of eye()
+    // there: a step may be smaller than a float can add to the position.
     bool clear = false;
 
   private:

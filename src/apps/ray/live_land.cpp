@@ -178,10 +178,14 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     };
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
-    if (ball && ball->placementOrigin) {
+    // Ordinary static meshes already have a geographic anchor: the
+    // planet's starting frame. Preserve their original transforms too.
+    const bool stationary = r.m_scene && !r.m_scene->localSolid && !r.m_scene->physics.active() &&
+                            !r.m_scene->animated.count("instance");
+    if (ball && (ball->placementOrigin || stationary)) {
         authored.reserve(others);
         for (uint32_t i = 0; i < others; ++i) authored.push_back(r.m_meshInstances[i].xform);
-        placeAuthored(frame);
+        if (ball->placementOrigin) placeAuthored(frame);
     }
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     if (ball) surfaceMix = ball->surfaceMix;
@@ -2264,7 +2268,9 @@ void RayRenderer::LiveLand::refreshNear(VkCommandBuffer cmd) {
 
 LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
     static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-    const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
+    // A named viewpoint can be beyond the walker threshold but inside
+    // the usual high-altitude reach. Every waiting walker needs a rebase.
+    const bool handoff = r.m_walkWaits && *r.m_walkWaits == frame.at;
     const float reach = std::max(std::min(20000.f, float(frame.radius * .01)), eye.y() / 4);
     if (movable() && !fixed && !held && (handoff || std::hypot(eye.x(), eye.z()) > reach))
         return Frame::above(eyeWorld, frame.radius);
@@ -2340,7 +2346,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     // An export of several views keeps the frame of the first one, for its
     // cameras and for all it writes.
     const bool held = !first && r.m_bakeViews > 1;
-    const bool handoff = r.m_walkWaits && r.m_waitToHover && *r.m_walkWaits == frame.at;
+    const bool handoff = r.m_walkWaits && *r.m_walkWaits == frame.at;
     // Use the visible hierarchy in light space too. Thick stands merge
     // beyond individual crowns. Stop before very broad regional averages.
     const bool lowOnly = regions && planet->scatter()->bareStream;

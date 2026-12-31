@@ -3777,6 +3777,13 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     transform.px=x;
     transform.py=y;
     transform.pz=z;
+    if (m_land && size_t(index) < m_land->authored.size()) {
+        const auto local = m_land->placement.toScene(m_land->frame.toWorld({x, y, z}));
+        auto& saved = m_land->authored[index];
+        saved.px = local.x();
+        saved.py = local.y();
+        saved.pz = local.z();
+    }
     m_meshDirty = true;
     m_causticsNeedUpdate = true;
     markCameraMotion();
@@ -3788,6 +3795,8 @@ void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float de
     meshMoved(0);
     auto& rec = m_meshInstances.front();
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
+    if (m_land && !m_land->authored.empty())
+        m_land->authored.front().rotation = m_land->placement.placed(m_land->frame, rec.xform).rotation;
     m_meshDirty = true;
     m_frameIndex = 0;
     m_causticsNeedUpdate = true;
