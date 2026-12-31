@@ -188,6 +188,13 @@ mirrors, **K** looks through the gap, **L** approaches one foot and
 **H** looks down over the caps. Watch the reflected horizon bend as
 you fly sideways through the gap.
 
+Open [the standing ring](../scenes/planet/mirror-ring.scene) to compare
+convex and concave reflections on one mesh. The outer diameter is 10 km
+and the opening is 6.2 km wide. Ray tessellates the 96 bicubic patches
+into 49,152 triangles at load time. The slightly warm metal keeps the
+reflections sharp. **J** frames the ring, **K** lines up the opening,
+**L** approaches the foot and **H** looks down from the side.
+
 For the first traced metal reflection, Ray samples the atmosphere from the
 hit point to the next surface or the edge of the air. The ordinary camera
 pass covers the stretch up to the mirror. Forty fixed samples concentrate

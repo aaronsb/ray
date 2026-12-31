@@ -1,0 +1,14 @@
+; A single standing ring, 10 km across with a 6.2 km opening.
+(include "world.inc")
+(planet (weather fair))
+(render (focal-length 30) (aperture 0) (caustics off))
+(camera (at 3400 5709 -124137) (target 0 5190 -139129))
+(sun (azimuth -67) (elevation 18) (intensity 3.6) (ambient 0.32) (radius 0.27))
+(material champagne (family metals) (type metal) (rgb 0.78 0.735 0.665) (roughness 0))
+(include "mirror-ring.inc")
+; Local vertical at the site is tilted 1.25 degrees from scene up.
+(instance ring (at 0 5190.278 -139128.967) (rotate -1.25 0 0) champagne)
+(viewpoint ring (at 3400 5709 -124137) (target 0 5190 -139129) (focal-length 30) (key j))
+(viewpoint through (at 0 5398 -129631) (target 0 5190 -139129) (focal-length 30) (key k))
+(viewpoint base (at 1200 1964 -133057) (target 0 2860 -139078) (focal-length 30) (key l))
+(viewpoint high (at -11500 14596 -134033) (target 0 5190 -139129) (focal-length 30) (key h))
