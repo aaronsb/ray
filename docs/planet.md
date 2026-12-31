@@ -132,6 +132,17 @@ deviation. It never changes depth, opacity or shadow tests. High values
 show a grid, especially on large smooth footprints. Both switches default
 to zero and are independent of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
 
+### Land at altitude
+
+`RAY_LAND_BANDS=1` enables a separate comparison for planets without
+a local material grid. The default is zero. Intermediate values scale
+the contrast and relief together. Seven bands from 96 m to about 218 km
+use the body direction, so the local 4 km texture wrap does not set their
+repeat distance. Only bands resolvable at the current footprint contribute.
+The first visible land surface gains shading detail as the footprint grows
+past 2 m. Sea and nearby detail keep their own material. These bands
+cannot recover coastline shape or regional geology missing from the source.
+
 ## Sky and clouds
 
 [![The edge of the planet from 180 km, with rows of small clouds below and an even gray cover toward the horizon](media/planet-orbit.png)](media/planet-orbit.png)

@@ -308,6 +308,10 @@ void RayRenderer::WorldTree::createCanopy() {
     // each byte pair as one exact integer-valued float (four nodes per vec4).
     const auto mixStart = clouded + blocks + air.cells.size() * 16 + map + hillBytes + shafts;
     const auto* mix = r.m_land ? r.m_land->surfaceMix.get() : nullptr;
+    // The fourth lane is unused by the local material grid, whose
+    // origin is refreshed in full on rebasing. Leave authored grids alone.
+    if (!mix && r.m_land && r.m_land->planet)
+        head.ground.mixOrigin[3] = std::clamp(qEnvironmentVariable("RAY_LAND_BANDS", "0").toFloat(), 0.f, 1.f);
     VkDeviceSize mixBytes = 0;
     if (mix) {
         const auto frame = fragments::fineFrame(*r.m_land->planet,

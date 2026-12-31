@@ -21,7 +21,7 @@ layout(std430, binding=30) buffer Canopy {
     vec2 groundThermal; // base and normal absorbed flux, W/m²
     uint coverMode; // WorldTree::Ground::Cover
     uint fineSupport; // fines: 0 absent, 1/2 authored land/ice, 3/4 streamed land/ice
-    vec4 mixEast, mixNorth, mixFraction, mixOrigin; // w: half width, side, vec4 offset, unused
+    vec4 mixEast, mixNorth, mixFraction, mixOrigin; // w: half width, side, vec4 offset, distant detail gain
     vec4 fineEast, fineNorth, fineFraction, fineOrigin; // w holds half-width, diameter, share, unused
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, low leaf area, then the clouds, then the air
 };
@@ -1059,6 +1059,26 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
             n = normalize(n-.52*mask*(slope-dot(slope,n)*n));
             color = mix(color,leaf.rgb*(.82+.83*relief.w),mask);
         }
+    }
+    // At altitude sample the body direction, not the local 4096 m
+    // texture frame. The existing land colours still set the mean.
+    // Narrow the active bands using the surface footprint, including
+    // foreshortening. The normal and reflectance lose detail together.
+    if (first && mixOrigin.w > 0. && pixel > 2.) {
+        vec3 body = (turn*up)*airRadius;
+        vec4 bands = vec4(0.);
+        float span = 96.;
+        for (int k=0; k<7; ++k) {
+            float ratio = pixel/span;
+            float weight = smoothstep(.018,.065,ratio)*(1.-smoothstep(.18,.65,ratio));
+            if (weight > 0.)
+                bands += weight*(worldNoise(body/span,1.,701u+uint(k))-vec4(0.,0.,0.,.5));
+            span *= 3.625;
+        }
+        float gain = mixOrigin.w*smoothstep(2.,7.,pixel)*(1.-.8*smoothstep(.4,.8,color.g));
+        vec3 slope = bands.xyz*turn;
+        n = normalize(n-.10*gain*(slope-dot(slope,n)*n));
+        color *= 1.+gain*bands.w*vec3(.52,.36,.23);
     }
     float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
     return color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
