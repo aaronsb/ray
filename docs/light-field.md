@@ -181,6 +181,13 @@ during approach. Planetary coordinates can make a fixed ray offset smaller
 than a single float step and send rays back into their own face. Both mesh
 and analytic metal use a scale-aware offset in landscapes.
 
+For curved reflections, open [the two cylinders](../scenes/planet/mirror-cylinders.scene).
+Each analytic mirror is 10 km across and 100 km tall. The axes follow
+local up, leaving about 14.5 km between the bases. **J** frames both
+mirrors, **K** looks through the gap, **L** approaches one foot and
+**H** looks down over the caps. Watch the reflected horizon bend as
+you fly sideways through the gap.
+
 For the first traced metal reflection, Ray samples the atmosphere from the
 hit point to the next surface or the edge of the air. The ordinary camera
 pass covers the stretch up to the mirror. Forty fixed samples concentrate
