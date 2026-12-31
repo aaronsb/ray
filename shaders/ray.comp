@@ -2475,19 +2475,12 @@ void sampleLight(uint i) {
         // Light a random piece of the group on the side in view, so that
         // shadows of the group on itself come out on average.
         rngState = pcgHash(i); // not from the instance either, whose number is that of the slot
-        vec3 any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
-        vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
-        float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
-        p += placed.spread*(reach*rand()*1.5 + facingViewer*toward);
+        vec3 toward = facingViewer*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
+        p = levelPoint(placed,toward);
         if (!isCloud(material)) {
             vec3 sunward, sunColor;
-            // Each frame offers another piece for a ray to the sun.
-            rngState = pcgHash(rngState ^ pickedFrame);
-            any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
-            reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
-            vec3 piece = placed.p+placed.spread*(reach*rand()*1.5+facingViewer*toward);
             bool sunny = getSunLight(sunward,sunColor);
-            if (sunny) sunKnown = askSun(i,piece,sunward);
+            if (sunny) sunKnown = askSun(i,p,sunward,placed,toward);
             if (placed.crown.z > 0.) {
                 // The page-local centre survives slot reuse, camera motion and
                 // scene rebasing. Ten bits fit exactly in this half exponent.
@@ -2514,12 +2507,12 @@ void sampleLight(uint i) {
             }
             // Apply the authored shadow after the distant crown fallback.
             // Close splats already include scene geometry in their sun rays.
-            if (sunny && sunKnown > 0. && length(piece-pc.camPos) > 250. &&
-                sceneCasters() && sceneBlocks(piece,sunward)) sunKnown = 0.;
+            if (sunny && sunKnown > 0. && length(p-pc.camPos) > 250. &&
+                sceneCasters() && sceneBlocks(p,sunward)) sunKnown = 0.;
             // Moving bodies are absent from both the stored rays and the maps.
             // Attenuate the final estimate once, including the crown fallback.
             if (bodies && sunny && sunKnown > 0.)
-                sunKnown *= bodyShare(piece,sunward,T_MAX,tan(pc.sunAngularRadius));
+                sunKnown *= bodyShare(p,sunward,T_MAX,tan(pc.sunAngularRadius));
             lampKey = i | 1u;
             lampSplat = true;
             float across = sqrt(max(max(placed.cov[0][0],placed.cov[1][1]),placed.cov[2][2]))*float(pc.height)/(cam.prevCamPos.w*length(pc.camPos-placed.p));

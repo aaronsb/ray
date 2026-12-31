@@ -385,9 +385,17 @@ bool sceneBlocks(vec3 p, vec3 sun) {
     return blocked;
 }
 
+// Sample the visible side of a Gaussian. Keep the point used for
+// immediate lighting fixed for a given splat and view.
+vec3 levelPoint(PlacedLevel placed, vec3 toward) {
+    vec3 any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
+    vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
+    return placed.p+placed.spread*(reach*rand()*1.5+toward);
+}
+
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
-float askSun(uint splat, vec3 p, vec3 sun) {
+float askSun(uint splat, vec3 p, vec3 sun, PlacedLevel placed, vec3 toward) {
     // From afar the map of shadows has to do, since it costs no ray. It lets more
     // light through than rays do, 9 to 28 % on two views of whole trees.
     float mapped = treeShade(p,sun);
@@ -408,7 +416,15 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     if (show == showRays) showHue = rayHue(rays.x,asks);
     if (asks) {
         uint n = atomicAdd(sunAsked,1u);
-        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,broadSlot,broadTag);
+        if (n < sunBudget) {
+            // Only queued rays accumulate samples. A fresh point for a
+            // direct map lookup would flicker across shadow boundaries.
+            uint saved = rngState;
+            rngState = pcgHash(saved ^ pickedFrame);
+            vec3 piece = levelPoint(placed,toward);
+            rngState = saved;
+            sunRequest[n] = SunRequest(float[](piece.x,piece.y,piece.z),slot,tag,0u,broadSlot,broadTag);
+        }
     }
     float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
     guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));

@@ -171,6 +171,26 @@ A shadow thinner than a cell can be missing until a test ray meets it. Soft edge
 
 `python3 tests/lamp_shadows.py` moves lamps along a track and compares both methods at the same moments. It also checks light sent on by a mirror and the width of soft edges.
 
+## Sunlight on grouped splats
+
+A Gaussian can straddle a sharp shadow. Ray uses the same point on its
+visible side for the shadow map and the immediate tests against authored
+geometry and moving bodies. Picking a different point every frame makes
+the whole splat flash. Nearby rays that enter the sun queue still sample
+different parts of the Gaussian because the cache averages their results.
+
+To check this, fly toward a low-sun view and hold still. Repeat with
+`RAY_SMOOTH=0` to expose the individual samples. Compare three distinct
+renderer frames at the same pose. Count pixels that get brighter and
+then darker, or the reverse, by at least five gray levels on both steps.
+Check local contrast and the lit and shaded means separately. Duplicate
+video frames can hide the change.
+
+With smoothing enabled, the first frame of a new view samples pixel
+centres. The next five frames expand the sampling radius to its usual
+size. Restarting the sequence makes the first offsets independent of
+how long the previous view was held.
+
 ## Mirrors above terrain
 
 Open [the column scene](../scenes/planet/mirror-column.scene) with

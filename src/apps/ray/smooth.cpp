@@ -229,16 +229,22 @@ RayCamera RayRenderer::shiftView() {
     m_restFrames = rests ? std::min(m_restFrames + 1, 16) : 1;
     if (off || !m_levelPass) m_restFrames = 1;
     m_landMoved = false;
-    if (m_restFrames == 1) return view;
-    ++m_shift;
+    if (m_restFrames == 1) {
+        m_shift = 0;
+        return view;
+    }
+    // The second sample carries half the image. Start near the centre on
+    // every stop, then expand the tent as the history gains weight.
+    const float radius = .75f * std::min(1.f, .2f * float(m_restFrames - 1));
     // Halton's points, spread like a tent over the pixel and its neighbors.
     auto part = [&](int base) {
         double x = 0, f = 1;
         for (uint32_t i = m_shift % 64 + 1; i; i /= base) f /= base, x += f * (i % base);
-        return float(x < .5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)) * .75f;
+        return float(x < .5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)) * radius;
     };
     const float pixel = view.filmScale / float(renderSize().height());
     const float left = pixel * part(2), down = pixel * part(3);
+    ++m_shift;
     m_camera.nudge(left, down);
     return view;
 }
