@@ -211,6 +211,12 @@ class RayCamera {
         m_azimuth += degrees * 3.14159265f / 180;
         standAt(eye);
     }
+    // Compare in the coordinates that actually store the walk. On a planet
+    // the last local eye survives between steps. In a room standAt stores
+    // the rounded target instead. Each axis gets its own float precision.
+    bool walkChanged(QVector3D previousEye, QVector3D eye) const {
+        return m_body ? eye != previousEye : eye + forward() * m_distance != m_target;
+    }
     // Keeps the distance, so that orbiting resumes around a point ahead.
     void standAt(QVector3D eye) {
         if (m_body) m_body->at = m_body->frame.toWorld(eye);

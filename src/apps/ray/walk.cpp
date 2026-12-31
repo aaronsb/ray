@@ -321,11 +321,12 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
     const bool planet = m_camera.frame();
     // On a planet the camera adds up the steps in doubles. The walker counts in
     // floats, and thousands of kilometers up those are meters apart.
-    const auto by = clear ? stride : eye - (planet ? m_walkEye : m_camera.position());
-    const float moved = std::max({std::abs(by.x()), std::abs(by.y()), std::abs(by.z())});
-    // Rounding must not restart the refinement of a still view.
-    if (moved > (clear ? 0 : 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0))) {
-        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye, keepOutside();
+    if (clear ? !stride.isNull() : m_camera.walkChanged(m_walkEye, eye)) {
+        if (planet) {
+            m_camera.move(clear ? stride : eye - m_walkEye, 1 - std::exp(-std::min(seconds, .1) / .6));
+            m_walkEye = eye;
+            keepOutside();
+        }
         if (clear) {
             m_walkEye = m_camera.position();
             const auto stands = m_walkEye - m_gaitAway;

@@ -63,6 +63,28 @@ Vec levelledIn(double heading, double down) { return {std::cos(down) * std::sin(
 int main() {
 #ifndef OTHER_RIG
     {
+        // A camera framed from orbit can keep a target hundreds of km
+        // ahead on landing. A stride must still reach the very next frame.
+        const auto frame = LandFrame::above({0, 1, 0});
+        for (float range : {.3f, 1000.f, 195825.f, 4500000.f}) {
+            RayCamera camera;
+            camera.circle({}, range, 0, 0);
+            QVector3D eye(0, 655, 0);
+            camera.standAt(eye);
+            check(!camera.walkChanged({}, eye), "rounded room target stays still");
+            check(camera.walkChanged({}, eye + QVector3D(.01f, 0, 0)), "room sidestep across distant target");
+            camera.stand(frame, frame.toWorld(eye), {0, 0, -1}, {1, 0, 0});
+            check(!camera.walkChanged(eye, eye), "settled planetary eye");
+            for (int hz : {30, 60, 120, 240}) {
+                const QVector3D next = eye + QVector3D(2.2f / hz, 0, 0);
+                check(camera.walkChanged(eye, next), "walk independent of orbit distance");
+                eye = next;
+            }
+            eye.setZ(90000.f);
+            check(camera.walkChanged(eye, eye + QVector3D(.001f, 0, 0)), "independent local axis precision");
+        }
+    }
+    {
         using Motion = pointer::Motion;
         check(pointer::Controls::read({}).easeMs == 0 &&
               pointer::Controls::read({{"easeMs", 6}}).easeMs == 6, "pointer easing is opt-in");

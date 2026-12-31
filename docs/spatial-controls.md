@@ -86,6 +86,12 @@ and released between two frames contributes its actual held duration.
 Ray integrates each change in direction and speed, keeping gravity and
 collisions on foot at 120 Hz. After a stall Ray uses only the last
 100 ms of movement to limit the distance travelled in a single frame.
+On a planet, Ray compares the interpolated eye with its last local
+position on each axis. A distant orbit target therefore leaves walking
+sensitive to small steps even after a descent from space. In a room,
+Ray compares the stored target after rounding so a stationary observer
+can keep refining the picture. The `pointerEaseMs` field in `whereami`
+describes mouse input only.
 
 Build the `input_replay_test` target and run `ctest --test-dir build -V
 -R '^input_replay$'` to see angle, radius and displacement. The headless
