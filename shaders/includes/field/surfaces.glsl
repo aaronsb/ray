@@ -185,7 +185,7 @@ uint sunSurface = 0u; // of a pixel in a landscape, which remembers its sun
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface);
 #endif
 
-vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
+vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo, vec4 view) {
     bool lampsOnly = thisPass == 21u || thisPass == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
@@ -220,7 +220,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         }
 #endif
         // Leaves keep more blue than they pass on, so they glow yellow-green.
-        result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+        result = directFinish(albedo,n,dir,view)*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
 #ifndef ROOM_FIELD
         if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif
@@ -230,10 +230,10 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     if (manyInstances && canopyPlace.w > 0.) return result+(lampKey != 0u ? albedo*lampLight(p,n) : vec3(0.));
 #endif
 #if FEATURE_AREA_LIGHTS
-    result += sampleEmissiveLights(p,n,albedo);
+    result += sampleEmissiveLights(p,n,albedo,view);
 #endif
 #if FEATURE_POINT_LIGHTS
-    if (!lampsOnly && !sightKnown) result += evaluatePointLights(p,n,albedo);
+    if (!lampsOnly && !sightKnown) result += evaluatePointLights(p,n,albedo,view);
 #endif
     return result;
 }
@@ -287,13 +287,13 @@ vec3 groundEmission(vec3 p, vec3 nm) {
 }
 #endif
 
-vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
+vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary, vec4 view, float ao) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
     // Live Gaussians cover this pixel. It only asks the field for light here.
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
-    vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
+    vec3 result = directDiffuse(p,n,albedo,view) + albedo*indirect*ao;
 #ifndef ROOM_FIELD
     if ((pc.fieldFlags & directionalFlag) != 0u && hasLand && primary && thisPass != 21u && thisPass != 23u &&
             (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u)
@@ -497,7 +497,7 @@ void updateSurface() {
 #ifndef ROOM_FIELD
             if (remembering) lampPlace = memoryPlace[memoryJob[job].slot[state]].xyz;
 #endif
-            light = directDiffuse(p,normal,albedo);
+            light = directDiffuse(p,normal,albedo,vec4(0.,0.,0.,-1.));
             if (any(isnan(light)) || any(isinf(light))) light = vec3(0.);
             // Bound rare near-emitter outliers before caching them across views.
             light *= min(1.,(remembering ? 16. : 4.)/max(.001,dot(light,vec3(.2126,.7152,.0722))));

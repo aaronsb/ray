@@ -1971,6 +1971,8 @@ public:
         auto family = MaterialFamily::Unspecified;
         std::set<std::string> seen;
         std::optional<Liquid> liquid;
+        MaterialLibrary::Image maps;
+        bool dielectric = false;
         for (size_t i = 2; i < expr.size(); ++i) {
             const auto& p = expr[i];
             const auto& key = p.head();
@@ -1987,8 +1989,30 @@ public:
                     throw std::runtime_error("base must be the first property of " + name);
                 const auto base = requireMaterial(PhysicsScene::symbol(p[1]));
                 mat = data_.materials.materials().at(base);
+                if (mat.baseMap) {
+                    maps = data_.materials.images().at(mat.baseMap - 1);
+                    dielectric = maps.relief >= 0;
+                }
                 family = data_.materials.family(base);
                 if (auto it = data_.liquids.find(PhysicsScene::symbol(p[1])); it != data_.liquids.end()) liquid = it->second;
+            } else if (key == "finish") {
+                if (p[1].asSymbol() != "dielectric") throw std::runtime_error("Unknown finish in " + name);
+                dielectric = true;
+                maps.relief = std::max(maps.relief, 0.f);
+            } else if (key == "albedo-map" || key == "normal-map" || key == "roughness-map" ||
+                       key == "height-map" || key == "occlusion-map") {
+                const auto& path = p[1].asSymbol();
+                if (path.empty()) throw std::runtime_error("Empty " + key + " in " + name);
+                auto& file = key == "albedo-map" ? maps.color : key == "normal-map" ? maps.normal :
+                             key == "roughness-map" ? maps.roughness : key == "height-map" ? maps.height : maps.occlusion;
+                file = basePath_ + path;
+            } else if (key == "tile-blend") {
+                const double seed = PhysicsScene::number(p[1], 0, UINT32_MAX, key);
+                if (seed != std::floor(seed)) throw std::runtime_error("tile-blend requires an integer seed");
+                mat.seed = uint32_t(seed);
+                mat.tileBlend = 1;
+            } else if (key == "relief") {
+                maps.relief = scalar(1, 0, .1);
             } else if (key == "family") {
                 family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
             } else if (key == "type") {
@@ -2040,6 +2064,14 @@ public:
                 throw std::runtime_error("Unknown material property " + key);
         }
 
+        if (dielectric || mat.tileBlend || seen.count("relief") || seen.count("normal-map") || seen.count("albedo-map") ||
+            seen.count("roughness-map") || seen.count("occlusion-map") || seen.count("height-map")) {
+            if (!dielectric || mat.type != uint32_t(MaterialType::Diffuse))
+                throw std::runtime_error("Surface maps require diffuse with (finish dielectric) in " + name);
+            if ((maps.relief > 0) != !maps.height.empty())
+                throw std::runtime_error("height-map and positive relief must be given together in " + name);
+            mat.baseMap = data_.materials.addImage(maps);
+        }
         if (liquid) {
             // In a shape it is a glass that takes as much light per meter.
             mat.r = std::exp(-liquid->absorb[0]), mat.g = std::exp(-liquid->absorb[1]), mat.b = std::exp(-liquid->absorb[2]);
@@ -2060,6 +2092,9 @@ public:
             throw std::runtime_error("Expected (shape geometry [(update-probe on|off)] material)");
         std::string matName = expr[expr.size()-1].asSymbol();
         uint32_t matId = requireMaterial(matName);
+        const auto map = data_.materials.materials().at(matId).baseMap;
+        if (map && data_.materials.images().at(map-1).relief >= 0)
+            throw std::runtime_error("A dielectric finish requires a floor or a UV mesh");
 
         uint32_t nodeIdx = processGeometry(geom, matId);
         if (probe && PhysicsScene::choice(expr[2], {"on", "off"}) == "on")

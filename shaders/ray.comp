@@ -400,11 +400,11 @@ vec3 escapedRadiance(vec3 dir, uint surface) {
 #if FEATURE_AREA_LIGHTS
 bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow);
 vec3 lampPlace; // of the lamp that pass 21 remembers
-vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo);
+vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo, vec4 view);
 #endif
 
 #if FEATURE_POINT_LIGHTS
-vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo);
+vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo, vec4 view);
 #endif
 
 // Interval-based CSG (exact analytic edges)
@@ -888,7 +888,7 @@ Glow glowOf(uint i) {
 // rays. Seen in a mirror, the sphere stands behind the glass and only the
 // part inside the frame counts. Returns the light without shadows and leaves
 // the image of the lamp in the argument.
-vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
+vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i, vec3 tint, vec4 view) {
     if (root >= 0) {
         // The light and the receiver must face the same side.
         if (dot(s.center-mirror.center,mirror.normal) <= 0.) return vec3(0.);
@@ -901,6 +901,9 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
     d /= distance;
     float cosine = dot(n,d), size = s.radius/distance;
     if (cosine <= -size) return vec3(0.);
+    // The shadow cache stores visibility only. Evaluate the finish for
+    // this view before weighting the unresolved lights by brightness.
+    if (imageTextures && view.w >= 0.) s.light *= directFinish(tint,n,d,view);
     if (i >= lampCount) { // a point light
         if (distance < .01) return vec3(0.);
         uint type = lights[i-lampCount+1u].type;
@@ -952,7 +955,7 @@ float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 
 // All glowing spheres, each directly and then once by way of each mirror. The
 // shadow cache also covers point lights, which mirrors do not pass on.
-vec3 sampleSpheres(vec3 p, vec3 n) {
+vec3 sampleSpheres(vec3 p, vec3 n, vec3 tint, vec4 view) {
     // Remembered lamps are not measured again with everything else.
     if (thisPass == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
     uint lamps = thisPass == 21u ? 1u : sightKnown ? shadowSources() :
@@ -983,7 +986,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                 uint bit = i < shadowLamps ? 1u << i : 0u;
                 bool sure = ((sightLit ^ sightDark) & bit) != 0u;
                 Glow s = glowOf(i);
-                vec3 light = root < 0 && sure && (sightDark & bit) != 0u ? vec3(0.) : sphereLight(s,p,n,root,i);
+                vec3 light = root < 0 && sure && (sightDark & bit) != 0u ? vec3(0.) : sphereLight(s,p,n,root,i,tint,view);
                 float weight = brightness(light);
                 if (weight > 0.) {
                     if (root < 0 && sure) {
@@ -1027,7 +1030,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
             }
             if (!usable || (thisPass != 21u && !isGlowingSphere(lamp))) continue;
             s = glowOf(lamp);
-            light = sphereLight(s,p,n,root,lamp);
+            light = sphereLight(s,p,n,root,lamp,tint,view);
             if (light == vec3(0.)) continue;
         }
         uint pick = noCell;
@@ -1043,7 +1046,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                     root = int(doubt[pick] >> 16)-1;
                     if (root >= 0 && root != before) loadMirror(uint(root),p,usable);
                     s = glowOf(lamp);
-                    light = sphereLight(s,p,n,root,lamp);
+                    light = sphereLight(s,p,n,root,lamp,tint,view);
                     light /= brightness(light);
                     if (doubts == 1u && lamp >= lampCount) tested = 1; // no penumbra
                 }
@@ -1067,11 +1070,12 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
 }
 
 // Sample direct lighting contribution from all emissive area lights
-vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
+vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo, vec4 view) {
     sightKnown = shadowCaching() && (thisPass == 0u || thisPass == 9u || thisPass == 17u);
     if (sightKnown) recallSight(hitPoint,normal);
 
-    vec3 result = albedo*sampleSpheres(hitPoint,normal);
+    vec3 result = sampleSpheres(hitPoint,normal,albedo,view);
+    if (!imageTextures || view.w < 0.) result *= albedo;
     if (thisPass == 21u || thisPass == 23u) return result;
 
     for (uint i = 0; i < lampCount; i++) {
@@ -1131,11 +1135,9 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         }
 
         // Direct lighting contribution: Le * BRDF * G / pdf
-        // For Lambert BRDF: albedo / PI
-        // Result: emissiveColor * (albedo / PI) * G / pdf
         if (eLight.primitiveIndex == cam.sourcePrimitive)
             emissiveColor *= projection(-lightDir, PROJECTOR, cam.projector.xyz);
-        result += emissiveColor * albedo * G / (PI * pdf);
+        result += emissiveColor * directFinish(albedo,normal,lightDir,view) * G / (PI * pdf);
     }
 
     return result;
@@ -1149,7 +1151,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 #if FEATURE_POINT_LIGHTS
 
 // Evaluate contribution from all point lights
-vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
+vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo, vec4 view) {
     vec3 result = vec3(0.0);
 
     // Iterate through all lights (skip lights[0] which is the sun)
@@ -1200,8 +1202,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         // Light color and intensity
         vec3 lightColor = light.color * light.intensity;
 
-        // Lambertian contribution
-        result += albedo * lightColor * NdotL * attenuation;
+        result += directFinish(albedo,normal,lightDir,view) * lightColor * NdotL * attenuation;
     }
 
     return result;
@@ -1299,8 +1300,9 @@ vec3 underWater(vec3 albedo, vec3 point, float distanceInWater, float bedReach) 
 // paints several pixels with one ray.
 float pixelCone() { return cam.prevCamPos.w*float(pc.pixelStride)/float(pc.height); }
 float metalCone = 0.; // the same for one of the rays that a rough metal sends out
-// A matte surface at the end of a path, still to be lit.
-struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
+// A surface at the end of a path, still to be lit. view.xyz points to
+// the previous hit and view.w is perceptual roughness, negative for matte.
+struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; vec4 view; float ao; };
 
 // MAIN RENDER LOOP
 // ============================================================================
@@ -1622,11 +1624,12 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (hitFloorFlag) {
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
+            vec2 finish = finishAt(floorMat,true,0u,noFace,hitPoint,normal,ray.direction,width,floorColor);
 
 #ifdef LAKES
             if (below) floorColor = underWater(floorColor,hitPoint,t,bedReach);
 #endif
-            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.);
+            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.,vec4(-ray.direction,finish.x),finish.y);
             terminated = true;
             continue;
         }
@@ -1702,7 +1705,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifdef LAKES
                 if (below) matColor = underWater(matColor,hitPoint,t,bedReach);
 #endif
-                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.);
+                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.,vec4(0.,0.,0.,-1.),1.);
                 terminated = true;
                 continue;
             }
@@ -1714,7 +1717,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Material mat = materials[hitMatId];
         uint matType = bare ? uint(MAT_DIFFUSE) : mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
-        if (hasImage(mat)) baseColor *= imageColor(mat.baseMap,hitInstance,hitFace,hitPoint,normal,ray.direction,width);
+        vec2 finish = finishAt(mat,false,hitInstance,hitFace,hitPoint,normal,ray.direction,width,baseColor);
 #ifndef ROOM_FIELD
         if (manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u)
 #ifdef LAKES
@@ -1760,7 +1763,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through,vec4(-ray.direction,finish.x),finish.y);
             terminated = true;
             continue;
         }
@@ -1864,7 +1867,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (hasLand && shapesMove && !ofLand(end.surface)) sunSurface = 0u;
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif
-        vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
+        vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary,end.view,end.ao);
 #ifdef LAKES
         if (mirrored && i == part) light = end.weight*airBetween(light/max(end.weight,vec3(1.e-6)),mirrorFrom,mirrorDir,mirrorFar);
 #endif
@@ -2436,7 +2439,7 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.),vec4(0.,0.,0.,-1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);

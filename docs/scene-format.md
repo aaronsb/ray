@@ -135,7 +135,51 @@ where it is darker than half. If parts of the mask are transparent, its alpha
 counts instead. Light and shadows pass through the holes. Edges are hard,
 without partial transparency. Photons that cast caustics still treat the
 surface as whole, and so does the planar mirror in a captured Gaussian
-scene. Ray does not read other maps, such as bump.
+scene. The OBJ importer ignores other MTL maps, including bump.
+
+### Relight a textured surface
+
+Use a dielectric finish on a diffuse floor or as the material of a mesh
+with UVs. The same scene works without an external material provider.
+The files below are caller-supplied, relative to the scene or include.
+
+```lisp
+(material clay (type diffuse) (finish dielectric) (rgb 1 1 1)
+    (albedo-map "clay.png") (normal-map "normal.png")
+    (roughness 1) (roughness-map "roughness.png")
+    (height-map "height.png") (relief 0.02) (occlusion-map "ao.png"))
+(material smooth-clay (base clay) (roughness 0.65))
+(floor (y 0) smooth-clay)
+```
+
+Each map is optional. Use identical orientation across the set. The floor
+repeats once per scene unit, with U along +X and V along −Z. Meshes use OBJ
+UVs. `scale` multiplies both coordinates, then the first two components of
+`offset` translate them. All maps share filtering and the same sample point.
+
+Add `(tile-blend 263056)` inside the material for irregular ground. The
+unsigned 32-bit seed selects translations on a triangular grid. All channels
+blend up to three samples with the same weights. Two broader octaves
+vary tint without enlarging surface features. This costs extra texture
+reads. Omit the property for exact repetition or authored UV layouts.
+The translations follow the [Studies world sampler](https://github.com/splativerse/studies/blob/aa54ea8/materials/tiling.js).
+
+| Channel | Interpretation |
+| --- | --- |
+| Albedo | sRGB colour multiplied by the material's linear RGB after decoding. |
+| Normal | Linear tangent-space +Y. Red and green store X and Y. Ray reconstructs positive Z. |
+| Roughness | Linear red multiplied by the scalar roughness, which defaults to 0.5. Set the scalar to 1 for the full map range. |
+| Height | Linear red, with white highest. Requires positive `relief` up to 0.1 in tile widths. A single parallax offset leaves geometry, silhouettes and cast shadows unchanged. |
+| Occlusion | Linear red scales indirect diffuse light. White leaves it unchanged. |
+
+Direct camera shading uses a GGX lobe with 4% reflectance at normal
+incidence. Sunlight and local point lights use their own light directions
+and shadow visibility. A sphere light uses its centre for the highlight.
+This is a local surface response. Indirect bounces, panel lights, grouped
+splats and the distant landscape lighting field retain diffuse approximations.
+CSG shapes lack UVs and reject this finish. A missing image produces a
+warning and leaves that channel at its untextured value. Ordinary diffuse
+surfaces keep their existing shading.
 
 ### Group triangles for distant views
 

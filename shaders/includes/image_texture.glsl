@@ -1,4 +1,4 @@
-// Pictures on surfaces: base colors and masks of OBJ meshes. A scene without
+// Pictures for OBJ materials and dielectric finishes. A scene without
 // them compiles this out.
 #include "footprint.glsl"
 layout(constant_id = 4) const bool imageTextures = false;
@@ -9,8 +9,11 @@ layout(constant_id = 4) const bool imageTextures = false;
 layout(set = 0, binding = 36) uniform texture2D pictures[];
 layout(set = 0, binding = 37) uniform sampler pictureSampler;
 
-// The pictures of an OBJ material: a color and a mask, 0 for none.
-struct PictureUse { uint color, mask; };
+// Keep the 32-byte stride in sync with image_textures.cpp. Slot 0 is absent.
+struct PictureUse {
+    uint color, mask, normalX, normalY, roughness, height, occlusion;
+    float relief;
+};
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {
     PictureUse pictureUse[];
 };
@@ -97,4 +100,111 @@ uint meshFaceAt(uint instance, vec3 p, vec3 n, uint material) {
                 (inst.materialId != 0xffffffffu || meshTris[face].materialId == material)) return face;
     }
     return noFace;
+}
+
+// Translations keep the tangent orientation and feature sizes intact.
+// The lattice and integer hash match Materia's patch_samples. Use the
+// unshifted derivatives for mip selection throughout a shared patch.
+vec2 tileShift(ivec2 cell, uint seed) {
+    uint h = uint(cell.x)*1597334677u ^ uint(cell.y)*3812015801u ^ seed;
+    h = (h^(h>>16u))*0x7feb352du;
+    h = (h^(h>>15u))*0x846ca68bu;
+    h ^= h>>16u;
+    return vec2(h&65535u,h>>16u)/65536.;
+}
+
+float tileDrift(vec2 p, uint seed) {
+    ivec2 cell = ivec2(floor(p));
+    vec2 t = smoothstep(vec2(0.),vec2(1.),fract(p));
+    return mix(mix(tileShift(cell,seed).y,tileShift(cell+ivec2(1,0),seed).y,t.x),
+               mix(tileShift(cell+ivec2(0,1),seed).y,tileShift(cell+ivec2(1),seed).y,t.x),t.y)-.5;
+}
+
+vec3 tileWeights(vec2 p, uint seed, out vec2 shifts[3]) {
+    vec2 g = vec2((p.x-p.y*.57735026919)*1.35,p.y*1.55884572681);
+    ivec2 cell = ivec2(floor(g));
+    vec2 q = fract(g);
+    bool lower = q.x+q.y <= 1.;
+    vec3 w = lower ? vec3(1.-q.x-q.y,q) : vec3(q.x+q.y-1.,1.-q.y,1.-q.x);
+    w *= w;
+    w *= w;
+    const vec2 flip = vec2(1.,-1.);
+    shifts[0] = flip*(.5+tileShift(cell+(lower ? ivec2(0) : ivec2(1)),seed));
+    shifts[1] = flip*(.5+tileShift(cell+ivec2(1,0),seed));
+    shifts[2] = flip*(.5+tileShift(cell+ivec2(0,1),seed));
+    return w/dot(w,vec3(1.));
+}
+
+// One filtered footprint for every channel. Floor U points along +X and
+// V along -Z. A mesh supplies the dual basis from its UV gradients.
+vec2 finishAt(Material m, bool floorHit, uint instance, uint face, vec3 p,
+              inout vec3 n, vec3 d, float width, inout vec3 color) {
+    const vec2 matte = vec2(-1.,1.);
+    if (!hasImage(m)) return matte;
+    PictureUse maps = pictureUse[m.baseMap-1u];
+    if (maps.relief < 0.) {
+        if (!floorHit) color *= imageColor(m.baseMap,instance,face,p,n,d,width);
+        return matte;
+    }
+    if (!floorHit && face == noFace) return matte;
+    vec3 u = vec3(1,0,0), v = vec3(0,0,-1), dx, dy;
+    vec2 uv;
+    if (floorHit) uv = vec2(p.x,-p.z);
+    else uv = facePlace(instance,face,p,u,v);
+    uv = m.frequency*uv + vec2(m.offsetX,m.offsetY);
+    footprint(n,d,width,dx,dy);
+    vec2 a = m.frequency*vec2(dot(u,dx),dot(v,dx));
+    vec2 b = m.frequency*vec2(dot(u,dy),dot(v,dy));
+    vec2 shifts[3];
+    shifts[0] = vec2(0.);
+    vec3 weights = vec3(1.,0.,0.);
+    int count = 1;
+    if (m.tileBlend != 0u) {
+        vec2 p2 = uv*vec2(1.,-1.);
+        weights = tileWeights(p2,m.seed,shifts);
+        count = 3;
+        // Two broad octaves vary the tint without scaling relief or litter.
+        color *= 1.+.41*tileDrift(p2*.27,m.seed)+.18*tileDrift(p2*.54,m.seed);
+    }
+    // Invert the dual basis. Preserve the handedness of mirrored UVs.
+    vec3 t = cross(v,n);
+    float det = dot(t,u);
+    bool oriented = abs(det) > 1.e-12;
+    t = oriented ? sign(det)*normalize(t) : vec3(0.);
+    vec3 bitangent = sign(det)*cross(n,t);
+    vec2 offset = maps.relief*vec2(dot(t,d),dot(bitangent,d))/max(.35,-dot(n,d));
+    vec3 pigment = vec3(0.);
+    vec2 finish = vec2(0.), xy = vec2(0.);
+    for (int i = 0; i < count; ++i) {
+        vec2 at = uv+shifts[i];
+        float w = weights[i];
+        // Single offset parallax changes sampling, never shadow depth.
+        if (maps.height != 0u && oriented) at += offset*(1.-pictureAt(maps.height,at,a,b).r);
+        if (oriented && maps.normalX != 0u && maps.normalY != 0u)
+            xy += w*(2.*vec2(pictureAt(maps.normalX,at,a,b).r,pictureAt(maps.normalY,at,a,b).r)-1.);
+        pigment += w*(maps.color != 0u ? pictureAt(maps.color,at,a,b).rgb : vec3(1.));
+        finish.x += w*(maps.roughness != 0u ? pictureAt(maps.roughness,at,a,b).r : 1.);
+        finish.y += w*(maps.occlusion != 0u ? pictureAt(maps.occlusion,at,a,b).r : 1.);
+    }
+    n = normalize(t*xy.x+bitangent*xy.y+n*sqrt(max(0.,1.-dot(xy,xy))));
+    color *= pigment;
+    return finish*vec2(m.roughness,1.);
+}
+
+// Direct dielectric response in Ray's Lambert=1 lighting convention.
+// GGX with correlated Smith visibility and Schlick Fresnel (F0 = .04).
+// The caller supplies the cosine, attenuation and visibility exactly once.
+vec3 directFinish(vec3 albedo, vec3 n, vec3 l, vec4 view) {
+    if (!imageTextures || view.w < 0.) return albedo;
+    float nv = dot(n,view.xyz), nl = dot(n,l);
+    if (nv <= 0. || nl <= 0.) return albedo;
+    vec3 h = view.xyz+l;
+    h *= inversesqrt(max(dot(h,h),1.e-10));
+    float nh = clamp(dot(n,h),0.,1.);
+    float alpha = max(.04,view.w*view.w);
+    float a2 = alpha*alpha;
+    float f = .04+.96*pow(1.-clamp(dot(view.xyz,h),0.,1.),5.);
+    float den = (a2-1.)*nh*nh+1.;
+    float vis = .5/max(1.e-6,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl));
+    return (1.-f)*albedo + vec3(f*vis*a2/(den*den));
 }

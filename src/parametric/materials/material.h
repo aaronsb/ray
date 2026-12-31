@@ -51,7 +51,7 @@ struct alignas(16) Material {
     float dispersion = .012f; // Half the red-to-blue IOR range, used by glass
     uint32_t baseMap = 0;     // Image that multiplies the albedo, counted from 1. 0 for none
     float through = 0;        // light a thin leaf lets through, against what it reflects
-    float padding = 0;
+    uint32_t tileBlend = 0; // blend translated patches using seed
 };
 static_assert(sizeof(Material)==80);
 
@@ -99,13 +99,20 @@ public:
     uint32_t count() const { return static_cast<uint32_t>(m_materials.size()); }
 
     // Files used as Material::baseMap. Dark parts of the mask cut holes. Either
-    // name may be empty. Materials share repeated pairs.
+    // name may be empty. Materials share identical sets.
     struct Image {
         std::string color, mask;
-        bool operator==(const Image& o) const { return color == o.color && mask == o.mask; }
+        std::string normal, roughness, height, occlusion;
+        float relief = -1; // -1 for legacy diffuse images, else parallax in UV units
+        bool operator==(const Image& o) const {
+            return color == o.color && mask == o.mask && normal == o.normal && roughness == o.roughness &&
+                   height == o.height && occlusion == o.occlusion && relief == o.relief;
+        }
     };
     uint32_t addImage(const std::string& color, const std::string& mask = "") {
-        const Image image{color, mask};
+        return addImage(Image{color, mask, {}, {}, {}, {}});
+    }
+    uint32_t addImage(const Image& image) {
         auto it = std::find(m_images.begin(), m_images.end(), image);
         if (it == m_images.end()) it = m_images.insert(it, image);
         return uint32_t(it - m_images.begin()) + 1;

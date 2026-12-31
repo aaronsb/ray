@@ -28,17 +28,26 @@ static QImage coverage(const QString& path) {
 }
 
 // Colors in linear light. OBJ images follow a plain power of 2.2.
-static texture::Plane linearColors(const QImage& image) {
+static texture::Plane linearColors(const QImage& image, bool srgb = false) {
     static const auto curve = [] {
         std::array<float, 256> c;
         for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
         return c;
     }();
+    static const auto standard = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) {
+            const float v = i / 255.f;
+            c[i] = v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+        }
+        return c;
+    }();
+    const auto& decode = srgb ? standard : curve;
     texture::Plane plane(image.width(), image.height(), 3);
     for (int y = 0; y < plane.height; ++y) {
         const uchar* in = image.constScanLine(y);
         for (int x = 0; x < plane.width; ++x)
-            for (int k = 0; k < 3; ++k) plane.at(x, y)[k] = curve[in[4*x + k]];
+            for (int k = 0; k < 3; ++k) plane.at(x, y)[k] = decode[in[4*x + k]];
     }
     return plane;
 }
@@ -89,13 +98,45 @@ void RayRenderer::createImageBuffer() {
         return uint32_t(pictures.size() - 1);
     };
 
-    struct PictureUse { uint32_t color, mask; };
+    // Linear data stays out of the colour decoder. Store tangent X and Y
+    // as two BC4 planes and reconstruct positive Z after filtering.
+    auto channel = [&](const QImage& pixels, const QString& name, int component) {
+        texture::Plane plane(pixels.width(), pixels.height(), 1);
+        for (int y = 0; y < plane.height; ++y)
+            for (int x = 0; x < plane.width; ++x)
+                *plane.at(x,y) = pixels.constScanLine(y)[4*x + component] / 255.f;
+        return keep(texture::compress(texture::levels(std::move(plane), {}), texture::Kind::Value), name);
+    };
+    // std430 in image_texture.glsl
+    struct PictureUse {
+        uint32_t color, mask, normalX, normalY, roughness, height, occlusion;
+        float relief;
+    };
+    static_assert(sizeof(PictureUse) == 32);
     std::vector<PictureUse> uses(std::max<size_t>(paths.size(), 1));
-    for (size_t i = 0; i < paths.size() && compressed; ++i) {
+    for (size_t i = 0; i < paths.size(); ++i) {
+        auto& use = uses[i];
+        use.relief = paths[i].relief;
+        if (!compressed) continue;
+        const auto read = [&](const std::string& file, uint32_t& index, uint32_t* second = nullptr) {
+            if (file.empty()) return;
+            const auto name = QString::fromStdString(file);
+            const auto pixels = QImage(name).convertToFormat(QImage::Format_RGBA8888);
+            if (pixels.isNull()) {
+                qWarning("Cannot read data map %s, skipping channel", qPrintable(name));
+                return;
+            }
+            index = channel(pixels, name, 0);
+            if (second && index) *second = channel(pixels, name, 1);
+        };
+        read(paths[i].normal, use.normalX, &use.normalY);
+        read(paths[i].roughness, use.roughness);
+        read(paths[i].height, use.height);
+        read(paths[i].occlusion, use.occlusion);
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         // Drop the image's own alpha, or scaling would turn clear texels black.
-        const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
-        const QImage mask = coverage(cut);
+        const auto image = path.isEmpty() ? QImage{} : QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
+        const QImage mask = cut.isEmpty() ? QImage{} : coverage(cut);
         if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
         if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
         if (!mask.isNull())
@@ -105,7 +146,7 @@ void RayRenderer::createImageBuffer() {
         texture::Plane weight;
         if (!mask.isNull())
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
-        uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
+        uses[i].color = keep(texture::compress(texture::levels(linearColors(image, use.relief >= 0), std::move(weight)), texture::Kind::Color), path);
     }
     std::vector<distant::Surface> around;
     std::map<QString, distant::Surface> kept; // bodies may share a picture

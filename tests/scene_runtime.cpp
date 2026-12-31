@@ -403,6 +403,34 @@ int main(int argc, char** argv) {
         const parametric::SceneTrack behind(parametric::parseSExp("(track q (follow p 1.5))")[0], {{"p", track}});
         for (double t : {0., 1., 2.5, 9.}) CHECK(std::abs(behind.sample(t)[0] - at(t + 2.5)) < 1e-9);
     }
+    // A finish shares maps across inherited roughness settings. Explicit
+    // data maps never turn legacy diffuse or authored glass into a coating.
+    {
+        parametric::SceneData study;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics off)
+            (material soil (finish dielectric) (albedo-map "soil base.png") (normal-map "n.png")
+                (height-map "h.png") (relief 0.02) (roughness-map "r.png") (occlusion-map "o.png"))
+            (material wet (base soil) (roughness 0.33) (tile-blend 0))
+            (material other (base soil) (normal-map "other.png"))
+            (floor (y 0) wet)
+        )", study, "maps/"));
+        const auto& lib = study.materials;
+        CHECK(lib.images().size() == 2);
+        const auto& maps = lib.images().front();
+        CHECK(maps.color == "maps/soil base.png" && maps.normal == "maps/n.png" && maps.mask.empty());
+        CHECK(maps.height == "maps/h.png" && maps.relief == .02f && maps.roughness == "maps/r.png");
+        CHECK(maps.occlusion == "maps/o.png" && lib.images()[1].normal == "maps/other.png");
+        const auto& wet = lib.materials().at(lib.find("wet"));
+        CHECK(wet.tileBlend == 1 && wet.seed == 0 && !lib.materials().at(lib.find("soil")).tileBlend);
+        CHECK(wet.baseMap == lib.materials().at(lib.find("soil")).baseMap && wet.roughness == .33f);
+        for (auto bad : {"(material a (finish dielectric) (tile-blend 2.5))", "(material a (normal-map n))", "(material a (finish dielectric) (type glass))",
+                         "(material a (height-map h) (finish dielectric))", "(material a (finish dielectric) (relief 1))",
+                         "(material a (finish dielectric)) (shape (sphere (r 1)) a)"}) {
+            parametric::SceneData invalid;
+            CHECK(!parametric::SceneLoader::loadString(bad, invalid));
+        }
+    }
     // Material libraries name images with options, spaces and either slash.
     {
         using parametric::Mesh;
@@ -1009,7 +1037,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, bare, ice, solid-facets, thermal, air, gas, frame and ground, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},

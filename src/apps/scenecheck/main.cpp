@@ -51,6 +51,12 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
     if (m.baseMap) {
         const auto& image = images.at(m.baseMap - 1);
         if (!image.color.empty()) std::cout << " image=" << image.color;
+        if (image.relief >= 0) std::cout << " finish=dielectric roughness=" << m.roughness << " relief=" << image.relief;
+        if (m.tileBlend) std::cout << " tile-blend=" << m.seed;
+        if (!image.normal.empty()) std::cout << " normal=" << image.normal;
+        if (!image.roughness.empty()) std::cout << " roughness-map=" << image.roughness;
+        if (!image.height.empty()) std::cout << " height=" << image.height;
+        if (!image.occlusion.empty()) std::cout << " occlusion=" << image.occlusion;
         if (!image.mask.empty()) std::cout << " mask=" << image.mask;
     }
     std::cout << "\n";
