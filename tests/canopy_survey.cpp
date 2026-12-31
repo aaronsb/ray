@@ -116,6 +116,15 @@ int main() {
         return sum;
     };
     if (totalArea()!=512.*512*2) return 22;
+    {
+        SplatLevels page;
+        page.build(pieces,packNormal);
+        if (page.levels.size()<2) return 29;
+        for (const auto& s : page.splats) if (s.spread!=3.f) return 30;
+        SplatLevels::Piece mixed[2]={pieces.begin()->second.front(),{}};
+        mixed[1].area=1;
+        if (SplatLevels::merge(mixed,2).sheet) return 31;
+    }
     pieces.clear();
     for (int q=0;q<4;++q) if (layer(0,q)!=64) return 23;
     if (totalArea()!=512.*512*2) return 24;

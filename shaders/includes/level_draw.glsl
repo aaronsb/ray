@@ -4,5 +4,5 @@
 struct LevelDraw {
     vec4 xx;   // xx, xy, xz, yy
     vec2 yy;   // yz, zz
-    uvec2 rgb; // half pairs (red, green), (blue, cloud flag)
+    uvec2 rgb; // half pairs (red, green), (blue, kind) where negative denotes a sheet and positive a cloud
 };

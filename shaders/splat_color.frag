@@ -1,5 +1,6 @@
 #version 460
 layout(location=0) in vec2 uv;
+layout(location=4) in vec3 sheetSample;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
 layout(location=3) flat in vec3 lean;
@@ -9,6 +10,20 @@ layout(constant_id=1) const bool towardZero = true; // how the card rounds
 #include "splat_share.glsl"
 #include "splat_lean.glsl"
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
+// Two scales of local reflectance variation. Each band has zero mean
+// in expectation and fades as the footprint approaches a cell width.
+float sheetBand(vec2 at) {
+    uvec2 cell = uvec2(ivec2(floor(at)));
+    const uint x = 0x8da6b343u, y = 0xd8163841u;
+    uvec4 a = cell.x*x + cell.y*y + uvec4(0,x,y,x+y);
+    a = (a ^ (a >> 16)) * 0x7feb352du;
+    vec4 h = vec4((a ^ (a >> 15)) * 0x846ca68bu) * (2./4294967296.)-1.;
+    vec2 f = fract(at);
+    f = f*f*(3.-2.*f);
+    vec2 row = mix(h.xz,h.yw,f.x);
+    return mix(row.x,row.y,f.y);
+}
+
 void main() {
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths. The depth
@@ -22,7 +37,14 @@ void main() {
     if (a<1./255.) discard;
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
-    rgb = vec4(a*color.rgb,covers);
+    vec3 tint = color.rgb;
+    if (surface.y == -1.75 && sheetSample.z < 5.) {
+        float change = .11*(1.-smoothstep(.5,5.,sheetSample.z))*sheetBand(.23*sheetSample.xy);
+        if (sheetSample.z < 1.7)
+            change += .28*(1.-smoothstep(.09,1.7,sheetSample.z))*sheetBand(1.04*mat2(.6,.8,-.8,.6)*sheetSample.xy+vec2(.27,.68));
+        tint *= 1.+change;
+    }
+    rgb = vec4(a*tint,covers);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;

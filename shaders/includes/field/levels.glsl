@@ -149,7 +149,7 @@ layout(std430, binding=31) buffer SunSeen {
 
 bool isCloud(uint material);
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
-struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
+struct PlacedLevel { bool sheet; vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
@@ -160,6 +160,7 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)); // rotation times scale
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
+    s.sheet = a.spread > 2.5;
     s.spread = min(1.,a.spread);
     // Trees of a tile face any way. In place of a direction they tell where in
     // the forest they are, see forest_density.h.
@@ -174,6 +175,15 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
     vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
+    // A negative margin carries the range of a survey overlapping its
+    // fine instances. Never cull a group by the distance to its centre.
+    if (margin < 0.) {
+        if (!group) {
+            displayShare *= smoothstep(.6,1.,length(d)/(-margin));
+            if (displayShare == 0.) return false;
+        }
+        margin = 40.;
+    }
     bool cloud = isCloud(s.material);
     // A group is only a proxy. Its center can be behind the camera while
     // some children are in view. Test the sides of the frustum in meters.

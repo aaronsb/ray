@@ -11,6 +11,14 @@ inline uint8_t coarse(float distance, float range) {
     return uint8_t(255.f * t*t*(3.f - 2.f*t) + .5f);
 }
 
+// Area withheld from a small instance when its coarse survey is also
+// submitted. Match the ramp for the sheet in field/levels.glsl.
+inline uint8_t sheet(float distance, float range) {
+    if (range <= 0) return 0;
+    const float t = std::clamp((distance / range - .6f) / .4f, 0.f, 1.f);
+    return uint8_t(255.f * t*t*(3.f - 2.f*t) + .5f);
+}
+
 // Picked.alone becomes Run.count in cullLevels. Keep the low bit for
 // individual splats, then 16 bits of level and 8 bits of suppressed area.
 constexpr uint32_t pack(bool alone, uint32_t level, uint8_t fade) {

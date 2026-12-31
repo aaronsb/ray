@@ -826,6 +826,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
 
 void RayRenderer::LiveLand::visit(Node& n) {
     n.fade = 0;
+    n.sheetRange = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
     const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
@@ -871,6 +872,19 @@ void RayRenderer::LiveLand::visit(Node& n) {
             n.split = now;
             for (auto* c : child)
                 if (c) visit(*c);
+            // The closest corner selects a whole tile. Cross-fade by
+            // distance to each sample instead of that corner, or a square
+            // remains visible even at rest. Only use a pure cover survey.
+            // Keep the children as the only owners for shadows and picking.
+            if (n.kind == Forest && n.tile.level == 1 && regions && n.fieldPieces &&
+                !n.sketched && !n.pages.empty() && planet->scatter()->meadow && !planet->scatter()->bareStream) {
+                const float range = forestRange(n, false);
+                if (range > 0) {
+                    for (auto* c : child) if (c) c->sheetRange = range;
+                    n.sheetRange = range;
+                    blending.push_back(&n);
+                }
+            }
             // Only overlap adjacent crown and stand pages. Keep one cut
             // for residency, identity and shadows. Hysteresis extends
             // residency but must never change the blend at a fixed pose.

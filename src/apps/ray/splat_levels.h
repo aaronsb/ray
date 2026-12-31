@@ -47,6 +47,7 @@ struct SplatLevels {
 
     struct Piece {
         QVector3D at;
+        bool sheet = false; // terrain-following optical layer, not individual upright pieces
         double area = 0;
         std::array<double, 6> cov{}, facing{}; // facing sums area * n nT
     };
@@ -75,6 +76,7 @@ struct SplatLevels {
         double x[3]{};
         for (size_t i = 0; i < n; ++i) {
             const auto& p = read(i);
+            out.sheet = i == 0 ? p.sheet : out.sheet && p.sheet;
             out.area += p.area;
             for (int j = 0; j < 3; ++j) x[j] += p.area * p.at[j];
             for (int k = 0; k < 6; ++k) out.facing[k] += p.facing[k];
@@ -259,7 +261,7 @@ struct SplatLevels {
         QVector3D n = m[0] > m[3] && m[0] > m[5] ? QVector3D(1, .1f, .1f) : m[3] > m[5] ? QVector3D(.1f, 1, .1f) : QVector3D(.1f, .1f, 1);
         for (int i = 0; i < 24; ++i) n = apply(n).normalized();
         const float strongest = QVector3D::dotProduct(n, apply(n));
-        s.spread = std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
+        s.spread = p.sheet ? 3.f : std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
         s.normal = packNormal(n);
         return s;
     }

@@ -8,6 +8,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
+layout(location=4) out vec3 sheetSample; // local horizontal metres and footprint per pixel
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
 layout(location=3) flat out vec3 lean; // how the depth changes over the splat, see splat_lean.glsl
@@ -32,6 +33,7 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
+    sheetSample = vec3(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
@@ -73,10 +75,23 @@ void main() {
     uv = reach*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     lean = vec3(0.);
-    if (levels && unpackHalf2x16(levelDraw[id].rgb.y).y > .5) {
+    // A low sheet follows the slope across its entire footprint. Compare
+    // each fragment at the corresponding depth as for broad cloud layers.
+    float kind = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y : 0.;
+    if (kind != 0.) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
+    }
+    if (kind < 0.) {
+        // Project each point back to its conditional mean on the sheet.
+        // Use scene axes rather than the rotating screen ellipse. The
+        // pixel filter in xx,yy also regularizes an edge-on inverse.
+        vec2 cx = (cov*f.dx).xz, cy = (cov*f.dy).xz;
+        float det = max(1.e-6,xx*yy-xy*xy);
+        vec2 u = (yy*cx-xy*cy)/det, v = (xx*cy-xy*cx)/det;
+        vec2 at = p.xz+u*offset.x+v*offset.y;
+        sheetSample = vec3(mat2(.8,.6,-.6,.8)*at,max(length(u),length(v)));
     }
     // The buffer takes the nearest place of the splat, so it never drops too much.
     gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(max(.01,z-min(lean.z,reach*(abs(lean.x)+abs(lean.y)))))) : 0.,1);
@@ -86,7 +101,7 @@ void main() {
         else rgb = uvec2(shape[id].sh[0],shape[id].sh[1]);
         vec2 last = unpackHalf2x16(rgb.y);
         color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
-        // Below -1.5 pixels compare depths, below -2.5 it is a cloud.
+        // Below -1.5 compare depth. Sheets encode -1.75, clouds -3.
         surface=vec3(levels ? z : min(z,60000.),levels ? -2.-last.y : 0.,view.width);
         return;
     }

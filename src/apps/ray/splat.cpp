@@ -705,9 +705,9 @@ struct RayRenderer::LevelPass {
                    std::abs(QVector3D::dotProduct(d, down)) <= high * z + radius * sy;
         };
         float closest = 1e9f; // to a tree
-        uint32_t smallSplats = 0, smallMeshes = 0;
+        uint32_t smallSplats = 0, smallMeshes = 0, sheetMixed = 0, sheetReplaced = 0;
         const bool meadow = r.m_land && r.m_land->planet && r.m_land->planet->scatter() && r.m_land->planet->scatter()->meadow;
-        const auto consider = [&](Spot &spot) {
+        const auto consider = [&](Spot &spot, float sheetRange = 0) {
             const uint32_t i = spot.instance;
             // Static attachments also change render coordinates when the origin shifts.
             if (r.m_meshInstances[i].moves || (r.m_land && i < r.m_land->authored.size()))
@@ -723,7 +723,7 @@ struct RayRenderer::LevelPass {
             const float projected = pixels * vary * (low ? .65f : 1.f);
             const bool far = a.levels[0].sigma * projected < r.m_levelNear;
             const bool visibleHere = (low || far) && inView(d, radius);
-            if (low && visibleHere) ++(far ? smallSplats : smallMeshes);
+            if (low && visibleHere && !far) ++smallMeshes;
             changed |= bool(asSplats[i]) != far;
             asSplats[i] = far;
             if (trim) {
@@ -741,22 +741,34 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && visibleHere) ++plants, visible.push_back({i, &a, projected, r.m_levelMargin * radius, focus.at(d, radius), i});
+            if (far && visibleHere) {
+                const uint8_t fade = low ? stand_transition::sheet(d.length(), sheetRange) : 0;
+                if (fade == 255) {
+                    ++sheetReplaced;
+                } else {
+                    if (fade) ++sheetMixed;
+                    if (low) ++smallSplats;
+                    ++plants;
+                    visible.push_back({i, &a, projected, std::max(0.f, r.m_levelMargin) * radius, focus.at(d, radius), i, fade});
+                }
+            }
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0, float sheetRange = 0) {
             if (fade == 255) return;
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
+            // A negative margin on a cover-only parent encodes the
+            // blend distance. placeLevel restores the 40 m depth guard.
             if (inView(d, a.soft ? a.cloudRadius : a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), sheetRange > 0 ? -sheetRange : a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
             std::vector<uint32_t> needed;
             for (const auto *n : r.m_land->blending)
-                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade, n->sheetRange);
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
                     if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
@@ -777,7 +789,7 @@ struct RayRenderer::LevelPass {
                     if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, r.m_land->smallEach));
                 }
                 for (auto &spot : block.spots) {
-                    consider(spot);
+                    consider(spot, n->sheetRange);
                     const auto i = spot.instance;
                     if (trim && left[i]) continue;
                     if (cover > 0 && asSplats[i] && !r.m_land->smallInstance(i) &&
@@ -814,6 +826,8 @@ struct RayRenderer::LevelPass {
         // Coarsen all trees when the splats do not fit, those toward the edges
         // of the picture first. With room for everything all are alike.
         r.m_frameLog.count("small-splats", smallSplats);
+        r.m_frameLog.count("sheet-mixed", sheetMixed);
+        r.m_frameLog.count("sheet-replaced", sheetReplaced);
         r.m_frameLog.count("small-meshes", smallMeshes);
         const float finest = r.m_levelPixels, least = finest * focus.edge;
         const auto pickFor = [finest](const Visible &v, float middle) {

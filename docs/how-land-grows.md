@@ -70,6 +70,21 @@ bins account for plot width. This estimates unresolved cover and shade,
 without placing individual stems or resolving sub-plot gaps. Providers
 that omit the layer retain the existing canopy path.
 
+When a level-one page contains just the surveyed ground layer and its
+children are ready, the camera can draw both. Each fine instance gives
+up projected area over the last 40 percent of the detail range. Each
+survey Gaussian gains area over the same interval at its own centre.
+This avoids a sharp square cut at the nearest corner. The children
+still own shadows and picking. Frame logs count overlapping fine
+instances in `sheet-mixed` and fully suppressed ones in `sheet-replaced`.
+Mixed tree pages keep their previous transition.
+
+A terrain-following Gaussian retains its slope when tested against the
+depth buffer. Two filtered bands of colour variation use the local
+scene coordinates reconstructed from its covariance. The bands add
+contrast without additional instances or samples of a material atlas.
+They can shift when the viewer changes its local frame.
+
 A single splat can give a narrow tree the colour of its trunk all the
 way to the tip. Ray checks each prototype's material sketches once per
 surveyed tile. If the vertical standard deviation exceeds eight times

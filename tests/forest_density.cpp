@@ -10,6 +10,8 @@ int main() {
     int bad = 0;
     using namespace stand_transition;
     if (coarse(780,1000) != 0 || coarse(1000,1000) != 255 || coarse(1200,1000) != 255) ++bad;
+    if (sheet(0,220) || sheet(132,220) || sheet(300,0) ||
+        sheet(220,220)!=255 || std::abs(int(sheet(176,220))-128)>1) ++bad;
     int previous = 0;
     for (int distance = 700; distance <= 1100; ++distance) {
         const auto fade = coarse(float(distance),1000);

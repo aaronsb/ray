@@ -91,6 +91,7 @@ uint32_t cover(const parametric::Planet::SurfaceRegion::CoverLayer& layer,
         const auto e=point(i+step,j+step/2)-point(i,j+step/2);
         const auto f=point(i+step/2,j+step)-point(i+step/2,j);
         SplatLevels::Piece p;
+        p.sheet=true;
         p.area=QVector3D::crossProduct(e,f).length()*layer.areaRatio*(layer.density[k]/255.);
         if (p.area<=0) continue;
         p.at=at+up*(.5f*layer.heightM);

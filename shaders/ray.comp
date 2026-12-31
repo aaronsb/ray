@@ -2578,7 +2578,7 @@ void sampleLight(uint i) {
         else if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
-        storeLevel(slot,placed,rgb,0.);
+        storeLevel(slot,placed,rgb,placed.sheet ? -.25 : 0.);
         return;
     }
     if (living) {
