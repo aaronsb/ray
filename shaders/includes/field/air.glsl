@@ -254,9 +254,8 @@ float shaftLight(inout Shaft s, float a, float b, float from, float to) {
 
 // Light that the air between two distances sends back along a ray, for the
 // share of the sun it gets. left is what still comes through.
-vec3 airBetween(vec3 dir, float a, float b, vec3 sun, float lit, inout vec3 left) {
-    float c = dot(dir,sun), t = .5*(a+b), g = .8;
-    vec3 p = pc.camPos+t*dir;
+vec3 airStep(vec3 p, vec3 dir, float distanceM, vec3 sun, float lit, inout vec3 left) {
+    float c = dot(dir,sun), g = .8;
     float h = airHeight(p), mu = airMu(p,sun);
     vec3 blue, lost;
     float haze = 0.;
@@ -274,10 +273,14 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, float lit, inout vec3 left
     }
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
-    vec3 through = exp(-lost*(b-a));
+    vec3 through = exp(-lost*distanceM);
     vec3 light = left*(1.-through)/lost*(once*airSun(h,mu)*lit+(blue+.9*haze)*more*mix(.6,1.,lit));
     left *= through;
     return light;
+}
+
+vec3 airBetween(vec3 dir, float a, float b, vec3 sun, float lit, inout vec3 left) {
+    return airStep(pc.camPos+.5*(a+b)*dir,dir,b-a,sun,lit,left);
 }
 
 // A ray on its way through the shade of clouds and hills: how high it is, how
@@ -638,4 +641,55 @@ vec3 airSeen(vec3 dir) {
     float mu = airMu(p,sun);
     vec3 land = vec3(.085,.095,.05)*.85*max(0.,mu)*color*airSun(0.,mu)/airGround(sun)*cloudShade(p);
     return throughAir(land,dir,far);
+}
+
+// A mirror can look out of the camera frustum, from a different altitude.
+// Integrate only between the metal and its next hit. The camera air grid and
+// the projected cloud splats describe the other side of the reflection.
+vec3 reflectedAir(vec3 from, vec3 dir, float far, inout vec3 weight) {
+    float h = airHeight(from), fall = -airRadius*dir.y-dot(from,dir);
+    float over = (h-airTop)*(2.*airRadius+h+airTop);
+    float inside = fall*fall-over;
+    if (h > airRadius) {
+        vec3 side = cross(from+vec3(0.,airRadius,0.),dir);
+        inside = (airRadius+airTop)*(airRadius+airTop)-dot(side,side);
+    }
+    if (inside <= 0.) return vec3(0.);
+    float halfSpan = sqrt(inside);
+    float first = max(0.,fall-halfSpan), last = min(far,fall+halfSpan);
+    // The reflected direction may leave the resident terrain. Stop at
+    // the datum in that case rather than integrating through the planet.
+    float ground = inside-airTop*(2.*airRadius+airTop);
+    if (groundless == 0u && h > 0. && fall > 0. && ground > 0.)
+        last = min(last,h*(2.*airRadius+h)/(fall+sqrt(ground)));
+    if (last <= first) return vec3(0.);
+
+    // Spend steps near the lowest altitude, even on a grazing ray whose
+    // closest approach lies in the middle. Fixed samples keep a held view still.
+    float low = clamp(fall,first,last);
+    float start = -sqrt(low-first), end = sqrt(last-low), a = first;
+    vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
+    uint rows = uint(max(0.,eyeSet.w-1.));
+    const int steps = 40;
+    for (int k=1; k<=steps; ++k) {
+        float u = mix(start,end,float(k)/float(steps));
+        float b = clamp(low+u*abs(u),a,last);
+        vec3 p = from+(.5*(a+b))*dir;
+        light += scale*airStep(p,dir,b-a,sun,1.,left);
+        if (cloudy() && airHeight(p) < highestCloud) {
+            CloudAt cloud = cloudToward(p,sun);
+            float density = reflectedDensity(p,cloud);
+            if (density > 1.e-8) {
+                float alpha = 1.-exp(-density*(b-a));
+                bool sheet = cloud.veil > cloud.density;
+                light += left*alpha*cloudLight(p,dir,0.,sheet ? 1. : 0.,8.,sheet ? rows & 15u : rows >> 4);
+                left *= 1.-alpha;
+            }
+        }
+        if (max(left.x,max(left.y,left.z)) < .001) break;
+        a = b;
+    }
+    light *= weight;
+    weight *= left;
+    return light;
 }

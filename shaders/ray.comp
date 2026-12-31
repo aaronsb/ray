@@ -1248,6 +1248,13 @@ vec3 hueOfSplat(uint surface, uint material, uint merged) {
 }
 #endif
 
+// A fixed epsilon can round back onto the face at planetary distances.
+// Include the incoming origin because hitPoint can suffer cancellation.
+vec3 metalOrigin(vec3 origin, vec3 hit, vec3 normal) {
+    float bias = hasLand ? max(EPSILON,roundingAt(origin,hit)) : EPSILON;
+    return hit+normal*(2.*bias);
+}
+
 vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     // A fresh reveal has no sample population yet. Its central reflection
     // gives a deterministic estimate until the first batch is published.
@@ -1336,7 +1343,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     ends[0].weight = ends[1].weight = vec3(0.);
     int part = 0;
     vec3 skyFrom, skyDir, skyLight, skyWeight = vec3(0.); // the ray that left the scene
-    bool skySeen = false;
+    bool skySeen = false, fromMetal = false;
 #ifdef LAKES
     float bedReach = 1.; // how far a ray in a lake looks for its bed
     bool below = false, mirrored = false; // the surface of a lake, and on the way back from it
@@ -1554,6 +1561,23 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 continue;
             }
 #endif
+#ifndef ROOM_FIELD
+            if (fromMetal && hasLand && manyInstances && airThick > 0. && lights[0].intensity >= .001 &&
+                probeSide == 0u && probeFor(receiver).x == 0u) {
+                bool escape = !hitMesh && !hitFloorFlag && !hitCSGFlag;
+                color += reflectedAir(ray.origin,ray.direction,escape ? T_MAX : t,throughput);
+                if (escape) {
+                    recordSegment(ray.origin,ray.direction,T_MAX);
+                    vec3 sun, source;
+                    getSunLight(sun,source);
+                    if (dot(ray.direction,sun) > cos(pc.sunAngularRadius))
+                        color += throughput*20.*source/airGround(sun);
+                    terminated = true;
+                    continue;
+                }
+            }
+            fromMetal = false;
+#endif
 #if FEATURE_CSG
             if (!hitMesh && !hitFloorFlag && !hitCSGFlag) {
 #else
@@ -1698,8 +1722,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                         continue;
                     }
                 }
-                ray.origin = hitPoint + normal * EPSILON * 2.0;
+                ray.origin = metalOrigin(ray.origin,hitPoint,normal);
                 ray.direction = metalDirection(ray.direction,normal,mat.roughness);
+                fromMetal = bounce == 0;
                 cone += mat.roughness*mat.roughness;
             } else {
 #ifdef LAKES
@@ -1782,8 +1807,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     continue;
                 }
             }
-            ray.origin = hitPoint + normal * EPSILON * 2.0;
+            ray.origin = metalOrigin(ray.origin,hitPoint,normal);
             ray.direction = metalDirection(ray.direction,normal,mat.roughness);
+            fromMetal = bounce == 0;
             cone += mat.roughness*mat.roughness;
         }
 #endif

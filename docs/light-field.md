@@ -171,6 +171,25 @@ A shadow thinner than a cell can be missing until a test ray meets it. Soft edge
 
 `python3 tests/lamp_shadows.py` moves lamps along a track and compares both methods at the same moments. It also checks light sent on by a mirror and the width of soft edges.
 
+## Mirrors above terrain
+
+Open [the column scene](../scenes/planet/mirror-column.scene) with
+`./build/ray --view --scene scenes/planet/mirror-column.scene`. Press **K**
+to look into the corner at about 50 km altitude, then **L** to compare the
+direct and reflected limb. Check both faces while holding still and again
+during approach. Planetary coordinates can make a fixed ray offset smaller
+than a single float step and send rays back into their own face. Both mesh
+and analytic metal use a scale-aware offset in landscapes.
+
+For the first traced metal reflection, Ray samples the atmosphere from the
+hit point to the next surface or the edge of the air. The ordinary camera
+pass covers the stretch up to the mirror. Forty fixed samples concentrate
+near the lowest altitude on the reflected segment. They read cloud density
+from the local sunlight map and the coarser outer map. Reflected clouds
+therefore have softer edges and can disappear outside resident weather.
+The approximation omits shafts of light on that segment. Authored probes,
+secondary mirror bounces and the separate lake path retain their own lighting.
+
 ## Rough metal collectors
 
 | One fixed GGX direction per pixel | Directional Gaussian collectors |

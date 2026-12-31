@@ -114,7 +114,9 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
 // The outer map casts shadows into air and onto the surface. Interpolate
 // the transmitted light of its cells. Combining depths first makes a
 // single dark cloud fill the whole interval to the next one.
-float distantSun(vec3 p, float clear, float scale) {
+// The same cells carry a Gaussian along the sun ray. A reflected
+// view needs its density here, while a shadow needs its integral ahead.
+float outerCloud(vec3 p, float clear, float scale, bool density) {
     vec4 grid = canopy[farStart];
     if (grid.z <= 0.) return clear;
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
@@ -129,9 +131,24 @@ float distantSun(vec3 p, float clear, float scale) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 cell = canopy[farStart+1u+uint(q.y*farCells+q.x)];
         vec2 w = mix(1.-f,f,vec2(o));
-        lit += w.x*w.y*exp(-scale*heapCrossed(cell.x,cell.y,cell.z,place));
+        if (density) {
+            if (cell.x <= 0.) continue;
+            float t = (place-cell.y)/cell.z;
+            lit += w.x*w.y*cell.x*exp(-.5*t*t)/(2.5066*cell.z);
+        } else lit += w.x*w.y*exp(-scale*heapCrossed(cell.x,cell.y,cell.z,place));
     }
     return mix(clear,lit,smoothstep(0.,.15*float(farCells),edge));
+}
+
+float distantSun(vec3 p, float clear, float scale) {
+    return outerCloud(p,clear,scale,false);
+}
+
+float reflectedDensity(vec3 p, CloudAt cloud) {
+    float density = cloud.density+cloud.veil;
+    if (cloud.known >= 1. || eyeSet.z > 0.) return density;
+    p.xz -= vec2(standColor[1].w,standColor[2].w);
+    return mix(outerCloud(p,0.,0.,true),density,cloud.known);
 }
 
 vec2 sunThroughClouds(vec3 p, vec3 sun) {
