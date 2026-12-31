@@ -8,7 +8,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
-layout(location=5) flat out float detailWeight; // ordered crown contrast or sheet incidence
+layout(location=5) flat out float detailWeight; // ordered crown contrast or sheet octave
 layout(location=6) out float volumeZ;
 layout(location=7) flat out vec3 layerOffset;
 layout(location=4) out vec4 pattern; // local coordinates and filtered band weights or sheet footprint
@@ -137,8 +137,7 @@ void main() {
         // Retain the volume silhouette where the bed is seen edge on.
         vec3 normal = cross(u,v);
         float incidence = abs(dot(ray,normal))*inversesqrt(max(1.e-18,dot(normal,normal)));
-        detailWeight = smoothstep(.10,.62,incidence);
-        vec3 shift = ray*sqrt(clamp(variance,0.,16.))*.65;
+        vec3 shift = ray*sqrt(clamp(variance,0.,16.))*.65*smoothstep(.10,.62,incidence);
         vec3 at = p.xyz+u*offset.x+v*offset.y;
         // Compact levels use the inverse scene rotation and wrapped body
         // origin in place of the harmonic basis. Rotate before adding origin.
@@ -146,7 +145,11 @@ void main() {
         at += 2.*cross(q,cross(q,at)+view.y.z*at);
         layerOffset = shift + 2.*cross(q,cross(q,shift)+view.y.z*shift);
         at += view.x;
-        pattern = vec4(at.xy,max(length(u),length(v)),(-kind-.25)*256.);
+        // Use the equal-area pixel width on a slope. Cap the ratio
+        // so a narrow projected footprint cannot alias along its long axis.
+        float width = max(sqrt(length(normal)),.55*max(length(u),length(v)));
+        detailWeight = clamp(log2(max(1.,width*2.5)),0.,9.);
+        pattern = vec4(at.xy,width,(-kind-.25)*256.);
         volumeZ = at.z;
     } else if (kind < 0.) {
         // Project each point back to its conditional mean on the sheet.

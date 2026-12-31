@@ -222,10 +222,13 @@ regional estimates. Individual roots still come from the placement provider.
 
 Each Gaussian supplies its own tangent plane and line-of-sight depth
 variance. [The vertex shader](../shaders/splat_vertex.vert) uses these
-to fade the broad texture bands toward grazing angles and separate the
-sample positions of the upper and lower layers. The projected pixel
-footprint filters the detail. [The colour pass](../shaders/splat_color.frag)
-samples three lattices fixed to the planet, with a common 65,536 m wrap.
+to separate the upper and lower sample positions by viewing angle.
+The projected area of a pixel determines the texture scale, with a lower
+bound on the width for very elongated footprints. [The colour pass](../shaders/splat_color.frag)
+blends adjacent octaves with unit sum of squared weights so independent
+patterns retain their expected contrast at the handoff. Contrast then
+decreases gradually as each pixel covers more ground. All octaves are
+fixed to the planet with a common 65,536 m wrap.
 The bands control contrast. The covariance also supplies a slope for
 direct diffuse light. This approximation leaves coverage, cast shadows,
 the mesh budget and the choice of geometry versus splats unchanged.

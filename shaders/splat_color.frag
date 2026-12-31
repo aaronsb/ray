@@ -38,11 +38,12 @@ float volumeBand(vec3 p) {
 // Trilinear body-space bands. Wrap lattice *corners*, including the
 // positive neighbours of the final cell, at the same 65,536 metre period
 // as the split camera origin. The cube-face subdivision has no phase here.
-float coverBand(vec3 at, int span) {
+float coverBand(vec3 at, int exponent) {
+    int span = 1<<exponent;
     vec3 p = at/float(span);
     vec3 t = fract(p);
     t = t*t*(3.-2.*t);
-    uint mask = uint(65536/span-1);
+    uint mask = 65535u>>exponent;
     uvec3 a = uvec3(ivec3(floor(p))) & mask, b = (a+1u) & mask;
     uvec4 h = uvec4(a.x,b.x,a.x,b.x)*0x8da6b343u + uvec4(a.y,a.y,b.y,b.y)*0xd8163841u;
     vec2 row;
@@ -54,6 +55,14 @@ float coverBand(vec3 at, int span) {
         row[k] = mix(x.x,x.y,t.y);
     }
     return mix(row.x,row.y,t.z);
+}
+
+// Adjacent octaves share one lattice through the handoff. Integer
+// rotations preserve the body wrap, with columns of length three.
+float coverOctave(vec3 at, int level) {
+    const mat3 turn = mat3(1.,2.,2., -2.,2.,-1., -2.,-1.,2.);
+    vec3 q = (level&1)==0 ? vec3(at.yz,-at.x) : at;
+    return coverBand(turn*q,2+level);
 }
 
 void main() {
@@ -84,21 +93,25 @@ void main() {
     if (surface.y == -1.75 && pattern.w > 0.) {
         // Project coarse structure below, fine structure above. The two
         // move relative to one another with incidence. Keep opacity intact.
-        uint code = uint(pattern.w);
+        uint code = uint(round(pattern.w));
         vec2 gains = vec2(code&7u,code>>3)/7.;
-        vec2 bands = detailWeight*gains*(1.-smoothstep(vec2(5.,.85),vec2(19.,3.25),vec2(pattern.z)));
+        float pixel = pattern.z;
         vec3 at = vec3(pattern.xy,volumeZ);
-        float value = 0.;
-        if (bands.x > 0.) value += .40*bands.x*coverBand(at+layerOffset,32);
-        // Orthogonal integer columns of length three turn the two
-        // finer lattices without breaking the wrap on any body axis.
-        const mat3 turn = mat3(1.,2.,2., -2.,2.,-1., -2.,-1.,2.);
+        // The angle controls relief, while pixel width selects scales.
+        // Fading both by incidence left a bare band above the near field.
         vec3 top = at-layerOffset;
-        if (bands.y > 0.) value += .48*bands.y*coverBand(turn*top,16);
-        // Carry the familiar fine grain into the same body frame. A
-        // metre-wide feature fades before its projected minor axis aliases.
-        if (pattern.z < 1.65)
-            value += (.22+.26*bands.y)*(1.-smoothstep(.15,1.65,pattern.z))*coverBand(turn*vec3(top.yz,-top.x),4);
+        float lod = detailWeight;
+        int level = int(lod);
+        float t = smoothstep(0.,1.,fract(lod));
+        vec2 w = normalize(vec2(1.-t,t)); // preserve variance through the blend
+        float grain = w.x*coverOctave(top,level);
+        if (w.y > 0.) grain += w.y*coverOctave(top,level+1);
+        // As more independent patches fall inside the footprint,
+        // retain their mean and reduce contrast towards the horizon.
+        float contrast = inversesqrt(1.+1.5*max(0.,pixel-.22));
+        float value = (.22+.26*gains.y)*grain*contrast*(1.-smoothstep(80.,320.,pixel));
+        if (pixel < 19.) value += .40*gains.x*(1.-smoothstep(5.,19.,pixel))*coverBand(at+layerOffset,5);
+        if (pixel < 1.) value += .48*gains.y*(1.-smoothstep(.25,1.,pixel))*coverOctave(top,2);
         tint *= 1.+clamp(value,-.65,.65);
     } else if (surface.y == -1.75 && pattern.z < 5.) {
         vec3 sheetSample = pattern.xyz;
