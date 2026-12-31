@@ -161,7 +161,10 @@ bool placeLevel(uint index, uint instance, float margin, bool group, bool fineFi
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)); // rotation times scale
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
-    s.sheet = a.spread > 2.5;
+    // Low cover has two shapes, a survey sheet (3) or a group of
+    // individual plants (4). Neither belongs in the distant canopy.
+    bool lowCover = a.spread >= 3.;
+    s.sheet = lowCover && a.spread < 4.;
     // Optional optical profile in the same 56-byte record. For ordinary
     // meshes the negative integer part carries the two band gains, the
     // fraction is half the original facing spread. Crown records have
@@ -190,7 +193,7 @@ bool placeLevel(uint index, uint instance, float margin, bool group, bool fineFi
         }
         margin = 40.;
     }
-    if (!group && s.crown.z > 0. && !s.sheet) {
+    if (!group && s.crown.z > 0. && !lowCover) {
         displayShare *= 1.-canopyTransfer(s.p);
         if (displayShare <= 0.) return false;
     }

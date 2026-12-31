@@ -25,6 +25,9 @@ inline uint32_t packNormal(QVector3D n) {
 }
 
 struct SplatLevels {
+    // Preserve the optical role even if two layers share a material.
+    // Survey sheets follow the bed. Grouped ground cover keeps its volume.
+    enum class Layer : uint8_t { Object, Sheet, Ground };
     // As in field/levels.glsl
     struct Splat {
         float at[3];
@@ -33,6 +36,7 @@ struct SplatLevels {
         uint32_t normal; // packed, the main direction
         float spread;    // 0 all face one way, 1 any way, and above 1 normal holds what forest_density.h says
         uint32_t material;
+        bool lowCover() const { return spread >= 3.f; }
         uint32_t below = 0; // first splat three levels finer times 128, plus how many
     };
     static_assert(sizeof(Splat) == 56);
@@ -52,7 +56,7 @@ struct SplatLevels {
 
     struct Piece {
         QVector3D at;
-        bool sheet = false; // terrain-following optical layer, not individual upright pieces
+        Layer layer = Layer::Object;
         uint8_t spectrum = 0;
         double area = 0;
         std::array<double, 6> cov{}, facing{}; // facing sums area * n nT
@@ -82,7 +86,7 @@ struct SplatLevels {
         double x[3]{}, bands[2]{};
         for (size_t i = 0; i < n; ++i) {
             const auto& p = read(i);
-            out.sheet = i == 0 ? p.sheet : out.sheet && p.sheet;
+            out.layer = i == 0 || out.layer == p.layer ? p.layer : Layer::Object;
             out.area += p.area;
             if (p.spectrum) {
                 bands[0] += p.area * (p.spectrum & 7);
@@ -216,12 +220,34 @@ struct SplatLevels {
 
     // Levels over pieces of any kind, by material.
     template <class Pack> void build(std::map<uint32_t, std::vector<Piece>>& pieces, Pack&& packNormal) {
-        for (auto& [material, list] : pieces) arrange(list.data(), list.size());
-        std::vector<std::map<uint32_t, uint32_t>> sizes;
+        // A run points three levels back. Keep its children in the same
+        // layer through every reduction, even at the coarsest level.
+        struct Batch {
+            uint32_t material;
+            std::vector<Piece> list;
+            std::array<uint32_t, 3> sizes{};
+        };
+        std::vector<Batch> batches;
+        batches.reserve(pieces.size());
+        for (auto& [material, list] : pieces) {
+            if (list.empty()) continue;
+            const auto layer = list.front().layer;
+            if (std::all_of(list.begin(), list.end(), [layer](const Piece& p) { return p.layer == layer; })) {
+                batches.push_back({material, std::move(list)});
+            } else {
+                for (auto role : {Layer::Object, Layer::Sheet, Layer::Ground}) {
+                    Batch batch{material, {}};
+                    for (const auto& p : list) if (p.layer == role) batch.list.push_back(p);
+                    if (!batch.list.empty()) batches.push_back(std::move(batch));
+                }
+                list.clear();
+            }
+        }
+        for (auto& batch : batches) arrange(batch.list.data(), batch.list.size());
         for (bool more = true; more;) {
             Level level{uint32_t(splats.size()), 0, 0};
             double sigma = 0, area = 0;
-            for (const auto& [material, list] : pieces)
+            for (const auto& [material, list, sizes] : batches)
                 for (const auto& p : list) {
                     splats.push_back(pack(p, material, packNormal));
                     sigma += p.area * std::sqrt((p.cov[0] + p.cov[3] + p.cov[5]) / (levels.empty() ? 2 : 3));
@@ -232,8 +258,8 @@ struct SplatLevels {
             if (levels.size() >= 3) {
                 const auto &fine = levels[levels.size() - 3];
                 uint32_t next = fine.first, at = level.first;
-                for (const auto& [material, list] : pieces) {
-                    uint32_t left = sizes[levels.size() - 3][material];
+                for (const auto& [material, list, sizes] : batches) {
+                    uint32_t left = sizes[levels.size() % 3];
                     for (size_t i = 0; i < list.size(); ++i, ++at) {
                         const uint32_t n = std::min(64u, left);
                         splats[at].below = next * 128 + n;
@@ -242,13 +268,14 @@ struct SplatLevels {
                     }
                 }
             }
-            auto& own = sizes.emplace_back();
-            for (const auto& [material, list] : pieces) own[material] = uint32_t(list.size());
+            for (auto& batch : batches) batch.sizes[levels.size() % 3] = uint32_t(batch.list.size());
             level.sigma = float(sigma / area);
             levels.push_back(level);
             more = false;
-            for (auto& [material, list] : pieces) {
-                more |= list.size() > 1;
+            for (auto& batch : batches) {
+                auto& list = batch.list;
+                if (list.size() <= 1) continue;
+                more = true;
                 std::vector<Piece> next;
                 for (size_t i = 0; i < list.size(); i += 4) next.push_back(merge(&list[i], std::min<size_t>(4, list.size() - i)));
                 list = std::move(next);
@@ -273,8 +300,10 @@ struct SplatLevels {
         QVector3D n = m[0] > m[3] && m[0] > m[5] ? QVector3D(1, .1f, .1f) : m[3] > m[5] ? QVector3D(.1f, 1, .1f) : QVector3D(.1f, .1f, 1);
         for (int i = 0; i < 24; ++i) n = apply(n).normalized();
         const float strongest = QVector3D::dotProduct(n, apply(n));
-        s.spread = p.sheet ? 3.f + p.spectrum/128.f : std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
-        if (p.spectrum && !p.sheet) s.spread = encodeSpread(s.spread, p.spectrum);
+        if (p.layer == Layer::Object)
+            s.spread = encodeSpread(std::clamp(1.5f * (1 - strongest), 0.f, 1.f), p.spectrum);
+        else
+            s.spread = (p.layer == Layer::Sheet ? 3.f : 4.f) + p.spectrum/128.f;
         s.normal = packNormal(n);
         return s;
     }

@@ -721,8 +721,10 @@ struct RayRenderer::LevelPass {
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
             // Fine repeated blades can merge sooner than trunks. Leave the
             // near geometry and the global splat budget intact.
-            const bool low = meadow && r.m_land->smallInstance(i);
-            const float projected = pixels * vary * (low ? .65f : 1.f);
+            // Slot ownership selects the handoff. The optional meadow
+            // policy affects the screen error budget only.
+            const bool low = r.m_land && r.m_land->vegetated() && r.m_land->smallInstance(i);
+            const float projected = pixels * vary * (meadow && low ? .65f : 1.f);
             // An aggregate's source faces carry optical moments. Exposing
             // those coarse faces close up would turn bundles into solid fins.
             const bool aggregate = r.m_meshRanges[r.m_meshInstances[i].meshId].aggregate;

@@ -16,13 +16,13 @@
 #include <limits>
 
 bool RayRenderer::LiveLand::coverWavelets() {
-    static const bool enabled = qEnvironmentVariableIntValue("RAY_COVER_WAVELETS") == 1;
+    static const bool enabled = qEnvironmentVariable("RAY_COVER_WAVELETS", "1").toInt() == 1;
     return enabled;
 }
 
 namespace {
 bool blendCrowns() {
-    static const bool enabled = qEnvironmentVariableIntValue("RAY_CROWN_BLEND") == 1;
+    static const bool enabled = qEnvironmentVariable("RAY_CROWN_BLEND", "1").toInt() == 1;
     return enabled;
 }
 
@@ -657,14 +657,19 @@ void RayRenderer::LiveLand::make(Node& n) const {
     const float fieldWidth = n.fieldHome ? 16.f : std::ldexp(2.f, 2 * t.level); // 8, 32, 128... metres
     // Preserve separate silhouettes in the first page of a small-only
     // stream. The ordinary splat hierarchy merges them by projected size.
-    const bool compact = regions && planet->scatter()->bareStream && t.level == 1;
+    const bool bare = regions && planet->scatter()->bareStream;
+    const bool compact = bare && t.level == 1;
+    n.sketched = 0;
     // Each tree as a few Gaussians merged from its model.
     for (const auto& tree : n.plants) {
         float m[9];
         tree.turn.toMatrix(m);
         for (auto& v : m) v *= tree.scale;
-        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] || t.level >= 2 ? 1 : 0]) {
+        const auto& sketch = r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] || t.level >= 2 ? 1 : 0];
+        if (!isSmall[tree.model] && !sketch.empty()) ++n.sketched;
+        for (const auto& g : sketch) {
             SplatLevels::Piece p;
+            if (isSmall[tree.model] && !bare) p.layer = SplatLevels::Layer::Ground;
             const float *s = g.shape, full[9] = {s[0], s[1], s[2], s[1], s[3], s[4], s[2], s[4], s[5]};
             for (int i = 0, k = 0; i < 3; ++i) {
                 p.at[i] = tree.at[i] + m[3 * i] * g.at[0] + m[3 * i + 1] * g.at[1] + m[3 * i + 2] * g.at[2];
@@ -708,7 +713,6 @@ void RayRenderer::LiveLand::make(Node& n) const {
                                                     models,r.m_worldTree->sketches,pieces,q,coverWavelets());
         }
     }
-    n.sketched = uint32_t(n.plants.size());
     std::vector<Plant>().swap(n.plants); // the page owns only the reduced representation
     if (!trees)
         for (const auto& g : planet ? planet->forest(*piece) : land.forest(*square)) {
@@ -907,11 +911,11 @@ void RayRenderer::LiveLand::visit(Node& n) {
             // replace only the kinds actually present in the survey.
             if (n.kind == Forest && n.tile.level == 1 && regions && !n.pages.empty() &&
                 !planet->scatter()->bareStream &&
-                (n.sketched ? blendCrowns() : n.fieldPieces && planet->scatter()->meadow)) {
+                (n.sketched ? blendCrowns() : n.fieldPieces != 0)) {
                 const float range = forestRange(n, false);
                 if (range > 0) {
                     for (auto* c : child) if (c) {
-                        if (n.fieldPieces && planet->scatter()->meadow) c->sheetRange = range;
+                        if (n.fieldPieces) c->sheetRange = range;
                         if (n.sketched) c->crownRange = range;
                     }
                     n.sheetRange = range;

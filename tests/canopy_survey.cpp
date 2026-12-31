@@ -194,12 +194,51 @@ int main() {
     if (totalArea()!=512.*512*2) return 22;
     {
         SplatLevels page;
+        SplatLevels::Piece mixed[2]={pieces.begin()->second.front(),{}};
         page.build(pieces,packNormal);
         if (page.levels.size()<2) return 29;
         for (const auto& s : page.splats) if (s.spread!=3.f) return 30;
-        SplatLevels::Piece mixed[2]={pieces.begin()->second.front(),{}};
         mixed[1].area=1;
-        if (SplatLevels::merge(mixed,2).sheet) return 31;
+        if (SplatLevels::merge(mixed,2).layer != SplatLevels::Layer::Object) return 31;
+
+        // One material shared by canopy, surveyed cover and cached groups.
+        // Unequal runs cross the 64-piece boundary at different places.
+        pieces.clear();
+        for (int i=0; i<75; ++i) for (int k=0; k<3; ++k) {
+            if (i>=65+5*k) continue;
+            auto p = mixed[0];
+            p.layer = static_cast<SplatLevels::Layer>(k);
+            p.at[0] = float(i);
+            p.area = 1;
+            p.spectrum = 17;
+            pieces[9].push_back(p);
+        }
+        SplatLevels shared;
+        shared.build(pieces,packNormal);
+        forest_density::crowns(shared,floor,{0,1,0},false,true,64);
+        if (shared.levels.back().count != 3) return 49;
+        for (size_t l=0; l<shared.levels.size(); ++l) {
+            const auto& level = shared.levels[l];
+            std::array<float,3> area{};
+            for (uint32_t i=level.first; i<level.first+level.count; ++i) {
+                const auto& s = shared.splats[i];
+                int k = int(s.spread)-2;
+                if (k<0 || k>2 || s.lowCover() != (k!=0) || s.material != 9 ||
+                    s.spread != 2+k+17.f/128) return 50;
+                area[k] += s.area;
+                if (l<3) continue;
+                const auto& fine = shared.levels[l-3];
+                const auto first = s.below>>7, count = s.below&127;
+                if (!count || first<fine.first || first+count>fine.first+fine.count) return 51;
+                float sum = 0;
+                for (uint32_t j=first; j<first+count; ++j) {
+                    if (shared.splats[j].spread != s.spread) return 52;
+                    sum += shared.splats[j].area;
+                }
+                if (sum != s.area) return 53;
+            }
+            if (area != std::array<float,3>{65,70,75}) return 54;
+        }
     }
     pieces.clear();
     for (int q=0;q<4;++q) if (layer(0,q)!=64) return 23;

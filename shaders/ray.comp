@@ -2613,7 +2613,7 @@ void sampleLight(uint i) {
         // two 3-bit gains and a stable 6-bit phase. Never seed from frame or submission order.
         LevelSplat source = levelSplat[sourceIndex];
         float code = source.spread < 0. ? floor(-source.spread) :
-                     (source.spread > 2. && source.spread < 2.5 ? (source.spread-2.)*128. : 0.);
+                     (source.spread >= 2. ? fract(source.spread)*128. : 0.);
         if (code > 0. && !placed.sheet) {
             uvec3 key = floatBitsToUint(vec3(source.at[0],source.at[1],source.at[2]));
             uint seed = pcgHash(key.x ^ pcgHash(key.y ^ pcgHash(key.z))) & 63u;

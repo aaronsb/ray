@@ -127,7 +127,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
                 at[k] = a[0] * g.at[0] + a[1] * g.at[1] + a[2] * g.at[2] + a[3];
                 wide[k] = a[0] * a[0] * s[0] + a[1] * a[1] * s[3] + a[2] * a[2] * s[5] + 2 * (a[0] * a[1] * s[1] + a[0] * a[2] * s[2] + a[1] * a[2] * s[4]);
             }
-            list.push_back({at[0], at[1], at[2], g.area, std::sqrt((wide[0] + wide[2]) / 2), std::sqrt(wide[1])});
+            list.push_back({at[0], at[1], at[2], g.area, std::sqrt((wide[0] + wide[2]) / 2), std::sqrt(wide[1]), g.lowCover()});
             lo[0] = std::min(lo[0], at[0]), hi[0] = std::max(hi[0], at[0]), lo[1] = std::min(lo[1], at[2]), hi[1] = std::max(hi[1], at[2]);
         }
     }
@@ -499,7 +499,7 @@ void RayRenderer::WorldTree::fillSurface(const std::vector<Placed>& standing, co
         const auto scale2 = pose.scale * pose.scale;
         for (size_t i=0; i<count; ++i) {
             const auto& g = first[i];
-            if (g.spread > 2.5f) continue; // low cover sheet
+            if (g.lowCover()) continue;
             canopy_surface::RGB color;
             if (g.material < materials.size()) {
                 const auto& mat = materials[g.material];
@@ -532,6 +532,7 @@ void RayRenderer::WorldTree::fillReflection(const std::vector<Placed>& standing,
             pose.worldFromLocal(m);
             for (size_t i = 0; i < count; ++i) {
                 const auto& g = first[i];
+                if (g.lowCover()) continue; // as for individual low plants
                 reflected_cover::RGB color;
                 if (g.material < materials.size()) {
                     const auto& mat = materials[g.material];

@@ -211,9 +211,8 @@ A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_la
 
 ### Low cover at an angle
 
-Set `RAY_COVER_WAVELETS=1` before launching a planet with regional cover
-surveys to try the optional diffuse detail. The default keeps the earlier
-sheet shading. [The survey reducer](../src/apps/ray/canopy_survey.h)
+Regional cover surveys use wavelet detail by default. Set
+`RAY_COVER_WAVELETS=0` before launch to compare the earlier sheet shading. [The survey reducer](../src/apps/ray/canopy_survey.h)
 takes two levels of Haar detail from each existing 8 × 8 grid of cover
 fractions. Two three-bit magnitudes travel with each sheet in its spread
 field. Merging averages each magnitude by optical area. Uniform blocks
@@ -226,6 +225,14 @@ supply its share of the cover. If the parent survey is also visible, the
 grouped plants fade out by the same distance ramp as individual plants.
 The renderer skips the cached page once the survey covers the whole tile.
 This handoff applies with either choice of shading.
+
+Ray reduces each material separately for ordinary objects, grouped low
+plants and survey sheets. The layer survives every merge in the existing
+56-byte Gaussian record. The local light map records low plants in its
+ground cover channel. They still cast shadows. Both the distant canopy
+material and the filtered crown reflection map exclude low plants in
+every representation. The visibility pass may overlap levels while the
+light maps use a single cut through the hierarchy.
 
 Each Gaussian supplies its own tangent plane and line-of-sight depth
 variance. [The vertex shader](../shaders/splat_vertex.vert) uses these

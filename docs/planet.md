@@ -108,12 +108,15 @@ detail. A different grouping of the same trees can change the seed.
 Compare a turn at fixed height with a climb across page levels to
 distinguish the two effects.
 
-Bushes, ferns and grass only grow up to 230 m from the camera.
+For streamed landscapes with regional cover, nearby plants hand off to
+[grouped plants and survey sheets](architecture.md#low-cover-at-an-angle).
+The placement provider determines where plants grow.
 
 ### Close crown transition
 
-On a streamed planet, set `RAY_CROWN_BLEND=1` to overlap individual
-tree splats with the first page of crown sketches. Where the survey
+Streamed planets overlap individual tree splats with the first page
+of crown sketches by default. Set `RAY_CROWN_BLEND=0` before launch
+to compare the earlier cut on pages containing crowns. Where the survey
 contains trees the nominal page split moves from 220 to 300 m, subject
 to the existing reach cap, planet scale and lens. The last 40% of that
 range uses a smooth fade. Each tree gives up projected area by distance
