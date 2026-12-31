@@ -719,7 +719,7 @@ private:
         bool updateProbe = false;
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
-        bool plant = false; // one of many copies, with bark and leaves up close
+        bool plant = false; // scatter slot with bark and leaves up close
         bool falls = false; // a body on a land, see live_fall.h
         bool awake = false; // and in motion
         uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one

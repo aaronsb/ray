@@ -34,6 +34,30 @@ def meadow(directory, *, camera=None, still=True):
     return scene + ("(wind (speed 0) (azimuth 115))\n" if still else "")
 
 
+def test_repeated_finish(directory):
+    """Extra copies outside the view must not give a flat panel bark."""
+    (directory / "panel.obj").write_text(
+        "v -2 0 2\nv 2 0 2\nv 2 0 -2\nv -2 0 -2\nf 1 2 3 4\n")
+    scene = f"""(include "{Path('scenes/planet/plants.inc').resolve()}")
+(planet (seed 1) (cover 0) (air 0))
+(wind (speed 0) (azimuth 0))
+(sun (toward 0 1 .1) (intensity 2) (ambient .2) (haze .000025))
+(material clay (type diffuse) (rgb .36 .18 .12))
+(obj-mesh plate "panel.obj")
+(instance plate (at 800 230 -130) clay)
+(camera (at 800 233 -129.7) (target 800 230 -130))
+"""
+    extra = "".join(f"(instance plate (at {800+10*i} 230 -130) clay)\n" for i in range(1, 8))
+    a, b = [capture(directory, source, 12) for source in (scene, scene + extra)]
+    box = a.width//4, a.height//4, 3*a.width//4, 3*a.height//4
+    a, b = a.crop(box), b.crop(box)
+    mean = ImageStat.Stat(a).mean
+    change = difference(a, b)
+    print("repeated panel, mean RGB", mean, "change", change)
+    assert mean[0] > mean[2] + 10, "camera missed the lit clay"
+    assert change < 2, "copy count changed an authored finish"
+
+
 def blocks(a, b):
     """How much the means of blocks differ, in order, on a scale of 0 to 255."""
     size = a.width // BLOCK, a.height // BLOCK
@@ -646,7 +670,7 @@ def test_same_light_at_every_start(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_terrain_pipelines, test_mixed_pipelines, test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
-                     test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof,
+                     test_high_clouds_from_space, test_sea_from_space, test_mesh_under_roof, test_repeated_finish,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
                      test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
                      test_traced_depth, test_same_light_at_every_start, test_control_reply, test_trees_come_late):

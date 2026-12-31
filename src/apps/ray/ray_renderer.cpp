@@ -189,10 +189,8 @@ void RayRenderer::initResources() {
         size_t probeIndex = 0;
         for (const auto& group : probeGroups)
             for (bool enabled : group.second) m_meshInstances.at(probeIndex++).updateProbe = enabled;
-        // What stands around many times is a plant, as for the levels of splats.
-        std::map<uint32_t, uint32_t> copies;
-        for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
-        for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
+        // LiveLand tags its own scatter slots. Copy count selects splat
+        // levels independently and says nothing about an authored finish.
         if (m_land) {
             m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce, sceneData.localSolid);
             if (!m_ground && !m_gaussianFile.empty()) {
