@@ -114,6 +114,21 @@ int main() {
             check(std::abs(applied-240.) < 1e-7 && std::abs(between(camera.worldForward(),initial)-.6) < 1e-7,
                   "aim independent of input rate, display rate and easing");
         }
+        // Constant speed, with frames both shorter and longer than
+        // the filter. The delayed distance is exactly half a window.
+        for (int ease : {0, 6, 20}) {
+            Motion pan;
+            double elapsed = 0, applied = 0;
+            const auto turn = [&](Motion::Turn t) { applied += t.x; };
+            for (double ms : {33., 16., 4., 3., 8., 17., 45., 6., 2.}) {
+                elapsed += ms;
+                pan.add(ms, 0, {});
+                pan.sample(ms, ease, turn);
+                check(std::abs(applied - (elapsed - .5*ease)) < 1e-8, "steady pan across uneven frames");
+            }
+            for (int i=0; i<5; ++i) pan.sample(4, ease, turn);
+            check(!pan.pending() && std::abs(applied-elapsed)<1e-8, "pan settles within the window");
+        }
         Motion motion;
         std::vector<Motion::Turn> result;
         auto take = [&](Motion::Turn turn) { result.push_back(turn); };

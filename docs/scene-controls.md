@@ -416,7 +416,13 @@ Ray reads the optional global profile at `$SPLATIVERSE_SETTINGS/config.json`, no
 
 Choose `look` or `picker` for the initial mode. The same button handles selection and holding. Choose `left`, `right` or `middle` and a duration from 300 through 10000 milliseconds. Esc always frees the pointer.
 
-During mouse look and right-drag orbit, Ray sums pointer movement until the next frame. `easeMs` defaults to 0, so the whole movement applies in that frame. Try 6 for slight smoothing. Values from 1 through 20 set the decay time in milliseconds. At most half of each new movement carries into the next frame. Releasing the button or reversing direction settles the turn without further easing.
+During mouse look and right-drag orbit, Ray sums pointer movement until the
+next frame. With the default `easeMs` of 0 the whole turn applies immediately.
+Values from 1 through 20 average the path over that many milliseconds,
+accounting for the time each frame took. At a steady speed a 12 ms window
+adds about 6 ms of lag. After the pointer stops, the remaining motion settles
+by the first frame at or beyond the window. Release or reversal flushes the
+remainder immediately. A long rendering stall can still interrupt the pan.
 
 Use `pointer-ease 6` to try a new value while the viewer runs.
 `pointer-ease 0` disables easing. `pointer-ease` without a value returns
