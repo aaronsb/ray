@@ -332,6 +332,7 @@ void RayRenderer::LiveLand::makeWaves() {
 RayRenderer::LiveLand::~LiveLand() {
     if (regions) regions->cancel();
     if (recoverRegion.valid()) recoverRegion.wait();
+    if (refreshedLeaf.valid()) refreshedLeaf = {};
     waitForMaps();
 }
 
@@ -351,6 +352,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     maps.clear(), nearWork.clear();
     if (regions) regions->cancel();
     if (recoverRegion.valid()) recoverRegion.wait();
+    if (refreshedLeaf.valid()) refreshedLeaf = {};
     store->clear();
     recentFields.clear();
     recoveryHome.reset();
@@ -1388,16 +1390,47 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         if (detail && !recoverRegion.valid())
             if (auto target=regions->nextDetail())
                 recoverRegion=std::async(std::launch::async,[this,t=*target]{ regions->refine(*planet,t); });
-        // A failed placement leaves usable terrain behind. Once a page
-        // arrives, rebuild only provisional leaves. Inspection cache eviction
-        // alone must never force a warm mesh to be rebuilt.
+        // A moving detail window changes the contents of an L0 leaf,
+        // never its bed or slot sizes. Keep the current cut until the
+        // replacement is complete. Retiring even one sibling here would
+        // put the camera inside the entire parent's survey sheet.
+        std::unique_ptr<Node> fresh;
+        if (refreshedLeaf.valid() && refreshedLeaf.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            fresh = refreshedLeaf.get();
         for (int k : {Ground, Forest})
-            for (const auto* n : shown[k])
-                if (n->missingLeaf || (detail && k==Forest && !n->tile.level && !n->sourceDigest.empty())) {
-                    const auto page=planet->surfaceRegion(n->tile);
-                    if (page && (n->missingLeaf || n->sourceDigest!=page->digest))
-                        retiredRegions += store->retire(n->key, true);
+            for (auto* n : shown[k]) {
+                if (!n->missingLeaf && !(detail && k == Forest && !n->tile.level && !n->sourceDigest.empty())) continue;
+                const auto page = planet->surfaceRegion(n->tile);
+                if (!page || (!n->missingLeaf && n->sourceDigest == page->digest)) continue;
+                if (k != Forest || n->tile.level || !detail) {
+                    retiredRegions += store->retire(n->key, true);
+                    continue;
                 }
+                // An intervening refinement or eviction can supersede this
+                // result. Publish only the snapshot still requested here.
+                if (fresh && fresh->residency == n->residency && !fresh->missingLeaf &&
+                    fresh->sourceDigest == page->digest && store->reweigh(*n, fresh->bytes)) {
+                    n->plants.swap(fresh->plants);
+                    n->sourceDigest.swap(fresh->sourceDigest);
+                    n->trees = fresh->trees;
+                    n->missingLeaf = false;
+                    n->stale = true; // plantAll after grass allocation, as for a rebase
+                    r.m_frameLog.count("leaf-updated", 1);
+                } else if (!refreshedLeaf.valid()) {
+                    // Never capture a pointer into the store. A turn may
+                    // release this leaf before the worker returns.
+                    refreshedLeaf = std::async(std::launch::async, [this, t=n->tile, id=n->residency] {
+                        auto next = std::make_unique<Node>();
+                        next->kind = Forest;
+                        next->pool = TileStore::Trees;
+                        next->tile = t;
+                        next->residency = id;
+                        make(*next);
+                        weigh(*next);
+                        return next;
+                    });
+                }
+            }
     }
     // Bound detailed surface retention even on a host with abundant RAM.
     // Allow turns and short backtracking to reuse fully built leaves.
@@ -1873,6 +1906,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
     if (pages != store->units(TileStore::Pages)) {
         if (regions) regions->cancel();
         if (recoverRegion.valid()) recoverRegion.wait();
+        if (refreshedLeaf.valid()) refreshedLeaf = {};
         store->resize(TileStore::Pages,pages);
         recentFields.clear();
         recoveryHome.reset();

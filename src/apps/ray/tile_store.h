@@ -87,6 +87,11 @@ class TileStore {
     // A replacement may invalidate the last frame's tile before the new
     // walk. Its slots remain reserved until that frame has finished.
     bool retire(uint64_t key, bool replacement = false);
+    bool reweigh(Tile& t, uint32_t bytes) {
+        if (!table->reweigh(t.at, bytes)) return false;
+        t.bytes = bytes;
+        return true;
+    }
     void mow(Tile& t); // and now they do not
     // Tells the table what the walk asked for, and starts what is missing.
     void ask();

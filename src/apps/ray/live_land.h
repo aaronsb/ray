@@ -155,7 +155,7 @@ struct RayRenderer::LiveLand {
     void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
-    bool busy() const { return pending || !maps.empty() || !nearWork.empty() || recoverRegion.valid(); }
+    bool busy() const { return pending || !maps.empty() || !nearWork.empty() || recoverRegion.valid() || refreshedLeaf.valid(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
     const TileStore* tiles() const { return store.get(); } // absent in a frame without ground
@@ -200,6 +200,7 @@ struct RayRenderer::LiveLand {
     };
     std::unique_ptr<Selection> selection;
     std::future<void> recoverRegion;
+    std::future<std::unique_ptr<Node>> refreshedLeaf;
     std::optional<Planet::Tile> openingHome, recoveryHome, approachHome;
     // A restored walker may be under a cloud whose shadow has not
     // reached the GPU yet. Follow the local light path through map handoff.

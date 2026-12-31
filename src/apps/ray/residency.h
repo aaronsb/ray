@@ -120,6 +120,8 @@ class Residency {
     bool made(Handle at, uint32_t bytes, uint32_t units);
     // What was made of it is no longer right. False if the handle was stale already.
     bool invalidate(Handle at);
+    // Revised CPU payload in the same resident slots.
+    bool reweigh(Handle at, uint32_t bytes);
     State state(Handle at) const {
         const uint32_t i = placeOf(at);
         return i == none ? State::Stale : entries[i].state;

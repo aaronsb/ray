@@ -109,6 +109,14 @@ bool Residency::made(Handle at, uint32_t bytes, uint32_t units) {
     return true;
 }
 
+bool Residency::reweigh(Handle at, uint32_t bytes) {
+    const auto i = placeOf(at);
+    if (i == none || entries[i].state != State::Video) return false;
+    system = system - entries[i].bytes + bytes;
+    entries[i].bytes = bytes;
+    return true;
+}
+
 bool Residency::invalidate(Handle at) {
     const uint32_t i = placeOf(at);
     if (i == none) return false;

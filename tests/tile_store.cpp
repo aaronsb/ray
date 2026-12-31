@@ -165,6 +165,7 @@ static void retirement(bool trade) {
     };
     store.begin(1, 0);
     ask(leaf);
+    check(!store.reweigh(leaf, 150), "updated a queued tile");
     check(!store.retire(1), "retired a queued job");
     store.work(2);
     send();
@@ -172,6 +173,9 @@ static void retirement(bool trade) {
     store.askGrass(put);
     const int slot = leaf.slot;
     check(slot >= 0 && leaf.small == 0, "missing initial tree or grass slot");
+    check(store.reweigh(leaf, 150) && store.held() == 250 && leaf.bytes == 150 &&
+          store.of(TileStore::Trees)[slot] == &leaf && store.of(TileStore::Grass)[0] == &leaf,
+          "resident update changed slots or lost its memory charge");
 
     store.begin(2, 0);
     send();
