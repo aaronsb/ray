@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "viewer.h"
+#include "ray_revision.h"
 #include "shader_cache.h"
 #include "shader_timing.h"
 #include "command_palette.h"
@@ -52,7 +53,7 @@ int main(int argc, char* argv[]) {
     // then write 0,5 where scripts expect 0.5.
     std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("ray");
-    app.setApplicationVersion("2.0");
+    app.setApplicationVersion("2.0 " RAY_REVISION);
 
     // Parse command line arguments
     QCommandLineParser parser;

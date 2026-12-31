@@ -824,7 +824,7 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
 // A tile that nobody asks for any more keeps its place until another needs it,
 // so a glance back costs nothing.
 ground_split::View RayRenderer::LiveLand::view() const {
-    return {focus, soon, lens, extra, coasts, r.m_camera.filmScale / float(r.m_window->swapChainImageSize().height())};
+    return {focus, soon, lens, extra, coasts, r.m_camera.filmScale / float(r.renderSize().height())};
 }
 float RayRenderer::LiveLand::magnified(const QVector3D& d, float radius) const { return view().magnified(d, radius); }
 float RayRenderer::LiveLand::magnified(const Node& n) const {
@@ -1344,7 +1344,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
     sinceFrame.start();
     soon = focus.leading(trail, 2);
     // The distances here suit 1200 lines through a lens of 30 mm.
-    lens = std::max(1.f, r.m_window->swapChainImageSize().height() / r.m_camera.filmScale / 1500);
+    lens = std::max(1.f, r.renderSize().height() / r.m_camera.filmScale / 1500);
     eyeWorld = camera();
     eyeSky = sky.toWorld(eye - r.cloudDrift());
     ++now;

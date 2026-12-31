@@ -313,6 +313,13 @@ QString SceneSession::run(const QString& line) {
 bool SceneSession::command(const QJsonArray& args) {
     if (epochRequest) return refuse(tr("Waiting for the primary light preview."));
     if (!accepting) return refuse(tr("The scene is not ready yet. Try again when it shows."));
+    // A forwarded command preserves "2x" as a string. Normalize only
+    // the optional display scale, then apply the usual numeric bounds.
+    if (args.size() == 4 && args[0] == "resolution" && args[3].toString().endsWith('x', Qt::CaseInsensitive)) {
+        auto numeric = args;
+        numeric[3] = args[3].toString().chopped(1).toDouble();
+        return command(numeric);
+    }
     if (const auto why = commands::refusal(args); !why.isEmpty()) return refuse(why);
     const auto op = args[0].toString();
     if (op == "set") {

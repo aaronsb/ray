@@ -309,6 +309,12 @@ endif()
 
 # The program reads its command line and uses more of the library than others can.
 qt_add_executable(ray src/apps/ray/main.cpp)
+add_custom_target(ray_revision
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/ray_revision.h
+            -P ${CMAKE_SOURCE_DIR}/cmake/revision.cmake
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/ray_revision.h VERBATIM)
+add_dependencies(ray ray_revision)
+target_include_directories(ray PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(ray PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/ray)
 target_link_libraries(ray PRIVATE Qt6::Network rbc raycore ray_physics ray_land)
 add_custom_command(TARGET ray POST_BUILD

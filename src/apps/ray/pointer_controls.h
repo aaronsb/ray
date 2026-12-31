@@ -1,10 +1,6 @@
 #pragma once
 
-#include <QDir>
-#include <QFile>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QStandardPaths>
+#include "ray_settings.h"
 #include <QTimer>
 #include <algorithm>
 #include <string>
@@ -36,17 +32,10 @@ struct Controls {
         return c;
     }
     static Controls load() {
-        auto root = qEnvironmentVariable("SPLATIVERSE_SETTINGS");
-        if (root.isEmpty()) root = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/splativerse";
-        QFile file(QDir(root).filePath("config.json"));
-        if (!file.exists()) return {};
-        if (file.open(QIODevice::ReadOnly)) {
-            const auto doc = QJsonDocument::fromJson(file.readAll());
-            const auto section = doc.object().value("ray").toObject().value("pointer");
-            if (doc.isObject() && (section.isUndefined() || section.isObject())) return read(section.toObject());
-        }
-        qWarning("Cannot read pointer controls from %s, using defaults", qPrintable(file.fileName()));
-        return {};
+        const auto section = ray_settings::read().value("pointer");
+        if (!section.isUndefined() && !section.isObject())
+            qWarning("Invalid ray.pointer, using defaults");
+        return read(section.toObject());
     }
     std::string name() const { return button == Qt::LeftButton ? "Left" : button == Qt::RightButton ? "Right" : "Middle"; }
 };

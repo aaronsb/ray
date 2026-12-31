@@ -402,7 +402,7 @@ struct RayRenderer::SplatPass {
     void resize() {
         dirty = true;
         layersReady = false;
-        auto size = r.m_window->swapChainImageSize();
+        auto size = r.renderSize();
         view.width = size.width();
         view.height = size.height();
         for (auto &layer : layers) {
@@ -954,7 +954,7 @@ struct RayRenderer::LevelPass {
             sample.forward=r.m_camera.worldForward();
             sample.up=r.m_camera.worldUp();
             sample.film=r.m_camera.filmScale;
-            sample.pixels=r.m_window->swapChainImageSize();
+            sample.pixels=r.renderSize();
             sample.frame=r.m_totalFrames+1; // incremented after command recording
             for (const auto* n : land.shown[LiveLand::Forest]) {
                 if (!(n->tile==sample.home) || n->sourceDigest.empty() || n->slot<0) continue;
@@ -2097,13 +2097,13 @@ bool RayRenderer::shapesReflect(bool onlyMetal) const {
 }
 
 Focus RayRenderer::focus() const {
-    const auto size = m_window->swapChainImageSize();
+    const auto size = renderSize();
     return {m_camera.right(), -m_camera.up(), m_camera.forward(), .5f * m_camera.filmScale * std::hypot(1.f, float(size.width()) / std::max(1, size.height())), m_focusEdge};
 }
 
 // Before the instance tree is built, which hides far trees from camera rays.
 void RayRenderer::pickLevels() {
-    const auto size = m_window->swapChainImageSize();
+    const auto size = renderSize();
     float x, y, z;
     m_camera.getPosition(x, y, z);
     if (m_levelPass->pick({x, y, z}, m_camera.right(), -m_camera.up(), m_camera.forward(), size.height() / m_camera.filmScale,

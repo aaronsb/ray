@@ -8,7 +8,7 @@ struct RayRenderer::MirrorPass {
     RayRenderer& r;
     QVulkanDeviceFunctions* vk = r.m_devFuncs;
     const VkDevice device = r.m_window->device();
-    const QSize size = r.m_window->swapChainImageSize();
+    const QSize size = r.renderSize();
     const uint32_t width = (size.width() + 1) / 2, height = (size.height() + 1) / 2; // in cells of 2 x 2 pixels
     const VkImageView splats, depths;
     // The light, how far it comes from, and the light of far things only, each
@@ -207,7 +207,7 @@ static std::pair<VkDeviceSize, VkDeviceSize> lakePictureBytes(QSize size) {
 }
 
 void RayRenderer::createLakePicture() {
-    const auto bytes = lakePictureBytes(m_window->swapChainImageSize()).first;
+    const auto bytes = lakePictureBytes(renderSize()).first;
     if (bytes > m_window->physicalDeviceProperties()->limits.maxStorageBufferRange) return; // trace reflections inline
     createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_lakePicture, m_lakePictureMemory);
@@ -225,7 +225,7 @@ void RayRenderer::releaseLakePicture() {
 void RayRenderer::clearLakePicture(VkCommandBuffer cmd) {
     VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
     m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-    m_devFuncs->vkCmdFillBuffer(cmd, m_lakePicture, 0, lakePictureBytes(m_window->swapChainImageSize()).second, 0);
+    m_devFuncs->vkCmdFillBuffer(cmd, m_lakePicture, 0, lakePictureBytes(renderSize()).second, 0);
     b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);

@@ -170,9 +170,9 @@ const std::vector<Command>& table() {
         {"windscreen", "view", "Windscreen sound", "Switch windscreen sound on or off independently of the display optics.",
          {onOff()}, "windscreen on", {}, nullptr,
          "Off by default. Check whereami for audio support and the active setting."},
-        {"resolution", "view", "View resolution", "Show rendered pixels and aligned sizes, or resize the Ray window in pixels.",
-         {optional(whole("WIDTH", 1, 8192)), optional(whole("HEIGHT", 1, 8192))}, "resolution 1280 800", {}, nullptr,
-         "Width alone preserves the current aspect ratio. Check resolution again after the window manager applies the request."},
+        {"resolution", "view", "View resolution", "Show render and display pixels, or resize the view with optional magnification.",
+         {optional(whole("WIDTH", 1, 8192)), optional(whole("HEIGHT", 1, 8192)), optional(number("SCALE", 1, 8))}, "resolution 1280 1024 1.5", {}, nullptr,
+         "Width alone preserves the aspect ratio. Scale defaults to 1. Query again after the desktop applies the resize."},
         {"pointer-ease", "view", "Pointer easing", "Set mouse look and orbit easing in milliseconds. Omit MS to restore the local preference.",
          {optional(whole("MS",0,20))}, "pointer-ease 6"},
         {"keys", "view", "Keys", "Print the active Ray shortcuts.", {}, "keys"},
@@ -289,7 +289,7 @@ const std::vector<Command>& table() {
          {word("NAME"), number("VALUE")}, "set radius 1.2"},
         {"reload", "files", "Reload from disk", "Load the scene again from its files.", {}, "reload", {{"Ctrl+R", "reload"}}},
         {"save-image", "files", "Save image", "Save the view as PNG.", {file(".png")}, "save-image view.png"},
-        {"screenshot", "files", "Quick screenshot", "Save the view as PNG in the working directory, named by the time.",
+        {"screenshot", "files", "Quick screenshot", "Save a dated PNG with camera and build details in ray.screenshotDirectory (default Pictures/Screenshots).",
          {}, "screenshot", {{"Ctrl+Shift+P", "screenshot"}}},
         {"export-ply", "files", "Export Gaussian PLY", "Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view.",
          {file(".ply"), optional(whole("VIEWS", 2, 64)), optional(whole("FRAMES", 1, 4096))}, "export-ply sweep.ply 24 64", {}, nullptr, nullptr, true},
@@ -446,6 +446,8 @@ Parsed parse(const QString& line) {
     }
     if (words.isEmpty()) return {};
     if (!quote.isNull()) return {{}, QString("A quote is still open: ") + quote};
+    if (words[0] == "resolution" && words.size() == 4 && words[3].endsWith('x', Qt::CaseInsensitive))
+        words[3].chop(1);
     Parsed result{{words[0]}, {}};
     const auto* c = find(words[0]);
     int first = 1;

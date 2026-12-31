@@ -130,6 +130,12 @@ public:
     ~RayRenderer() override { *m_stopPlacing = true; } // then wait for the worker
 
     void initResources() override;
+    QSize renderSize() const { return m_renderSize; }
+    double displayScale() const { return m_displayScale; }
+    void requestScale(double scale) {
+        m_requestedScale = scale;
+        m_window->requestUpdate();
+    }
     void initSwapChainResources() override;
     void releaseSwapChainResources() override;
     void releaseResources() override;
@@ -335,6 +341,8 @@ public:
 
 private:
     QVulkanWindow* m_window;
+    QSize m_renderSize;
+    double m_displayScale = 1, m_requestedScale = 1;
     std::unique_ptr<PresentationProbe> m_presentation;
     ShaderCache m_cacheFile;
     bool m_checkpointVisible = false;

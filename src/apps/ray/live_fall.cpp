@@ -179,7 +179,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
     at.setY(std::max(at.y(), land.height(at.x(), at.z()) + .6f));
     const Vec from = land.frame.toWorld({eye.x, eye.y, eye.z}), to = land.frame.toWorld({eye.x + r.m_camera.forward().x(), eye.y + r.m_camera.forward().y(), eye.z + r.m_camera.forward().z()});
     // How wide the view is, from its middle to a corner.
-    const auto size = r.m_window->swapChainImageSize();
+    const auto size = r.renderSize();
     const double corner = std::atan(.5 * r.m_camera.filmScale * std::hypot(1., double(size.width()) / size.height()));
     fall->unseen = [from, ahead = Vec{to[0] - from[0], to[1] - from[1], to[2] - from[2]}, corner](const Vec& at) {
         const Vec d{at[0] - from[0], at[1] - from[1], at[2] - from[2]};

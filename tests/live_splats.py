@@ -42,9 +42,11 @@ def write_room(folder):
 
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
-    expected = set()  # validation errors that a test cannot avoid
+    # The optional Qt framebuffer grab has two known memory-type diagnostics.
+    grab_reports = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
 
     def __init__(self, scene, *options, **more):
+        self.expected = self.grab_reports if "RAY_GRAB_WINDOW" in more else set()
         self.log = open(scene.with_suffix(".log"), "w+")
         self.run = subprocess.Popen([gpu.RAY, "--view", "--debug", "--control-stdin", *options, "--scene", str(scene)],
                                     env=gpu.environment(QT_SCALE_FACTOR="0.6", **more), stdin=subprocess.PIPE,
@@ -365,7 +367,12 @@ def test_resolution(folder):
 (material white (type diffuse) (rgb 0.7 0.7 0.7))
 (shape (sphere (at 0 0 0) (r 0.5)) white)
 """)
-    with Viewer(scene) as viewer:
+    shown = folder / "presented.png"
+    settings = folder / "profile"
+    settings.mkdir(exist_ok=True)
+    shots = (folder / "test shots").resolve()
+    (settings / "config.json").write_text(json.dumps({"ray": {"screenshotDirectory": str(shots)}}))
+    with Viewer(scene, SPLATIVERSE_SETTINGS=str(settings), RAY_GRAB_WINDOW=str(shown)) as viewer:
         def ask(*args):
             def rows():
                 return [json.loads(line) for line in viewer.output().splitlines()
@@ -382,6 +389,41 @@ def test_resolution(folder):
             assert ask("resolution", *args)["requestedPixels"] == size
             viewer.wait(lambda: ask("resolution")["pixels"] == size)
             assert viewer.save(folder / f"width-{size[0]}.png").size == tuple(size)
+        # Three changes at constant output dimensions, including a return
+        # to native rendering. Qt need not send any resize event here.
+        for scale in (1.5, 2, 1):
+            size = [int(576/scale), int(360/scale)]
+            request = ask("resolution", *size, "2x" if scale == 2 else scale)
+            assert request["requestedDisplayPixels"] == [576, 360]
+            def applied():
+                r = ask("resolution")
+                return r["pixels"] == size and r["displayPixels"] == [576, 360] and r["scale"] == scale
+            viewer.wait(applied)
+            picture = folder / f"scale-{scale}.png"
+            shown.unlink(missing_ok=True)
+            shot = viewer.save(picture)
+            assert shot.size == tuple(size)
+            viewer.wait(lambda: shown.is_file() and shown.read_bytes().endswith(b'IEND\xaeB`\x82'))
+            with Image.open(shown) as window:
+                assert window.size == (576,360)
+                a = shot.resize(window.size, Image.Resampling.BILINEAR)
+                delta = ImageStat.Stat(ImageChops.difference(window.convert("RGB"),a))
+                assert delta.mean[1] < 2, delta.mean  # Qt grab can swap R and B
+            with Image.open(picture) as png:
+                exif = png.getexif()
+                meta = json.loads(exif[270])
+                assert meta["pixels"] == size and meta["scale"] == scale
+                assert meta["rayVersion"] == before["rayVersion"]
+                assert exif[305] == "Ray " + before["rayVersion"]
+                assert str(folder) not in exif[270] and "scene" not in meta
+                assert int(png.info["RecordedFrame"]) == meta["frame"]
+                assert "focalLengthMm" in meta and "position" in meta
+        viewer.send("screenshot")
+        viewer.wait(lambda: any(shots.glob("raytrace_*.png")))
+        with Image.open(next(shots.glob("raytrace_*.png"))) as png:
+            assert png.size == tuple(size) and png.getexif()[305].startswith("Ray ")
+        with Image.open(next(shots.glob("raytrace_*.png"))) as png:
+            png.verify()
         after = ask("whereami")
         assert after["pixels"] == size and after["position"] == before["position"]
 
@@ -537,8 +579,6 @@ def test_stats_on_the_window_alone(folder):
             return shot.convert("RGB").crop((shot.width - 189, 0, shot.width, shot.height))
 
     with Viewer(scene, RAY_GRAB_WINDOW=str(window)) as viewer:
-        # QVulkanWindow::grab() takes memory for its copy of the window that does not fit.
-        viewer.expected = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
 
         def pair(name, there, *commands):
             """The corner of a saved picture, once the window has the figures or has none."""

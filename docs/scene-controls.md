@@ -294,7 +294,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
 | `optics PROFILE on/off` | `["optics","lens",false]` | Choose clear, eye or lens and switch the wet lens on or off independently. The request stays across scene changes. Check whereami for support and the active settings. |
 | `windscreen on/off` | `["windscreen",true]` | Switch windscreen sound on or off independently of the display optics. Off by default. Check whereami for audio support and the active setting. |
-| `resolution [WIDTH] [HEIGHT]` | `["resolution",1280,800]` | Show rendered pixels and aligned sizes, or resize the Ray window in pixels. Width alone preserves the current aspect ratio. Check resolution again after the window manager applies the request. WIDTH and HEIGHT are whole numbers from 1 to 8192, and may be left out. |
+| `resolution [WIDTH] [HEIGHT] [SCALE]` | `["resolution",1280,1024,1.5]` | Show render and display pixels, or resize the view with optional magnification. Width alone preserves the aspect ratio. Scale defaults to 1. Query again after the desktop applies the resize. WIDTH and HEIGHT are whole numbers from 1 to 8192, and may be left out. SCALE is a number from 1 to 8, and may be left out. |
 | `pointer-ease [MS]` | `["pointer-ease",6]` | Set mouse look and orbit easing in milliseconds. Omit MS to restore the local preference. MS is a whole number from 0 to 20, and may be left out. |
 | `keys` | `["keys"]` | Print the active Ray shortcuts. |
 | `record NAME` | `["record","journey"]` | Start a named MP4 and camera log, inspect status or stop and finalize. |
@@ -351,7 +351,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
-| `screenshot` | `["screenshot"]` | Save the view as PNG in the working directory, named by the time. |
+| `screenshot` | `["screenshot"]` | Save a dated PNG with camera and build details in ray.screenshotDirectory (default Pictures/Screenshots). |
 | `export-ply FILE [VIEWS FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64. FRAMES is a whole number from 1 to 4096. VIEWS and FRAMES may be left out, but only together. |
 | `cancel-export` | `["cancel-export"]` | Stop the export that is running. |
 
@@ -411,11 +411,33 @@ can reduce partial groups but does not guarantee the fastest setting.
 `resolution 1280 800` requests an exact size. `resolution 1280` derives the
 height from the current aspect ratio. From Splat, prefix each with `ray`.
 
-The request restores a maximized or full-screen viewer to a window. It
-leaves the camera and desktop display settings alone. The reply contains
-the previous `pixels` and the new `requestedPixels`. Check `resolution` again
-after the next frames for the actual size. Display scaling and the window
-manager can change it. Finish any export before resizing.
+Use `resolution 1280 1024 1.5` for a 1920 × 1536 window or
+`resolution 1280 1024 2x` for 2560 × 2048. The graphics card magnifies the
+finished image. The HUD and movie use the display size. The ray and splat
+passes and saved PNG use the render size. Dragging the window keeps the
+magnification and changes the render size. Omit the scale to return to 1×.
+
+The request restores a maximized or full-screen viewer to a window.
+The reply gives the previous `pixels`, `displayPixels` and `scale` alongside
+`requestedPixels`, `requestedDisplayPixels` and `requestedScale`.
+Check `resolution` again after the desktop applies its size limits and
+rounding. Finish any export before resizing.
+
+## Quick screenshots
+
+Press **Ctrl+Shift+P** or run `screenshot` (`ray screenshot` in Splat).
+Ray creates Screenshots under the desktop Pictures folder. To change
+the location, set `ray.screenshotDirectory` to an absolute path in
+`config.json` under `SPLATIVERSE_SETTINGS` or the default
+`~/.config/splativerse`. Keep other keys such as `ray.pointer`.
+Explicit paths for `save-image` and `--screenshot` continue to work.
+
+PNG files carry the Ray version and Git revision in EXIF Software. A
+`-dirty` suffix means tracked edits were present at build time. Builds
+without Git history use `unknown`. EXIF ImageDescription contains compact
+JSON with the frame, resolution, scale and available camera settings.
+A planetary address is a simulation coordinate. Ray omits scene paths
+and GPS tags. An `Outdated` mark means a command arrived after that frame.
 
 ## Pointer preferences
 

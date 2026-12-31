@@ -1,4 +1,6 @@
 #include "ray_renderer.h"
+#include "view_resolution.h"
+#include "screenshot_png.h"
 #include "shader_files.h"
 #include "world_tree.h"
 #include "live_land.h"
@@ -560,6 +562,10 @@ void RayRenderer::initSwapChainResources() {
         printf("Vulkan swapchain %d x %d\n", size.width(), size.height());
     }
     const bool retainedImage = m_storageImage != VK_NULL_HANDLE;
+    if (!retainedImage) {
+        m_displayScale = m_requestedScale;
+        m_renderSize = view_resolution::renderSize(m_window->swapChainImageSize(), m_displayScale);
+    }
     createStorageImage();
     createDescriptorSet();
     initSplatPass();
@@ -605,6 +611,9 @@ void RayRenderer::releaseSwapChainResources() {
 
 void RayRenderer::retireFor(RayRenderer& next) {
     // Only between frames on a drained device and the same swapchain.
+    next.m_requestedScale = m_requestedScale;
+    next.m_displayScale = m_displayScale;
+    next.m_renderSize = m_renderSize;
     // Keep the final RGBA output available while the new scene prepares.
     if (!m_needsImageTransition) {
         next.m_focusGain = std::move(m_focusGain);
@@ -940,6 +949,15 @@ void RayRenderer::cancelExport() {
 }
 
 void RayRenderer::startNextFrame() {
+    // A scale-only request may keep the same desktop size, in which case
+    // Qt never recreates the swapchain. Retire in-flight image users first.
+    if (m_displayScale != m_requestedScale) {
+        if (view_resolution::renderSize(m_window->swapChainImageSize(), m_requestedScale) != m_renderSize) {
+            m_devFuncs->vkDeviceWaitIdle(m_window->device());
+            releaseSwapChainResources();
+            initSwapChainResources();
+        } else m_displayScale = m_requestedScale;
+    }
     if (!pipelinesReady(0)) {
         const int seconds = int(m_makingSince.elapsed() / 1000);
         if (!seconds && !m_needsImageTransition) return showNotice({});
@@ -1068,7 +1086,7 @@ void RayRenderer::startNextFrame() {
         m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
 
-    const QSize sz = m_window->swapChainImageSize();
+    const QSize sz = m_renderSize;
     QString title;
     if (!m_field.room) {
         title = QString("Ray · %1×%2 · %3 render fps · %4 field frames · %5 photon passes")
@@ -1137,7 +1155,7 @@ void RayRenderer::startNextFrame() {
     }
     m_window->frameReady();
     if (!loading && !exporting() && m_window->isExposed() && m_window->isValid() &&
-        m_window->swapChainImageSize() == submitted.pixels)
+        m_renderSize == submitted.pixels)
         m_submitted = submitted;
     else
         m_submitted.reset();
@@ -1168,14 +1186,14 @@ void RayRenderer::startNextFrame() {
         if (exporting() && !m_readbackQueued) {
             m_readbackQueued = true;
             auto* window = static_cast<RayWindow*>(m_window);
-            const auto size = window->swapChainImageSize();
+            const auto size = m_renderSize;
             const auto pose = m_camera;
             QTimer::singleShot(0, window, [window, size, pose, serial=m_exportSerial] {
                 auto* r = window->renderer();
                 if (!r || !r->exporting() || serial != r->m_exportSerial) return;
                 r->m_readbackQueued = false;
                 const auto path = r->m_exportPath;
-                bool ok = window->swapChainImageSize() == size && r->camera() == pose && r->saveScreenshot(path);
+                bool ok = r->renderSize() == size && r->camera() == pose && r->saveScreenshot(path);
                 if (ok && r->nextBakeView()) {
                     emit window->exportProgress(r->m_bakeView, r->m_bakeViews);
                     return;
@@ -1260,7 +1278,7 @@ VkShaderModule RayRenderer::createShaderModule(const QString& path, bool optiona
 }
 
 void RayRenderer::createStorageImage() {
-    QSize sz = m_window->swapChainImageSize();
+    QSize sz = m_renderSize;
 
     // Output image (8-bit for display)
     if (!m_storageImage) {
@@ -3119,7 +3137,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     const bool openingWalk = !m_totalFrames && m_needsImageTransition && !m_capturePending && !m_captureFrames &&
         m_restore && m_restore->walking && !m_restore->flying && !m_restore->cartesian &&
         m_ground && m_land && m_land->regions && m_land->vegetated();
-    QSize sz = m_window->swapChainImageSize();
+    QSize sz = m_renderSize;
 
     if (m_needsImageTransition) {
         // Output image transition
@@ -3626,14 +3644,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     begin.renderPass = m_window->defaultRenderPass();
     begin.framebuffer = m_window->currentFramebuffer();
-    begin.renderArea.extent = {pc.width, pc.height};
+    const auto display = m_window->swapChainImageSize();
+    begin.renderArea.extent = {uint32_t(display.width()), uint32_t(display.height())};
     begin.clearValueCount = 2;
     begin.pClearValues = clear;
     m_devFuncs->vkCmdBeginRenderPass(cmdBuf, &begin, VK_SUBPASS_CONTENTS_INLINE);
     presentImage(cmdBuf, begin.renderArea);
     if (m_frameLog) mark(cmdBuf, "present");
     if (m_statsPlate) {
-        drawStats(cmdBuf, pc.width, pc.height);
+        drawStats(cmdBuf, begin.renderArea.extent.width, begin.renderArea.extent.height);
         if (m_frameLog) mark(cmdBuf, "plate");
     }
     m_devFuncs->vkCmdEndRenderPass(cmdBuf);
@@ -4245,8 +4264,8 @@ void RayRenderer::transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
 
 bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
     VkDevice dev = m_window->device();
-    uint32_t width = m_window->swapChainImageSize().width();
-    uint32_t height = m_window->swapChainImageSize().height();
+    uint32_t width = m_renderSize.width();
+    uint32_t height = m_renderSize.height();
 
     // Wait for any in-flight rendering to complete
     m_devFuncs->vkDeviceWaitIdle(dev);
@@ -4523,7 +4542,25 @@ bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
     // to fast lossless compression. Leave other codecs and exports alone.
     const auto format = QFileInfo(filename).suffix().toLatin1();
     const int quality = fastPng && format.toLower() == "png" ? 89 : -1;
-    return file.open(QIODevice::WriteOnly) && image.save(&file, format, quality) && file.commit();
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (format.toLower() != "png") return image.save(&file, format, quality) && file.commit();
+    QJsonObject info{{"pixels", view_resolution::pair(image.size())}, {"scale", displayScale()},
+                     {"frame", qint64(m_totalFrames)}, {"rayVersion", QCoreApplication::applicationVersion()}};
+    if (m_recordedPlace) info["address"] = image.text("Place");
+    if (m_outdated) info["outdated"] = true;
+    if (m_submitted && m_submitted->frame == m_totalFrames) {
+        const auto& v = *m_submitted;
+        info["focalLengthMm"] = 24. / v.camera.filmScale;
+        info["exposureStops"] = v.exposure;
+        info["aperture"] = v.aperture;
+        info["focusDistance"] = v.focus;
+        if (!m_recordedPlace) {
+            const auto xyz = [](QVector3D p) { return QJsonArray{p.x(),p.y(),p.z()}; };
+            info["position"] = xyz(v.camera.position());
+            info["forward"] = xyz(v.camera.forward());
+        }
+    }
+    return screenshot::write(file, image, quality, info) && file.commit();
 }
 
 // RayWindow implementation

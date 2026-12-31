@@ -8,8 +8,12 @@ inline QJsonArray pair(QSize size) { return {size.width(), size.height()}; }
 
 inline QSize requested(QSize pixels, const QJsonArray& args) {
     const int width = args[1].toInt();
-    return {width, args.size() == 3 ? args[2].toInt() :
+    return {width, args.size() >= 3 ? args[2].toInt() :
         std::max(1, qRound(double(width) * pixels.height() / pixels.width()))};
+}
+
+inline QSize renderSize(QSize display, double scale) {
+    return display.isEmpty() ? QSize{} : (display / scale).expandedTo(QSize(1, 1));
 }
 
 inline bool supported(QSize size, unsigned limit) {

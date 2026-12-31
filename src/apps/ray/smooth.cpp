@@ -11,7 +11,7 @@ struct RayRenderer::SmoothPass {
     RayRenderer& r;
     QVulkanDeviceFunctions* vk = r.m_devFuncs;
     const VkDevice device = r.m_window->device();
-    const QSize size = r.m_window->swapChainImageSize();
+    const QSize size = r.renderSize();
     VkImage image[2]{};
     VkDeviceMemory memory[2]{};
     VkImageView view[2]{};
@@ -233,7 +233,7 @@ RayCamera RayRenderer::shiftView() {
         for (uint32_t i = m_shift % 64 + 1; i; i /= base) f /= base, x += f * (i % base);
         return float(x < .5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)) * .75f;
     };
-    const float pixel = view.filmScale / float(m_window->swapChainImageSize().height());
+    const float pixel = view.filmScale / float(renderSize().height());
     const float left = pixel * part(2), down = pixel * part(3);
     m_camera.nudge(left, down);
     return view;

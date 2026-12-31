@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QLayout>
 #include "view_resolution.h"
+#include "ray_settings.h"
 #include <QVulkanFunctions>
 #include <QWidget>
 #include <utility>
@@ -145,12 +146,14 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             if (!renderer)
                 return false;
             if (args[0] == "resolution") {
-                const QSize pixels = window.swapChainImageSize();
+                const QSize pixels = renderer->renderSize();
                 if (pixels.isEmpty()) {
                     session.remark = "Wait for the first rendered frame.";
                     return false;
                 }
-                QJsonObject reply{{"pixels", view_resolution::pair(pixels)}};
+                QJsonObject reply{{"pixels", view_resolution::pair(pixels)},
+                                  {"displayPixels", view_resolution::pair(window.swapChainImageSize())},
+                                  {"scale", renderer->displayScale()}};
                 if (args.size() == 1) {
                     reply["alignedSizes"] = view_resolution::choices(pixels);
                 } else {
@@ -160,15 +163,21 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
                     }
                     const QSize size = view_resolution::requested(pixels, args);
                     const auto& limits = window.physicalDeviceProperties()->limits;
-                    if (!view_resolution::supported(size, limits.maxImageDimension2D)) {
+                    const double scale = args.at(3).toDouble(1.);
+                    const QSize display = size * scale;
+                    if (!view_resolution::supported(size, limits.maxImageDimension2D) ||
+                        !view_resolution::supported(display, limits.maxImageDimension2D)) {
                         session.remark = "Choose a smaller resolution within the device image limits.";
                         return false;
                     }
                     if (viewHost->isMaximized() || viewHost->isFullScreen())
                         viewHost->showNormal();
-                    const QSize logical = (size / window.devicePixelRatio()).expandedTo(QSize(1, 1));
+                    renderer->requestScale(scale);
+                    const QSize logical = (display / window.devicePixelRatio()).expandedTo(QSize(1, 1));
                     viewHost->resize(logical);
                     reply["requestedPixels"] = view_resolution::pair(size);
+                    reply["requestedDisplayPixels"] = view_resolution::pair(display);
+                    reply["requestedScale"] = scale;
                 }
                 session.remark = QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact));
                 return true;
@@ -363,9 +372,20 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             if (args[0] == "pause-tracks" || args[0] == "restart-tracks")
                 return renderer->controlTracks(args[0] == "restart-tracks");
             if (args[0] == "screenshot") {
-                const auto file = QDateTime::currentDateTime().toString("'raytrace_'yyyyMMdd_hhmmss_zzz'.png'");
-                if (!renderer->saveScreenshot(file)) return false;
-                qInfo() << "Saved screenshot" << QFileInfo(file).absoluteFilePath();
+                const QDir dir(ray_settings::screenshotDirectory());
+                if (!dir.isAbsolute() || !dir.mkpath(".")) {
+                    session.remark = "Cannot open screenshot directory. Use an absolute, writable path.";
+                    return false;
+                }
+                const auto stem = QDateTime::currentDateTime().toString("'raytrace_'yyyyMMdd_hhmmss_zzz");
+                auto file = dir.filePath(stem + ".png");
+                for (int i = 1; QFileInfo::exists(file); ++i)
+                    file = dir.filePath(stem + "_" + QString::number(i) + ".png");
+                if (!renderer->saveScreenshot(file)) {
+                    session.remark = "Could not save " + file;
+                    return false;
+                }
+                session.remark = "Saved screenshot " + file;
                 return true;
             }
             if (renderer->hasPhysics() && args[0] != "target")

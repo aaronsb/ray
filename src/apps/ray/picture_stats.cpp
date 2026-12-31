@@ -9,6 +9,7 @@
 #include "standpoint.h"
 #include "show.h"
 #include "sonus/sonus.h"
+#include <QCoreApplication>
 #include <QTimer>
 #include <QJsonDocument>
 #include <QVulkanFunctions>
@@ -86,7 +87,7 @@ bool RayRenderer::windscreenSupported() const {
 }
 
 RayRenderer::CameraSample RayRenderer::view() const {
-    return {m_camera, m_window->swapChainImageSize(), m_totalFrames, m_trackTime,
+    return {m_camera, renderSize(), m_totalFrames, m_trackTime,
             m_render.aperture, m_render.focusDistance, m_exposure, !trackClockRuns(), m_eyeAdapts, m_centered,
             m_walking, m_flying, travelling(), m_land && m_land->cartesian, static_cast<RayWindow*>(m_window)->looking(), m_spectrum,
             {m_opticsProfile, m_wetLens}, opticsSupported(),
@@ -313,6 +314,9 @@ QJsonObject RayRenderer::describeView(const CameraSample& v, bool rendered, bool
         {"horizontalFovDeg",fov(film*size.width()/std::max(1,size.height()))}, {"focalLengthMm",24./film},
         {"aperture",v.aperture}, {"focusDistance",v.focus}, {"exposureStops",v.exposure},
         {"navigation",v.journey ? "journey" : v.walking ? (v.flying ? "flight" : "walk") : "camera"}};
+    result["displayPixels"] = QJsonArray{m_window->swapChainImageSize().width(), m_window->swapChainImageSize().height()};
+    result["scale"] = displayScale();
+    result["rayVersion"] = QCoreApplication::applicationVersion();
     result["sceneSerial"] = m_sceneSerial;
     if (v.windTime) result["windTimeSeconds"] = *v.windTime;
     if (v.opticalPieces)

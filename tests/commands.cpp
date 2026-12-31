@@ -499,11 +499,16 @@ int main(int argc, char** argv) {
           typedAs("resolution 1280 800", {"resolution",1280,800}));
     CHECK(!refusal({"resolution",0}).isEmpty() && !refusal({"resolution",1280,-1}).isEmpty() &&
           !refusal({"resolution",1280.5}).isEmpty() && !refusal({"resolution",8193}).isEmpty() &&
-          !refusal({"resolution",1280,800,1}).isEmpty());
+          !refusal({"resolution",1280,800,.5}).isEmpty() && !refusal({"resolution",1280,800,9}).isEmpty());
     CHECK(view_resolution::requested({1600,1000},{"resolution",1280}) == QSize(1280,800));
     CHECK(view_resolution::requested({1600,1000},{"resolution",1281,801}) == QSize(1281,801));
     CHECK(!view_resolution::supported(view_resolution::requested({100,200},{"resolution",8192}),16384));
     CHECK(!view_resolution::supported({4096,2160},2048));
+    CHECK(typedAs("resolution 1280 1024 1.5", {"resolution",1280,1024,1.5}) &&
+          typedAs("resolution 1280 1024 2x", {"resolution",1280,1024,2}));
+    CHECK(view_resolution::requested({1600,900},{"resolution",1280,1024,2}) == QSize(1280,1024));
+    CHECK(view_resolution::renderSize({1920,1536},1.5) == QSize(1280,1024));
+    CHECK(view_resolution::renderSize({1,1},2) == QSize(1,1));
     const auto aligned = view_resolution::choices({1600,1000});
     CHECK(aligned.contains(QJsonArray({1280,800})));
     for (const auto option : aligned)
