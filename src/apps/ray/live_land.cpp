@@ -666,6 +666,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
                     for (int a = 0; a < 3; ++a) half[b] += m[3 * i + a] * full[3 * a + b];
                 for (int j = i; j < 3; ++j, ++k) p.cov[k] = half[0] * m[3 * j] + half[1] * m[3 * j + 1] + half[2] * m[3 * j + 2];
             }
+            p.spectrum = r.m_meshRanges[models[tree.model]].spectrum;
             p.area = double(g.area) * tree.scale * tree.scale;
             for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
             if (compact) {

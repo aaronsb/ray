@@ -138,8 +138,11 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
         const auto up = QVector3D(ground.origin[0]+hit.point[0],ground.origin[1]+hit.point[1],
                                   ground.origin[2]+hit.point[2]).normalized();
         const auto e = point(i+step,j)-point(i,j), f = point(i,j+step)-point(i,j);
+        double bands[2]{}, measured = 0;
         const auto put = [&](uint32_t material, double area, double mean, double vertical, double lateral) {
             SplatLevels::Piece p;
+            if (measured > 0)
+                p.spectrum = uint8_t(std::lround(bands[0]/measured) | (std::lround(bands[1]/measured)<<3));
             p.at = at + up*float(mean);
             p.area = area * (single ? 1. : multiplicity);
             for (int a=0,k=0; a<3; ++a) for (int b=a; b<3; ++b,++k) {
@@ -159,6 +162,9 @@ uint32_t reduce(const RegionCache::Survey& plots, const parametric::Planet::Grou
             const double scale = root.scale, square = scale*scale;
             const double weight = crown.area*square;
             area += weight;
+            measured += weight;
+            bands[0] += weight*(crown.spectrum & 7);
+            bands[1] += weight*(crown.spectrum >> 3);
             // Keep the same one draw per accepted root, including on
             // single-root pages. Later placements depend on this sequence.
             const double draw = rng.uniform()*area;

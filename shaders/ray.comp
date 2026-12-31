@@ -2429,6 +2429,7 @@ void sampleLight(uint i) {
     bool levels = thisPass == 25u, living = thisPass >= 17u && !levels, averaging = thisPass == 18u;
     vec3 p, n;
     PlacedLevel placed;
+    uint sourceIndex = 0u;
     float crownTag = 0.;
     bool beyondMaps = false; // too far for a map of shadows
     vec3 merging = vec3(1.);
@@ -2437,7 +2438,7 @@ void sampleLight(uint i) {
         Run r = run[i/64u];
         merged = (r.count >> 8) & 65535u;
         float displayShare = 1. - float(r.count >> 24) / 255.;
-        uint sourceIndex = r.first+i%64u;
+        sourceIndex = r.first+i%64u;
         if (i%64u >= (r.count & 255u) || !placeLevel(sourceIndex,r.instance,r.margin,false,displayShare,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
@@ -2585,6 +2586,17 @@ void sampleLight(uint i) {
         else if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
+        // Preserve the sheet, cloud and unprofiled encodings. A profiled
+        // draw uses half bits 0x4000..0x4fff for two 3-bit gains and a
+        // stable 6-bit phase. Never seed from frame or submission order.
+        LevelSplat source = levelSplat[sourceIndex];
+        float code = source.spread < 0. ? floor(-source.spread) :
+                     (source.spread > 2. && source.spread < 2.5 ? (source.spread-2.)*128. : 0.);
+        if (code > 0. && !placed.sheet) {
+            uvec3 key = floatBitsToUint(vec3(source.at[0],source.at[1],source.at[2]));
+            uint seed = pcgHash(key.x ^ pcgHash(key.y ^ pcgHash(key.z))) & 63u;
+            crownTag = unpackHalf2x16(0x4000u | (uint(code)<<6) | seed).x;
+        }
         storeLevel(slot,placed,rgb,placed.sheet ? -.25 : crownTag);
         return;
     }

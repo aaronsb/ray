@@ -162,7 +162,11 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
     s.sheet = a.spread > 2.5;
-    s.spread = min(1.,a.spread);
+    // Optional optical profile in the same 56-byte record. For ordinary
+    // meshes the negative integer part carries the two band gains, the
+    // fraction is half the original facing spread. Crown records have
+    // unit spread and use the unused interval between 2 and 2.5.
+    s.spread = a.spread < 0. ? 2.*fract(-a.spread) : min(1.,a.spread);
     // Trees of a tile face any way. In place of a direction they tell where in
     // the forest they are, see forest_density.h.
     s.crown = a.spread > 1. ? vec3(a.normal & 1023u,(a.normal >> 10 & 2047u),a.normal >> 21)*vec3(1./16.,1./128.,1./64.)-vec3(0.,8.,0.) : vec3(0.);

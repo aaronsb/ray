@@ -37,7 +37,7 @@ int main() {
     for (int i=0; i<64; ++i)
         for (int k=0; k<6; ++k)
             plots[i].push_back({0,0,16.*(i%8)+1+2*k,16.*(i/8)+2+k,1,0,0});
-    struct Crown { double area, x[3], xx[3]; };
+    struct Crown { double area, x[3], xx[3]; uint8_t spectrum = 0; };
     using Leaf = SplatLevels::Splat;
     std::vector<Crown> crowns{{3.,{0,4,0},{1,1,1}}};
     std::array<std::array<std::vector<Leaf>,2>,1> sketches{};
@@ -59,6 +59,7 @@ int main() {
         const bool grouped = bed.tile.level > 2;
         forest_density::crowns(page, ground, {0,1,0}, grouped, surveyed);
         for (const auto& level : page.levels) {
+            if (crowns[0].spectrum && page.splats[level.first].spread != 2.f+42.f/128.f) return false;
             double area = 0;
             for (uint32_t i = 0; i < level.count; ++i) area += page.splats[level.first+i].area;
             const double plotsAcross = bed.tile.size()/16;
@@ -69,6 +70,8 @@ int main() {
         return !page.levels.empty();
     };
     if (!checkArea(true) || !checkArea(false)) return 20;
+    crowns[0].spectrum = 42;
+    if (reduce(0)!=32*32*6 || pieces.at(7).front().spectrum!=42 || !checkArea(true)) return 24;
     const auto original = pieces.at(7);
     std::set<std::pair<int,int>> locations;
     std::array<int,1024> counts{};

@@ -36,7 +36,7 @@ struct RayRenderer::WorldTree {
     static constexpr QVector3D above{1e-4f, 1, 0};
     struct Placed { uint32_t mesh; parametric::Transform at; bool low = false; };
     std::vector<Placed> standing() const;
-    struct Crown { double area = 0, x[3]{}, xx[3]{}; };
+    struct Crown { double area = 0, x[3]{}, xx[3]{}; uint8_t spectrum = 0; };
     std::vector<Crown> crowns;                       // of each mesh
     std::vector<std::vector<SplatLevels::Splat>> plants;
     std::vector<std::array<std::vector<SplatLevels::Splat>, 2>> sketches; // about 10 Gaussians, and about 4

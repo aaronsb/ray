@@ -2,6 +2,7 @@
 layout(location=0) in vec2 uv;
 layout(location=4) in vec4 pattern;
 layout(location=5) flat in float ordered;
+layout(location=6) in float volumeZ;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
 layout(location=3) flat in vec3 lean;
@@ -23,6 +24,14 @@ float sheetBand(vec2 at) {
     f = f*f*(3.-2.*f);
     vec2 row = mix(h.xz,h.yw,f.x);
     return mix(row.x,row.y,f.y);
+}
+
+// Two independently filtered bands in a volume. All taps are stable
+// under camera motion. A shape supplies contrast, never a coverage mask.
+float volumeBand(vec3 p) {
+    float z = floor(p.z), t = p.z-z;
+    vec2 q = p.xy+z*vec2(73.,157.);
+    return mix(sheetBand(q),sheetBand(q+vec2(73.,157.)),t*t*(3.-2.*t));
 }
 
 void main() {
@@ -56,6 +65,14 @@ void main() {
         if (sheetSample.z < 1.7)
             change += .28*(1.-smoothstep(.09,1.7,sheetSample.z))*sheetBand(1.04*mat2(.6,.8,-.8,.6)*sheetSample.xy+vec2(.27,.68));
         tint *= 1.+change;
+    }
+    if (surface.y == -2.125 && (pattern.z > 0. || pattern.w > 0.)) {
+        vec3 q = vec3(pattern.xy,volumeZ);
+        float contrast = 0.;
+        if (pattern.z > 0.) contrast += pattern.z*volumeBand(1.8*q);
+        if (pattern.w > 0.) contrast += pattern.w*volumeBand(3.8*q.zxy+vec3(.3,.6,.2));
+        // Limit isolated bright tips during motion.
+        light *= 1.+clamp(.87*contrast,-.55,.55);
     }
     if (ordered > 0.) {
         // A single centred 4x4 Bayer pattern across all overlapping

@@ -143,6 +143,36 @@ The first visible land surface gains shading detail as the footprint grows
 past 2 m. Sea and nearby detail keep their own material. These bands
 cannot recover coastline shape or regional geology missing from the source.
 
+### Shape detail from providers
+
+Set `RAY_SHAPE_DETAIL=1` in the launch environment. Ray advertises
+`planet scatter-spectrum-v1` and reads one optional OBJ line per mesh.
+
+```obj
+# ray-spectrum-v1 5 3
+```
+
+Supply broad and fine codes in 0–7. For each band quantize the RMS
+amplitude of the area distribution left after subtracting a Gaussian
+with matching moments, using round(14 × √RMS), capped at seven.
+The reference provider samples harmonics 3–5 and 8, 10 and 12 over
+eight standard deviations on the local axes. Missing, duplicate,
+malformed or zero hints leave the usual draw path in place.
+
+Ray mixes codes by source area during reduction. The shader
+filters two bands of volume noise with the footprint and uses a phase
+from the local splat centre. It only adjusts light on merged instances
+and profiled survey splats. Low cover sheets, clouds, silhouettes,
+shadow coverage and resolved mesh faces keep their existing paths.
+For profiled ordinary splats the facing spread shares its storage with
+the two codes and loses a few bits of precision. No extra draw records
+are allocated. Set `RAY_LOG_LAND=1` to list accepted mesh codes.
+
+The profile describes contrast statistics, not detailed geometry.
+Regrouping splats can change phase. A regular feature like a window
+frame still needs an explicit representation. Leave the Bayer and
+seeded crown controls off for an isolated comparison.
+
 ## Sky and clouds
 
 [![The edge of the planet from 180 km, with rows of small clouds below and an even gray cover toward the horizon](media/planet-orbit.png)](media/planet-orbit.png)

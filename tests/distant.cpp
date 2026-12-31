@@ -1531,7 +1531,7 @@ int main(int count, char** argument) {
         // What `ray --forms` says is what the loader reads.
         std::set<std::string> listed, materialFields, windFields, seaWindFields, directionalFields, solidFields;
         bool bareTerrain = false, coverZero = false, fullSea = false, seaRadius = false, iceRadius = false, thermalForm = false, gasForm = false, radiusForm = false;
-        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, epochSheet = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterStream = false, detailStream = false, solidStream = false;
+        bool sheetBand = false, sheetDetail = false, sheetProfile = false, sheetShear = false, sheetFlow = false, spectra = false, rotation = false, epochSheet = false, sphereFrame = false, scatterPrototypes = false, scatterPieces = false, scatterSpectrum = false, scatterStream = false, detailStream = false, solidStream = false;
         bool veilForm = false, sheetDepth16 = false, sheetTaper = false;
         for (const std::string line : parametric::sceneForms) {
             if (line == "spectral-profile emission-wavelength-nm") {
@@ -1640,6 +1640,7 @@ int main(int count, char** argument) {
                 }
                 if (name == "planet" && (part == "fragment-v1" || part == "fragment-fines")) part = "fragments";
                 if (name == "planet" && part == "scatter-prototypes") scatterPrototypes = true;
+                if (name == "planet" && part == "scatter-spectrum-v1") scatterSpectrum = true;
                 if (name == "planet" && part == "scatter-pieces-v1") scatterPieces = true;
                 if (name == "planet" && part == "scatter-stream") scatterStream = true;
                 if (name == "planet" && part == "scatter-detail-v1") detailStream = true;
@@ -1648,7 +1649,7 @@ int main(int count, char** argument) {
                 // Their readers are exercised in scatter and optical_pieces.
                 if (name == "planet" && (part == "scatter-v1" || part == "scatter-sample" || part == "scatter-layered" ||
                                          part == "scatter-meadow" || part == "scatter-prototypes" || part == "scatter-stream" ||
-                                         part == "scatter-detail-v1" || part == "scatter-solid-stream" || part == "scatter-pieces-v1")) part = "scatter";
+                                         part == "scatter-detail-v1" || part == "scatter-solid-stream" || part == "scatter-pieces-v1" || part == "scatter-spectrum-v1")) part = "scatter";
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;
@@ -1697,6 +1698,7 @@ int main(int count, char** argument) {
         check(veilForm,"ray --forms advertises distant veil",0);
         check(rotation && epochSheet, "distant focus and optical preview",0);
         check(sphereFrame, "distant sphere preview",0);
+        check(scatterSpectrum, "ray --forms advertises optional shape detail", 0);
         check(scatterPieces, "ray --forms advertises optional OBJ piece groups", 0);
         check(solidStream, "ray --forms advertises solid scatter support", 0);
         check(scatterStream, "ray --forms advertises incremental scatter regions", 0);

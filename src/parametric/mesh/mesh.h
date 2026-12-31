@@ -64,6 +64,7 @@ public:
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;
     std::vector<OpticalPiece> opticalPieces;
+    uint8_t spectrum = 0; // optional coarse and fine RMS codes, three bits each
 
     // Compute bounds
     void computeBounds(Vec3& outMin, Vec3& outMax) const {
@@ -334,6 +335,7 @@ public:
         // Hints may precede their faces. Bound storage independently of
         // the declared indices and validate the complete set after reading.
         const char* badHint = nullptr;
+        bool seenSpectrum = false;
         std::string line;
         while (std::getline(file, line)) {
             std::istringstream iss(line);
@@ -341,7 +343,7 @@ public:
             iss >> prefix;
 
             if (prefix == "#") {
-                if (badHint || !(iss >> prefix) || prefix != "ray-piece-v1") continue;
+                if (!(iss >> prefix)) continue;
                 auto number = [&](uint32_t& out) {
                     std::string word;
                     if (!(iss >> word)) return false;
@@ -349,6 +351,14 @@ public:
                     const auto result = std::from_chars(word.data(), end, out);
                     return result.ec == std::errc{} && result.ptr == end;
                 };
+                if (prefix == "ray-spectrum-v1") {
+                    uint32_t broad, fine;
+                    mesh.spectrum = !seenSpectrum && number(broad) && number(fine) &&
+                        broad < 8 && fine < 8 && !(iss >> prefix) ? uint8_t(broad | (fine << 3)) : 0;
+                    seenSpectrum = true;
+                    continue;
+                }
+                if (badHint || prefix != "ray-piece-v1") continue;
                 OpticalPiece hint{};
                 const auto& hints = mesh.opticalPieces;
                 if (!number(hint.first) || !number(hint.count) || !hint.count || (iss >> prefix))

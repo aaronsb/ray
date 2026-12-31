@@ -36,6 +36,11 @@ struct SplatLevels {
         uint32_t below = 0; // first splat three levels finer times 128, plus how many
     };
     static_assert(sizeof(Splat) == 56);
+    // Only profiled samples pay the small precision loss in facing.
+    // Keep the storage stride, hierarchy offsets and area exact.
+    static float encodeSpread(float spread, uint8_t spectrum) {
+        return spectrum ? -(float(spectrum) + .5f*spread) : spread;
+    }
     struct Level {
         uint32_t first, count;
         float sigma; // typical width, for choosing by size on screen
@@ -48,6 +53,7 @@ struct SplatLevels {
     struct Piece {
         QVector3D at;
         bool sheet = false; // terrain-following optical layer, not individual upright pieces
+        uint8_t spectrum = 0;
         double area = 0;
         std::array<double, 6> cov{}, facing{}; // facing sums area * n nT
     };
@@ -73,15 +79,21 @@ struct SplatLevels {
     // twice rather than allocating a second array proportional to its size.
     template <class Read> static Piece moments(size_t n, Read read) {
         Piece out;
-        double x[3]{};
+        double x[3]{}, bands[2]{};
         for (size_t i = 0; i < n; ++i) {
             const auto& p = read(i);
             out.sheet = i == 0 ? p.sheet : out.sheet && p.sheet;
             out.area += p.area;
+            if (p.spectrum) {
+                bands[0] += p.area * (p.spectrum & 7);
+                bands[1] += p.area * (p.spectrum >> 3);
+            }
             for (int j = 0; j < 3; ++j) x[j] += p.area * p.at[j];
             for (int k = 0; k < 6; ++k) out.facing[k] += p.facing[k];
         }
         if (!(out.area > 0)) return {};
+        if (bands[0] || bands[1])
+            out.spectrum = uint8_t(std::lround(bands[0]/out.area) | (std::lround(bands[1]/out.area) << 3));
         out.at = QVector3D(float(x[0] / out.area), float(x[1] / out.area), float(x[2] / out.area));
         for (size_t i = 0; i < n; ++i) {
             const auto& p = read(i);
@@ -262,6 +274,7 @@ struct SplatLevels {
         for (int i = 0; i < 24; ++i) n = apply(n).normalized();
         const float strongest = QVector3D::dotProduct(n, apply(n));
         s.spread = p.sheet ? 3.f : std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
+        if (p.spectrum && !p.sheet) s.spread = encodeSpread(s.spread, p.spectrum);
         s.normal = packNormal(n);
         return s;
     }

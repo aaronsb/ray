@@ -9,6 +9,7 @@ layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
 layout(location=5) flat out float ordered;
+layout(location=6) out float volumeZ;
 layout(location=4) out vec4 pattern; // local coordinates and filtered band weights or sheet footprint
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
@@ -35,6 +36,7 @@ vec3 radiance(uint id, vec3 dir) {
 
 void main() {
     ordered = 0.;
+    volumeZ = 0.;
     pattern = vec4(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
@@ -80,7 +82,23 @@ void main() {
     // A low sheet follows the slope across its entire footprint. Compare
     // each fragment at the corresponding depth as for broad cloud layers.
     float kind = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y : 0.;
+    bool profiled = kind >= 2. && kind < 32.;
     bool crown = kind > 0. && kind < .25;
+    if (profiled && size.y > .8) {
+        // Reconstruct the conditional offset in scene space. The ellipse
+        // basis can rotate or flip without dragging a screen pattern.
+        vec3 cx = cov*f.dx, cy = cov*f.dy;
+        float inv = inversesqrt(max(1.e-8,(a.x+a.w+b.y)/3.))/max(1.e-6,xx*yy-xy*xy);
+        vec3 u = (yy*cx-xy*cy)*inv, v = (xx*cy-xy*cx)*inv;
+        uint bits = levelDraw[id].rgb.y >> 16;
+        vec3 phase = fract(float(bits & 63u)*vec3(.7548777,.5698403,.438579))*64.;
+        vec3 q = phase + u*offset.x + v*offset.y;
+        float footprint = sqrt(dot(u,u)+dot(v,v));
+        vec2 gain = vec2((bits>>6)&7u,(bits>>9)&7u)/7.;
+        vec2 filterGain = 1.-smoothstep(vec2(.36,.16),vec2(.96,.45),vec2(footprint));
+        pattern = vec4(q.xy,gain*gain*filterGain*smoothstep(.8,2.4,size.y));
+        volumeZ = q.z;
+    }
     // Suppress the pattern before the minor axis becomes subpixel.
     if (crown && view.y.y > 0.) ordered = view.y.y*smoothstep(.8,2.4,size.y);
     if (crown && view.y.x > 0. && size.y > 1.) {
@@ -95,7 +113,7 @@ void main() {
         vec2 bands = 1.-smoothstep(vec2(.33,.15),vec2(.96,.51),vec2(footprint));
         pattern = vec4(basis*offset+phase,view.y.x*smoothstep(1.,3.,size.y)*bands);
     }
-    if (!crown && kind != 0.) {
+    if (!crown && !profiled && kind != 0.) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
@@ -119,7 +137,7 @@ void main() {
         vec2 last = unpackHalf2x16(rgb.y);
         color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
         // Below -1.5 compare depth. Sheets encode -1.75, clouds -3.
-        surface=vec3(levels ? z : min(z,60000.),levels ? (crown ? -2.25 : -2.-last.y) : 0.,view.width);
+        surface=vec3(levels ? z : min(z,60000.),levels ? (profiled ? -2.125 : crown ? -2.25 : -2.-last.y) : 0.,view.width);
         return;
     }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);

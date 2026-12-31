@@ -1989,6 +1989,13 @@ bool RayRenderer::showLevels(bool on) {
         building[mesh] = std::async(std::launch::async, [list = std::move(triangles), &range] {
             SplatLevels built;
             built.build(list, packNormal, range.opticalPieces);
+            // Only merged pieces have lost local detail.
+            if (range.spectrum && !built.levels.empty()) {
+                for (size_t j = built.levels.front().count; j < built.splats.size(); ++j) {
+                    auto& s = built.splats[j];
+                    s.spread = SplatLevels::encodeSpread(s.spread, range.spectrum);
+                }
+            }
             return built;
         });
         auto &asset = assets[mesh];

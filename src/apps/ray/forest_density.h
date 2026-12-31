@@ -88,7 +88,7 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
             s.area *= standOpacity;
         }
         s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + lift + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
-        if (s.spread != 3) s.spread = 2; // retain terrain-following sheets
+        if (s.spread != 3) s.spread = 2 + std::floor(std::max(0.f,-s.spread))/128.f; // retain terrain-following sheets
     }
 }
 }

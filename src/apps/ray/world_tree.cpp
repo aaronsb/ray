@@ -56,6 +56,7 @@ void RayRenderer::WorldTree::learnPlants() {
     for (size_t m = 0; m < crowns.size(); ++m) {
         const auto& range = r.m_meshRanges[m];
         auto& c = crowns[m];
+        c.spectrum = range.spectrum;
         if (copies[m] < 2) continue; // the ground itself
         for (uint32_t i = 0; i < range.triCount; ++i) {
             const auto& t = r.m_meshTriangles[range.triBase + i];

@@ -34,6 +34,17 @@ int main() try {
         }
     };
     preserved(mesh);
+    const auto tagged = load("# ray-spectrum-v1 2 5\n# ray-piece-v1 1 2\n");
+    preserved(tagged);
+    check(tagged.spectrum == 42 && tagged.opticalPieces.size()==1, "independent detail and piece hints");
+    check(!load("# ray-spectrum-v1 1 8\n").spectrum &&
+          !load("# ray-spectrum-v1 -1 3\n").spectrum &&
+          !load("# ray-spectrum-v1 1 2 foo\n").spectrum &&
+          !load("# ray-spectrum-v1 1 2\n# ray-spectrum-v1 2 3\n").spectrum, "invalid hints fall back");
+    for (auto spread : {0.f, .37f, 1.f}) {
+        const float code = -SplatLevels::encodeSpread(spread, 63);
+        check(int(code)==63 && std::abs(2*(code-63)-spread)<.00001f, "facing round trip");
+    }
     // Deform after reading. The two upright triangles now each have area 1.
     for (auto& v : mesh.vertices) v.position.z *= 2;
     auto point = [&](uint32_t i) {
