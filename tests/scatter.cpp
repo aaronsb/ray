@@ -192,14 +192,28 @@ int main() {
         // source, neither loading the file nor sampling terrain contacts it.
         std::ofstream(base + "surface.json") << "opaque";
         const auto stream = [&](QJsonValue name, QJsonValue support = QJsonValue::Undefined,
-                                QJsonValue prototypes = QJsonValue::Undefined) {
+                                QJsonValue prototypes = QJsonValue::Undefined, QJsonValue span = QJsonValue::Undefined) {
             const QJsonObject object{{"version",1}, {"id","region"}, {"instances",QJsonArray{}}, {"smallPolicy","layered"},
                                      {"prototypes",prototypes.isUndefined() ? QJsonValue(declarations) : prototypes},
-                                     {"stream",name}, {"support",support}};
+                                     {"stream",name}, {"support",support}, {"detailSpan",span}};
             std::ofstream(path) << QJsonDocument(object).toJson().toStdString();
             try { readScatter(path); } catch (const std::runtime_error&) { return false; }
             return true;
         };
+        QJsonArray expanded;
+        for (int i=0;i<73;++i) {
+            auto item=prototype;
+            item["model"]="extra"+QString::number(i);
+            expanded.append(item);
+            if (i==63 || i==64 || i==71 || i==72) {
+                CHECK(stream("surface.json",QJsonValue::Undefined,expanded,16)==(i<72));
+                CHECK(stream("surface.json",QJsonValue::Undefined,expanded)==(i<64));
+            }
+        }
+        CHECK(stream("surface.json",QJsonValue::Undefined,declarations,16));
+        for (double badSpan : {0.,4.5,6.,17.})
+            CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,badSpan));
+        CHECK(!stream("surface.json","ground",declarations,8));
         CHECK(!stream(true) && !stream("") && !stream("missing.json") && !stream("../surface.json"));
         CHECK(!stream(QString::fromStdString(base + "surface.json")) && !stream("dir/../surface.json"));
         CHECK(QFile::link(QString::fromStdString(base + "surface.json"), QString::fromStdString(base + "link.json")));

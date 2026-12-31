@@ -667,6 +667,23 @@ With `scatter-solid-stream` a bare scene can also choose `support` set
 to `ground` or `frozen-sea`. The latter requires continuous frozen water.
 Older static scenes and standalone geometry need no worker.
 
+With `scatter-detail-v1`, a layered planted stream can declare
+`"detailSpan":16` alongside `stream`. Supported spans are 4, 8, 12 and
+16 nominal units. Such streams may declare up to 72 shared prototypes.
+This changes neither the instance budget nor the eight-bit index into
+the model list in each reply.
+
+Ray keeps the original page while it requests a replacement with
+`"detail":[left,top,right,bottom]` on the full level-zero request.
+The half-open rectangle follows the camera in four-unit steps. Each
+neighbour uses its own axes. Return the complete page with stable IDs
+and a `detail` object for provider counts. Ray applies the ordinary
+support tests and layered budgets to the combined set. Stale or failed
+replacements leave the resident page intact. A changed digest triggers
+a rebuild of the affected vegetation leaf. Inspect `detailBounds` and
+`detail` in the surface stream report. These describe the worker page.
+Use frame-matched selection diagnostics to check submitted instances.
+
 For streamed low cover alone, the first compact page retains separate
 silhouettes for the light map. Within its horizontal footprint Ray
 keeps individual pages through 300 m and compact pages through 900 m

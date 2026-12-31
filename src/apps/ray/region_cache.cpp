@@ -243,6 +243,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
         request["halo"]=halo;
     }
     if (!coarse) request["facts"]=true;
+    if (!entry.bounds.isEmpty()) request["detail"]=entry.bounds;
     auto reply=worker.request(request);
     if (reply.isEmpty()) {
         // One retry on a different lane for a lost process or transport
@@ -257,6 +258,10 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     }
     if (reply.contains("error")) throw std::runtime_error(reply["error"].toString().toStdString());
     if (reply["home"].toArray()!=address(t)) throw std::runtime_error("Missing or mismatched surface reply");
+    if (!entry.bounds.isEmpty()) {
+        if (!reply["detail"].isObject()) throw std::runtime_error("Missing surface refinement");
+        entry.detail=reply["detail"].toObject();
+    }
     const auto grid=QByteArray::fromBase64(reply["rg8"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
     auto page=std::make_shared<Page>();
     if (grid.size()!=qsizetype(page->rg8.size())) throw std::runtime_error("Invalid surface grid");
@@ -344,7 +349,7 @@ void RegionCache::resume() {
     paused=false;
 }
 
-bool RegionCache::focus(const Tile& tile) {
+bool RegionCache::focus(const Tile& tile,const Planet::Vec& eye,int span) {
     std::lock_guard guard(lock);
     // One sample per page of the 8x8 lattice and its halo. The existing
     // owner mapping folds diagonals across face edges too. A cube vertex
@@ -354,7 +359,65 @@ bool RegionCache::focus(const Tile& tile) {
         int sample;
         landing[index++]=tile.sampleOwner(i,j,sample);
     }
+    // Keep the original page live while its refinement travels through
+    // the worker. Each face uses its own east/south axes across seams.
+    targets.clear();
+    if (span) for (const auto& home : landing) {
+        const auto at=Planet::within(eye,home);
+        const auto start=[span](double p){return 4*int(std::round(p/4))-span/2;};
+        const int x=start(at[0]), z=start(at[1]);
+        if (x>=128 || z>=128 || x+span<=0 || z+span<=0) continue;
+        targets[{home.face,home.x,home.z,0}]={std::max(x,0),std::max(z,0),
+                                             std::min(x+span,128),std::min(z+span,128)};
+    }
     return cache.count({tile.face,tile.x,tile.z,0}) != 0;
+}
+
+std::optional<RegionCache::Tile> RegionCache::nextDetail() const {
+    std::lock_guard guard(lock);
+    if (!paused) for (const auto& [key,box] : targets) {
+        const auto it=cache.find(key);
+        if (it!=cache.end() && !it->second->loading && it->second->bounds!=box && it->second->attempted!=box)
+            return Tile{int(key[0]),0,key[1],key[2]};
+    }
+    return {};
+}
+
+void RegionCache::refine(const Planet& planet,const Tile& tile) {
+    const Key key{tile.face,tile.x,tile.z,0};
+    std::unique_lock guard(lock);
+    const auto target=targets.find(key);
+    auto current=cache.find(key);
+    if (paused || target==targets.end() || current==cache.end() || current->second->loading) return;
+    auto old=current->second;
+    if (old->bounds==target->second || old->attempted==target->second) return;
+    auto entry=std::make_shared<Entry>();
+    entry->bounds=target->second;
+    auto& worker=*workers[(tile.x+3*tile.z)%workers.size()];
+    ++pending;
+    guard.unlock();
+    QString failure;
+    try {
+        resolve(planet,tile,false,worker,*entry);
+    } catch (const std::exception& e) {
+        failure=QString::fromUtf8(e.what()).left(200);
+    }
+    guard.lock();
+    --pending;
+    current=cache.find(key);
+    const auto wanted=targets.find(key);
+    if (paused || current==cache.end() || current->second!=old ||
+        wanted==targets.end() || wanted->second!=entry->bounds) return;
+    if (!entry->page) {
+        old->attempted=entry->bounds;
+        ++failures;
+        error=failure;
+        return;
+    }
+    entry->loading=false;
+    entry->stamp=++stamp;
+    entry->generation=++generated;
+    current->second=std::move(entry);
 }
 
 // Only explicit inspections search the resident L0 pages. Called with the
@@ -519,6 +582,10 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
                 out["selection"]=QJsonObject{{"frame",qint64(selection->frame)},{"home",address(tile)},
                                              {"groups",selected},{"nearest",detail}};
             }
+        }
+        if (!e.bounds.isEmpty()) {
+            out["detailBounds"]=e.bounds;
+            out["detail"]=e.detail;
         }
         out["secondarySupplied"]=e.secondary;
         out["secondaryAccepted"]=e.page->secondaryAccepted;

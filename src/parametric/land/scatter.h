@@ -38,6 +38,7 @@ struct ScatterPatch {
     std::string id;
     std::string stream; // absolute path of the optional opaque resource
     // Explicit support selects a prototype-only palette on bare ground.
+    int detailSpan = 0; // optional bounded refinement in nominal chart units
     bool bareStream = false, frozenStream = false;
     uint32_t supplied = 0, accepted = 0, capacityDropped = 0;
     // A bounded, independently sampled layer of additional small instances.

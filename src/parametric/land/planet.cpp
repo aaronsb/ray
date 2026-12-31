@@ -1622,6 +1622,7 @@ void Planet::placeScatter(const std::shared_ptr<const ScatterPatch>& supplied) {
     else {
         accepted->id = supplied->id;
         accepted->stream = supplied->stream;
+        accepted->detailSpan = supplied->detailSpan;
         accepted->bareStream = supplied->bareStream;
         accepted->frozenStream = supplied->frozenStream;
         accepted->supplied = supplied->supplied;

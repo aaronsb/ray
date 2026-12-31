@@ -57,8 +57,12 @@ std::string streamPath(const std::string& path, const QString& name) {
 }
 
 void readPrototypes(ScatterPatch& patch, const QJsonArray& declarations) {
-    if (!patch.layered || declarations.isEmpty() || declarations.size() > 64)
-        throw std::runtime_error("prototypes requires layered scatter and an array of 1 to 64 models");
+    // Detail streams can add a compact second palette to an already
+    // full page library. This is independent of the instance limits.
+    const int limit = patch.detailSpan ? 72 : 64;
+    if (!patch.layered || declarations.isEmpty() || declarations.size() > limit)
+        throw std::runtime_error("prototypes requires layered scatter and an array of 1 to " +
+                                 std::to_string(limit) + " models");
     const auto& stock = Land::models();
     std::set<std::string> keys;
     for (const auto& m : stock) keys.insert(m.name + std::to_string(m.variant));
@@ -149,12 +153,19 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     const bool custom = object.contains("prototypes");
     const bool streaming = object.contains("stream");
     const bool support = object.contains("support");
-    if (object.size() != 3 + sample + custom + streaming + support || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool detail = object.contains("detailSpan");
+    if (object.size() != 3 + sample + custom + streaming + support + detail || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
     if (instances.size() > maxItems) throw std::runtime_error("more than 32768 instances");
     auto patch = std::make_shared<ScatterPatch>();
     patch->id = idOf(object);
+    if (detail) {
+        const int span = object["detailSpan"].toInt();
+        if (!streaming || !custom || !layered || support || span < 4 || span > 16 || span % 4)
+            throw std::runtime_error("detailSpan requires a planted prototype stream and a multiple of four in [4,16]");
+        patch->detailSpan = span;
+    }
     patch->sampleSmall = sample;
     patch->layered = layered;
     std::set<std::string> ids;

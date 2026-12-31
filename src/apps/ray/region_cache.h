@@ -28,6 +28,8 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
         } facts;
         int secondary=0,limited=0;
         int supplied=0,omitted=0;
+        QJsonArray bounds, attempted;
+        QJsonObject detail;
         bool loading=true;
     };
     std::vector<std::unique_ptr<RegionWorker>> workers;
@@ -40,6 +42,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     bool paused=false;
     uint64_t retries=0;
     std::array<Tile,9> landing{};
+    std::map<Key,QJsonArray> targets;
     // Ground measurements only. No placements or trees in this cache.
     std::map<Key,std::pair<QJsonArray,uint64_t>> measurements;
     QJsonObject nearby(const Tile&,const std::array<double,2>&) const;
@@ -68,6 +71,8 @@ public:
     Survey survey(const Planet&,const Planet::Ground&);
     void cancel();
     void resume();
-    bool focus(const Tile&);
+    bool focus(const Tile&, const Planet::Vec& eye={}, int span=0);
+    std::optional<Tile> nextDetail() const;
+    void refine(const Planet&,const Tile&);
     QJsonObject status(const Tile&,const std::array<double,2>&,bool solid,bool inspect=false,const Selection* selection=nullptr) const;
 };

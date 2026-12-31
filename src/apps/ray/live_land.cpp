@@ -590,7 +590,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     if (regions && t.level > 2) return;
     // Trees up to level 2 are the same on all levels, and stand on this one.
     if (planet && trees && !n.fieldHome)
-        for (const auto& p : planet->plants(*piece,true,&n.missingLeaf,selection ? &n.sourceDigest : nullptr)) {
+        for (const auto& p : planet->plants(*piece,true,&n.missingLeaf,(selection || (regions && planet->scatter()->detailSpan)) ? &n.sourceDigest : nullptr)) {
             const auto axes = Planet::axes(t.face, p);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             auto x = big(axes[0]), up = big(axes[1]), z = big(axes[2]);
@@ -1312,7 +1312,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
             recoverRegion = {};
         // A warm render leaf can outlive its inspection data. Restore one
         // page on demand, at most once per uninterrupted miss at this home.
-        const bool cached = regions->focus(home);
+        const int detail = planet->scatter()->detailSpan;
+        const bool cached = regions->focus(home,eyeWorld,detail);
         if (recoveryHome && (!(*recoveryHome == home) || (cached && planet->surfaceRegion(home))))
             recoveryHome.reset();
         if (!cached && !recoveryHome && !recoverRegion.valid() && (!pending || now % 16 == 0) && planet->streamed(home)) {
@@ -1322,13 +1323,19 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
                 recoverRegion = std::async(std::launch::async,[this,home]{ planet->surfaceRegion(home,true); });
             }
         }
+        if (detail && !recoverRegion.valid())
+            if (auto target=regions->nextDetail())
+                recoverRegion=std::async(std::launch::async,[this,t=*target]{ regions->refine(*planet,t); });
         // A failed placement leaves usable terrain behind. Once a page
         // arrives, rebuild only provisional leaves. Inspection cache eviction
         // alone must never force a warm mesh to be rebuilt.
         for (int k : {Ground, Forest})
             for (const auto* n : shown[k])
-                if (n->missingLeaf && planet->surfaceRegion(n->tile))
-                    retiredRegions += store->retire(n->key, true);
+                if (n->missingLeaf || (detail && k==Forest && !n->tile.level && !n->sourceDigest.empty())) {
+                    const auto page=planet->surfaceRegion(n->tile);
+                    if (page && (n->missingLeaf || n->sourceDigest!=page->digest))
+                        retiredRegions += store->retire(n->key, true);
+                }
     }
     // Bound detailed surface retention even on a host with abundant RAM.
     // Allow turns and short backtracking to reuse fully built leaves.

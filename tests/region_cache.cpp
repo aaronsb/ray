@@ -48,6 +48,7 @@ QJsonObject reply(QJsonObject request) {
             items.push_back({"candidate-"+QByteArray::number(i),i,64.f+i,64});
         }
     }
+    if (request.contains("detail")) items.push_back({"detail",0,64,1});
     QByteArray data,rows;
     QDataStream wire(&data,QIODevice::WriteOnly), facts(&rows,QIODevice::WriteOnly);
     for (auto* stream:{&wire,&facts}) {
@@ -67,6 +68,7 @@ QJsonObject reply(QJsonObject request) {
     if (request["facts"].toBool() && x!=9)
         result["facts"]=QJsonObject{{"version",1},{"revision","test/1"},{"labels",labels},
                                     {"measurements",QJsonArray{"lengthM"}},{"rows",QString::fromLatin1(rows.toBase64())}};
+    if (request.contains("detail")) result["detail"]=QJsonObject{{"supplied",1}};
     return result;
 }
 
@@ -80,12 +82,13 @@ int serve(bool frozen) {
         if (QCoreApplication::arguments().last()=="border") {
             const auto halo=request["halo"].toArray();
             CHECK(halo.size()==36);
-            const Tile seam{0,0,10,0};
+            const auto h=request["home"].toArray();
+            const Tile seam{h[0].toInt(),0,h[1].toInt(),h[2].toInt()};
             int index;
-            const auto owner=seam.sampleOwner(2,-1,index);
+            const auto owner=seam.face==0 ? seam.sampleOwner(2,-1,index) : seam.sampleOwner(8,2,index);
             CHECK(owner.face!=seam.face);
             const auto ground=planetOf(PlanetSpec{}).ground(owner,true);
-            CHECK(halo[3][3]==ground.surfaceSamples()[index].height);
+            CHECK(halo[seam.face==0 ? 3 : 15][3]==ground.surfaceSamples()[index].height);
             CHECK(request["facts"].toBool()!=request["woodyOnly"].toBool());
         } else CHECK(!request.contains("halo"));
         // The east page is fetched coarse first, then detailed from cached cells.
@@ -259,6 +262,30 @@ int main(int argc,char** argv) {
     const auto rooted=planetOf(spec);
     RegionCache borderCache("border");
     CHECK(borderCache.region(rooted,seam,true,true) && borderCache.region(rooted,seam,true,false));
+
+    // The visible page survives the worker exchange. On a rotated seam
+    // both owners refine, with a half window on their respective axes.
+    auto eye=seam.origin();
+    eye[1]=eye[0];
+    CHECK(borderCache.region(rooted,across,true,false));
+    const auto old=borderCache.region(rooted,seam,false,false);
+    CHECK(borderCache.focus(seam,eye,16));
+    for (int i=0;i<2;++i) {
+        const auto target=borderCache.nextDetail();
+        CHECK(target && (*target==seam || *target==across));
+        borderCache.refine(rooted,*target);
+    }
+    CHECK(!borderCache.nextDetail());
+    const auto newer=borderCache.region(rooted,seam,false,false);
+    CHECK(old && newer && old->digest!=newer->digest);
+    const auto window=borderCache.status(seam,{64,1},false)["detailBounds"].toArray();
+    const auto other=borderCache.status(across,{127,64},false)["detailBounds"].toArray();
+    CHECK(window.size()==4 && window[1]==0 && window[3]==8 && window[2].toInt()-window[0].toInt()==16);
+    CHECK(other.size()==4 && other[0]==120 && other[2]==128 && other[3].toInt()-other[1].toInt()==16);
+    CHECK(borderCache.focus(seam,eye,16) && !borderCache.nextDetail());
+    CHECK(borderCache.focus(seam,seam.origin(),16) && borderCache.nextDetail());
+    borderCache.refine(rooted,seam);
+    CHECK(!borderCache.nextDetail());
 
     auto frozen=std::make_shared<ScatterPatch>(*patch);
     frozen->frozenStream=true;

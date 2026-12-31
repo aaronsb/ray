@@ -59,7 +59,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
-        std::string sourceDigest;         // only for optional L0 selection diagnostics
+        std::string sourceDigest;         // L0 refinement and selection diagnostics
         uint32_t trees = 0, sketched = 0, fieldPieces = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
         SplatLevels splats;
