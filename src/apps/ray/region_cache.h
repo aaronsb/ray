@@ -30,7 +30,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
         int secondary=0,limited=0;
         int supplied=0,omitted=0;
         QJsonArray bounds, attempted;
-        QJsonObject detail;
+        QJsonObject detail, audit;
         bool loading=true;
     };
     std::vector<std::unique_ptr<RegionWorker>> workers;
@@ -41,6 +41,8 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     QString error;
     uint64_t surveyed = 0, surveyFailures = 0;
     bool paused=false;
+    int secondaryLimit=Page::secondaryCapacity;
+    bool auditDetail=false;
     uint64_t retries=0;
     std::array<Tile,9> landing{};
     std::map<Key,QJsonArray> targets;

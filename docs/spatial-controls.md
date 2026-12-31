@@ -261,6 +261,29 @@ to choose a crop. Occlusion, wind and the footprint of the actual
 geometry can change the visible pixels. Check a matched image pair for
 visibility and cast shade. This diagnostic adds no GPU readback.
 
+### Replay a focused placement request
+
+Set `RAY_SURFACE_SELECTION=2` and issue `whereami` on a refined streamed
+page. Save the scene's worker resource while the scene is open. The
+additional `terrain.surfaceStream.audit` object is omitted from passive
+camera logs. Replay its `request` against the same resource and worker.
+Match the home address, `models` table and `recordsSha256` (SHA-256 of
+the decoded record buffer, including its count) before joining by index.
+
+Each character of `decisions` corresponds to a worker record. A means
+accepted, W means unsupported ground or water, C means an authored
+clearing and B means the placement budget. The worker may have already
+omitted other candidates. For a matching displayed page, `draw` and
+`frame` report submissions in that same order. A dash marks a rejected
+record. Lowercase m, s, b and n mean mesh, splats, both and neither.
+Uppercase also marks membership in the ray tree. Compare the frame to
+`lastRecordedFrame`. Missing draw data means the match is unavailable.
+
+For a controlled comparison set `RAY_SURFACE_SECONDARY_LIMIT` before
+launch. Values from 0 to 4920 cap secondary placements per streamed
+leaf. Invalid values keep the default 4920. Primary slots and the
+worker request stay unchanged.
+
 ## Navigation overlay and movie capture
 
 `overlay navigation on` shows the address or local XYZ, navigation mode,

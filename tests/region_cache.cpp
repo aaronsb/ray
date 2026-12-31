@@ -260,7 +260,9 @@ int main(int argc,char** argv) {
     border->bareStream=false;
     spec.scatter=border;
     const auto rooted=planetOf(spec);
+    qputenv("RAY_SURFACE_SELECTION","2");
     RegionCache borderCache("border");
+    qunsetenv("RAY_SURFACE_SELECTION");
     CHECK(borderCache.region(rooted,seam,true,true) && borderCache.region(rooted,seam,true,false));
 
     // The visible page survives the worker exchange. On a rotated seam
@@ -282,6 +284,23 @@ int main(int argc,char** argv) {
     const auto other=borderCache.status(across,{127,64},false)["detailBounds"].toArray();
     CHECK(window.size()==4 && window[1]==0 && window[3]==8 && window[2].toInt()-window[0].toInt()==16);
     CHECK(other.size()==4 && other[0]==120 && other[2]==128 && other[3].toInt()-other[1].toInt()==16);
+    {
+        RegionCache::Selection picked{seam,42,newer->digest,{}};
+        for (const auto& root:newer->resolved) picked.rows.push_back({true,root.z==1});
+        CHECK(!borderCache.status(seam,{64,1},false,false,&picked).contains("audit"));
+        auto audit=[&] {return borderCache.status(seam,{64,1},false,true,&picked)["audit"].toObject();};
+        const auto a=audit();
+        CHECK(a["request"]["detail"]==window && a["request"]["halo"].toArray().size()==36);
+        CHECK(a["frame"]==42 && a["draw"].toString().contains('M') && a["decisions"].toString().contains('A'));
+        CHECK(a["recordsSha256"].toString().size()==64 && !a["models"].toArray().isEmpty());
+        for (auto& row:picked.rows) row.level=0;
+        CHECK(audit()["draw"].toString().contains('B'));
+        picked.digest=old->digest;
+        CHECK(!audit().contains("draw") && !audit().contains("frame"));
+        picked.digest=newer->digest;
+        picked.rows.pop_back();
+        CHECK(!audit().contains("draw"));
+    }
     CHECK(borderCache.focus(seam,eye,16) && !borderCache.nextDetail());
     CHECK(borderCache.focus(seam,seam.origin(),16) && borderCache.nextDetail());
     borderCache.refine(rooted,seam);
@@ -289,6 +308,7 @@ int main(int argc,char** argv) {
 
     CHECK(borderCache.region(rooted,seam,false,false)->digest!=newer->digest);
     CHECK(!borderCache.status(across,{127,64},false).contains("detailBounds"));
+    CHECK(!borderCache.status(across,{127,64},false,true).contains("audit"));
     borderCache.focus(west);
     CHECK(borderCache.region(rooted,seam,false,false)==old);
     for (int i=0;i<70;++i) CHECK(borderCache.region(rooted,{0,0,100+i,0},true,false));

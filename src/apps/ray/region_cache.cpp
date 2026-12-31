@@ -98,6 +98,10 @@ QJsonObject RegionCache::Entry::Facts::describe(const Page& page,size_t best) co
 }
 
 RegionCache::RegionCache(const QString& resource) {
+    auditDetail=qEnvironmentVariableIntValue("RAY_SURFACE_SELECTION")==2;
+    bool valid=false;
+    const int cap=qEnvironmentVariableIntValue("RAY_SURFACE_SECONDARY_LIMIT",&valid);
+    if (valid && cap>=0 && cap<Page::secondaryCapacity) secondaryLimit=cap;
     const auto count=std::clamp(std::thread::hardware_concurrency()/4,1u,4u);
     for (unsigned i=0;i<count;++i) workers.emplace_back(std::make_unique<RegionWorker>(resource));
 }
@@ -272,8 +276,17 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     std::array<int,4> focus{};
     if (!entry.bounds.isEmpty())
         for (int i=0;i<4;++i) focus[i]=entry.bounds.at(i).toInt();
-    if (!planet.prepareSurfaceRegion(*page,ground,focus))
+    const bool audit=auditDetail && !entry.bounds.isEmpty();
+    std::string decisions;
+    if (!planet.prepareSurfaceRegion(*page,ground,focus,secondaryLimit,audit ? &decisions : nullptr))
         throw std::runtime_error("Invalid surface records");
+    if (audit) {
+        // Replay this request against the same resource. Check the bytes before
+        // joining by source index. No second copy of the IDs stays resident.
+        entry.audit=QJsonObject{{"request",request},{"models",models},{"secondaryLimit",secondaryLimit},
+            {"recordsSha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())},
+            {"decisions",QString::fromStdString(decisions)}};
+    }
     if (reply.contains("facts")) entry.facts.decode(reply["facts"].toObject(),*page);
     entry.supplied=int(count);
     entry.omitted=reply["omitted"].toInt();
@@ -281,7 +294,9 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     for (const auto& item:page->items) entry.secondary+=item.secondary;
     // Equal worker records can yield different selections as the window moves.
     const auto bounds=entry.bounds.isEmpty() ? QByteArray{} : QJsonDocument(entry.bounds).toJson(QJsonDocument::Compact);
-    page->digest=QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes+bounds,
+    const auto cap=secondaryLimit==Page::secondaryCapacity || coarse ? QByteArray{} :
+                   QByteArray("/secondary/")+QByteArray::number(secondaryLimit);
+    page->digest=QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes+bounds+cap,
                                          QCryptographicHash::Sha256).toHex().toStdString();
     // Only the compact, supported subset is needed by tile builders.
     std::vector<Page::Item>().swap(page->items);
@@ -607,6 +622,22 @@ QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,
         if (!e.bounds.isEmpty()) {
             out["detailBounds"]=e.bounds;
             out["detail"]=e.detail;
+        }
+        if (secondaryLimit!=Page::secondaryCapacity) out["secondaryLimit"]=secondaryLimit;
+        if (inspect && !e.audit.isEmpty()) {
+            auto audit=e.audit;
+            if (selection && selection->home==tile && selection->digest==e.page->digest &&
+                selection->rows.size()==e.page->resolved.size()) {
+                QByteArray draw(e.supplied,'-');
+                for (size_t i=0;i<selection->rows.size();++i) {
+                    const auto& row=selection->rows[i];
+                    const char kind=row.level>=0 ? (row.mesh ? 'b' : 's') : (row.mesh ? 'm' : 'n');
+                    draw[e.page->resolved[i].sourceIndex]=row.rayTree ? char(kind-'a'+'A') : kind;
+                }
+                audit["draw"]=QString::fromLatin1(draw);
+                audit["frame"]=qint64(selection->frame);
+            }
+            out["audit"]=audit;
         }
         out["secondarySupplied"]=e.secondary;
         out["secondaryAccepted"]=e.page->secondaryAccepted;

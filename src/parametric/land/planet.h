@@ -131,6 +131,7 @@ class Planet {
         };
         std::vector<Placement> resolved;
         std::string firstId;
+        static constexpr int secondaryCapacity = (ScatterPatch::layerFactor - 1) * Land::mostSmall;
         int secondaryAccepted=0;
         std::string digest; // optional source token, independent of render residency
     };
@@ -146,7 +147,9 @@ class Planet {
     bool streamed(const Tile& home) const;
     std::shared_ptr<const SurfaceRegion> surfaceRegion(const Tile& home, bool fetch = false, bool woodyOnly = false) const;
     bool prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
-                              std::array<int,4> focus = {}) const;
+                              std::array<int,4> focus = {},
+                              int secondaryLimit = SurfaceRegion::secondaryCapacity,
+                              std::string* decisions = nullptr) const;
 
     // Up is the direction from the center of the ball. The turn, in degrees,
     // is around it, from the x of the face: see axes().

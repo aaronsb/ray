@@ -1692,11 +1692,15 @@ std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& h
 }
 
 bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
-                                  std::array<int,4> focus) const {
+                                  std::array<int,4> focus, int secondaryLimit, std::string* decisions) const {
     region.resolved.clear();
     region.firstId.clear();
     region.secondaryAccepted=0;
-    if (!patch || patch->stream.empty() || ground.tile.level || region.items.size() > 32768) return false;
+    if (!patch || patch->stream.empty() || ground.tile.level || region.items.size() > 32768 ||
+        secondaryLimit < 0 || secondaryLimit > SurfaceRegion::secondaryCapacity) return false;
+    // One byte per input, only during a diagnostic. Support, then clearing,
+    // then the layer budget can remove a record before final acceptance.
+    if (decisions) decisions->assign(region.items.size(), 'W');
     const auto& models = patch->palette();
     std::unordered_set<std::string_view> ids;
     ids.reserve(region.items.size());
@@ -1721,15 +1725,20 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
             if (lake >= 0 && hit.height <= lakes[lake].level) continue;
         }
         if (cleared && cleared->holds(clearing->place(direction(ground.tile.face, ground.tile.west()+item.x,
-                                                           ground.tile.north()+item.z) * (datum + hit.height)))) continue;
+                                                           ground.tile.north()+item.z) * (datum + hit.height)))) {
+            if (decisions) (*decisions)[&item-region.items.data()] = 'C';
+            continue;
+        }
+        if (decisions) (*decisions)[&item-region.items.data()] = 'B';
         const size_t group = !m->small() ? 0 : item.secondary ? 2 : 1;
         groups[group].push_back({{uint32_t(m - models.begin()), uint32_t(scatterRank(item.id)), item.x, item.z,
                                   float(item.scale), float(item.turn), float(hit.height),
                                   uint32_t(&item-region.items.data())}, item.id});
     }
-    constexpr size_t limits[]{Land::mostTrees, Land::mostSmall, (ScatterPatch::layerFactor - 1) * Land::mostSmall};
+    const size_t limits[]{Land::mostTrees, Land::mostSmall, size_t(secondaryLimit)};
     for (size_t i = 0; i < groups.size(); ++i) {
         auto& group = groups[i];
+        if (!limits[i]) continue;
         std::sort(group.begin(), group.end(), [](const auto& a, const auto& b) {
             return a.root.rank == b.root.rank ? a.id < b.id : a.root.rank < b.root.rank;
         });
@@ -1750,7 +1759,7 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
             // requested footprint while leaving a quarter for ordinary
             // selection. Keep the rare-model and ID ordering within each.
             if (i == 2 && focus[2] > focus[0] && focus[3] > focus[1]) {
-                size_t left = limits[i] * 3 / 4;
+                size_t left = (limits[i] * 3 + 3) / 4;
                 for (auto& candidate : group) {
                     const auto& r = candidate.root;
                     if (r.x >= focus[0] && r.z >= focus[1] && r.x < focus[2] && r.z < focus[3]) {
@@ -1764,6 +1773,7 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
         for (size_t j = 0; j < std::min(group.size(), limits[i]); ++j) {
             if (region.resolved.empty()) region.firstId=group[j].id;
             if (i==2) ++region.secondaryAccepted;
+            if (decisions) (*decisions)[group[j].root.sourceIndex] = 'A';
             region.resolved.push_back(group[j].root);
         }
     }

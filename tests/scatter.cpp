@@ -311,6 +311,18 @@ int main() {
             }
             CHECK(live.prepareSurfaceRegion(field,ground,{edge,top,edge+1,top+1}));
             for (int j=0;j<cap*3/4;++j) CHECK(field.resolved[j].x==edge);
+            field.items.push_back(sample->items.front());
+            std::string trace;
+            for (int budget : {0,1,32,cap}) {
+                CHECK(live.prepareSurfaceRegion(field,ground,{edge,top,edge+1,top+1},budget,&trace));
+                CHECK(field.secondaryAccepted==budget && trace.back()=='A');
+                CHECK(std::count(trace.begin(),trace.end(),'B')==2*cap-budget);
+                CHECK(std::count(trace.begin(),trace.end(),'A')==budget+1);
+                for (const auto& r:field.resolved) CHECK(trace[r.sourceIndex]=='A');
+                if (budget) CHECK(field.resolved[1].x==edge);
+            }
+            CHECK(!live.prepareSurfaceRegion(field,ground,{},-1));
+            CHECK(!live.prepareSurfaceRegion(field,ground,{},cap+1));
         }
         provider->snapshot = sample;
         bool missing = false;
@@ -357,12 +369,15 @@ int main() {
         const auto flooded = planetOf(streamed.planetSpec);
         Region underwater;
         underwater.items = {normal};
-        CHECK(flooded.prepareSurfaceRegion(underwater, flooded.ground(tile, true)) && underwater.resolved.empty());
+        std::string decisions;
+        CHECK(flooded.prepareSurfaceRegion(underwater, flooded.ground(tile, true),{},0,&decisions));
+        CHECK(underwater.resolved.empty() && decisions=="W");
         const auto fence = std::make_shared<Clearing>(std::vector<Clearing::Box>{{-20,-20,20,20}},
             up, Planet::Vec{1,0,0}, Planet::Vec{0,1,0}, Planet::Vec{0,0,1});
         Region excluded;
         excluded.items = {normal};
-        CHECK(live.cleared(fence).prepareSurfaceRegion(excluded,ground));
+        CHECK(live.cleared(fence).prepareSurfaceRegion(excluded,ground,{},0,&decisions));
+        CHECK(decisions=="C");
         CHECK(excluded.resolved.empty() && excluded.firstId.empty());
         CHECK(live.cleared(fence).plants(ground).empty());
         CHECK(live.cleared(fence).cleared(nullptr).plants(ground).size() == first.size());
