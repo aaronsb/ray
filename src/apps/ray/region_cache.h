@@ -15,6 +15,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     using Key = std::array<int64_t,4>; // face, x, z, coarse
     struct Entry {
         std::shared_ptr<const Page> page;
+        std::shared_ptr<Entry> base; // only while this page intersects the focus
         uint64_t stamp=0, generation=0;
         struct Facts {
             struct Record { uint32_t id, parent; uint8_t label; std::array<float,4> values{}; };
@@ -36,7 +37,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     mutable std::mutex lock;
     std::condition_variable published;
     std::map<Key,std::shared_ptr<Entry>> cache;
-    uint64_t stamp=0, generated=0, evicted=0, failures=0, pending=0;
+    uint64_t stamp=0, generated=0, evicted=0, failures=0, pending=0, refining=0;
     QString error;
     uint64_t surveyed = 0, surveyFailures = 0;
     bool paused=false;

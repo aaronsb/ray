@@ -287,6 +287,23 @@ int main(int argc,char** argv) {
     borderCache.refine(rooted,seam);
     CHECK(!borderCache.nextDetail());
 
+    CHECK(borderCache.region(rooted,seam,false,false)->digest!=newer->digest);
+    CHECK(!borderCache.status(across,{127,64},false).contains("detailBounds"));
+    borderCache.focus(west);
+    CHECK(borderCache.region(rooted,seam,false,false)==old);
+    for (int i=0;i<70;++i) CHECK(borderCache.region(rooted,{0,0,100+i,0},true,false));
+    CHECK(!borderCache.region(rooted,seam,false,false) && !borderCache.region(rooted,across,false,false));
+    CHECK(!borderCache.focus(seam,eye,16));
+    CHECK(borderCache.region(rooted,seam,true,false)->digest==old->digest);
+    CHECK(borderCache.region(rooted,across,true,false));
+    borderCache.refine(rooted,across);
+    borderCache.refine(rooted,seam);
+    const auto replay=borderCache.region(rooted,seam,false,false);
+    CHECK(replay && replay!=newer && replay->digest==newer->digest && replay->firstId==newer->firstId);
+    CHECK(borderCache.status(seam,{64,1},false)["detailBounds"].toArray()==window);
+    CHECK(borderCache.status(across,{127,64},false)["detailBounds"].toArray()==other);
+    CHECK(!borderCache.nextDetail());
+
     auto frozen=std::make_shared<ScatterPatch>(*patch);
     frozen->frozenStream=true;
     spec.scatter=frozen;

@@ -1691,7 +1691,8 @@ std::shared_ptr<const Planet::SurfaceRegion> Planet::surfaceRegion(const Tile& h
     return surfaceSource->region(*this, home, fetch, woodyOnly);
 }
 
-bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) const {
+bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground,
+                                  std::array<int,4> focus) const {
     region.resolved.clear();
     region.firstId.clear();
     region.secondaryAccepted=0;
@@ -1701,7 +1702,7 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) c
     ids.reserve(region.items.size());
     // Resolve against the L0 contact once, before thinning. Changing the
     // displayed level must not change eligibility or consume extra slots.
-    struct Candidate { SurfaceRegion::Placement root; std::string_view id; };
+    struct Candidate { SurfaceRegion::Placement root; std::string_view id; bool local = false; };
     std::array<std::vector<Candidate>, 3> groups;
     const auto cleared = clear(ground.tile);
     for (const auto& item : region.items) {
@@ -1745,6 +1746,20 @@ bool Planet::prepareSurfaceRegion(SurfaceRegion& region, const Ground& ground) c
                 std::stable_partition(group.begin(), group.end(), [&](const auto& candidate) {
                     return frequency[candidate.root.model] <= share;
                 });
+            // Secondary detail competes across a full page. Prefer the
+            // requested footprint while leaving a quarter for ordinary
+            // selection. Keep the rare-model and ID ordering within each.
+            if (i == 2 && focus[2] > focus[0] && focus[3] > focus[1]) {
+                size_t left = limits[i] * 3 / 4;
+                for (auto& candidate : group) {
+                    const auto& r = candidate.root;
+                    if (r.x >= focus[0] && r.z >= focus[1] && r.x < focus[2] && r.z < focus[3]) {
+                        candidate.local = true;
+                        if (!--left) break;
+                    }
+                }
+                std::stable_partition(group.begin(), group.end(), [](const auto& c) { return c.local; });
+            }
         }
         for (size_t j = 0; j < std::min(group.size(), limits[i]); ++j) {
             if (region.resolved.empty()) region.firstId=group[j].id;

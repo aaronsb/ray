@@ -269,14 +269,19 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     const auto bytes=readItems(reply,*page);
     const auto models=reply["models"].toArray();
     const auto count=page->items.size();
-    if (!planet.prepareSurfaceRegion(*page,ground))
+    std::array<int,4> focus{};
+    if (!entry.bounds.isEmpty())
+        for (int i=0;i<4;++i) focus[i]=entry.bounds.at(i).toInt();
+    if (!planet.prepareSurfaceRegion(*page,ground,focus))
         throw std::runtime_error("Invalid surface records");
     if (reply.contains("facts")) entry.facts.decode(reply["facts"].toObject(),*page);
     entry.supplied=int(count);
     entry.omitted=reply["omitted"].toInt();
     entry.limited=reply["limited"].toInt();
     for (const auto& item:page->items) entry.secondary+=item.secondary;
-    page->digest=QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes,
+    // Equal worker records can yield different selections as the window moves.
+    const auto bounds=entry.bounds.isEmpty() ? QByteArray{} : QJsonDocument(entry.bounds).toJson(QJsonDocument::Compact);
+    page->digest=QCryptographicHash::hash(grid+QJsonDocument(models).toJson(QJsonDocument::Compact)+bytes+bounds,
                                          QCryptographicHash::Sha256).toHex().toStdString();
     // Only the compact, supported subset is needed by tile builders.
     std::vector<Page::Item>().swap(page->items);
@@ -361,6 +366,7 @@ bool RegionCache::focus(const Tile& tile,const Planet::Vec& eye,int span) {
     }
     // Keep the original page live while its refinement travels through
     // the worker. Each face uses its own east/south axes across seams.
+    const auto previous=std::move(targets);
     targets.clear();
     if (span) for (const auto& home : landing) {
         const auto at=Planet::within(eye,home);
@@ -369,6 +375,20 @@ bool RegionCache::focus(const Tile& tile,const Planet::Vec& eye,int span) {
         if (x>=128 || z>=128 || x+span<=0 || z+span<=0) continue;
         targets[{home.face,home.x,home.z,0}]={std::max(x,0),std::max(z,0),
                                              std::min(x+span,128),std::min(z+span,128)};
+    }
+    // A moved window must not leave a thinned page behind. Retain just
+    // one original per active owner, even after many shifts on that page.
+    for (const auto& [key,box] : previous) {
+        if (targets.count(key)) continue;
+        const auto it=cache.find(key);
+        if (it==cache.end()) continue;
+        auto& current=it->second;
+        if (current->base) {
+            auto base=current->base;
+            base->stamp=current->stamp;
+            current=std::move(base);
+        }
+        current->attempted={};
     }
     return cache.count({tile.face,tile.x,tile.z,0}) != 0;
 }
@@ -394,7 +414,7 @@ void RegionCache::refine(const Planet& planet,const Tile& tile) {
     auto entry=std::make_shared<Entry>();
     entry->bounds=target->second;
     auto& worker=*workers[(tile.x+3*tile.z)%workers.size()];
-    ++pending;
+    ++refining;
     guard.unlock();
     QString failure;
     try {
@@ -403,7 +423,7 @@ void RegionCache::refine(const Planet& planet,const Tile& tile) {
         failure=QString::fromUtf8(e.what()).left(200);
     }
     guard.lock();
-    --pending;
+    --refining;
     current=cache.find(key);
     const auto wanted=targets.find(key);
     if (paused || current==cache.end() || current->second!=old ||
@@ -417,6 +437,7 @@ void RegionCache::refine(const Planet& planet,const Tile& tile) {
     entry->loading=false;
     entry->stamp=++stamp;
     entry->generation=++generated;
+    entry->base=old->base ? old->base : old;
     current->second=std::move(entry);
 }
 
@@ -530,7 +551,7 @@ QJsonObject RegionCache::nearby(const Tile& tile,const std::array<double,2>& at)
 QJsonObject RegionCache::status(const Tile& tile,const std::array<double,2>& at,bool solid,bool inspect,const Selection* selection) const {
     std::lock_guard guard(lock);
     QJsonObject out{{"home",address(tile)},{"generated",qint64(generated)},{"released",qint64(evicted)},
-                    {"resident",int(cache.size()-pending)},{"pending",qint64(pending)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
+                    {"resident",int(cache.size()-pending)},{"pending",qint64(pending+refining)},{"retries",qint64(retries)},{"failures",qint64(failures)}};
     out["canopySurveys"]=qint64(surveyed);
     out["canopyFailures"]=qint64(surveyFailures);
     if (!error.isEmpty()) out["error"]=error;

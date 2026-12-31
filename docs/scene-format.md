@@ -678,7 +678,12 @@ Ray keeps the original page while it requests a replacement with
 The half-open rectangle follows the camera in four-unit steps. Each
 neighbour uses its own axes. Return the complete page with stable IDs
 and a `detail` object for provider counts. Ray applies the ordinary
-support tests and layered budgets to the combined set. Stale or failed
+support tests and layered budgets to the combined set. When more than
+4,920 eligible secondary records compete, up to 3,690 inside the rectangle
+get first choice, with the remainder selected across the page. Rare model
+protection and stable rank order apply within each set. The primary
+budgets are unchanged. Ray retains one original page for each active
+owner and restores it when the rectangle leaves. Stale or failed
 replacements leave the resident page intact. A changed digest triggers
 a rebuild of the affected vegetation leaf. Inspect `detailBounds` and
 `detail` in the surface stream report. These describe the worker page.

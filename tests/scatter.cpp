@@ -287,6 +287,31 @@ int main() {
                 std::reverse(crowded.items.begin(),crowded.items.end());
             }
         }
+        {
+            // Same model, saturated layer, opposed sides of a half-open
+            // boundary. Reversing delivery cannot change the survivors.
+            Region field;
+            const int cap=(ScatterPatch::layerFactor-1)*Land::mostSmall;
+            const int edge=std::clamp(int(x),1,127);
+            const int top=std::clamp(int(z),0,127);
+            for (int j=0;j<2*cap;++j)
+                field.items.push_back({"detail-"+std::to_string(j),"reed-A_2",1,
+                                       j<cap ? edge-.01 : double(edge),z,.8,11,true});
+            std::vector<std::string> selected;
+            for (int pass=0;pass<2;++pass) {
+                CHECK(live.prepareSurfaceRegion(field,ground,{edge-1,top,edge,top+1}));
+                CHECK(field.secondaryAccepted==cap);
+                std::vector<std::string> ids;
+                for (const auto& r:field.resolved) ids.push_back(field.items[r.sourceIndex].id);
+                if (pass) CHECK(ids==selected);
+                selected=ids;
+                for (int j=0;j<cap*3/4;++j) CHECK(field.resolved[j].x<edge);
+                CHECK(std::any_of(field.resolved.begin(),field.resolved.end(),[&](auto& r){return r.x==edge;}));
+                std::reverse(field.items.begin(),field.items.end());
+            }
+            CHECK(live.prepareSurfaceRegion(field,ground,{edge,top,edge+1,top+1}));
+            for (int j=0;j<cap*3/4;++j) CHECK(field.resolved[j].x==edge);
+        }
         provider->snapshot = sample;
         bool missing = false;
         CHECK(live.plants(ground, false, &missing).empty() && provider->requests == 0 && missing);
