@@ -15,6 +15,11 @@
 #include <future>
 #include <limits>
 
+bool RayRenderer::LiveLand::coverWavelets() {
+    static const bool enabled = qEnvironmentVariableIntValue("RAY_COVER_WAVELETS") == 1;
+    return enabled;
+}
+
 namespace {
 bool blendCrowns() {
     static const bool enabled = qEnvironmentVariableIntValue("RAY_CROWN_BLEND") == 1;
@@ -596,7 +601,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
         n.sketched = canopy_survey::reduce(survey, *piece, planet->seaLevel(), models,
                                           r.m_worldTree->crowns, r.m_worldTree->sketches, pieces);
         if (layer)
-            n.fieldPieces=canopy_survey::cover(*layer,*piece,planet->seaLevel(),models,r.m_worldTree->sketches,pieces);
+            n.fieldPieces=canopy_survey::cover(*layer,*piece,planet->seaLevel(),models,r.m_worldTree->sketches,pieces,-1,coverWavelets());
         pack(n, pieces, point);
         return;
     }
@@ -698,7 +703,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             const auto child=planet->surfaceRegion(t.child(q),false,true);
             if (child && child->layer)
                 n.fieldPieces+=canopy_survey::cover(*child->layer,*piece,planet->seaLevel(),
-                                                    models,r.m_worldTree->sketches,pieces,q);
+                                                    models,r.m_worldTree->sketches,pieces,q,coverWavelets());
         }
     }
     n.sketched = uint32_t(n.plants.size());

@@ -2263,6 +2263,15 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     static const auto ordered = std::clamp(qEnvironmentVariable("RAY_CROWN_ORDERED", "0").toFloat(), 0.f, 1.f);
     v.y.setX(detail);
     v.y.setY(ordered);
+    // Use spare compact-level view lanes for the scene-to-body rotation
+    // and a wrapped translation. The periodic field spans 65,536 metres.
+    if (m_land && m_land->planet && LiveLand::coverWavelets()) {
+        const auto& frame = m_land->frame;
+        const auto q = frame.turn;
+        v.z = {-q.x,-q.y,-q.z};
+        v.y.setZ(q.w);
+        for (int k=0;k<3;++k) v.x[k]=float(std::remainder(frame.at[k],65536.));
+    }
     rasterSplats(cmd, p.view, p.view.framebuffer);
     p.view.layersReady = true;
     mark(cmd, "draw");

@@ -1,8 +1,9 @@
 #version 460
 layout(location=0) in vec2 uv;
 layout(location=4) in vec4 pattern;
-layout(location=5) flat in float ordered;
+layout(location=5) flat in float detailWeight;
 layout(location=6) in float volumeZ;
+layout(location=7) flat in vec3 layerOffset;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
 layout(location=3) flat in vec3 lean;
@@ -34,6 +35,27 @@ float volumeBand(vec3 p) {
     return mix(sheetBand(q),sheetBand(q+vec2(73.,157.)),t*t*(3.-2.*t));
 }
 
+// Trilinear body-space bands. Wrap lattice *corners*, including the
+// positive neighbours of the final cell, at the same 65,536 metre period
+// as the split camera origin. The cube-face subdivision has no phase here.
+float coverBand(vec3 at, int span) {
+    vec3 p = at/float(span);
+    vec3 t = fract(p);
+    t = t*t*(3.-2.*t);
+    uint mask = uint(65536/span-1);
+    uvec3 a = uvec3(ivec3(floor(p))) & mask, b = (a+1u) & mask;
+    uvec4 h = uvec4(a.x,b.x,a.x,b.x)*0x8da6b343u + uvec4(a.y,a.y,b.y,b.y)*0xd8163841u;
+    vec2 row;
+    for (int k=0;k<2;++k) {
+        uvec4 s = h + (k==0 ? a.z : b.z)*0xcb1ab31fu + uint(span);
+        s = (s ^ (s >> 16))*0x7feb352du;
+        vec4 value = vec4((s ^ (s >> 15))*0x846ca68bu)*(2./4294967296.)-1.;
+        vec2 x = mix(value.xz,value.yw,t.x);
+        row[k] = mix(x.x,x.y,t.y);
+    }
+    return mix(row.x,row.y,t.z);
+}
+
 void main() {
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths. The depth
@@ -59,7 +81,26 @@ void main() {
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
     vec3 tint = color.rgb;
-    if (surface.y == -1.75 && pattern.z < 5.) {
+    if (surface.y == -1.75 && pattern.w > 0.) {
+        // Project coarse structure below, fine structure above. The two
+        // move relative to one another with incidence. Keep opacity intact.
+        uint code = uint(pattern.w);
+        vec2 gains = vec2(code&7u,code>>3)/7.;
+        vec2 bands = detailWeight*gains*(1.-smoothstep(vec2(5.,.85),vec2(19.,3.25),vec2(pattern.z)));
+        vec3 at = vec3(pattern.xy,volumeZ);
+        float value = 0.;
+        if (bands.x > 0.) value += .40*bands.x*coverBand(at+layerOffset,32);
+        // Orthogonal integer columns of length three turn the two
+        // finer lattices without breaking the wrap on any body axis.
+        const mat3 turn = mat3(1.,2.,2., -2.,2.,-1., -2.,-1.,2.);
+        vec3 top = at-layerOffset;
+        if (bands.y > 0.) value += .48*bands.y*coverBand(turn*top,16);
+        // Carry the familiar fine grain into the same body frame. A
+        // metre-wide feature fades before its projected minor axis aliases.
+        if (pattern.z < 1.65)
+            value += (.22+.26*bands.y)*(1.-smoothstep(.15,1.65,pattern.z))*coverBand(turn*vec3(top.yz,-top.x),4);
+        tint *= 1.+clamp(value,-.65,.65);
+    } else if (surface.y == -1.75 && pattern.z < 5.) {
         vec3 sheetSample = pattern.xyz;
         float change = .11*(1.-smoothstep(.5,5.,sheetSample.z))*sheetBand(.23*sheetSample.xy);
         if (sheetSample.z < 1.7)
@@ -74,13 +115,13 @@ void main() {
         // Limit isolated bright tips during motion.
         light *= 1.+clamp(.87*contrast,-.55,.55);
     }
-    if (ordered > 0.) {
+    if (surface.y == -2.25 && detailWeight > 0.) {
         // A single centred 4x4 Bayer pattern across all overlapping
         // crowns. Never phase it by frame or sample the depth mask.
         uvec2 p = uvec2(gl_FragCoord.xy);
         uint x = p.x ^ p.y;
         uint rank = ((x & 1u)<<3) | ((p.y & 1u)<<2) | (x & 2u) | ((p.y>>1)&1u);
-        light *= 1.+ordered*((float(rank)-7.5)/7.5);
+        light *= 1.+detailWeight*((float(rank)-7.5)/7.5);
     }
     rgb = vec4(light*tint,covers);
     // The image holds half floats, which end at 65504, so far land counts in

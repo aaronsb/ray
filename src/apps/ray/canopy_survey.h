@@ -69,6 +69,35 @@ Profile profile(const Crown& c, const std::vector<SplatLevels::Splat>& sketch) {
     return result;
 }
 
+// Two levels of a 2D Haar transform on the received 8x8 cover grid.
+// Retain the magnitude of the horizontal, vertical and diagonal details.
+// The original samples already carry the signal itself into optical area.
+// No halo, placement enumeration or mesh generation is needed.
+inline std::array<uint8_t,64> coverBands(const parametric::Planet::SurfaceRegion::CoverLayer& layer) {
+    std::array<uint8_t,64> result{};
+    std::array<int,16> sums{};
+    const auto band=[](int a,int b,int c,int d,int samples) {
+        const int h=a-b+c-d, v=a+b-c-d, diag=a-b-c+d;
+        const float rms=std::sqrt(float(h*h+v*v+diag*diag))/(4*samples);
+        // Compress before quantization. Smooth sites can vary by just
+        // a few units of the 8-bit survey. Reserve 7 for strong edges.
+        return std::min(7,int(std::sqrt(1.5f*rms)+.5f));
+    };
+    for (int j=0;j<4;++j) for (int i=0;i<4;++i) {
+        const int k=16*j+2*i;
+        const int a=layer.density[k], b=layer.density[k+1], c=layer.density[k+8], d=layer.density[k+9];
+        sums[4*j+i]=a+b+c+d;
+        const int detail=band(a,b,c,d,1);
+        for (int offset : {0,1,8,9}) result[k+offset]=uint8_t(detail<<3);
+    }
+    for (int k : {0,2,8,10}) {
+        const int coarse=band(sums[k],sums[k+1],sums[k+4],sums[k+5],4);
+        const int start=16*(k/4)+2*(k%4);
+        for (int j=0;j<4;++j) for (int i=0;i<4;++i) result[start+8*j+i]|=uint8_t(coarse);
+    }
+    return result;
+}
+
 // Resolve an area distribution per occupied sample on the local bed.
 // L1 has four 8x8 surveys from its children. Higher levels have one.
 // Do not consume crown RNG or generate fictitious placement identities.
@@ -76,12 +105,13 @@ template<class Sketches>
 uint32_t cover(const parametric::Planet::SurfaceRegion::CoverLayer& layer,
                const parametric::Planet::Ground& ground, double sea,
                const std::vector<uint32_t>& models, const Sketches& sketches,
-               std::map<uint32_t,std::vector<SplatLevels::Piece>>& pieces, int quadrant=-1) {
+               std::map<uint32_t,std::vector<SplatLevels::Piece>>& pieces, int quadrant=-1, bool bands=false) {
     const auto& sketch=sketches[models[layer.model]][1];
     if (sketch.empty()) return 0;
     double area=0;
     for (const auto& g : sketch) area+=g.area;
     if (area<=0) return 0;
+    const auto gains=bands ? coverBands(layer) : std::array<uint8_t,64>{};
     const int step=quadrant<0 ? 8 : 4;
     const int x0=quadrant<0 ? 0 : 32*(quadrant&1), z0=quadrant<0 ? 0 : 32*(quadrant>>1);
     const auto point=[&](int i,int j) {
@@ -114,6 +144,7 @@ uint32_t cover(const parametric::Planet::SurfaceRegion::CoverLayer& layer,
         const auto f=point(i+step/2,j+step)-point(i+step/2,j);
         SplatLevels::Piece p;
         p.sheet=true;
+        p.spectrum=gains[k];
         p.area=QVector3D::crossProduct(e,f).length()*layer.areaRatio*(layer.density[k]/255.);
         if (p.area<=0) continue;
         p.at=at+up*(.5f*layer.heightM);

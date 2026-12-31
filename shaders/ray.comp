@@ -2430,7 +2430,8 @@ void sampleLight(uint i) {
     vec3 p, n;
     PlacedLevel placed;
     uint sourceIndex = 0u;
-    float crownTag = 0.;
+    float crownTag = 0., sheetTag = -.25;
+    vec3 sheetNormal = vec3(0.);
     bool beyondMaps = false; // too far for a map of shadows
     vec3 merging = vec3(1.);
     if (levels) {
@@ -2451,6 +2452,23 @@ void sampleLight(uint i) {
         surface = placed.surface;
         material = placed.material;
         facingSpread = placed.spread;
+        // The cover grid is already integrated into extinction. Its two
+        // residual energies control unresolved relief and diffuse roughness
+        // only. Keep the visibility test and shadow samples unchanged.
+        if (placed.sheet) {
+            uint bands = uint((levelSplat[sourceIndex].spread-3.)*128.);
+            if (bands != 0u) {
+                sheetTag -= float(bands)/256.;
+                vec3 up = normalize(placed.p+vec3(0.,airRadius,0.));
+                // Project out the lateral component of the covariance.
+                // For a thin layer the remaining direction follows the bed.
+                mat3 cov = placed.cov;
+                vec3 slope = cov*up;
+                slope -= up*dot(up,slope);
+                sheetNormal = normalize(up - 1.6*slope/max(.01,cov[0].x+cov[1].y+cov[2].z));
+                facingSpread -= .085 * (float(bands&7u)/7.) * (1.-.6*float(bands>>3)/7.);
+            }
+        }
         facingViewer = normalize(pc.camPos-p);
         throughLeaf = material >= standMaterial ? (isCloud(material) ? 0. : .5) : materials[material].through;
         // Light a random piece of the group on the side in view, so that
@@ -2571,7 +2589,10 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.),vec4(0.,0.,0.,-1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
+    // The aggregate normal describes the sunlit relief. Keep the original
+    // facing distribution for the sky and the rest of the light field.
+    vec3 directN = sheetTag < -.25 ? sheetNormal : n;
+    vec3 layers[3] = vec3[](directDiffuse(p,directN,vec3(1.),vec4(0.,0.,0.,-1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);
@@ -2597,7 +2618,7 @@ void sampleLight(uint i) {
             uint seed = pcgHash(key.x ^ pcgHash(key.y ^ pcgHash(key.z))) & 63u;
             crownTag = unpackHalf2x16(0x4000u | (uint(code)<<6) | seed).x;
         }
-        storeLevel(slot,placed,rgb,placed.sheet ? -.25 : crownTag);
+        storeLevel(slot,placed,rgb,placed.sheet ? sheetTag : crownTag);
         return;
     }
     if (living) {

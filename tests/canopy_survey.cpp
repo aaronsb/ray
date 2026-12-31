@@ -149,6 +149,37 @@ int main() {
     // Uniform cover integrates to the same area at any sampling density.
     // All four quadrants together must cover exactly one parent tile.
     parametric::Planet::SurfaceRegion::CoverLayer field{0,1.5f,2.f,{}};
+    // Separate the pair and quadrant scales without manufacturing
+    // contrast in a constant layer. Rotating the signal preserves RMS.
+    for (int mode=0; mode<5; ++mode) {
+        for (int i=0;i<64;++i) {
+            const int x=i%8, y=i/8;
+            const int phase=mode==0 ? 0 : mode==1 ? x : mode==2 ? y : mode==3 ? x/2 : y/2;
+            field.density[i]=(phase&1) ? 160 : 96;
+        }
+        const int expected=mode==0 ? 0 : mode<3 ? 56 : 7;
+        for (auto v : canopy_survey::coverBands(field)) if (v!=expected) return 43;
+    }
+    pieces.clear();
+    if (canopy_survey::cover(field,bed,0.,{0},sketches,pieces,-1,true)!=64) return 44;
+    auto coded = pieces;
+    SplatLevels measured;
+    measured.build(pieces,packNormal);
+    std::vector<QVector3D> floor;
+    for (const auto& p : bed.point) floor.emplace_back(p[0],p[1],p[2]);
+    forest_density::crowns(measured,floor,{0,1,0},true,true,64);
+    for (const auto& s : measured.splats) if (s.spread!=3.f+7.f/128.f) return 45;
+    pieces.clear();
+    if (canopy_survey::cover(field,bed,0.,{0},sketches,pieces)!=64) return 46;
+    for (const auto& [key,list] : pieces) {
+        const auto& other=coded.at(key);
+        if (other.size()!=list.size()) return 47;
+        for (size_t i=0;i<list.size();++i) {
+            if (list[i].spectrum || list[i].at!=other[i].at ||
+                list[i].area!=other[i].area || list[i].cov!=other[i].cov) return 48;
+        }
+    }
+    pieces.clear();
     field.density.fill(255);
     const auto layer = [&](double sea, int q=-1) {
         return canopy_survey::cover(field,bed,sea,{0},sketches,pieces,q);

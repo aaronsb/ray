@@ -209,6 +209,27 @@ A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_la
 5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
 6. **Render.** Pass 35 of [ray.comp](../shaders/ray.comp) adds up the shade of the clouds along lines from the eye, pass 30 lights the air, pass 33 finds [which shader draws which block](how-it-works.md#three-shaders-share-one-picture), and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, pass 34 restores the depth of dispersive glass, and the splat pass draws over the traced picture. For a land it first writes the traced depth into a depth buffer, so that the card drops hidden splats early, see [traced_depth.glsl](../shaders/includes/traced_depth.glsl). `RAY_COUNT_WRONG=1` counts frames in which that drops something that shows, and `RAY_COUNT_WRONG=planted` proves the count. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [shafts.glsl](../shaders/includes/field/shafts.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
 
+### Low cover at an angle
+
+Set `RAY_COVER_WAVELETS=1` before launching a planet with regional cover
+surveys to try the optional diffuse detail. The default keeps the earlier
+sheet shading. [The survey reducer](../src/apps/ray/canopy_survey.h)
+takes two levels of Haar detail from each existing 8 × 8 grid of cover
+fractions. Two three-bit magnitudes travel with each sheet in its spread
+field. Merging averages each magnitude by optical area. Uniform blocks
+with both magnitudes zero retain the earlier shading. The fractions are
+regional estimates. Individual roots still come from the placement provider.
+
+Each Gaussian supplies its own tangent plane and line-of-sight depth
+variance. [The vertex shader](../shaders/splat_vertex.vert) uses these
+to fade the broad texture bands toward grazing angles and separate the
+sample positions of the upper and lower layers. The projected pixel
+footprint filters the detail. [The colour pass](../shaders/splat_color.frag)
+samples three lattices fixed to the planet, with a common 65,536 m wrap.
+The bands control contrast. The covariance also supplies a slope for
+direct diffuse light. This approximation leaves coverage, cast shadows,
+the mesh budget and the choice of geometry versus splats unchanged.
+
 ### Which tiles stay
 
 [Residency](../src/apps/ray/residency.h) decides that, from keys and numbers alone. [TileStore](../src/apps/ray/tile_store.h) carries it out, and neither knows Qt or Vulkan.

@@ -8,8 +8,9 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
-layout(location=5) flat out float ordered;
+layout(location=5) flat out float detailWeight; // ordered crown contrast or sheet incidence
 layout(location=6) out float volumeZ;
+layout(location=7) flat out vec3 layerOffset;
 layout(location=4) out vec4 pattern; // local coordinates and filtered band weights or sheet footprint
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
@@ -35,8 +36,9 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
-    ordered = 0.;
+    detailWeight = 0.;
     volumeZ = 0.;
+    layerOffset = vec3(0.);
     pattern = vec4(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
@@ -104,7 +106,7 @@ void main() {
         volumeZ = q.z;
     }
     // Suppress the pattern before the minor axis becomes subpixel.
-    if (crown && view.y.y > 0.) ordered = view.y.y*smoothstep(.8,2.4,size.y);
+    if (crown && view.y.y > 0.) detailWeight = view.y.y*smoothstep(.8,2.4,size.y);
     if (crown && view.y.x > 0. && size.y > 1.) {
         // Conditional mean in the volume, relative to its centre. Invert
         // the filtered projection, not the flipping axes of the quad.
@@ -122,7 +124,31 @@ void main() {
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
     }
-    if (kind < 0.) {
+    if (kind < -.25) {
+        // A survey sheet has two optical strata. Condition on screen XY
+        // to get the mean and residual depth variance along the sightline.
+        // Limit the separation at grazing angles and under pixel filtering.
+        vec3 cx = cov*f.dx, cy = cov*f.dy;
+        float det = max(1.e-6,xx*yy-xy*xy);
+        vec3 u = (yy*cx-xy*cy)/det, v = (xx*cy-xy*cx)/det;
+        vec3 ray = normalize(d);
+        float variance = dot(ray,cov*ray-u*dot(cx,ray)-v*dot(cy,ray));
+        // Use the local tangent of this sheet, rather than camera pitch.
+        // Retain the volume silhouette where the bed is seen edge on.
+        vec3 normal = cross(u,v);
+        float incidence = abs(dot(ray,normal))*inversesqrt(max(1.e-18,dot(normal,normal)));
+        detailWeight = smoothstep(.10,.62,incidence);
+        vec3 shift = ray*sqrt(clamp(variance,0.,16.))*.65;
+        vec3 at = p.xyz+u*offset.x+v*offset.y;
+        // Compact levels use the inverse scene rotation and wrapped body
+        // origin in place of the harmonic basis. Rotate before adding origin.
+        vec3 q = view.z;
+        at += 2.*cross(q,cross(q,at)+view.y.z*at);
+        layerOffset = shift + 2.*cross(q,cross(q,shift)+view.y.z*shift);
+        at += view.x;
+        pattern = vec4(at.xy,max(length(u),length(v)),(-kind-.25)*256.);
+        volumeZ = at.z;
+    } else if (kind < 0.) {
         // Project each point back to its conditional mean on the sheet.
         // Use scene axes rather than the rotating screen ellipse. The
         // pixel filter in xx,yy also regularizes an edge-on inverse.
@@ -141,6 +167,7 @@ void main() {
         vec2 last = unpackHalf2x16(rgb.y);
         color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
         // Below -1.5 compare depth. Sheets encode -1.75, clouds -3.
+        if (last.y < -.25) last.y = -.25; // restore the sheet depth class
         surface=vec3(levels ? z : min(z,60000.),levels ? (profiled ? -2.125 : crown ? -2.25 : -2.-last.y) : 0.,view.width);
         return;
     }

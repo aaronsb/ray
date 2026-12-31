@@ -273,7 +273,7 @@ struct SplatLevels {
         QVector3D n = m[0] > m[3] && m[0] > m[5] ? QVector3D(1, .1f, .1f) : m[3] > m[5] ? QVector3D(.1f, 1, .1f) : QVector3D(.1f, .1f, 1);
         for (int i = 0; i < 24; ++i) n = apply(n).normalized();
         const float strongest = QVector3D::dotProduct(n, apply(n));
-        s.spread = p.sheet ? 3.f : std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
+        s.spread = p.sheet ? 3.f + p.spectrum/128.f : std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
         if (p.spectrum && !p.sheet) s.spread = encodeSpread(s.spread, p.spectrum);
         s.normal = packNormal(n);
         return s;
