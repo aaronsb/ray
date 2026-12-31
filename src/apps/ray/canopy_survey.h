@@ -47,6 +47,62 @@ Profile profile(const Crown& c, const std::vector<SplatLevels::Splat>& sketch) {
     return result;
 }
 
+// Resolve an area distribution per occupied sample on the local bed.
+// L1 has four 8x8 surveys from its children. Higher levels have one.
+// Do not consume crown RNG or generate fictitious placement identities.
+template<class Sketches>
+uint32_t cover(const parametric::Planet::SurfaceRegion::CoverLayer& layer,
+               const parametric::Planet::Ground& ground, double sea,
+               const std::vector<uint32_t>& models, const Sketches& sketches,
+               std::map<uint32_t,std::vector<SplatLevels::Piece>>& pieces, int quadrant=-1) {
+    const auto& sketch=sketches[models[layer.model]][1];
+    if (sketch.empty()) return 0;
+    double area=0;
+    for (const auto& g : sketch) area+=g.area;
+    if (area<=0) return 0;
+    const int step=quadrant<0 ? 8 : 4;
+    const int x0=quadrant<0 ? 0 : 32*(quadrant&1), z0=quadrant<0 ? 0 : 32*(quadrant>>1);
+    const auto point=[&](int i,int j) {
+        const auto& p=ground.point[j*65+i];
+        return QVector3D(p[0],p[1],p[2]);
+    };
+    const auto& t=ground.tile;
+    using namespace parametric::rules;
+    Random rng{tupleHash({t.face,t.level,t.x,t.z,quadrant,41})};
+    uint32_t count=0;
+    for (int k=0; k<64; ++k) {
+        // Keep sample phase fixed when density changes elsewhere.
+        const double dx=rng.uniform(.32,.68), dz=rng.uniform(.32,.68);
+        double sample=rng.uniform()*area;
+        if (!layer.density[k]) continue;
+        // Preserve the palette in expectation without duplicating the
+        // entire footprint once for each material.
+        auto material=sketch.back().material;
+        for (const auto& g : sketch) {
+            sample-=g.area;
+            if (sample<=0) { material=g.material; break; }
+        }
+        const int i=x0+k%8*step, j=z0+k/8*step;
+        const auto hit=ground.contact((i+dx*step)*t.cell(),(j+dz*step)*t.cell());
+        if (hit.height<=sea) continue;
+        const QVector3D at(hit.point[0],hit.point[1],hit.point[2]);
+        const auto up=QVector3D(ground.origin[0]+hit.point[0],ground.origin[1]+hit.point[1],
+                                ground.origin[2]+hit.point[2]).normalized();
+        const auto e=point(i+step,j+step/2)-point(i,j+step/2);
+        const auto f=point(i+step/2,j+step)-point(i+step/2,j);
+        SplatLevels::Piece p;
+        p.area=QVector3D::crossProduct(e,f).length()*layer.areaRatio*(layer.density[k]/255.);
+        if (p.area<=0) continue;
+        p.at=at+up*(.5f*layer.heightM);
+        for (int a=0,l=0; a<3; ++a) for (int b=a; b<3; ++b,++l)
+            p.cov[l]=.58*.58*(e[a]*e[b]+f[a]*f[b])+layer.heightM*layer.heightM/12.*up[a]*up[b];
+        for (int l : {0,3,5}) p.facing[l]=p.area/3;
+        pieces[material].push_back(p);
+        ++count;
+    }
+    return count;
+}
+
 // The provider samples the same 16 m planting plots as a detailed page.
 // Resample their geometry statistics over the displayed terrain. A level
 // two page retains individual crowns. Beyond it, each Gaussian represents

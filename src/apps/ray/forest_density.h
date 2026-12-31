@@ -16,7 +16,7 @@ namespace forest_density {
 // ground holds the points of the tile in rows, as many as in a column. Its area
 // is shared out like that of the leaves, since the cells here are turned against
 // the tile, and at its edges hold less ground than others.
-inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands, bool surveyed = false) {
+inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, const QVector3D& up, bool stands, bool surveyed = false, float sampleWidth = 0) {
     // Surveyed stands already sum the leaf area of their plots. Compensate
     // for the display opacity fit when projecting them into either light map.
     // Legacy stands have a different area convention and keep their old fit.
@@ -38,7 +38,9 @@ inline void crowns(SplatLevels& splats, const std::vector<QVector3D>& ground, co
         lo[0] = std::min(lo[0], a), hi[0] = std::max(hi[0], a), lo[1] = std::min(lo[1], b), hi[1] = std::max(hi[1], b);
     }
     // Cells as wide as those of the map of leaves, or as the stands of a coarse tile.
-    const float cell = std::max({6.7f, (hi[0] - lo[0]) / 62, (hi[1] - lo[1]) / 62});
+    // A coverage sample describes a whole footprint. Counting all its
+    // area at the centre of a much finer bin makes it appear opaque.
+    const float cell = std::max({6.7f, sampleWidth, (hi[0] - lo[0]) / 62, (hi[1] - lo[1]) / 62});
     const int w = int((hi[0] - lo[0]) / cell) + 2, h = int((hi[1] - lo[1]) / cell) + 2;
     struct Cell { float ground = 0, area = 0, high = 0, square = 0; };
     std::vector<Cell> cells(size_t(w) * h);

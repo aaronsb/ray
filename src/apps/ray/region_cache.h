@@ -49,6 +49,7 @@ class RegionCache final : public parametric::Planet::SurfaceSource {
     // Ground measurements only. No placements or trees in this cache.
     std::map<Key,std::pair<QJsonArray,uint64_t>> measurements;
     QJsonObject nearby(const Tile&,const std::array<double,2>&) const;
+    static void readLayer(const QJsonObject&, const Planet&, Page&);
     static QByteArray readItems(const QJsonObject&,Page&);
     QJsonArray samplesFor(const Planet&,const Tile&,const Planet::Ground*);
     void resolve(const Planet&, const Tile&, bool, RegionWorker&, Entry&);
@@ -71,7 +72,7 @@ public:
     // 64 sampled plots, regardless of area. These are distributions
     // for one render page, separate from authoritative L0 placements.
     using Survey = std::array<std::vector<Page::Placement>,64>;
-    Survey survey(const Planet&,const Planet::Ground&);
+    Survey survey(const Planet&,const Planet::Ground&, std::optional<Page::CoverLayer>&);
     void cancel();
     void resume();
     bool focus(const Tile&, const Planet::Vec& eye={}, int span=0);

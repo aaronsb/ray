@@ -174,12 +174,35 @@ QByteArray RegionCache::readItems(const QJsonObject& reply,Page& page) {
     return bytes;
 }
 
-RegionCache::Survey RegionCache::survey(const Planet& planet,const Planet::Ground& ground) {
+void RegionCache::readLayer(const QJsonObject& reply,const Planet& planet,Page& page) {
+    if (!reply.contains("coverV1")) return;
+    const auto layer=reply["coverV1"].toObject();
+    const auto name=layer["name"].toString().toStdString();
+    const auto variant=layer["variant"].toInt(-1);
+    const auto& models=planet.scatter()->palette();
+    const auto it=std::find_if(models.begin(),models.end(),[&](const auto& m) {
+        return m.name==name && m.variant==variant;
+    });
+    const auto bytes=QByteArray::fromBase64(layer["density"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    const auto h=layer["heightM"].toDouble(), area=layer["areaRatio"].toDouble();
+    if (name.empty() || variant<0 || it==models.end() || !it->small() || bytes.size()!=64 ||
+        !(h>0 && h<=parametric::ScatterPatch::maxHeightM && area>0 && area<=16))
+        throw std::runtime_error("Invalid surface cover layer");
+    auto& field=page.layer.emplace();
+    field.model=uint32_t(it-models.begin());
+    field.heightM=float(h);
+    field.areaRatio=float(area);
+    std::copy(bytes.begin(),bytes.end(),field.density.begin());
+}
+
+RegionCache::Survey RegionCache::survey(const Planet& planet,const Planet::Ground& ground,
+                                        std::optional<Page::CoverLayer>& layer) {
+    layer.reset();
     const auto& t=ground.tile;
     if (t.level<2 || t.level>9 || ground.high<=planet.seaLevel()) return {};
     try {
         const QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
-            {"cells",samplesFor(planet,t,&ground)},{"surveyLevel",t.level},{"woodyOnly",true}};
+            {"cells",samplesFor(planet,t,&ground)},{"surveyLevel",t.level},{"woodyOnly",true},{"coverV1",true}};
         const auto reply=workers[(t.x+3*t.z)%workers.size()]->request(request);
         if (reply["home"].toArray()!=address(t) || reply["surveyLevel"].toInt()!=t.level)
             throw std::runtime_error("Unavailable or mismatched canopy survey");
@@ -198,6 +221,8 @@ RegionCache::Survey RegionCache::survey(const Planet& planet,const Planet::Groun
             result[int(item.z/16)*8+int(item.x/16)].push_back(
                 {uint32_t(it-models.begin()),0,item.x,item.z,float(item.scale),0,0});
         }
+        readLayer(reply,planet,page);
+        layer=page.layer;
         std::lock_guard guard(lock);
         ++surveyed;
         return result;
@@ -247,6 +272,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
         request["halo"]=halo;
     }
     if (!coarse) request["facts"]=true;
+    else request["coverV1"]=true;
     if (!entry.bounds.isEmpty()) request["detail"]=entry.bounds;
     auto reply=worker.request(request);
     if (reply.isEmpty()) {
@@ -271,6 +297,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     if (grid.size()!=qsizetype(page->rg8.size())) throw std::runtime_error("Invalid surface grid");
     std::copy(grid.begin(),grid.end(),page->rg8.begin());
     const auto bytes=readItems(reply,*page);
+    if (coarse) readLayer(reply,planet,*page);
     const auto models=reply["models"].toArray();
     const auto count=page->items.size();
     std::array<int,4> focus{};

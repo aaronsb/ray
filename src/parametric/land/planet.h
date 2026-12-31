@@ -119,6 +119,14 @@ class Planet {
             double x, z, scale, turn;
             bool secondary = false;
         };
+        // Optional optical coverage of unresolved surface features. The
+        // palette index selects a finish, independent of the placement list.
+        struct CoverLayer {
+            uint32_t model;
+            float heightM, areaRatio;
+            std::array<uint8_t,64> density;
+        };
+        std::optional<CoverLayer> layer;
         std::vector<Item> items;
         std::array<uint8_t, 128> rg8{};
         // Bilinear normalized channels at nominal metres from the corner.

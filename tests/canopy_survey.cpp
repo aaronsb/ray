@@ -100,4 +100,34 @@ int main() {
     if (reduce(0)) return 7;
     bed.tile.level = 2;
     if (reduce(0)) return 8;
+
+    // Uniform cover integrates to the same area at any sampling density.
+    // All four quadrants together must cover exactly one parent tile.
+    parametric::Planet::SurfaceRegion::CoverLayer field{0,1.5f,2.f,{}};
+    field.density.fill(255);
+    const auto layer = [&](double sea, int q=-1) {
+        return canopy_survey::cover(field,bed,sea,{0},sketches,pieces,q);
+    };
+    if (layer(1) || !pieces.empty() || layer(0)!=64) return 21;
+    auto totalArea = [&] {
+        double sum=0;
+        for (const auto& [key,group] : pieces)
+            for (const auto& p : group) sum+=p.area;
+        return sum;
+    };
+    if (totalArea()!=512.*512*2) return 22;
+    pieces.clear();
+    for (int q=0;q<4;++q) if (layer(0,q)!=64) return 23;
+    if (totalArea()!=512.*512*2) return 24;
+    locations.clear();
+    for (const auto& [key,group] : pieces) for (const auto& p : group) {
+        if (std::abs(p.at.y()-.75f)>.001f || p.cov[0]<=0 || p.cov[5]<=0) return 25;
+        locations.emplace(int(p.at.x()/32),int(p.at.z()/32));
+    }
+    if (locations.size()!=256) return 26;
+    pieces.clear();
+    field.density.fill(0);
+    if (layer(0) || !pieces.empty()) return 27;
+    field.density[3]=51;
+    if (layer(0)!=1 || std::abs(totalArea()-64.*64*2/5)>.001) return 28;
 }

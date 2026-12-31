@@ -461,8 +461,12 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
     // Low, solid scatter shares page storage with stands, but has no crown.
-    if (n.kind == Forest && !(regions && planet->scatter()->bareStream))
-        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2, bool(regions));
+    if (n.kind == Forest && !(regions && planet->scatter()->bareStream)) {
+        const bool sampled = regions && n.fieldPieces && !n.fieldHome;
+        const float width = sampled ? float(n.tile.cell()*planet->metresPerNominal()*(n.tile.level==1 ? 4 : 8)) : 0.f;
+        forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0),
+                               n.tile.level > 2, bool(regions), width);
+    }
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -580,10 +584,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
     n.hi[1] += planet && planet->scatter() ? parametric::ScatterPatch::maxHeightM : 50;
     if (planet && t.level > topStand) return;
     if (regions && !planet->scatter()->bareStream && t.level >= 2) {
-        const auto survey = regions->survey(*planet, *piece);
+        std::optional<Planet::SurfaceRegion::CoverLayer> layer;
+        const auto survey = regions->survey(*planet, *piece, layer);
         std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
         n.sketched = canopy_survey::reduce(survey, *piece, planet->seaLevel(), models,
                                           r.m_worldTree->crowns, r.m_worldTree->sketches, pieces);
+        if (layer)
+            n.fieldPieces=canopy_survey::cover(*layer,*piece,planet->seaLevel(),models,r.m_worldTree->sketches,pieces);
         pack(n, pieces, point);
         return;
     }
@@ -677,6 +684,16 @@ void RayRenderer::LiveLand::make(Node& n) const {
             add(merged, material);
             ++n.fieldPieces;
         }
+    if (regions && t.level==1 && !n.fieldHome && !compact) {
+        // plants() has just resolved these four coarse children. Reuse
+        // their estimates without another worker request.
+        for (int q=0; q<4; ++q) {
+            const auto child=planet->surfaceRegion(t.child(q),false,true);
+            if (child && child->layer)
+                n.fieldPieces+=canopy_survey::cover(*child->layer,*piece,planet->seaLevel(),
+                                                    models,r.m_worldTree->sketches,pieces,q);
+        }
+    }
     n.sketched = uint32_t(n.plants.size());
     std::vector<Plant>().swap(n.plants); // the page owns only the reduced representation
     if (!trees)

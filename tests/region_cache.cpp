@@ -65,6 +65,14 @@ QJsonObject reply(QJsonObject request) {
     QJsonObject result{{"home",home},{"models",QJsonArray{QJsonArray{"aspen",1}}},
                        {"rg8",QString::fromLatin1(QByteArray(128,0).toBase64())},
                        {"records",QString::fromLatin1(data.toBase64())}};
+    if (request["coverV1"].toBool() && face==0 && z==10 && (x==11 || x==18)) {
+        if (!request["woodyOnly"].toBool()) return {};
+        QByteArray density(x==11 ? 64 : 63,0);
+        density[0]=char(255);
+        density[17]=char(95);
+        result["coverV1"]=QJsonObject{{"name","grass"},{"variant",1},{"heightM",1.25},
+            {"areaRatio",1.125},{"density",QString::fromLatin1(density.toBase64())}};
+    }
     if (request["facts"].toBool() && x!=9)
         result["facts"]=QJsonObject{{"version",1},{"revision","test/1"},{"labels",labels},
                                     {"measurements",QJsonArray{"lengthM"}},{"rows",QString::fromLatin1(rows.toBase64())}};
@@ -143,6 +151,18 @@ int main(int argc,char** argv) {
     auto missing=inspect(west,127,64);
     CHECK(missing["complete"]==false && missing["searched"]==0 && !missing.contains("nearest"));
     CHECK(fetch(west) && fetch(east,true));
+    {
+        CHECK(!fetch(west)->layer);
+        const auto page=fetch(east,true);
+        CHECK(page->layer);
+        const auto& layer=*page->layer;
+        const auto& model=patch->palette().at(layer.model);
+        CHECK(model.name=="grass" && model.variant==1);
+        CHECK(layer.heightM==1.25f && layer.areaRatio==1.125f);
+        CHECK(layer.density[0]==255 && layer.density[17]==95 && layer.density[63]==0);
+        RegionCache invalid("fixture");
+        CHECK(!invalid.region(planet,Tile{0,0,18,10},true,true));
+    }
     const auto before=cache.status(west,{127,64},true);
     CHECK(!before.contains("nearby") && before["nearest"]["id"]=="west");
     CHECK(!before.contains("selection"));

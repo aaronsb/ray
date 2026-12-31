@@ -59,6 +59,17 @@ distribution and material across the sloping footprint into Gaussians.
 This estimates canopy cover on first approach without fetching every
 128 m page. Individual identities and exact clearings resolve nearby.
 
+Ray also requests optional `coverV1` on coarse pages. A provider can
+supply the occupied fraction of each plot, a representative height in
+metres, an effective one-sided area per occupied square metre and a
+small model from the active palette. Level 1 reuses the four cached child
+surveys. Levels 2 through 9 use one survey each. A nonempty dry plot
+contributes one slope-aligned Gaussian before merging. Its material is
+sampled by area from the model sketch with a stable tile seed. Lighting
+bins account for plot width. This estimates unresolved cover and shade,
+without placing individual stems or resolving sub-plot gaps. Providers
+that omit the layer retain the existing canopy path.
+
 A single splat can give a narrow tree the colour of its trunk all the
 way to the tip. Ray checks each prototype's material sketches once per
 surveyed tile. If the vertical standard deviation exceeds eight times
