@@ -148,7 +148,8 @@ cannot recover coastline shape or regional geology missing from the source.
 
 ### Shape detail from providers
 
-Set `RAY_SHAPE_DETAIL=1` in the launch environment. Ray advertises
+Shape detail is enabled by default. Set `RAY_SHAPE_DETAIL=0` before launch
+to disable the effect for comparison. Ray advertises
 `planet scatter-spectrum-v1` and reads one optional OBJ line per mesh.
 
 ```obj
