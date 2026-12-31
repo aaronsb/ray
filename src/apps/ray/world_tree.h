@@ -83,13 +83,14 @@ struct RayRenderer::WorldTree {
     VkDeviceSize nearStart = 0;
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     static constexpr VkDeviceSize wideShadeBytes = scatter_shadow::side * scatter_shadow::side * 8ull;
-    bool wideShade = false, reflectedCover = false;
+    bool wideShade = false, reflectedCover = false, canopySurface = false;
     float reflectionReach = 0; // set only after the corresponding map has been copied
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.
     struct Sketch { const SplatLevels* splats; parametric::Transform at; };
     using Sketched = std::vector<Sketch>;
     std::array<float, 3> fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const;
+    void fillSurface(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const;
     void fillReflection(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const;
     void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to, float lowRange = 0, float outer = 0, bool wide = false) const;
     void createCanopy();

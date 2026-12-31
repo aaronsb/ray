@@ -1,9 +1,31 @@
 #include "canopy_survey.h"
 #include "forest_density.h"
+#include "canopy_surface.h"
 #include <set>
 
 
 int main() {
+    // The distant material must integrate to the same leaf area for
+    // sparse and detailed splats, regardless of sub-texel phase.
+    for (float spread : {1.f, 15.f, 59.f, 340.f}) {
+        using namespace canopy_surface;
+        Grid grid(-.25f, 65.f);
+        grid.add(3.75f, -4.5f, 768.f, spread, {1,0,0});
+        grid.add(3.75f, -4.5f, 256.f, spread, {0,0,1});
+        grid.add(1.e6f, 0, 10.f, spread, {0,1,0});
+        double mass = 0;
+        for (const auto& c : grid.cells) mass += c.mass;
+        if (std::abs(mass-1.) > 1.e-5) return 40;
+        std::vector<uint32_t> packed(bytes/4);
+        grid.pack(packed.data());
+        uint32_t total = 0;
+        for (size_t i=0; i<packed.size(); i+=2) {
+            if (packed[i+1] && ((packed[i]&255) != 221 || (packed[i]&0xff00) ||
+                                std::abs(int(packed[i]>>16)-128)>1)) return 41;
+            total += packed[i+1];
+        }
+        if (std::abs(int(total)-1024) > 48) return 42;
+    }
     parametric::Planet::Ground bed{};
     bed.origin = {0,6371000,0};
     bed.tile.level = 2;

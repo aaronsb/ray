@@ -162,7 +162,8 @@ float leftMaps(vec3 p) { return leftMaps(p,.72); }
 // light that leaves pass on to each other, which there are none of without air.
 // ambient scales all of it.
 vec2 crownOpen = vec2(0.); // for far trees the share of open sky, and how much it counts against the map
-vec3 landscapeLight(vec3 p, vec3 n) {
+vec4 canopySample(vec3 p);
+vec3 landscapeLight(vec3 p, vec3 n, bool terrainReceiver) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
     if (standColor[4].w > 0.) {
@@ -179,6 +180,17 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     float left = crownOpen.y > 0. ? crownOpen.y : leftMaps(p);
     float distantOpen = crownOpen.y > 0. ? crownOpen.x : 1.;
     float open = (left < 1. ? mix(skyShare(p+2.*n),distantOpen,left) : distantOpen)*bodySky(p,n);
+    if (terrainReceiver) {
+        // The local sky grid ends with the last individual sketches.
+        // A surface representing their tops cannot inherit that cut or
+        // it reads as a dark rectangle in an otherwise continuous stand.
+        float weight = canopyTransfer(p);
+        if (weight > 0.) {
+            float area = canopySample(p).w;
+            float sky = mix(1.,.66,1.-exp(-.5*area));
+            open = mix(open,sky*bodySky(p,n),weight);
+        }
+    }
     float up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
@@ -190,6 +202,8 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 fill = gasScatter.w > 0. ? min(vec3(1.),gasScatter.rgb*gasScatter.w/(.0000331*8000.)) : vec3(airThick);
     return pc.skyAmbient*(day*sky*open + ground*open + .10*fill*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
+
+vec3 landscapeLight(vec3 p, vec3 n) { return landscapeLight(p,n,false); }
 
 // What comes from one direction where nothing stands in the way.
 vec3 openSky(vec3 p, vec3 d) {
@@ -417,6 +431,19 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
     if (mapped >= 0.) mapped = mix(mapped,1.,leaveDirect(p,.72));
+    // A canopy on terrain receives light at the crown, not through
+    // its own full ground shadow. Keep the mapped shadow on openings.
+    // Hills, clouds, authored blockers and moving bodies still apply.
+    if (mapped >= 0. && (surface & 0x80000000u) != 0u &&
+        (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u) {
+        float transfer = canopyTransfer(p);
+        if (transfer > 0.) {
+            float area = canopySample(p).w;
+            float high = max(.1,dot(sun,normalize(p+vec3(0.,airRadius,0.))));
+            float lit = 1./(1.+.1*min(6.,area)/high);
+            mapped = mix(mapped,lit,transfer*(1.-exp(-.8*area)));
+        }
+    }
     // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
@@ -797,6 +824,37 @@ vec4 regionGrain(vec3 at, float pixel, float diameter) {
     return detail;
 }
 
+// Keep grazing silhouettes. At steep incidence, hand unresolved
+// crown area to the opaque terrain material, using the same footprint
+// for the two passes. A missing or invalid map leaves the splats intact.
+const int surfaceSide = 512, surfaceCells = surfaceSide*surfaceSide;
+float canopyTransfer(vec3 p) {
+    int extra = shade.length()-shadeSide*shadeSide-wideShadeSide*wideShadeSide;
+    if (shadeMiddle.w <= 0. || (extra != surfaceCells && extra != surfaceCells+2*(1024*1024+32*32))) return 0.;
+    float radius = min(8000.,shadeMiddle.w);
+    float support = 1.-smoothstep(.71*radius,.97*radius,distance(p.xz,shadeMiddle.xy));
+    vec3 d = pc.camPos-p;
+    float away = max(.01,length(d));
+    vec3 up = normalize(p+vec3(0.,airRadius,0.));
+    float incidence = dot(up,d)/away;
+    return support*smoothstep(.18,.67,incidence)*smoothstep(.38,.92,away*cam.prevCamPos.w/float(pc.height));
+}
+
+vec4 canopySample(vec3 p) {
+    vec2 uv = p.xz/32.-floor(shadeMiddle.xy/32.)+float(surfaceSide/2)-.5;
+    ivec2 cell = ivec2(floor(uv));
+    vec2 f = fract(uv);
+    vec4 a = vec4(0.);
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k&1,k>>1), q = clamp(cell+o,ivec2(0),ivec2(surfaceSide-1));
+        uvec2 c = shade[shade.length()-surfaceCells+q.y*surfaceSide+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        vec3 rgb = unpackUnorm4x8(c.x).rgb;
+        a += vec4(rgb*rgb,1.)*(float(c.y)/1024.*w.x*w.y);
+    }
+    return vec4(a.rgb/max(.0001,a.w),a.w);
+}
+
 // The color of a piece of land. Corners carry the mean color around them and
 // the size of a cell. Noise shifts the weights in between, so that borders look
 // natural, and adds patches from the size of a tuft to that of a field, as far
@@ -982,6 +1040,24 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
             float inside = 1.-smoothstep(.8,1.,(abs(d.x)+1.7*abs(d.y)+.6*d.x*d.x)/size_);
             vec3 leaf = mix(mix(vec3(.30,.17,.05),vec3(.42,.27,.05),float(h >> 22 & 15u)/15.),vec3(.13,.08,.04),float(h >> 26 & 15u)/15.);
             color = mix(color,leaf*(abs(d.y) < .02 ? 1.3 : 1.),near*inside);
+        }
+    }
+    float transfer = first ? canopyTransfer(p) : 0.;
+    if (transfer > 0.) {
+        vec4 leaf = canopySample(p);
+        if (leaf.w > 0.) {
+            // Filter the relief and albedo together. The two bands use
+            // planet axes and integer periods of the wrapped world frame.
+            vec4 relief = vec4(0.);
+            for (int k=0; k<2; ++k) {
+                float size_ = k == 0 ? 8. : 32.;
+                float gain = (k == 0 ? 1. : .46)*(1.-smoothstep(.25,.95,pixel/size_));
+                if (gain > 0.) relief += gain*(worldNoise(at,size_,417u+uint(k))-vec4(0.,0.,0.,.5));
+            }
+            float mask = transfer*(1.-exp(-.65*leaf.w));
+            vec3 slope = relief.xyz*turn;
+            n = normalize(n-.52*mask*(slope-dot(slope,n)*n));
+            color = mix(color,leaf.rgb*(.82+.83*relief.w),mask);
         }
     }
     float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even

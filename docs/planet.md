@@ -73,6 +73,27 @@ An empty survey, a late tile or a change to another level can still
 produce a visible step. A fresh shadow map can change brightness
 independently of the visible transition.
 
+### Distant canopy experiment
+
+Set `RAY_CANOPY_SURFACE=1` before launching a streamed landscape. It is
+off by default. On a steep view Ray progressively transfers crowns to
+the terrain between 0.38 and 0.92 metres per pixel. Shallow views keep
+their silhouettes. When the vertical distance to a stand already puts
+its crowns in the surface band, Ray can keep the coarser survey page.
+
+At each wide shadow update Ray collects the linear colour and leaf area
+of the selected pages and standing trees in a 512 × 512 grid with 32 m
+cells. It uses an additional 2 MiB each for display and staging. The
+material fades out near the map edge. Allocation failure falls back to
+the usual Gaussian path. Low cover sheets stay separate.
+
+The terrain shader filters two bands of relief, then lights the canopy
+colour with an estimate of sun and sky access at the tops of trees.
+It uses the existing terrain finish. This approximation loses individual
+tree silhouettes overhead and does not preserve separate roughness
+values for wood and foliage. Shadows and the material update together
+asynchronously, so placement changes can take time to appear.
+
 For an experimental comparison, set `RAY_CROWN_DETAIL=1` before launching
 Ray. The default is 0. Intermediate values reduce the strength. Restart
 the viewer to change it. This affects the visible pass for Gaussian

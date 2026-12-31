@@ -1,5 +1,6 @@
 #include "live_land.h"
 #include "reflected_cover.h"
+#include "canopy_surface.h"
 #include "land_solids.h"
 #include "lens_contact.h"
 #include "forest_density.h"
@@ -783,7 +784,18 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
         if (t.level == 1) return std::min(reach, 220.f) * scale * near;
         const float base = t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f) * size;
-        return base * scale * closer(n, hold) * near;
+        const float range = base * scale * closer(n, hold) * near;
+        // No need to open a whole page of individual crowns when even
+        // its nearest point is in the surface band. Use vertical distance
+        // to keep grazing silhouettes. Share this range with the fade.
+        if (t.level == 3 && r.m_worldTree && r.m_worldTree->canopySurface && n.sketched) {
+            const float down = std::sqrt(std::max(0.f, n.away*n.away-n.aside*n.aside));
+            const float steep = down / std::max(1.f, n.away);
+            const float vertical = .92f / std::max(1.e-7f,view().pixel);
+            const float limit = std::max(900.f, vertical) * (hold && n.split && n.split+1 >= now ? 1.1f : 1.f);
+            return std::min(range, limit / std::max(.01f, steep));
+        }
+        return range;
     }
     if (t.level == 1) return reach * near;
     return (t.level == 2 ? sketchReach : 3.25f * size) * closer(n, hold) * near;
@@ -2321,7 +2333,8 @@ LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
 // descriptor references the display. If either fails, release both before
 // retrying the original sizes. The mandatory maps have first claim.
 bool RayRenderer::LiveLand::tryWideMaps(WorldTree& tree, void*& data) {
-    const auto extra = tree.reflectedCover ? reflected_cover::bytes : 0;
+    const auto extra = (tree.reflectedCover ? reflected_cover::bytes : 0) +
+                       (tree.canopySurface ? canopy_surface::bytes : 0);
     const auto display = tree.shadeBytes + tree.wideShadeBytes + extra;
     const auto staging = stagingBytes() + tree.wideShadeBytes + extra;
     if (r.m_window->physicalDeviceProperties()->limits.maxStorageBufferRange < display) return false;
@@ -2495,6 +2508,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             tree.fillShade(all, casters, sun, valid, around, cloudedBy, spareMap, lowRange, outer);
             const auto trees = timer.elapsed() - sky - hills;
             if (outer) tree.fillShade(all, distant, sun, outer, around, cloudedBy, spareMap+wideStart, 0, outer, true);
+            if (tree.canopySurface && outer) {
+                const auto start = timer.elapsed();
+                tree.fillSurface(all, distant, around, spareMap+wideStart+WorldTree::wideShadeBytes+
+                                 (tree.reflectedCover ? reflected_cover::bytes : 0));
+                if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land canopy surface %lld ms\n", timer.elapsed()-start);
+            }
             const auto reflectionStart = timer.elapsed();
             if (tree.reflectedCover)
                 tree.fillReflection(all, reflected, around, spareMap+wideStart+WorldTree::wideShadeBytes);
@@ -2534,6 +2553,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     if (mappedWide) shadows.push_back({wideStart, WorldTree::shadeBytes, WorldTree::wideShadeBytes});
     if (tree.reflectedCover)
         shadows.push_back({wideStart+WorldTree::wideShadeBytes, WorldTree::shadeBytes+WorldTree::wideShadeBytes, reflected_cover::bytes});
+    if (tree.canopySurface && mappedWide) {
+        const auto offset = WorldTree::wideShadeBytes + (tree.reflectedCover ? reflected_cover::bytes : 0);
+        shadows.push_back({wideStart+offset, WorldTree::shadeBytes+offset, canopy_surface::bytes});
+    }
     copyMaps(cmd, tree.shade, shadows);
     // Keep geometry in the feathered edge. The local map can move
     // 250 m between updates and reserves a 100 m margin of its own.

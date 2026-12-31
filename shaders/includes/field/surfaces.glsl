@@ -41,9 +41,10 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD
     if (manyInstances && (!hasLand || bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) {
         fieldSure = 1.;
-        vec3 ambient = landscapeLight(p,n);
-        if (hasLand && coverMode == plantedCover && (surface & 0x80000000u) != 0u &&
-            (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u && distance(p,pc.camPos) < 120.)
+        bool ground = hasLand && coverMode == plantedCover && (surface & 0x80000000u) != 0u &&
+                      (meshInstances[surface & 0x7fffffffu].flags & 8u) != 0u;
+        vec3 ambient = landscapeLight(p,n,primary && ground);
+        if (ground && distance(p,pc.camPos) < 120.)
             ambient *= lowSkyShare(p);
         return ambient;
     }

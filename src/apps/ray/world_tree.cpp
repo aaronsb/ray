@@ -2,6 +2,7 @@
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
 #include "reflected_cover.h"
+#include "canopy_surface.h"
 #include "live_land.h"
 #include "live_fall.h"
 #include "air_tables.h"
@@ -482,6 +483,41 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
 
 // Share the already resident hierarchy with rays outside the primary
 // frustum. Rebuild with the light maps, never in the per-frame LOD loop.
+// The same cut used for shadows, including single instances. No second
+// placement query and no parent/child overlap during a visual fade.
+void RayRenderer::WorldTree::fillSurface(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const {
+    canopy_surface::Grid grid(eye.x(), eye.z());
+    const auto& materials = r.m_materials.materials();
+    const auto project = [&](const parametric::Transform& pose, const SplatLevels::Splat* first, size_t count, float gain) {
+        float m[12];
+        pose.worldFromLocal(m);
+        const auto scale2 = pose.scale * pose.scale;
+        for (size_t i=0; i<count; ++i) {
+            const auto& g = first[i];
+            if (g.spread > 2.5f) continue; // low cover sheet
+            canopy_surface::RGB color;
+            if (g.material < materials.size()) {
+                const auto& mat = materials[g.material];
+                color = {mat.r, mat.g, mat.b};
+            } else if (g.material - 0xffffff00u < colors.size()) color = colors[g.material - 0xffffff00u];
+            else continue;
+            const auto at = [&](int j) { return m[j]*g.at[0]+m[j+1]*g.at[1]+m[j+2]*g.at[2]+m[j+3]; };
+            const auto* s = g.shape;
+            const float sigma = std::sqrt(.5f*scale2*(s[0]+s[3]+s[5]));
+            grid.add(at(0), at(8), g.area*gain*scale2, sigma, color);
+        }
+    };
+    for (const auto& rec : standing) if (!rec.low) {
+        const auto& sketch = sketches[rec.mesh][1];
+        project(rec.at, sketch.data(), sketch.size(), 1);
+    }
+    for (const auto& [group, pose] : pages) {
+        const auto& level = group->levels.front();
+        project(pose, group->splats.data()+level.first, level.count, group->shadowAreaScale);
+    }
+    grid.pack(reinterpret_cast<uint32_t*>(to));
+}
+
 void RayRenderer::WorldTree::fillReflection(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const {
     const auto& materials = r.m_materials.materials();
     const auto fill = [&](float cell, uint32_t* dst) {
@@ -541,12 +577,15 @@ void RayRenderer::WorldTree::createShade() {
                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     void* data = nullptr;
     reflectedCover = r.m_land && r.shapesReflect(true) && !qEnvironmentVariableIsSet("RAY_MESH_REFLECTIONS");
+    canopySurface = r.m_land && r.m_land->regions && qEnvironmentVariableIntValue("RAY_CANOPY_SURFACE") == 1;
     wideShade = r.m_land && r.m_ground && r.m_land->tiles() && r.m_land->vegetated() &&
                 !(r.m_land->regions && r.m_land->planet->scatter()->bareStream) &&
                 !qEnvironmentVariableIsSet("RAY_LOCAL_SHADE_ONLY") &&
                 (r.m_land->tryWideMaps(*this, data) ||
+                 (std::exchange(canopySurface, false) && r.m_land->tryWideMaps(*this, data)) ||
                  (std::exchange(reflectedCover, false) && r.m_land->tryWideMaps(*this, data)));
     if (!wideShade) {
+        canopySurface = false;
         reflectedCover = false;
         r.createBuffer(shadeBytes,usage,properties,shade,shadeMemory);
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS)

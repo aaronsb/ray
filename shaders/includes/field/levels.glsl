@@ -149,6 +149,7 @@ layout(std430, binding=31) buffer SunSeen {
 
 bool isCloud(uint material);
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
+float canopyTransfer(vec3 p);
 struct PlacedLevel { bool sheet; vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
@@ -183,6 +184,10 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
             if (displayShare == 0.) return false;
         }
         margin = 40.;
+    }
+    if (!group && s.crown.z > 0. && !s.sheet) {
+        displayShare *= 1.-canopyTransfer(s.p);
+        if (displayShare <= 0.) return false;
     }
     bool cloud = isCloud(s.material);
     // A group is only a proxy. Its center can be behind the camera while
