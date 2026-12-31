@@ -294,6 +294,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. exposure eye adapts to the whole picture, exposure camera mostly to its middle, and exposure fixed not at all, each with the stops after it if you like. exposure alone says how it is now. Works only in a landscape. STOPS is a number from -10 to 16. ADAPTS is on or off, and may be left out. |
 | `optics PROFILE on/off` | `["optics","lens",false]` | Choose clear, eye or lens and switch the wet lens on or off independently. The request stays across scene changes. Check whereami for support and the active settings. |
 | `windscreen on/off` | `["windscreen",true]` | Switch windscreen sound on or off independently of the display optics. Off by default. Check whereami for audio support and the active setting. |
+| `resolution [WIDTH] [HEIGHT]` | `["resolution",1280,800]` | Show rendered pixels and aligned sizes, or resize the Ray window in pixels. Width alone preserves the current aspect ratio. Check resolution again after the window manager applies the request. WIDTH and HEIGHT are whole numbers from 1 to 8192, and may be left out. |
 | `pointer-ease [MS]` | `["pointer-ease",6]` | Set mouse look and orbit easing in milliseconds. Omit MS to restore the local preference. MS is a whole number from 0 to 20, and may be left out. |
 | `keys` | `["keys"]` | Print the active Ray shortcuts. |
 | `record NAME` | `["record","journey"]` | Start a named MP4 and camera log, inspect status or stop and finalize. |
@@ -401,6 +402,20 @@ meshes.
 The title of a separate viewer window shows GPU time, lamps and splats, so
 you can see what each one costs. The control is not available in capture
 scenes, which already draw their own Gaussians.
+
+## Resize the live view
+
+In the standalone viewer, `resolution` reports the rendered pixel dimensions
+and suggests nearby sizes aligned to the 16 × 16 resolve groups. Alignment
+can reduce partial groups but does not guarantee the fastest setting.
+`resolution 1280 800` requests an exact size. `resolution 1280` derives the
+height from the current aspect ratio. From Splat, prefix each with `ray`.
+
+The request restores a maximized or full-screen viewer to a window. It
+leaves the camera and desktop display settings alone. The reply contains
+the previous `pixels` and the new `requestedPixels`. Check `resolution` again
+after the next frames for the actual size. Display scaling and the window
+manager can change it. Finish any export before resizing.
 
 ## Pointer preferences
 

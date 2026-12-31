@@ -235,6 +235,7 @@ int main(int argc, char* argv[]) {
         outer->setWindowTitle("Ray's Bouncy Castle");
         outer->setStyleSheet("background: black");
         outer->resize(800, 600);
+        viewer.viewHost = outer.get();
         auto* room = new QVBoxLayout(outer.get());
         room->setContentsMargins(0, 0, 0, 0), room->setSpacing(0);
     }

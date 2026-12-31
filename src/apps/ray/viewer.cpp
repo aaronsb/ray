@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLayout>
+#include "view_resolution.h"
 #include <QVulkanFunctions>
 #include <QWidget>
 #include <utility>
@@ -143,6 +144,35 @@ void Viewer::serve(SceneSession& session, std::function<void(QWidget&)> embed) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "resolution") {
+                const QSize pixels = window.swapChainImageSize();
+                if (pixels.isEmpty()) {
+                    session.remark = "Wait for the first rendered frame.";
+                    return false;
+                }
+                QJsonObject reply{{"pixels", view_resolution::pair(pixels)}};
+                if (args.size() == 1) {
+                    reply["alignedSizes"] = view_resolution::choices(pixels);
+                } else {
+                    if (renderer->exporting() || !viewHost) {
+                        session.remark = "Resize a standalone Ray window after export finishes.";
+                        return false;
+                    }
+                    const QSize size = view_resolution::requested(pixels, args);
+                    const auto& limits = window.physicalDeviceProperties()->limits;
+                    if (!view_resolution::supported(size, limits.maxImageDimension2D)) {
+                        session.remark = "Choose a smaller resolution within the device image limits.";
+                        return false;
+                    }
+                    if (viewHost->isMaximized() || viewHost->isFullScreen())
+                        viewHost->showNormal();
+                    const QSize logical = (size / window.devicePixelRatio()).expandedTo(QSize(1, 1));
+                    viewHost->resize(logical);
+                    reply["requestedPixels"] = view_resolution::pair(size);
+                }
+                session.remark = QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact));
+                return true;
+            }
             if (args[0] == "view-sample") {
                 session.remark = renderer->renderedView();
                 if (!session.remark.isEmpty()) return true;

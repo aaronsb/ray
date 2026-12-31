@@ -30,6 +30,7 @@ class Viewer {
         Capture capture;
     };
     explicit Viewer(Settings given);
+    QPointer<QWidget> viewHost; // only the standalone viewer owns the top-level viewport
     // Without \p embed the session shows bare windows. With it each window gets
     // a widget around it, which is handed over to be placed.
     void serve(SceneSession& session, std::function<void(QWidget&)> embed = {});

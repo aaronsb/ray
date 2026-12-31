@@ -3,6 +3,7 @@
 //   commands_test docs/scene-controls.md           compares
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
+#include "../src/apps/ray/view_resolution.h"
 #include "../src/apps/ray/display_optics.h"
 #include "../src/apps/ray/wet_lens.h"
 #include "../src/apps/ray/windscreen.h"
@@ -494,6 +495,19 @@ int main(int argc, char** argv) {
     sound.requested = false;
     CHECK(sound.report()["enabled"] == false);
 
+    CHECK(typedAs("resolution", {"resolution"}) && typedAs("resolution 1280", {"resolution",1280}) &&
+          typedAs("resolution 1280 800", {"resolution",1280,800}));
+    CHECK(!refusal({"resolution",0}).isEmpty() && !refusal({"resolution",1280,-1}).isEmpty() &&
+          !refusal({"resolution",1280.5}).isEmpty() && !refusal({"resolution",8193}).isEmpty() &&
+          !refusal({"resolution",1280,800,1}).isEmpty());
+    CHECK(view_resolution::requested({1600,1000},{"resolution",1280}) == QSize(1280,800));
+    CHECK(view_resolution::requested({1600,1000},{"resolution",1281,801}) == QSize(1281,801));
+    CHECK(!view_resolution::supported(view_resolution::requested({100,200},{"resolution",8192}),16384));
+    CHECK(!view_resolution::supported({4096,2160},2048));
+    const auto aligned = view_resolution::choices({1600,1000});
+    CHECK(aligned.contains(QJsonArray({1280,800})));
+    for (const auto option : aligned)
+        CHECK(option.toArray()[0].toInt()%16==0 && option.toArray()[1].toInt()%16==0);
     CHECK(typedAs("pointer-ease", {"pointer-ease"}) && typedAs("pointer-ease 0", {"pointer-ease",0}) &&
           typedAs("pointer-ease 20", {"pointer-ease",20}));
     CHECK(refusedWith("pointer-ease -1","whole number") && refusedWith("pointer-ease 21","whole number") &&

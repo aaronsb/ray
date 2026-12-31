@@ -357,6 +357,35 @@ def test_background_between_splats(folder):
         assert min(colors) > 50 and max(colors) < 1.06*min(colors), f"{name}: splats dim the background by something else than they cover"
 
 
+def test_resolution(folder):
+    """Query actual pixels and resize the same camera at fractional UI scale."""
+    scene = folder / "resize.scene"
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at 0 0 0) (r 0.5)) white)
+""")
+    with Viewer(scene) as viewer:
+        def ask(*args):
+            def rows():
+                return [json.loads(line) for line in viewer.output().splitlines()
+                        if line.startswith('{') and '"pixels"' in line]
+            n = len(rows())
+            viewer.send(*args)
+            viewer.wait(lambda: len(rows()) > n)
+            return rows()[-1]
+
+        before = ask("whereami")
+        start = ask("resolution")
+        assert start["pixels"] == before["pixels"] and start["alignedSizes"]
+        for args, size in [((384, 240), [384, 240]), ((288,), [288, 180])]:
+            assert ask("resolution", *args)["requestedPixels"] == size
+            viewer.wait(lambda: ask("resolution")["pixels"] == size)
+            assert viewer.save(folder / f"width-{size[0]}.png").size == tuple(size)
+        after = ask("whereami")
+        assert after["pixels"] == size and after["position"] == before["position"]
+
+
 def test_view_sample(folder):
     """Delayed rendering, reload and a malformed token must not mix camera poses."""
     import base64
@@ -547,6 +576,7 @@ if __name__ == "__main__":
         test_bodies_dropped_after_placing(Path(folder))
         test_leaves_without_sun(Path(folder))
         test_background_between_splats(Path(folder))
+        test_resolution(Path(folder))
         test_view_sample(Path(folder))
         test_reload(Path(folder))
         test_hidden_window(Path(folder))
