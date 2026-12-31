@@ -2440,7 +2440,8 @@ void sampleLight(uint i) {
         merged = (r.count >> 8) & 65535u;
         float displayShare = 1. - float(r.count >> 24) / 255.;
         sourceIndex = r.first+i%64u;
-        if (i%64u >= (r.count & 255u) || !placeLevel(sourceIndex,r.instance,r.margin,false,displayShare,placed)) return;
+        if (i%64u >= (r.count & 127u) ||
+            !placeLevel(sourceIndex,r.instance,r.margin,false,(r.count & 128u) != 0u,displayShare,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
         // The same light in every frame, also when the tree or its tile comes

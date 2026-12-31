@@ -978,7 +978,10 @@ void RayRenderer::LiveLand::wantFields(std::vector<std::pair<Node*, Node*>>& fie
                 break;
             }
         }
-        if (!parent || parent->fieldPieces) continue;
+        // A split leaf can also have a survey in the blending list.
+        // Past the overlap it already supplies all the low cover.
+        if (!parent || parent->fieldPieces ||
+            (parent->sheetRange > 0 && parent->away >= parent->sheetRange)) continue;
         // Prepare before the handoff, without drawing both representations.
         const bool fine = !parent->tile.level;
         if (fine && parent->small >= 0 && parent->away < .5f * std::min(reach, 220.f) * std::min(1., planet->metresPerNominal())) continue;
@@ -1013,6 +1016,9 @@ void RayRenderer::LiveLand::wantFields(std::vector<std::pair<Node*, Node*>>& fie
             rank(field);
             field.order = field.urgency.load(std::memory_order_relaxed);
         } else if (!field.pages.empty()) {
+            // Without an instance slot this page substitutes only for
+            // the fine share. Never retain a previous frame's range.
+            field.sheetRange = fine ? parent->sheetRange : 0;
             fields.emplace_back(&field, fine ? parent : nullptr);
             store->show(field);
         }

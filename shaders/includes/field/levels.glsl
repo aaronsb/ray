@@ -123,7 +123,7 @@ float mergedCost(float along) { float turned = .5-.5*along; return turned*(1.-.4
 float mergedSun(float along) { return 1.03+.34*mergedCost(along); }
 vec3 mergedSky(float along) { return vec3(1.005,1.06,1.085)+vec3(.24,.28,.24)*mergedCost(along); }
 
-struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
+struct Run { uint instance, first, count; float margin; }; // 7-bit count, fine field flag, level, fade
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
     uint sortGroups, sortY, sortZ, levelCount; // splats in view
@@ -154,7 +154,7 @@ struct PlacedLevel { bool sheet; vec3 p, n, crown; mat3 cov; float alpha, spread
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
-bool placeLevel(uint index, uint instance, float margin, bool group, float displayShare, out PlacedLevel s) {
+bool placeLevel(uint index, uint instance, float margin, bool group, bool fineField, float displayShare, out PlacedLevel s) {
     LevelSplat a = levelSplat[index];
     float breath;
     MeshInstance inst = meshInstances[instance];
@@ -184,7 +184,8 @@ bool placeLevel(uint index, uint instance, float margin, bool group, float displ
     // fine instances. Never cull a group by the distance to its centre.
     if (margin < 0.) {
         if (!group) {
-            displayShare *= smoothstep(.6,1.,length(d)/(-margin));
+            float survey = smoothstep(.6,1.,length(d)/(-margin));
+            displayShare *= fineField ? 1.-survey : survey;
             if (displayShare == 0.) return false;
         }
         margin = 40.;
@@ -255,10 +256,11 @@ void cullLevels(uint i) {
     Picked p = picked[lo];
     uint group = p.first + i-p.start;
     PlacedLevel unused;
-    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,1.,unused)) return;
+    bool fineField = (p.alone & (1u<<25)) != 0u;
+    if (!placeLevel(group,p.instance,p.margin,(p.alone & 1u) == 0u,fineField,1.,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
-    uint below = levelSplat[group].below, level = p.alone >> 1 << 8;
+    uint below = levelSplat[group].below, level = (p.alone >> 1 << 8) | (fineField ? 128u : 0u);
     run[slot] = (p.alone & 1u) != 0u ? Run(p.instance,group,1u | level,p.margin) : Run(p.instance,below >> 7,below & 127u | level,p.margin);
 }
 

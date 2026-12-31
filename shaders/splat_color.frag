@@ -93,7 +93,7 @@ void main() {
     if (surface.y == -1.75 && pattern.w > 0.) {
         // Project coarse structure below, fine structure above. The two
         // move relative to one another with incidence. Keep opacity intact.
-        uint code = uint(round(pattern.w));
+        uint code = uint(round(pattern.w))-1u; // zero is a valid pair of gains
         vec2 gains = vec2(code&7u,code>>3)/7.;
         float pixel = pattern.z;
         vec3 at = vec3(pattern.xy,volumeZ);

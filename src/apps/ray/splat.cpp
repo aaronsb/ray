@@ -590,6 +590,7 @@ struct RayRenderer::LevelPass {
         float focus; // of the detail in the middle, this much
         uint32_t id; // of its level in the frame before, in lastLevel
         uint8_t fade = 0;
+        bool fineField = false;
     };
     std::vector<uint8_t> lastLevel; // by instance, then for the clouds and forest in `far`
     std::vector<Visible> visible;
@@ -760,14 +761,14 @@ struct RayRenderer::LevelPass {
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0, float sheetRange = 0) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance, uint32_t id, uint8_t fade = 0, float sheetRange = 0, bool fineField = false) {
             if (fade == 255) return;
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             // A negative margin on a cover-only parent encodes the
             // blend distance. placeLevel restores the 40 m depth guard.
             if (inView(d, a.soft ? a.cloudRadius : a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), sheetRange > 0 ? -sheetRange : a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), sheetRange > 0 ? -sheetRange : a.soft ? a.radius : 40.f, focus.at(d, a.radius), id, fade, fineField});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
@@ -776,7 +777,7 @@ struct RayRenderer::LevelPass {
                 if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade, n->sheetRange);
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade);
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n), r.m_land->anchor(*n), n->fade, n->sheetRange, n->fieldHome.has_value());
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
@@ -936,7 +937,7 @@ struct RayRenderer::LevelPass {
             if (v.asset->fieldArea > 0) fieldSplats += levels[level].count;
             v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
-                out[drawn++] = {v.instance, first, count, stand_transition::pack(alone, level, v.fade), v.margin};
+                out[drawn++] = {v.instance, first, count, stand_transition::pack(alone, level, v.fade, v.fineField), v.margin};
                 count += groups;
             });
         }
@@ -2263,6 +2264,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     static const auto ordered = std::clamp(qEnvironmentVariable("RAY_CROWN_ORDERED", "0").toFloat(), 0.f, 1.f);
     v.y.setX(detail);
     v.y.setY(ordered);
+    v.y.setZ(2.f); // outside the unit quaternion for the legacy sheet path
     // Use spare compact-level view lanes for the scene-to-body rotation
     // and a wrapped translation. The periodic field spans 65,536 metres.
     if (m_land && m_land->planet && LiveLand::coverWavelets()) {

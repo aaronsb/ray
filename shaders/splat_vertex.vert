@@ -124,7 +124,9 @@ void main() {
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
     }
-    if (kind < -.25) {
+    // Zero residual energy still uses the same body-fixed base octave.
+    // Compact-level views without a body transform set y.z outside [-1,1].
+    if (kind <= -.25 && view.y.z <= 1.) {
         // A survey sheet has two optical strata. Condition on screen XY
         // to get the mean and residual depth variance along the sightline.
         // Limit the separation at grazing angles and under pixel filtering.
@@ -149,7 +151,7 @@ void main() {
         // so a narrow projected footprint cannot alias along its long axis.
         float width = max(sqrt(length(normal)),.55*max(length(u),length(v)));
         detailWeight = clamp(log2(max(1.,width*2.5)),0.,9.);
-        pattern = vec4(at.xy,width,(-kind-.25)*256.);
+        pattern = vec4(at.xy,width,1.+(-kind-.25)*256.);
         volumeZ = at.z;
     } else if (kind < 0.) {
         // Project each point back to its conditional mean on the sheet.

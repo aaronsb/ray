@@ -217,8 +217,15 @@ sheet shading. [The survey reducer](../src/apps/ray/canopy_survey.h)
 takes two levels of Haar detail from each existing 8 × 8 grid of cover
 fractions. Two three-bit magnitudes travel with each sheet in its spread
 field. Merging averages each magnitude by optical area. Uniform blocks
-with both magnitudes zero retain the earlier shading. The fractions are
-regional estimates. Individual roots still come from the placement provider.
+share the same base octave with both residual gains set to zero. Disabling
+wavelets restores the earlier shading across the whole survey. The fractions
+are regional estimates. Individual roots still come from the placement provider.
+
+When a fine tile has no grass slot, a cached grouping of its plants can
+supply its share of the cover. If the parent survey is also visible, the
+grouped plants fade out by the same distance ramp as individual plants.
+The renderer skips the cached page once the survey covers the whole tile.
+This handoff applies with either choice of shading.
 
 Each Gaussian supplies its own tangent plane and line-of-sight depth
 variance. [The vertex shader](../shaders/splat_vertex.vert) uses these

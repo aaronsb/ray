@@ -20,6 +20,13 @@ int main() {
         const float kept = 1.f - float(fine >> 17) / 255.f;
         if (std::abs(kept + t*t*(3.f - 2.f*t) - 1.f) > .501f / 255.f) ++bad;
     }
+    for (bool alone : {false,true}) {
+        const auto cached = pack(alone, 9, 123, true);
+        const unsigned count = alone ? 1 : 64;
+        const auto run = (cached >> 1 << 8) | ((cached >> 25) << 7) | count;
+        if (level(cached) != 9 || (run & 127u) != count || !(run & 128u) ||
+            ((run >> 8) & 65535u) != 9 || (run >> 24) != 123) ++bad;
+    }
     int previous = 0;
     for (int distance = 700; distance <= 1100; ++distance) {
         const auto fade = coarse(float(distance),1000);

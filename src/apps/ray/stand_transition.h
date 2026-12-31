@@ -21,8 +21,10 @@ inline uint8_t sheet(float distance, float range) {
 
 // Picked.alone becomes Run.count in cullLevels. Keep the low bit for
 // individual splats, then 16 bits of level and 8 bits of suppressed area.
-constexpr uint32_t pack(bool alone, uint32_t level, uint8_t fade) {
-    return uint32_t(alone) | ((level & 65535u) << 1) | (uint32_t(fade) << 17);
+// Bit 25 selects the fine side of the ramp for cached ground cover.
+// cullLevels moves it into bit 7 of the run (at most 64 pieces).
+constexpr uint32_t pack(bool alone, uint32_t level, uint8_t fade, bool fineField = false) {
+    return uint32_t(alone) | ((level & 65535u) << 1) | (uint32_t(fade) << 17) | (uint32_t(fineField) << 25);
 }
 constexpr uint32_t level(uint32_t packed) { return (packed >> 1) & 65535u; }
 }
