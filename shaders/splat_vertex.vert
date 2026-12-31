@@ -8,6 +8,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
+layout(location=5) flat out float ordered;
 layout(location=4) out vec4 pattern; // local coordinates and filtered band weights or sheet footprint
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
@@ -33,6 +34,7 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
+    ordered = 0.;
     pattern = vec4(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
@@ -79,6 +81,8 @@ void main() {
     // each fragment at the corresponding depth as for broad cloud layers.
     float kind = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y : 0.;
     bool crown = kind > 0. && kind < .25;
+    // Suppress the pattern before the minor axis becomes subpixel.
+    if (crown && view.y.y > 0.) ordered = view.y.y*smoothstep(.8,2.4,size.y);
     if (crown && view.y.x > 0. && size.y > 1.) {
         // Conditional mean in the volume, relative to its centre. Invert
         // the filtered projection, not the flipping axes of the quad.

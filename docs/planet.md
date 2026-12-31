@@ -110,6 +110,28 @@ distinguish the two effects.
 
 Bushes, ferns and grass only grow up to 230 m from the camera.
 
+### Close crown transition
+
+On a streamed planet, set `RAY_CROWN_BLEND=1` to overlap individual
+tree splats with the first page of crown sketches. Where the survey
+contains trees the nominal page split moves from 220 to 300 m, subject
+to the existing reach cap, planet scale and lens. The last 40% of that
+range uses a smooth fade. Each tree gives up projected area by distance
+to its centre. Each sketch gains area by distance to the splat. Centres
+differ, so the match is approximate. The parent joins only the visible
+pass. Picking and shadows still use a single cut of the hierarchy.
+The closer triangle switch keeps its existing projected-size test.
+With frame logging enabled, `crown-mixed` and `crown-replaced` count
+individuals partly and fully handed off in the visible pass.
+
+`RAY_CROWN_ORDERED=0.09` adds independent fine contrast to crown and
+stand splats. The value from 0 to 1 sets the peak fractional change
+in premultiplied light. The 4×4 Bayer ranks stay at fixed screen pixels.
+The signal fades out from 2.4 to 0.8 pixels of projected minor standard
+deviation. It never changes depth, opacity or shadow tests. High values
+show a grid, especially on large smooth footprints. Both switches default
+to zero and are independent of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
+
 ## Sky and clouds
 
 [![The edge of the planet from 180 km, with rows of small clouds below and an even gray cover toward the horizon](media/planet-orbit.png)](media/planet-orbit.png)

@@ -707,7 +707,8 @@ struct RayRenderer::LevelPass {
         float closest = 1e9f; // to a tree
         uint32_t smallSplats = 0, smallMeshes = 0, sheetMixed = 0, sheetReplaced = 0;
         const bool meadow = r.m_land && r.m_land->planet && r.m_land->planet->scatter() && r.m_land->planet->scatter()->meadow;
-        const auto consider = [&](Spot &spot, float sheetRange = 0) {
+        uint32_t crownMixed = 0, crownReplaced = 0;
+        const auto consider = [&](Spot &spot, float sheetRange = 0, float crownRange = 0) {
             const uint32_t i = spot.instance;
             // Static attachments also change render coordinates when the origin shifts.
             if (r.m_meshInstances[i].moves || (r.m_land && i < r.m_land->authored.size()))
@@ -742,11 +743,12 @@ struct RayRenderer::LevelPass {
                 left[i] = gone;
             }
             if (far && visibleHere) {
-                const uint8_t fade = low ? stand_transition::sheet(d.length(), sheetRange) : 0;
+                const float range = low ? sheetRange : crownRange;
+                const uint8_t fade = range > 0 ? stand_transition::sheet(d.length(), range) : 0;
                 if (fade == 255) {
-                    ++sheetReplaced;
+                    ++(low ? sheetReplaced : crownReplaced);
                 } else {
-                    if (fade) ++sheetMixed;
+                    if (fade) ++(low ? sheetMixed : crownMixed);
                     if (low) ++smallSplats;
                     ++plants;
                     visible.push_back({i, &a, projected, std::max(0.f, r.m_levelMargin) * radius, focus.at(d, radius), i, fade});
@@ -789,7 +791,7 @@ struct RayRenderer::LevelPass {
                     if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, r.m_land->smallEach));
                 }
                 for (auto &spot : block.spots) {
-                    consider(spot, n->sheetRange);
+                    consider(spot, n->sheetRange, n->crownRange);
                     const auto i = spot.instance;
                     if (trim && left[i]) continue;
                     if (cover > 0 && asSplats[i] && !r.m_land->smallInstance(i) &&
@@ -829,6 +831,10 @@ struct RayRenderer::LevelPass {
         r.m_frameLog.count("sheet-mixed", sheetMixed);
         r.m_frameLog.count("sheet-replaced", sheetReplaced);
         r.m_frameLog.count("small-meshes", smallMeshes);
+        if (crownMixed || crownReplaced) {
+            r.m_frameLog.count("crown-mixed", crownMixed);
+            r.m_frameLog.count("crown-replaced", crownReplaced);
+        }
         const float finest = r.m_levelPixels, least = finest * focus.edge;
         const auto pickFor = [finest](const Visible &v, float middle) {
             const float width = std::max(finest, middle / v.focus);
@@ -2242,7 +2248,9 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     // Compact levels do not use the PLY harmonic basis.
     static const auto detail = std::clamp(qEnvironmentVariable("RAY_CROWN_DETAIL", "0").toFloat(), 0.f, 1.f);
+    static const auto ordered = std::clamp(qEnvironmentVariable("RAY_CROWN_ORDERED", "0").toFloat(), 0.f, 1.f);
     v.y.setX(detail);
+    v.y.setY(ordered);
     rasterSplats(cmd, p.view, p.view.framebuffer);
     p.view.layersReady = true;
     mark(cmd, "draw");

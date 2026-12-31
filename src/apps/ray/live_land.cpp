@@ -16,6 +16,11 @@
 #include <limits>
 
 namespace {
+bool blendCrowns() {
+    static const bool enabled = qEnvironmentVariableIntValue("RAY_CROWN_BLEND") == 1;
+    return enabled;
+}
+
 // Near zenith and nadir the vertical component can round to exactly +/-1.
 // The horizontal components still carry the small angle away from vertical.
 void aimSun(parametric::SunLight& sun, const QVector3D& toward) {
@@ -782,7 +787,10 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (regions) {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
-        if (t.level == 1) return std::min(reach, 220.f) * scale * near;
+        if (t.level == 1) {
+            const bool overlap = blendCrowns() && n.sketched && !planet->scatter()->bareStream;
+            return std::min(reach, overlap ? 300.f : 220.f) * scale * near;
+        }
         const float base = t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f) * size;
         const float range = base * scale * closer(n, hold) * near;
         // No need to open a whole page of individual crowns when even
@@ -838,7 +846,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
 
 void RayRenderer::LiveLand::visit(Node& n) {
     n.fade = 0;
-    n.sheetRange = 0;
+    n.sheetRange = n.crownRange = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
     const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
@@ -886,13 +894,18 @@ void RayRenderer::LiveLand::visit(Node& n) {
                 if (c) visit(*c);
             // The closest corner selects a whole tile. Cross-fade by
             // distance to each sample instead of that corner, or a square
-            // remains visible even at rest. Only use a pure cover survey.
-            // Keep the children as the only owners for shadows and picking.
-            if (n.kind == Forest && n.tile.level == 1 && regions && n.fieldPieces &&
-                !n.sketched && !n.pages.empty() && planet->scatter()->meadow && !planet->scatter()->bareStream) {
+            // remains visible even at rest. Keep the children as the
+            // only owners for shadows and picking. Mixed pages can
+            // replace only the kinds actually present in the survey.
+            if (n.kind == Forest && n.tile.level == 1 && regions && !n.pages.empty() &&
+                !planet->scatter()->bareStream &&
+                (n.sketched ? blendCrowns() : n.fieldPieces && planet->scatter()->meadow)) {
                 const float range = forestRange(n, false);
                 if (range > 0) {
-                    for (auto* c : child) if (c) c->sheetRange = range;
+                    for (auto* c : child) if (c) {
+                        if (n.fieldPieces && planet->scatter()->meadow) c->sheetRange = range;
+                        if (n.sketched) c->crownRange = range;
+                    }
                     n.sheetRange = range;
                     blending.push_back(&n);
                 }

@@ -12,6 +12,14 @@ int main() {
     if (coarse(780,1000) != 0 || coarse(1000,1000) != 255 || coarse(1200,1000) != 255) ++bad;
     if (sheet(0,220) || sheet(132,220) || sheet(300,0) ||
         sheet(220,220)!=255 || std::abs(int(sheet(176,220))-128)>1) ++bad;
+    // For coincident fine and coarse centres check the CPU suppression
+    // against the visible shader's smoothstep(.6,1.,distance/range).
+    for (float distance : {150.f, 180.f, 200.f, 240.f, 285.f, 300.f, 340.f}) {
+        const float t = std::clamp((distance - 180.f) / 120.f, 0.f, 1.f);
+        const auto fine = pack(false, 7, sheet(distance, 300.f));
+        const float kept = 1.f - float(fine >> 17) / 255.f;
+        if (std::abs(kept + t*t*(3.f - 2.f*t) - 1.f) > .501f / 255.f) ++bad;
+    }
     int previous = 0;
     for (int distance = 700; distance <= 1100; ++distance) {
         const auto fade = coarse(float(distance),1000);

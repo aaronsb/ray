@@ -1,6 +1,7 @@
 #version 460
 layout(location=0) in vec2 uv;
 layout(location=4) in vec4 pattern;
+layout(location=5) flat in float ordered;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
 layout(location=3) flat in vec3 lean;
@@ -55,6 +56,14 @@ void main() {
         if (sheetSample.z < 1.7)
             change += .28*(1.-smoothstep(.09,1.7,sheetSample.z))*sheetBand(1.04*mat2(.6,.8,-.8,.6)*sheetSample.xy+vec2(.27,.68));
         tint *= 1.+change;
+    }
+    if (ordered > 0.) {
+        // A single centred 4x4 Bayer pattern across all overlapping
+        // crowns. Never phase it by frame or sample the depth mask.
+        uvec2 p = uvec2(gl_FragCoord.xy);
+        uint x = p.x ^ p.y;
+        uint rank = ((x & 1u)<<3) | ((p.y & 1u)<<2) | (x & 2u) | ((p.y>>1)&1u);
+        light *= 1.+ordered*((float(rank)-7.5)/7.5);
     }
     rgb = vec4(light*tint,covers);
     // The image holds half floats, which end at 65504, so far land counts in
