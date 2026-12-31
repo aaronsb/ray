@@ -41,6 +41,8 @@ const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds sh
 #include "cloud_between.glsl"
 #include "cloud_cell.glsl"
 #include "blend_cells.glsl"
+bool sceneCasters();
+bool sceneBlocks(vec3 p, vec3 sun);
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDayShare(float mu);
 float airMu(vec3 p, vec3 sun);
@@ -273,6 +275,11 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     vec3 sun, color;
     getSunLight(sun,color);
     color *= airGain(p,sun);
+    // The weather map contains particles only. Check the incoming beam
+    // against authored geometry for both visible and reflected clouds.
+    // Skylight, local lamps and emission still reach the shaded volume.
+    if (sceneCasters() && any(greaterThan(color,vec3(0.))) && sceneBlocks(p,sun))
+        color = vec3(0.);
 #ifdef LAKES
     CloudAt cloud = cloudsMerge ? cloudMerged : cloudToward(p,sun);
     if (!cloudsMerge && eyeSet.w > 0. && level < 1.) widen(p,cloud);

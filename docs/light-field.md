@@ -190,6 +190,16 @@ therefore have softer edges and can disappear outside resident weather.
 The approximation omits shafts of light on that segment. Authored probes,
 secondary mirror bounces and the separate lake path retain their own lighting.
 
+### Shadows on clouds
+
+In [the overcast control](../scenes/planet/cloud-receiver.scene), the
+column casts a band across the cloud deck to the right. The cloud shader
+checks visibility toward the centre of the primary star against authored
+meshes and analytic solids. This affects the solar term in both the direct
+and reflected cloud paths. Sky fill, lamps and emission remain visible.
+The shape of the penumbra is approximate. Each visible Gaussian receives
+one lighting estimate, so very large cloud splats can soften a shadow.
+
 ## Rough metal collectors
 
 | One fixed GGX direction per pixel | Directional Gaussian collectors |
