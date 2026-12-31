@@ -2587,8 +2587,8 @@ void sampleLight(uint i) {
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         // Preserve the sheet, cloud and unprofiled encodings. A profiled
-        // draw uses half bits 0x4000..0x4fff for two 3-bit gains and a
-        // stable 6-bit phase. Never seed from frame or submission order.
+        // draw uses half bits 0x4000..0x5fff for the aggregate flag,
+        // two 3-bit gains and a stable 6-bit phase. Never seed from frame or submission order.
         LevelSplat source = levelSplat[sourceIndex];
         float code = source.spread < 0. ? floor(-source.spread) :
                      (source.spread > 2. && source.spread < 2.5 ? (source.spread-2.)*128. : 0.);

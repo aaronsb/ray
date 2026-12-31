@@ -82,7 +82,8 @@ void main() {
     // A low sheet follows the slope across its entire footprint. Compare
     // each fragment at the corresponding depth as for broad cloud layers.
     float kind = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y : 0.;
-    bool profiled = kind >= 2. && kind < 32.;
+    bool profiled = kind >= 2. && kind < 512.;
+    bool aggregate = profiled && kind >= 32.;
     bool crown = kind > 0. && kind < .25;
     if (profiled && size.y > .8) {
         // Reconstruct the conditional offset in scene space. The ellipse
@@ -92,6 +93,9 @@ void main() {
         vec3 u = (yy*cx-xy*cy)*inv, v = (xx*cy-xy*cx)*inv;
         uint bits = levelDraw[id].rgb.y >> 16;
         vec3 phase = fract(float(bits & 63u)*vec3(.7548777,.5698403,.438579))*64.;
+        // An aggregate stores a whole bundle at its finest level. Resolve
+        // smaller variations inside it while filtering the same frequencies.
+        if (aggregate) { u *= 2.5; v *= 2.5; }
         vec3 q = phase + u*offset.x + v*offset.y;
         float footprint = sqrt(dot(u,u)+dot(v,v));
         vec2 gain = vec2((bits>>6)&7u,(bits>>9)&7u)/7.;
@@ -113,7 +117,7 @@ void main() {
         vec2 bands = 1.-smoothstep(vec2(.33,.15),vec2(.96,.51),vec2(footprint));
         pattern = vec4(basis*offset+phase,view.y.x*smoothstep(1.,3.,size.y)*bands);
     }
-    if (!crown && !profiled && kind != 0.) {
+    if (aggregate || (!crown && !profiled && kind != 0.)) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv

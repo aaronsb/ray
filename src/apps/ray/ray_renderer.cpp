@@ -1365,7 +1365,7 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
     const uint8_t spectrum = spectralDetail ? mesh.spectrum : 0;
     if (spectrum && qEnvironmentVariableIsSet("RAY_LOG_LAND"))
         printf("mesh %zu detail bands %u %u\n", m_meshRanges.size(), spectrum & 7u, spectrum >> 3u);
-    m_meshRanges.push_back({vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size()), mesh.opticalPieces, spectrum});
+    m_meshRanges.push_back({vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size()), mesh.opticalPieces, spectrum, mesh.aggregate && !mesh.opticalPieces.empty()});
     return uint32_t(m_meshRanges.size() - 1);
 }
 

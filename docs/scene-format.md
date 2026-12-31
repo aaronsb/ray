@@ -208,6 +208,23 @@ meshes built for display, counting each mesh once regardless of how
 many instances are visible. For scatter resources, check for
 `scatter-pieces-v1` under `planet` in `--forms` before emitting hints.
 
+### Grouped representations
+
+An OBJ can include a single standalone `# ray-aggregate-v1` comment.
+Use it when the whole mesh represents a group and its faces approximate
+optical area. Supply valid `ray-piece-v1` ranges in the same file.
+Scatter producers should check for both `scatter-aggregate-v1` and
+`scatter-pieces-v1` before emitting such a model.
+
+When the mesh participates in display levels, Ray starts with Gaussian
+pieces even at close range. The usual projected size and budget select
+coarser levels. Pieces follow the projected depth across their footprints.
+Optional spectral detail applies from the first level. Other meshes can
+stay in triangles alongside the group. This hint has no effect with
+missing or rejected piece ranges, duplicate or malformed aggregate
+comments, or outside the level pass. Keep usable faces for fallback,
+including meshes below the eight-copy threshold.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

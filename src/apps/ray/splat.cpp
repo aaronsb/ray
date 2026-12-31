@@ -722,7 +722,10 @@ struct RayRenderer::LevelPass {
             // near geometry and the global splat budget intact.
             const bool low = meadow && r.m_land->smallInstance(i);
             const float projected = pixels * vary * (low ? .65f : 1.f);
-            const bool far = a.levels[0].sigma * projected < r.m_levelNear;
+            // An aggregate's source faces carry optical moments. Exposing
+            // those coarse faces close up would turn bundles into solid fins.
+            const bool aggregate = r.m_meshRanges[r.m_meshInstances[i].meshId].aggregate;
+            const bool far = aggregate || a.levels[0].sigma * projected < r.m_levelNear;
             const bool visibleHere = (low || far) && inView(d, radius);
             if (low && visibleHere && !far) ++smallMeshes;
             changed |= bool(asSplats[i]) != far;
@@ -1989,11 +1992,13 @@ bool RayRenderer::showLevels(bool on) {
         building[mesh] = std::async(std::launch::async, [list = std::move(triangles), &range] {
             SplatLevels built;
             built.build(list, packNormal, range.opticalPieces);
-            // Only merged pieces have lost local detail.
-            if (range.spectrum && !built.levels.empty()) {
-                for (size_t j = built.levels.front().count; j < built.splats.size(); ++j) {
+            // Aggregate pieces have already lost local detail at level zero.
+            // Bit 6 selects projected depth even when the spectrum is absent.
+            const uint8_t code = range.spectrum | (range.aggregate ? 64u : 0u);
+            if (code && !built.levels.empty()) {
+                for (size_t j = range.aggregate ? 0 : built.levels.front().count; j < built.splats.size(); ++j) {
                     auto& s = built.splats[j];
-                    s.spread = SplatLevels::encodeSpread(s.spread, range.spectrum);
+                    s.spread = SplatLevels::encodeSpread(s.spread, code);
                 }
             }
             return built;

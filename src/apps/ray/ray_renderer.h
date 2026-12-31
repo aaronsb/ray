@@ -708,6 +708,7 @@ private:
         uint32_t triBase, triCount;
         std::vector<parametric::OpticalPiece> opticalPieces{};
         uint8_t spectrum = 0;
+        bool aggregate = false;
     };
     std::vector<MeshRange> m_meshRanges;
     uint32_t m_surfaceMesh = UINT32_MAX;

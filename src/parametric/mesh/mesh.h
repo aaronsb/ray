@@ -64,6 +64,7 @@ public:
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;
     std::vector<OpticalPiece> opticalPieces;
+    bool aggregate = false; // source faces approximate an unresolved group
     uint8_t spectrum = 0; // optional coarse and fine RMS codes, three bits each
 
     // Compute bounds
@@ -335,7 +336,7 @@ public:
         // Hints may precede their faces. Bound storage independently of
         // the declared indices and validate the complete set after reading.
         const char* badHint = nullptr;
-        bool seenSpectrum = false;
+        bool seenSpectrum = false, seenAggregate = false;
         std::string line;
         while (std::getline(file, line)) {
             std::istringstream iss(line);
@@ -351,6 +352,11 @@ public:
                     const auto result = std::from_chars(word.data(), end, out);
                     return result.ec == std::errc{} && result.ptr == end;
                 };
+                if (prefix == "ray-aggregate-v1") {
+                    mesh.aggregate = !seenAggregate && !(iss >> prefix);
+                    seenAggregate = true;
+                    continue;
+                }
                 if (prefix == "ray-spectrum-v1") {
                     uint32_t broad, fine;
                     mesh.spectrum = !seenSpectrum && number(broad) && number(fine) &&
