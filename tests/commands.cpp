@@ -460,13 +460,22 @@ int main(int argc, char** argv) {
         };
         CHECK(second(0) == 1 && std::abs(flow[0][1]-.035f) < .0001f);
         CHECK(flow[1][1] > 0 && flow[1][1] < flow[0][1]);
+        CHECK(lens.runoff == 0 && lens.travel == 0);
         const float walk = second(1);
         CHECK(walk > 1 && walk < 1.02f && flow[0][1] > 0 && flow[0][1] < .035f);
         const float brisk = second(10);
         CHECK(brisk > 1.1f && flow[0][1] == 0 && flow[1][1] == 0);
         const float fast = second(100);
         CHECK(fast > brisk && flow[0][0] == 1 && flow[0][1] == 0);
+        const float release = lens.runoff, travel = lens.travel;
+        CHECK(release > .6f && release < .8f && travel > 0);
         CHECK(std::abs(second(100,20)-fast) < .0001f);
+        CHECK(std::abs(lens.runoff-release)<.0001f && std::abs(lens.travel-travel)<.0001f);
+        for (int i=0;i<300;++i) lens.advance(.1f,1,100,flow);
+        CHECK(lens.travel >= 0 && lens.travel < 16 && lens.runoff > .99f);
+        for (int i=0;i<40;++i) lens.advance(.1f,0,100,flow);
+        CHECK(lens.wetness == 0 && lens.travel == 0 && lens.runoff == 0);
+        second(100);
         // Continuous radial motion through the old spread limit, with
         // staggered renewals so both sheets never vanish at the same time.
         for (int i = 0; i < 600; ++i) {

@@ -9,10 +9,21 @@ struct WetLens {
         float age = 0, y = 0, spread = 1;
     } layers[2]{{}, {2}};
     float wetness = 0;
+    float runoff = 0, travel = 0; // fraction released and distance along the glass
 
     void advance(float dt, float contact, float speed, float (&flow)[2][4]) {
-        wetness += (contact-wetness)*(-std::expm1(-dt*(contact>wetness ? 5.f : .56f)));
-        if (wetness < .001f) return; // The push starts clear each frame.
+        wetness += (contact-wetness)*(-std::expm1(-dt*(contact>wetness ? 5.f : .56f+2.f*runoff)));
+        if (wetness < .001f) {
+            *this = {};
+            return; // The push starts clear each frame.
+        }
+
+        // A fresh splash sticks briefly even during fast travel. The delay
+        // also keeps a single noisy pose from clearing the screen instantly.
+        const float x = std::clamp((speed-8.f)/32.f,0.f,1.f);
+        const float release = x*x*(3.f-2.f*x);
+        runoff += (release-runoff)*(-std::expm1(-dt*(release>runoff ? 1.25f : 3.f)));
+        travel = std::fmod(travel+dt*release*(.4f+.6f*speed/(40.f+speed)), 16.f);
 
         // Drain at rest, then switch smoothly to expansion about the centre.
         // Speed is travel in metres per second, independent of gaze and wind.

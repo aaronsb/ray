@@ -35,7 +35,7 @@ struct RayRenderer::SmoothPass {
         uint32_t pass;
         float aheadX, aheadY, edge;
         uint32_t profile;
-        float centreX, centreY, pad[2];
+        float centreX, centreY, runoff, travel;
         float flow[2][4];
     };
     static_assert(sizeof(Push) == 80);
@@ -82,7 +82,11 @@ struct RayRenderer::SmoothPass {
             audio.update({QVector3D::dotProduct(v,r.m_camera.right()), QVector3D::dotProduct(v,r.m_camera.up()),
                           QVector3D::dotProduct(v,r.m_camera.forward()), float(std::clamp(air,0.,1.)), contact});
         }
-        if (visual) lens.advance(dt, contact, velocity.length(), push.flow);
+        if (visual) {
+            lens.advance(dt, contact, velocity.length(), push.flow);
+            push.runoff = lens.runoff;
+            push.travel = lens.travel;
+        }
     }
 
     static void check(VkResult result) {

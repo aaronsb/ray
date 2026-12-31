@@ -11,7 +11,7 @@ layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
 layout(rgba16f,binding=2) writeonly uniform image2D next;
 layout(push_constant) uniform Push { ivec2 size; float share; uint pass; vec2 ahead; float edge; uint profile;
-    vec2 centre; vec4 flow[2]; };
+    vec2 centre; float runoff, travel; vec4 flow[2]; };
 #include "show.glsl"
 #include "body_history.glsl"
 
@@ -98,43 +98,93 @@ vec3 instrument(vec2 pixel, vec3 rgb) {
     }
     return rgb+(1.-rgb)*gain*glare;
 }
-// A staggered pair of droplet layers. Each layer moves as one sheet of
-// glass, while variation in size and pinning breaks up the little beads.
-vec3 beads(vec2 pixel, vec3 colour, vec4 flow, float seed) {
-    if (flow.w <= .001) return colour;
-    vec2 p = (pixel-.5*vec2(size))/float(size.y);
-    vec2 site = (p-vec2(0.,flow.y))*flow.z + seed;
-    vec2 cell = floor(site);
-    uvec2 id = uvec2(ivec2(cell));
-    uint h = id.x*0x9e3779b9u + id.y*0x85ebca6bu;
+// The hash is stable in glass coordinates. Never use frame number or a
+// sample of the scenery to decide where a bead sits.
+uint glassHash(uint h) {
     h = (h^(h>>16))*0x7feb352du;
     h = (h^(h>>15))*0x846ca68bu;
-    h ^= h>>16;
+    return h^(h>>16);
+}
+
+vec3 beads(vec2 pixel, vec3 colour, vec4 layer, float seed, bool pinned) {
+    if (layer.w <= .001) return colour;
+    vec2 p = (pixel-.5*vec2(size))/float(size.y);
+    float scale = layer.z;
+    // Independent lattice axes avoid rows across overlapping populations.
+    mat2 turn = pinned ? mat2(.8,.6,-.6,.8) :
+        (seed == 0. ? mat2(.96,-.28,.28,.96) : mat2(.6,-.8,.8,.6));
+    vec2 site = turn*(p-vec2(0.,layer.y))*scale + seed;
+    uvec2 id = uvec2(ivec2(floor(site)));
+    uint h = glassHash(id.x*0x9e3779b9u + id.y*0x85ebca6bu);
+    float weight = float((h>>16)&255u)/255.;
+    // Larger beads let go first. Smaller beads stay pinned between runs.
+    float water = layer.w*(1.-smoothstep(.04,.98,runoff*(.9+.65*weight)));
+    float wet = smoothstep(.0,.24,water-.76*float(h>>24)/255.);
+    if (wet == 0.) return colour;
     vec2 jitter = vec2(h&255u,(h>>8)&255u)/255.-.5;
-    float radius = .034+.114*pow(float((h>>16)&255u)/255.,2.);
-    float wet = smoothstep(.0,.24,flow.w-.77*float(h>>24)/255.);
-    vec2 d = (fract(site)-.5-.62*jitter)/radius;
-    if (dot(d,d) > 1.42 || wet == 0.) return colour;
-    // Stretch along the radius in flight and vertically while draining.
-    vec2 bead = p-d*(radius/flow.z);
+    float radius = .095+.135*weight*weight;
+    vec2 delta = (fract(site)-.5-.47*jitter)*turn;
+    vec2 d = delta/radius;
+    if (dot(d,d) > 1.30) return colour;
+    vec2 bead = p-delta/scale;
     vec2 radial = bead*inversesqrt(max(dot(bead,bead),1.e-8));
-    d -= .16*mix(vec2(0.,d.y),radial*dot(d,radial),flow.x);
+    vec2 across = vec2(-radial.y,radial.x);
+    // Foreshorten drops towards the sides of the curved screen.
+    float oblique = smoothstep(.05,.85,length(bead));
+    d += radial*dot(d,radial)*(.7*oblique);
+    if (!pinned) {
+        float stretch = layer.x*(.23+.77*runoff);
+        d += across*dot(d,across)*stretch*1.7;
+        d -= radial*dot(d,radial)*(.32*oblique*stretch);
+    }
+    d.y = 1.18*d.y + .13*(d.x*d.x-.24) + .18*jitter.x*d.x;
     float r2 = dot(d,d);
     if (r2 >= 1.) return colour;
-    float rim = smoothstep(.36,.9,r2);
-    // Refract from the completed history texture, never the output image.
-    vec2 shift = d*min(18.,radius/flow.z*float(size.y)*1.8);
-    vec3 refracted = at(pixel-shift);
-    vec3 shine = vec3(.09*max(0.,d.y)*rim);
+    float pixels = radius*float(size.y)/scale;
+    // A dark upper arc and a lighter lower lip survive against overcast
+    // sky. Refract only the completed image, never the current output.
+    vec3 refracted = at(pixel-d*min(30.,pixels*(2.1+1.6*r2)));
+    float rim = smoothstep(.06,.57,r2);
+    float upper = smoothstep(.0,.62,-d.y);
+    vec3 drop = refracted*(1.-rim*(.09+.59*upper));
+    drop += (1.-drop)*(.37*smoothstep(.05,.74,d.y)*rim);
     if (centre != vec2(0.)) {
-        // The same exposed primary disc as the glare pass, even on Clear.
         vec3 light = vec3(disc[0],disc[1],disc[2]);
         vec2 sun = centre-.5*vec2(size)-bead*float(size.y);
         vec2 glint = d-.56*sun*inversesqrt(max(dot(sun,sun),1.));
-        shine += .38*exp2(-21.*dot(glint,glint))*light/(light+8.);
+        drop += .38*exp2(-21.*dot(glint,glint))*light/(light+8.);
     }
-    vec3 drop = refracted*(1.-.29*rim)+shine;
-    return mix(colour,drop,.86*wet*(1.-smoothstep(.7,1.,r2)));
+    return mix(colour,drop,.88*wet*(1.-smoothstep(.5,1.,r2)));
+}
+
+// Follow narrow curved tracks across cells. The angular sector count and
+// the integral phase rates keep both the angular seam and clock wrap closed.
+vec3 rivulets(vec2 pixel, vec3 colour, float water) {
+    if (runoff < .01 || water < .01) return colour;
+    vec2 p = (pixel-.5*vec2(size))/float(size.y);
+    float r = length(p);
+    if (r < .045) return colour;
+    vec2 dir = p/r;
+    float lane = (atan(p.y,p.x)/6.2831853+.5)*144.;
+    uint h = glassHash(uint(floor(lane))%144u + 61u);
+    float offset = float(h&255u)/255.;
+    float phase = float((h>>8)&255u)/255.;
+    float rate = float(4u+((h>>16)&7u))/16.;
+    float along = fract(phase+travel*rate-r*.72);
+    float trace = smoothstep(.0,.045,along)*(1.-smoothstep(.08,.52,along));
+    float gain = water*trace*smoothstep(.05,.56,runoff)*(1.-.84*runoff)*smoothstep(.045,.21,r);
+    if (gain <= .001) return colour;
+    float bend = .09*sin(36.*r+phase*36.) + .035*sin(127.*r+offset*41.);
+    float x = (fract(lane)-.23-.54*offset-bend)*(.0436332*r);
+    float width = (.0008+.0012*phase)*(.68+.32*trace);
+    float footprint = .8/float(size.y);
+    float span = min(.10*.0436332*r,width+footprint);
+    if (abs(x) >= span) return colour;
+    float slope = x/span;
+    vec2 normal = vec2(-dir.y,dir.x);
+    vec3 bent = at(pixel-normal*slope*width*float(size.y)*5.);
+    bent += .26*slope*normal.y;
+    return mix(colour,bent,gain*min(1.,width/footprint)*(1.-smoothstep(.52,1.,abs(slope))));
 }
 
 void main() {
@@ -169,8 +219,13 @@ void main() {
     vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     vec2 pixel = vec2(q)+.5;
     if (profile != 0u) color = instrument(pixel,color);
-    if (flow[0].w > 0.) color = beads(pixel,color,flow[0],0.);
-    if (flow[1].w > 0.) color = beads(pixel,color,flow[1],571.);
+    float water = max(flow[0].w,flow[1].w);
+    if (water > .001) {
+        color = beads(pixel,color,vec4(0.,0.,44.,water),317.,true);
+        color = beads(pixel,color,flow[0]*vec4(1.,1.,2.1,1.),0.,false);
+        color = beads(pixel,color,flow[1]*vec4(1.,1.,2.,1.),571.,false);
+        color = rivulets(pixel,color,water);
+    }
     if (show == showFocus) color = paintFocus(vec2(q)+.5,color);
     imageStore(picture,q,vec4(color,1.));
 }

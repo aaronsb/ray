@@ -180,9 +180,11 @@ atmospheric rim. This keeps a thin crescent from disappearing between
 meter samples. Use `exposure fixed 0` to compare atmospheric layers
 without camera adaptation. The current clear-air tables end at 100 km.
 
-On wet glass the drops slide down at rest and up to 0.5 m/s. By 2 m/s
+Small drops cling to the glass while larger drops drain down at rest. By 2 m/s
 they spread out from the centre of the view. They move faster and stretch
 along that radius as you accelerate, even when flying sideways or climbing.
+Between 8 and 40 m/s more of the water runs off in narrow trails. These
+speeds tune a visual effect. Contact still comes from local liquid or cloud.
 This uses travel relative to the surface, so turning in place or waiting
 in a crosswind still lets the glass drain. Each drop bends the picture
 under it. Its highlight follows the visible primary star and fades when
