@@ -39,7 +39,7 @@ struct RayRenderer::WorldTree {
     struct Crown { double area = 0, x[3]{}, xx[3]{}; uint8_t spectrum = 0; };
     std::vector<Crown> crowns;                       // of each mesh
     std::vector<std::vector<SplatLevels::Splat>> plants;
-    std::vector<std::array<std::vector<SplatLevels::Splat>, 2>> sketches; // about 10 Gaussians, and about 4
+    std::vector<std::array<std::vector<SplatLevels::Splat>, 3>> sketches; // ordinary, coarse, close
     void learnPlants();
     static constexpr int canopySide = 512, shadeSide = 4096; // as in field/landscape.glsl
     static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16 + parametric::suspensionRows * sizeof(parametric::Suspension);

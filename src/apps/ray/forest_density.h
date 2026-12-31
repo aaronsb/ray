@@ -7,6 +7,29 @@
 #include <vector>
 
 namespace forest_density {
+// L1 spans four L0 tiles. Spend unused crown capacity on one finer
+// sketch before the pixel picker chooses a level for the whole page.
+constexpr uint32_t normalLimit = 16, closeLimit = 64;
+constexpr bool fitsClose(size_t pieces, uint32_t treesPerTile) {
+    return pieces <= 4ull * treesPerTile * normalLimit;
+}
+
+struct CrownSpacing {
+    double area = 0, width = 0;
+    void add(double modelArea, double lateralVariance, double scale) {
+        const double weight = modelArea * scale * scale;
+        area += weight;
+        width += weight * scale * std::sqrt(lateralVariance);
+    }
+    // Mixed pages can have a large sigma from the ground sheets. Use
+    // the estimated linear spacing of the extra crown pieces as an
+    // upper bound on the first merge error. Preserve all later levels.
+    void apply(std::vector<SplatLevels::Level>& levels) const {
+        if (area <= 0 || levels.size() < 2) return;
+        levels[1].sigma = std::min(levels[1].sigma, float(width / (std::sqrt(double(closeLimit)) * area)));
+    }
+};
+
 // Pieces of trees in a tile face any way, so their normal says nothing. It holds
 // what crownSky and crownSun in field/levels.glsl need instead: the area of
 // leaves over a unit of ground in steps of 1/16, how high the piece lies above

@@ -662,12 +662,28 @@ void RayRenderer::LiveLand::make(Node& n) const {
     const bool bare = regions && planet->scatter()->bareStream;
     const bool compact = bare && t.level == 1;
     n.sketched = 0;
+    // Give sparse first pages one more level of branch detail. Keep
+    // their finest crown allocation within four ordinary child tiles.
+    static const bool refine = qEnvironmentVariable("RAY_CROWN_REFINE", "1").toInt() == 1;
+    bool close = refine && regions && t.level == 1 && !bare && !n.fieldHome;
+    if (close) {
+        size_t count = 0;
+        for (const auto& tree : n.plants)
+            if (!isSmall[tree.model]) count += r.m_worldTree->sketches[models[tree.model]][2].size();
+        close = forest_density::fitsClose(count, treesEach);
+    }
+    forest_density::CrownSpacing crownSpacing;
     // Each tree as a few Gaussians merged from its model.
     for (const auto& tree : n.plants) {
         float m[9];
         tree.turn.toMatrix(m);
         for (auto& v : m) v *= tree.scale;
-        const auto& sketch = r.m_worldTree->sketches[models[tree.model]][isSmall[tree.model] || t.level >= 2 ? 1 : 0];
+        const auto& choices = r.m_worldTree->sketches[models[tree.model]];
+        const auto& sketch = choices[isSmall[tree.model] || t.level >= 2 ? 1 : close ? 2 : 0];
+        if (close && sketch.size() > choices[0].size()) {
+            const auto& crown = r.m_worldTree->crowns[models[tree.model]];
+            crownSpacing.add(crown.area, crown.xx[0] + crown.xx[2], tree.scale);
+        }
         if (!isSmall[tree.model] && !sketch.empty()) ++n.sketched;
         for (const auto& g : sketch) {
             SplatLevels::Piece p;
@@ -727,6 +743,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             add(p, standMaterial + uint32_t(g.kind) - 1);
         }
     pack(n, pieces, point);
+    crownSpacing.apply(n.asset.levels);
 }
 
 // ---- The quadtrees
@@ -798,7 +815,7 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
     const auto& t = n.tile;
     const float size = float(t.size());
     const float near = hold ? magnified(n) : magnified(middle(n) - eye, n.radius());
-    // Whole trees, then about 10 Gaussians for each, then 4, then stands.
+    // Whole trees, then crown sketches, then regional surveys and stands.
     if (regions) {
         const float scale = std::min(1.f, float(planet->metresPerNominal()));
         if (t.level == 1) {

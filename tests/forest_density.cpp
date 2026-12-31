@@ -9,6 +9,24 @@
 int main() {
     int bad = 0;
     using namespace stand_transition;
+    {
+        using namespace forest_density;
+        static_assert(fitsClose(51200, 800) && !fitsClose(51201, 800));
+        std::vector<SplatLevels::Level> levels{{0,64,.2f}, {64,16,5.f}, {80,4,8.f}};
+        CrownSpacing spacing;
+        spacing.apply(levels);
+        if (levels[1].sigma != 5.f) ++bad;
+        spacing.add(4, 4, 1);
+        spacing.add(1, 4, 2); // equal projected area, double width
+        spacing.apply(levels);
+        if (levels[0].sigma != .2f || levels[1].sigma != .375f || levels[2].sigma != 8.f) ++bad;
+        levels[1].sigma = .1f;
+        spacing.apply(levels);
+        if (levels[1].sigma != .1f) ++bad;
+        levels.resize(1);
+        spacing.apply(levels);
+        if (levels.front().sigma != .2f) ++bad;
+    }
     if (coarse(780,1000) != 0 || coarse(1000,1000) != 255 || coarse(1200,1000) != 255) ++bad;
     if (sheet(0,220) || sheet(132,220) || sheet(300,0) ||
         sheet(220,220)!=255 || std::abs(int(sheet(176,220))-128)>1) ++bad;

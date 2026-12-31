@@ -16,6 +16,7 @@
 #include <thread>
 #include <utility>
 #include "splat_levels.h"
+#include "forest_density.h"
 
 RayRenderer::WorldTree::~WorldTree() {
     auto* vk = r.m_devFuncs;
@@ -83,9 +84,10 @@ void RayRenderer::WorldTree::learnPlants() {
                     plants[m].assign(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);
                     break;
                 }
-            for (int k = 0; k < 2; ++k)
+            constexpr std::array<uint32_t, 3> limits{forest_density::normalLimit, 5, forest_density::closeLimit};
+            for (size_t k = 0; k < limits.size(); ++k)
                 for (const auto& level : built.levels)
-                    if (level.count <= (k ? 5 : 16) || &level == &built.levels.back()) {
+                    if (level.count <= limits[k] || &level == &built.levels.back()) {
                         sketches[m][k].assign(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);
                         break;
                     }

@@ -135,6 +135,21 @@ deviation. It never changes depth, opacity or shadow tests. High values
 show a grid, especially on large smooth footprints. Both switches default
 to zero and are independent of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
 
+### Detail in the first streamed crowns
+
+The first regional tree page can use a finer sketch targeting up to 64
+Gaussians per tree. Ray keeps the ordinary 16-piece target if the finer
+sketches would exceed the combined crown allowance of four child tiles.
+A material can require its own piece even at the coarsest level.
+
+For the extra detail, Ray estimates spacing from the area-weighted lateral
+spread of the crowns divided by eight. The existing projected-size test
+uses this estimate to let the page merge as branches shrink on screen.
+This affects the visible draw count. The finer data still occupies page
+storage. Higher surveys and bare ground keep their previous inputs.
+Set `RAY_CROWN_REFINE=0` before launch to restore the ordinary sketches.
+Set `RAY_SHAPE_DETAIL=0` as well to compare against both earlier defaults.
+
 ### Land at altitude
 
 `RAY_LAND_BANDS=1` enables a separate comparison for planets without
