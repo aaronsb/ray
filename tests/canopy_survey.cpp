@@ -5,6 +5,23 @@
 
 
 int main() {
+    {
+        using namespace canopy_survey;
+        parametric::Planet::SurfaceRegion::CoverLayer cover{};
+        cover.areaRatio=1;
+        cover.density.fill(255);
+        if (coverContrast(cover)!=0) return 51;
+        cover.density[63]=0;
+        if (coverContrast(cover)!=1) return 52;
+        // A window twice as wide can resolve the same edge farther out.
+        const auto reach=[](float pixel,float room,bool held=false) {
+            return coverReach(1000,64,.5f,pixel,room,held,3);
+        };
+        if (coverReach(1000,64,1,.0001f,1,false,2)!=1200) return 54;
+        if (reach(.002f,1)!=1000 || reach(.001f,1)<=1000 ||
+            reach(.001f,1,true)<=reach(.001f,1) || reach(.001f,0)!=1000 ||
+            reach(.0001f,1)!=1650 || reach(.0001f,.5f)!=1325) return 53;
+    }
     // The distant material must integrate to the same leaf area for
     // sparse and detailed splats, regardless of sub-texel phase.
     for (float spread : {1.f, 15.f, 59.f, 340.f}) {

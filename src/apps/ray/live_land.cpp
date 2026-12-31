@@ -602,8 +602,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
         std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
         n.sketched = canopy_survey::reduce(survey, *piece, planet->seaLevel(), models,
                                           r.m_worldTree->crowns, r.m_worldTree->sketches, pieces);
-        if (layer)
+        if (layer) {
             n.fieldPieces=canopy_survey::cover(*layer,*piece,planet->seaLevel(),models,r.m_worldTree->sketches,pieces,-1,coverWavelets());
+            if (n.fieldPieces) n.coverContrast=canopy_survey::coverContrast(*layer);
+        }
         pack(n, pieces, point);
         return;
     }
@@ -804,7 +806,15 @@ float RayRenderer::LiveLand::forestRange(const Node& n, bool hold) const {
             return std::min(reach, overlap ? 300.f : 220.f) * scale * near;
         }
         const float base = t.level == 2 ? 600.f : (t.level == 3 ? 2.25f : 1.75f) * size;
-        const float range = base * scale * closer(n, hold) * near;
+        float range = base * scale * closer(n, hold) * near;
+        // Use the same range for child requests and parent blending. Visit
+        // keeps the resident parent until all visible children are ready.
+        static const bool adaptive=qEnvironmentVariable("RAY_COVER_REFINE","1").toInt()==1;
+        if (adaptive && n.coverContrast>0 && extra>0 && view().sees(middle(n)-eye,n.radius())) {
+            const float pitch=float(t.size()*planet->metresPerNominal()/8.);
+            range=canopy_survey::coverReach(range,pitch,n.coverContrast,view().pixel,extra,
+                                            hold && n.split && n.split+1>=now,t.level);
+        }
         // No need to open a whole page of individual crowns when even
         // its nearest point is in the surface band. Use vertical distance
         // to keep grazing silhouettes. Share this range with the fade.
@@ -1594,6 +1604,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
     refreshMaps(cmd, first);
     refreshNear(cmd);
     if (r.m_frameLog) {
+        if (regions && !planet->scatter()->bareStream) {
+            size_t cells=0, sheets=0;
+            for (const auto* page : shown[Forest]) if (page->fieldPieces && !page->fieldHome) {
+                ++sheets;
+                cells+=page->fieldPieces;
+            }
+            r.m_frameLog.count("cover-pages", sheets);
+            r.m_frameLog.count("cover-pieces", cells);
+        }
         r.m_frameLog.count("placed", placedNow);
         r.m_frameLog.count("grounds", (long long)grounds);
         r.m_frameLog.count("waits", pending);

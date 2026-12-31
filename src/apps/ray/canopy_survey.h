@@ -69,6 +69,30 @@ Profile profile(const Crown& c, const std::vector<SplatLevels::Splat>& sketch) {
     return result;
 }
 
+// The largest adjacent change bounds the contrast lost when a survey
+// cell is unresolved. A uniform sheet needs no extra spatial refinement.
+inline float coverContrast(const parametric::Planet::SurfaceRegion::CoverLayer& layer) {
+    int jump=0;
+    for (int k=0;k<64;++k) {
+        const auto delta=[&](int i) { return std::abs(layer.density[k]-layer.density[i]); };
+        if (k%8) jump=std::max(jump,delta(k-1));
+        if (k>=8) jump=std::max(jump,delta(k-8));
+    }
+    return std::min(1.f, jump*(layer.areaRatio/255.f));
+}
+
+// Ask for finer samples above 24 contrast-weighted pixels per plot.
+// Cap the extra reach below a full level and surrender it under pressure.
+// This applies only to surveyed nodes, never to individual plant meshes.
+inline float coverReach(float base,float pitch,float contrast,float pixel,float room,bool held,int level) {
+    if (room<=0 || pixel<=0 || contrast<=0) return base;
+    const float distance=pitch*contrast/(24.f*pixel)*(held ? 1.1f : 1.f);
+    // Each L1 child needs four cached, halo-bearing regions. Spend less
+    // of the available headroom before crossing that boundary.
+    const float cap = level==2 ? .20f : .65f;
+    return base+room*std::clamp(distance-base,0.f,cap*base);
+}
+
 // Two levels of a 2D Haar transform on the received 8x8 cover grid.
 // Retain the magnitude of the horizontal, vertical and diagonal details.
 // The original samples already carry the signal itself into optical area.

@@ -70,6 +70,19 @@ bins account for plot width. This estimates unresolved cover and shade,
 without placing individual stems or resolving sub-plot gaps. Providers
 that omit the layer retain the existing canopy path.
 
+Where adjacent occupied fractions differ, Ray scales their largest
+difference by optical area and the pixel width of a plot. Above 24
+contrast-weighted pixels it can request finer pages in the current
+or predicted view. Available space limits this extra distance to 65%
+of the normal range, or 20% when each child needs four regional pages.
+The current page stays visible while the children load. This changes
+which summaries arrive, leaving individual placement decisions alone.
+
+Set `RAY_COVER_REFINE=0` before launch for the previous distances.
+With `RAY_LOG_FRAMES=1`, `cover-pages` counts surveyed ground pages in
+the selected cut and `cover-pieces` counts their contributions before
+merging. Neither is a plant count or a count of final GPU splats.
+
 When a level-one page contains just the surveyed ground layer and its
 children are ready, the camera can draw both. Each fine instance gives
 up projected area over the last 40 percent of the detail range. Each

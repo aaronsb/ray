@@ -71,6 +71,7 @@ struct RayRenderer::LiveLand {
         uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
+        float coverContrast = 0; // adjacent changes in the provider's coarse optical area
         float sheetRange = 0; // survey range, inherited by small instances only with a cover layer
         float crownRange = 0; // inherited by trees only with a matching sketch
         uint8_t fade = 0;                 // projected area withheld from the visible pass only
