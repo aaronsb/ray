@@ -1,6 +1,6 @@
 #version 460
 layout(location=0) in vec2 uv;
-layout(location=4) in vec3 sheetSample;
+layout(location=4) in vec4 pattern;
 layout(location=1) flat in vec4 color;
 layout(location=2) flat in vec3 surface;
 layout(location=3) flat in vec3 lean;
@@ -35,16 +35,28 @@ void main() {
     float a = exp(-.5*dot(uv,uv));
     a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
     if (a<1./255.) discard;
+    float detail = 0., light = a;
+    if (surface.y == -2.25 && pattern.z > 0.) {
+        detail = .6*pattern.z*sheetBand(1.9*pattern.xy);
+        if (pattern.w > 0.)
+            detail += .4*pattern.w*sheetBand(3.4*mat2(.8,-.6,.6,.8)*pattern.xy);
+        // Modulate premultiplied light and coverage separately to avoid
+        // a positive bias from multiplying two correlated noise terms.
+        detail = clamp(2.35*detail,-1.,1.);
+        light *= 1.+.92*detail;
+        a += .92*a*(1.-a)*detail;
+    }
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
     vec3 tint = color.rgb;
-    if (surface.y == -1.75 && sheetSample.z < 5.) {
+    if (surface.y == -1.75 && pattern.z < 5.) {
+        vec3 sheetSample = pattern.xyz;
         float change = .11*(1.-smoothstep(.5,5.,sheetSample.z))*sheetBand(.23*sheetSample.xy);
         if (sheetSample.z < 1.7)
             change += .28*(1.-smoothstep(.09,1.7,sheetSample.z))*sheetBand(1.04*mat2(.6,.8,-.8,.6)*sheetSample.xy+vec2(.27,.68));
         tint *= 1.+change;
     }
-    rgb = vec4(a*tint,covers);
+    rgb = vec4(light*tint,covers);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;

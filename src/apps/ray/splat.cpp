@@ -2240,6 +2240,9 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.forward = m_camera.forward();
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
+    // Compact levels do not use the PLY harmonic basis.
+    static const auto detail = std::clamp(qEnvironmentVariable("RAY_CROWN_DETAIL", "0").toFloat(), 0.f, 1.f);
+    v.y.setX(detail);
     rasterSplats(cmd, p.view, p.view.framebuffer);
     p.view.layersReady = true;
     mark(cmd, "draw");

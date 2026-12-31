@@ -73,6 +73,20 @@ An empty survey, a late tile or a change to another level can still
 produce a visible step. A fresh shadow map can change brightness
 independently of the visible transition.
 
+For an experimental comparison, set `RAY_CROWN_DETAIL=1` before launching
+Ray. The default is 0. Intermediate values reduce the strength. Restart
+the viewer to change it. This affects the visible pass for Gaussian
+crowns and stands, including in oblique views. The shadow maps, placed
+meshes and low vegetation sheets retain their original inputs.
+
+The shader seeds two scales of variation from the centre of each
+Gaussian in its page. It projects offsets into the volume using the
+covariance and attenuates the pattern with the pixel footprint. A
+projected minor standard deviation of one pixel or less gets no extra
+detail. A different grouping of the same trees can change the seed.
+Compare a turn at fixed height with a climb across page levels to
+distinguish the two effects.
+
 Bushes, ferns and grass only grow up to 230 m from the camera.
 
 ## Sky and clouds

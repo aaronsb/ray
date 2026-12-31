@@ -8,7 +8,7 @@ layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
-layout(location=4) out vec3 sheetSample; // local horizontal metres and footprint per pixel
+layout(location=4) out vec4 pattern; // local coordinates and filtered band weights or sheet footprint
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
 layout(location=3) flat out vec3 lean; // how the depth changes over the splat, see splat_lean.glsl
@@ -33,7 +33,7 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
-    sheetSample = vec3(0.);
+    pattern = vec4(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
@@ -78,7 +78,20 @@ void main() {
     // A low sheet follows the slope across its entire footprint. Compare
     // each fragment at the corresponding depth as for broad cloud layers.
     float kind = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y : 0.;
-    if (kind != 0.) {
+    bool crown = kind > 0. && kind < .25;
+    if (crown && view.y.x > 0. && size.y > 1.) {
+        // Conditional mean in the volume, relative to its centre. Invert
+        // the filtered projection, not the flipping axes of the quad.
+        vec3 cx = cov*f.dx, cy = cov*f.dy;
+        vec2 tilt = vec2(.61,-.79);
+        mat2 basis = mat2(cx.xz+cx.y*tilt,cy.xz+cy.y*tilt);
+        basis *= mat2(yy,-xy,-xy,xx)*(inversesqrt(max(1.e-8,(a.x+a.w+b.y)/3.))/max(1.e-6,xx*yy-xy*xy));
+        float footprint = max(length(basis[0]),length(basis[1]));
+        vec2 phase = fract((kind-.125)*vec2(5048.,3136.))*64.;
+        vec2 bands = 1.-smoothstep(vec2(.33,.15),vec2(.96,.51),vec2(footprint));
+        pattern = vec4(basis*offset+phase,view.y.x*smoothstep(1.,3.,size.y)*bands);
+    }
+    if (!crown && kind != 0.) {
         vec3 far = cov*view.forward;
         lean = splatLean(vec2(dot(f.dx,far),dot(f.dy,far)),xx-.3,xy,yy-.3,dot(view.forward,far));
         lean.xy = size*vec2(dot(lean.xy,axis),dot(lean.xy,vec2(-axis.y,axis.x))); // for uv
@@ -91,7 +104,7 @@ void main() {
         float det = max(1.e-6,xx*yy-xy*xy);
         vec2 u = (yy*cx-xy*cy)/det, v = (xx*cy-xy*cx)/det;
         vec2 at = p.xz+u*offset.x+v*offset.y;
-        sheetSample = vec3(mat2(.8,.6,-.6,.8)*at,max(length(u),length(v)));
+        pattern = vec4(mat2(.8,.6,-.6,.8)*at,max(length(u),length(v)),0.);
     }
     // The buffer takes the nearest place of the splat, so it never drops too much.
     gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(max(.01,z-min(lean.z,reach*(abs(lean.x)+abs(lean.y)))))) : 0.,1);
@@ -102,7 +115,7 @@ void main() {
         vec2 last = unpackHalf2x16(rgb.y);
         color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
         // Below -1.5 compare depth. Sheets encode -1.75, clouds -3.
-        surface=vec3(levels ? z : min(z,60000.),levels ? -2.-last.y : 0.,view.width);
+        surface=vec3(levels ? z : min(z,60000.),levels ? (crown ? -2.25 : -2.-last.y) : 0.,view.width);
         return;
     }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);
