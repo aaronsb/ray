@@ -1311,6 +1311,86 @@ float metalCone = 0.; // the same for one of the rays that a rough metal sends o
 // the previous hit and view.w is perceptual roughness, negative for matte.
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; vec4 view; float ao; };
 
+#ifndef ROOM_FIELD
+// See reflected_cover.h. This optional tail of the scatter buffer is
+// populated in the same frame and coordinates as the two shadow maps.
+const int coverStart = shadeSide*shadeSide + wideShadeSide*wideShadeSide;
+const int coverLayer = 1024*1024 + 32*32;
+
+bool mirrorCover() {
+    return shade.length() >= coverStart+2*coverLayer && (shadePlace.w > 2. || shadeMiddle.w > 0.);
+}
+
+// Walk the height bounds of 32x32 blocks. Integrate only the segments
+// crossing foliage, stopping at opaque geometry. Accumulate straight
+// colour and path length by optical depth, including both sides of the
+// crossover exactly once.
+vec4 reflectedStand(Ray ray, float stop, out float depth) {
+    vec3 eye = vec3(shadeMiddle.x,cloudSun.w,shadeMiddle.y);
+    vec3 dir = ray.direction;
+    vec2 inv = 1./mix(dir.xz,vec2(1.e-8),lessThan(abs(dir.xz),vec2(1.e-8)));
+    vec4 sum = vec4(0.);
+    depth = 0.;
+    for (int layer=0; layer<2; ++layer) {
+        int base = coverStart+layer*coverLayer;
+        float cell = layer == 0 ? 2.5 : 12.;
+        vec2 origin = (ray.origin.xz-cell*floor(eye.xz/cell))/cell+512.;
+        vec2 a = -origin*inv*cell, b = (1024.-origin)*inv*cell;
+        vec2 lo = min(a,b), hi = max(a,b);
+        float at = max(0.,max(lo.x,lo.y)), end = min(stop,min(hi.x,hi.y));
+        for (int block=0; block<66 && at<end && sum.a<.985; ++block) {
+            vec2 pos = origin+(at+.01)*dir.xz/cell;
+            ivec2 group = clamp(ivec2(pos/32.),ivec2(0),ivec2(31));
+            vec2 edge = 32.*(vec2(group)+step(vec2(0.),inv));
+            vec2 exitAt = (edge-origin)*inv*cell;
+            float next = min(end,max(at+.01,min(exitAt.x,exitAt.y)));
+            uvec2 bounds = shade[base+1024*1024+group.y*32+group.x];
+            vec2 y = ray.origin.y-eye.y+vec2(at,next)*dir.y;
+            vec2 limits = (vec2(bounds)-8388608.)/128.;
+            if (max(y.x,y.y)>=limits.x && min(y.x,y.y)<=limits.y && bounds.y>0u) {
+                float stride = max(cell,(next-at)/12.);
+                for (int k=0; k<12 && sum.a<.985; ++k) {
+                    float t = at+float(k)*stride;
+                    if (t>=next) break;
+                    float stepSize = min(stride,next-t);
+                    float d = t+.5*stepSize;
+                    vec2 q = origin+d*dir.xz/cell;
+                    ivec2 ij = clamp(ivec2(q),ivec2(0),ivec2(1023));
+                    uvec2 g = shade[base+ij.y*1024+ij.x];
+                    if (g.x==0u) continue;
+                    float mean = (float(g.x & 0xffffffu)-8388608.)/128.;
+                    float code = float(g.x >> 24);
+                    float sigma = code*code/16.;
+                    float height = (ray.origin.y-eye.y+d*dir.y-mean)/sigma;
+                    vec4 tint = unpackUnorm4x8(g.y);
+                    vec2 off = abs(ray.origin.xz-eye.xz+d*dir.xz);
+                    float radius = max(off.x,off.y);
+                    float far = smoothstep(950.,1250.,radius);
+                    float weight = layer==0 ? 1.-far : far*(1.-smoothstep(4600.,6100.,radius));
+                    float tau = weight*stepSize*6.3831*tint.a*tint.a*exp(-.5*height*height)/sigma;
+                    float alpha = (1.-sum.a)*(1.-exp(-tau));
+                    sum += vec4(tint.rgb*tint.rgb*(.72+.28*clamp(height,-1.,1.)),1.)*alpha;
+                    depth += alpha*d;
+                }
+            }
+            at = next;
+        }
+    }
+    if (sum.a <= .001) return vec4(0.);
+    depth /= sum.a;
+    vec3 p = ray.origin+depth*dir;
+    vec3 sun, light;
+    getSunLight(sun,light);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
+    float lit = hillShade(p)*cloudShade(p);
+    if (lit > 0. && sceneCasters() && sceneBlocks(p,sun)) lit = 0.;
+    float shadeHere = treeShade(p,sun);
+    if (shadeHere >= 0.) lit *= .3+.7*shadeHere;
+    vec3 lighting = landscapeLight(p,up)+lit*.36*max(0.,dot(sun,up))*light*airGain(p,sun);
+    return vec4(sum.rgb/sum.a*lighting,sum.a);
+}
+#endif
+
 // MAIN RENDER LOOP
 // ============================================================================
 vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver,
@@ -1395,6 +1475,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         vec3 normal;
         uint hitMatId;
         bool hitFloorFlag = false;
+#ifndef ROOM_FIELD
+        bool cover = fromMetal && hasLand && manyInstances && mirrorCover();
+#endif
 #if FEATURE_CSG
         bool hitCSGFlag = false;
         int csgMatId = 0;
@@ -1445,6 +1528,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             }
 #endif
             meshMask = bounce == 0 ? 4u | (seenMeshes & bodyMeshes) : seenMeshes; // splats may stand in for the rest
+#ifndef ROOM_FIELD
+            // The camera already marked the meshes that still need triangles.
+            // Bit 64 also admits all solids without a crown representation.
+            if (cover) meshMask = 64u | 4u | (seenMeshes & bodyMeshes);
+#endif
 #ifdef BODY_PASS
             vec2 contact = vec2(0.);
             if (bounce == 0 && (thisPass == 0u || thisPass == 6u) && primaryMesh &&
@@ -1562,10 +1650,17 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             }
 #endif
 #ifndef ROOM_FIELD
+            float standDepth = 0.;
+            vec4 stand = vec4(0.);
+            if (cover && !(hitMesh && (meshInstances[hitInstance].flags & 16u) != 0u))
+                stand = reflectedStand(ray,hitMesh || hitFloorFlag || hitCSGFlag ? t : T_MAX,standDepth);
             if (fromMetal && hasLand && manyInstances && airThick > 0. && lights[0].intensity >= .001 &&
                 probeSide == 0u && probeFor(receiver).x == 0u) {
                 bool escape = !hitMesh && !hitFloorFlag && !hitCSGFlag;
-                color += reflectedAir(ray.origin,ray.direction,escape ? T_MAX : t,throughput);
+                float reach = escape ? T_MAX : t;
+                color += reflectedAir(ray.origin,ray.direction,reach,throughput,standDepth,stand);
+                color += throughput*stand.rgb*stand.a;
+                throughput *= 1.-stand.a;
                 if (escape) {
                     recordSegment(ray.origin,ray.direction,T_MAX);
                     vec3 sun, source;
@@ -1575,6 +1670,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     terminated = true;
                     continue;
                 }
+            } else if (cover) {
+                color += throughput*stand.rgb*stand.a;
+                throughput *= 1.-stand.a;
             }
             fromMetal = false;
 #endif

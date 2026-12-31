@@ -679,9 +679,14 @@ struct RayRenderer::LevelPass {
         bool changed = false;
         // Rays need the trees drawn as triangles and those near enough to cast
         // a shadow by rays into the view. Maps hold the shadows of the rest.
-        // Mirrors may look anywhere, so they keep all of them.
+        // Off-screen triangles remain available for glass and lakes. In
+        // metal the filtered map can replace distant crowns on either side.
         static const bool forced = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
         const bool trim = forced || (r.m_land && !r.shapesReflect());
+        const float cover = r.m_land && r.m_worldTree && r.m_land->lakes.empty() && r.m_worldTree->reflectionReach > 0 &&
+                            std::none_of(r.m_materials.materials().begin(), r.m_materials.materials().end(),
+                                         [](const auto &m) { return m.type == uint32_t(parametric::MaterialType::Glass); })
+                                ? r.m_worldTree->reflectionReach : 0;
         const float lit = r.m_worldTree && r.m_worldTree->lampCount ? 300 : 0; // lamps cast shadows from any side
         if (trim) left.resize(r.m_meshInstances.size(), 0);
         QVector3D sun;
@@ -773,7 +778,14 @@ struct RayRenderer::LevelPass {
                 }
                 for (auto &spot : block.spots) {
                     consider(spot);
-                    if (!trim || !left[spot.instance]) needed.push_back(spot.instance);
+                    const auto i = spot.instance;
+                    if (trim && left[i]) continue;
+                    if (cover > 0 && asSplats[i] && !r.m_land->smallInstance(i) &&
+                        !r.m_worldTree->sketches[r.m_meshInstances[i].meshId][1].empty()) {
+                        const float distance = (spot.at-eye).length(), radius = spot.asset->radius*spot.scale;
+                        if (distance+radius < cover && distance > std::max(lit, 280+(1+shadow)*radius)) continue;
+                    }
+                    needed.push_back(i);
                 }
             }
             changed |= needed != near;
@@ -2034,13 +2046,13 @@ bool RayRenderer::showLevels(bool on) {
     return true;
 }
 
-bool RayRenderer::shapesReflect() const {
-    if (m_land && !m_land->lakes.empty()) return true;
+bool RayRenderer::shapesReflect(bool onlyMetal) const {
+    if (!onlyMetal && m_land && !m_land->lakes.empty()) return true;
     const auto& materials = m_materials.materials();
     const auto& nodes = m_csgScene.nodes();
     const auto reflects = [&](const auto& n) {
         const auto type = n.materialId < materials.size() ? materials[n.materialId].type : 0;
-        return type == uint32_t(parametric::MaterialType::Metal) || type == uint32_t(parametric::MaterialType::Glass);
+        return type == uint32_t(parametric::MaterialType::Metal) || (!onlyMetal && type == uint32_t(parametric::MaterialType::Glass));
     };
     if (std::any_of(nodes.begin(), nodes.end(), reflects)) return true;
     // Materials from a file are never glass or metal.

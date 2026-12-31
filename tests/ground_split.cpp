@@ -9,6 +9,7 @@
 #include "focus.h"
 #include "ground_split.h"
 #include "scatter_shadow.h"
+#include "reflected_cover.h"
 #include "glsl.h"
 namespace glsl {
 using uint = unsigned;
@@ -292,7 +293,32 @@ static void risingHorizon() {
     check(!ground_split::beyondHorizon(Tile{}, crossing), "never subdivide a leaf");
 }
 
+static void mirrorCrown() {
+    using namespace reflected_cover;
+    Grid grid(-.1f, 0.f, 2.5f);
+    // Both crowns fall around the same sample at a block boundary.
+    const int middle = side / 2;
+    const int index = middle * side + middle;
+    const int group = (middle / block) * across + middle / block;
+    grid.add(-1.75f, -80.f, 1.25f, 24, 4, 4, {1, 0, 0});
+    grid.add(-1.75f, -70.f, 1.25f, 24, 4, 4, {0, 1, 0});
+    const auto& c = grid.cells[index];
+    check(c.mass > 0 && std::abs(c.mean + 75) < .001 && std::abs(c.moment / c.mass - 29) < .001,
+          "overlapping crowns retain height and vertical spread");
+    std::vector<uint32_t> data(2 * layer, UINT32_MAX);
+    grid.pack(data.data());
+    const auto tint = data[2 * index + 1];
+    check((tint >> 24) && (tint & 255u) == 180u && ((tint >> 8) & 255u) == 180u && !(tint & 0xff0000u),
+          "equal areas retain both colours in linear light");
+    const auto* bounds = data.data() + 2 * side * side;
+    check(bounds[2 * group] < 8388608 - 90 * 128 && bounds[2 * group + 1] > 8388608 - 60 * 128,
+          "block encloses both crowns below the eye");
+    check(data[0] == 0 && data[1] == 0 && bounds[1] == 0, "empty squares clear previous cover");
+    check(grid.cells[index - 1].mass > 0 && bounds[2 * (group - 1) + 1] > 0, "crown crosses a block boundary");
+}
+
 int main() {
+    mirrorCrown();
     risingHorizon();
     approach();
     horizonShadows();

@@ -190,6 +190,31 @@ therefore have softer edges and can disappear outside resident weather.
 The approximation omits shafts of light on that segment. Authored probes,
 secondary mirror bounces and the separate lake path retain their own lighting.
 
+### Trees seen in metal
+
+The projected camera splats cover only the direct view. A mirror can see
+stands behind the observer. On a streamed landscape with metal, Ray collects
+the resident crown and stand Gaussians while updating the shadow maps.
+Two 1024 × 1024 grids retain leaf area, linear colour, mean height and
+vertical spread. Each 32 × 32 block carries a height range for skipping
+empty space. The grids use 2.5 m and 12 m cells and overlap between
+950 and 1250 m from the grid centre. The outer contribution fades from
+4.6 to 6.1 km, subject to the available pages.
+
+The first reflected ray tests the meshes still drawn as triangles,
+authored geometry, ground, low cover and moving bodies. It integrates
+the filtered crowns up to that hit. One lighting estimate at the weighted
+depth represents each covered ray. This can soften individual branches
+and blend trees at different heights on a cliff. Off-screen coverage can
+lag a jump until pages and maps arrive. The reflected clouds reuse each
+density lookup for lighting, with scattering evaluated toward the mirror.
+
+The display and staging buffers together need about 32 MiB extra. If the
+pair does not fit, Ray retries the usual shadow maps and keeps mesh
+reflections. Set `RAY_MESH_REFLECTIONS=1` before launch to force this
+comparison with the same shadows. `RAY_LOG_LAND=1` reports the time
+spent building the reflection maps separately from frame time.
+
 ### Shadows on clouds
 
 In [the overcast control](../scenes/planet/cloud-receiver.scene), the

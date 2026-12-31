@@ -646,7 +646,7 @@ vec3 airSeen(vec3 dir) {
 // A mirror can look out of the camera frustum, from a different altitude.
 // Integrate only between the metal and its next hit. The camera air grid and
 // the projected cloud splats describe the other side of the reflection.
-vec3 reflectedAir(vec3 from, vec3 dir, float far, inout vec3 weight) {
+vec3 reflectedAir(vec3 from, vec3 dir, float far, inout vec3 weight, float standDepth, inout vec4 stand) {
     float h = airHeight(from), fall = -airRadius*dir.y-dot(from,dir);
     float over = (h-airTop)*(2.*airRadius+h+airTop);
     float inside = fall*fall-over;
@@ -674,6 +674,13 @@ vec3 reflectedAir(vec3 from, vec3 dir, float far, inout vec3 weight) {
     for (int k=1; k<=steps; ++k) {
         float u = mix(start,end,float(k)/float(steps));
         float b = clamp(low+u*abs(u),a,last);
+        // Insert a filtered crown between the neighbouring air samples.
+        // This preserves the clouds behind a partially covered pixel.
+        if (stand.a > 0. && standDepth < .5*(a+b)) {
+            light += left*stand.a*stand.rgb;
+            left *= 1.-stand.a;
+            stand.a = 0.;
+        }
         vec3 p = from+(.5*(a+b))*dir;
         light += scale*airStep(p,dir,b-a,sun,1.,left);
         if (cloudy() && airHeight(p) < highestCloud) {
@@ -682,7 +689,7 @@ vec3 reflectedAir(vec3 from, vec3 dir, float far, inout vec3 weight) {
             if (density > 1.e-8) {
                 float alpha = 1.-exp(-density*(b-a));
                 bool sheet = cloud.veil > cloud.density;
-                light += left*alpha*cloudLight(p,dir,0.,sheet ? 1. : 0.,8.,sheet ? rows & 15u : rows >> 4);
+                light += left*alpha*cloudLightAt(p,dir,0.,sheet ? 1. : 0.,8.,sheet ? rows & 15u : rows >> 4,cloud);
                 left *= 1.-alpha;
             }
         }

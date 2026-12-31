@@ -1,6 +1,7 @@
 // One hardware tree over all mesh instances, for scenes with many copies.
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
+#include "reflected_cover.h"
 #include "live_land.h"
 #include "live_fall.h"
 #include "air_tables.h"
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <future>
 #include <thread>
+#include <utility>
 #include "splat_levels.h"
 
 RayRenderer::WorldTree::~WorldTree() {
@@ -478,16 +480,74 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     for (auto& w : work) w.get();
 }
 
+// Share the already resident hierarchy with rays outside the primary
+// frustum. Rebuild with the light maps, never in the per-frame LOD loop.
+void RayRenderer::WorldTree::fillReflection(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const {
+    const auto& materials = r.m_materials.materials();
+    const auto fill = [&](float cell, uint32_t* dst) {
+        reflected_cover::Grid grid(eye.x(),eye.z(),cell);
+        const auto project = [&](const parametric::Transform& pose, const SplatLevels::Splat* first, size_t count) {
+            float m[12];
+            pose.worldFromLocal(m);
+            for (size_t i = 0; i < count; ++i) {
+                const auto& g = first[i];
+                reflected_cover::RGB color;
+                if (g.material < materials.size()) {
+                    const auto& mat = materials[g.material];
+                    color = {mat.r,mat.g,mat.b};
+                } else if (g.material - 0xffffff00u < colors.size()) color = colors[g.material - 0xffffff00u];
+                else continue;
+                float p[3];
+                for (int j = 0; j < 3; ++j) {
+                    const float* a = m + 4*j;
+                    p[j] = a[0]*g.at[0]+a[1]*g.at[1]+a[2]*g.at[2]+a[3];
+                }
+                const float* s = g.shape;
+                const float scale2 = pose.scale*pose.scale;
+                const float y = m[4]*m[4]*s[0]+m[5]*m[5]*s[3]+m[6]*m[6]*s[5]+
+                                2*(m[4]*m[5]*s[1]+m[4]*m[6]*s[2]+m[5]*m[6]*s[4]);
+                grid.add(p[0],p[1]-eye.y(),p[2],g.area*scale2,
+                         .5f*((s[0]+s[3]+s[5])*scale2-y),std::max(0.f,y),color);
+            }
+        };
+        for (const auto& rec : standing) {
+            if (rec.low) continue;
+            const auto& sketch = sketches[rec.mesh][1];
+            project(rec.at,sketch.data(),sketch.size());
+        }
+        for (const auto& [group, pose] : pages) {
+            auto selected = group->levels.front();
+            for (const auto& level : group->levels) {
+                if (level.sigma > .95f*cell) break;
+                selected = level;
+            }
+            project(pose,group->splats.data()+selected.first,selected.count);
+        }
+        // Updating bounds reads them repeatedly. Keep those reads in
+        // cached memory and only write the final result into staging.
+        std::vector<uint32_t> packed(2*reflected_cover::layer);
+        grid.pack(packed.data());
+        std::memcpy(dst,packed.data(),packed.size()*sizeof(uint32_t));
+    };
+    auto* packed = reinterpret_cast<uint32_t*>(to);
+    auto fine = std::async(std::launch::async, fill, 2.5f, packed);
+    fill(12.f, packed+2*reflected_cover::layer);
+    fine.get();
+}
+
 void RayRenderer::WorldTree::createShade() {
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     constexpr auto properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     void* data = nullptr;
+    reflectedCover = r.m_land && r.shapesReflect(true) && !qEnvironmentVariableIsSet("RAY_MESH_REFLECTIONS");
     wideShade = r.m_land && r.m_ground && r.m_land->tiles() && r.m_land->vegetated() &&
                 !(r.m_land->regions && r.m_land->planet->scatter()->bareStream) &&
                 !qEnvironmentVariableIsSet("RAY_LOCAL_SHADE_ONLY") &&
-                r.m_land->tryWideMaps(*this, data);
+                (r.m_land->tryWideMaps(*this, data) ||
+                 (std::exchange(reflectedCover, false) && r.m_land->tryWideMaps(*this, data)));
     if (!wideShade) {
+        reflectedCover = false;
         r.createBuffer(shadeBytes,usage,properties,shade,shadeMemory);
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS)
             qFatal("Cannot map the shade");
@@ -632,7 +692,12 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         // Keep them independently traceable past the local shadow handoff.
         auto add = [&](uint32_t i) {
             out[count] = t.instances[i];
-            out[count++].mask = mask(i) | (i < m_land->others ? 32u : 0u);
+            // Mirror rays can stop tracing the tall meshes at a different
+            // distance than the primary camera. Keep other geometry exact.
+            const bool crown = t.reflectedCover && m_meshInstances[i].plant && !m_land->smallInstance(i) &&
+                               !t.sketches[m_meshInstances[i].meshId][1].empty();
+            out[count++].mask = mask(i) | (i < m_land->others ? 32u : 0u) |
+                                (t.reflectedCover && !m_meshInstances[i].falls && !crown ? 64u : 0u);
         };
         for (uint32_t i = 0; i < m_land->others; ++i) add(i);
         for (uint32_t i = 0; i < m_falls->count(); ++i) add(m_falls->first + i);

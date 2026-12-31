@@ -269,7 +269,7 @@ float cloudsRough = 1.;
 // flat it lies, 0 for a heap. Light leaves a heap at its sides, but a wide flat
 // layer only above and below. own is the depth of the piece itself, for places
 // that the map does not reach.
-vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row) {
+vec3 cloudLightAt(vec3 p, vec3 dir, float thick, float level, float own, uint row, CloudAt cloud) {
     vec4 a = suspension[3u*row], b = suspension[3u*row+1u], e = suspension[3u*row+2u];
     vec3 lost = a.rgb+b.rgb, kept = a.rgb/max(lost,vec3(1.e-4)); // of the light that meets a particle, the part that goes on
     vec3 sun, color;
@@ -281,10 +281,8 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (sceneCasters() && any(greaterThan(color,vec3(0.))) && sceneBlocks(p,sun))
         color = vec3(0.);
 #ifdef LAKES
-    CloudAt cloud = cloudsMerge ? cloudMerged : cloudToward(p,sun);
     if (!cloudsMerge && eyeSet.w > 0. && level < 1.) widen(p,cloud);
 #else
-    CloudAt cloud = cloudToward(p,sun);
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
 #endif
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
@@ -357,6 +355,19 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     return .135*color*(sum+far) + tint*(around+.22*lampGlow(p)) + e.rgb;
 }
 
+// Projected splats ask for their own sample. Rays that already know
+// the density pass that sample to cloudLightAt directly.
+vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row) {
+    vec3 sun, color;
+    getSunLight(sun,color);
+#ifdef LAKES
+    CloudAt cloud = cloudsMerge ? cloudMerged : cloudToward(p,sun);
+#else
+    CloudAt cloud = cloudToward(p,sun);
+#endif
+    return cloudLightAt(p,dir,thick,level,own,row,cloud);
+}
+
 // The clouds along a ray that left the scene: their light, and the share of
 // the sky that shows between.
 vec4 cloudSpan(vec3 from, vec3 dir, float low, float high, float most, int steps, bool sheets, uint row) {
@@ -373,7 +384,7 @@ vec4 cloudSpan(vec3 from, vec3 dir, float low, float high, float most, int steps
         float density = sheets ? cloud.veil : cloud.density;
         if (density < 1.e-5) continue;
         float through = exp(-density*size);
-        light += left*(1.-through)*cloudLight(p,dir,0.,sheets ? 1. : 0.,8.,row);
+        light += left*(1.-through)*cloudLightAt(p,dir,0.,sheets ? 1. : 0.,8.,row,cloud);
         left *= through;
     }
     return vec4(light,left);

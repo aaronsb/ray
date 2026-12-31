@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "reflected_cover.h"
 #include "land_solids.h"
 #include "lens_contact.h"
 #include "forest_density.h"
@@ -1200,6 +1201,7 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 16);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->nearStart + 8);
         dropMaps = !maps.empty(), dropNear = !nearWork.empty();
+        r.m_worldTree->reflectionReach = 0;
         mappedCover = mappedWide = 0;
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
@@ -2281,8 +2283,9 @@ LandFrame RayRenderer::LiveLand::frameForEye(bool held) const {
 // descriptor references the display. If either fails, release both before
 // retrying the original sizes. The mandatory maps have first claim.
 bool RayRenderer::LiveLand::tryWideMaps(WorldTree& tree, void*& data) {
-    const auto display = tree.shadeBytes + tree.wideShadeBytes;
-    const auto staging = stagingBytes() + tree.wideShadeBytes;
+    const auto extra = tree.reflectedCover ? reflected_cover::bytes : 0;
+    const auto display = tree.shadeBytes + tree.wideShadeBytes + extra;
+    const auto staging = stagingBytes() + tree.wideShadeBytes + extra;
     if (r.m_window->physicalDeviceProperties()->limits.maxStorageBufferRange < display) return false;
     stats::Figures memory;
     r.readMemory(memory);
@@ -2409,7 +2412,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         mappedCover = ready;
         // Trees of a tile are in use now, so the tile stays for long enough.
         mappedWide = outer;
-        WorldTree::Sketched sketched, casters, distant;
+        WorldTree::Sketched sketched, casters, distant, reflected;
         const auto* traced = shadeTrace ? tracedPage() : nullptr;
         if (shadeTrace) {
             *shadeTrace = ShadeTrace{shadeTrace->home, now, traced ? traced->tile.level : -1};
@@ -2422,6 +2425,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         for (const auto* n : shown[Forest]) {
             const auto level = n->tile.level;
             if (n->splats.levels.empty()) continue;
+            // Enough for the corners of the 12 m grid. Larger regional
+            // averages do not resolve a stand on the local terrain.
+            if (tree.reflectedCover && level > 0 && level <= 5 && n->aside < 9000)
+                reflected.push_back({&n->splats, placed(*n, next)});
             if (outer && scatter_shadow::Coverage::includes(level,n->aside)) {
                 distant.push_back({&n->splats, placed(*n, next)});
                 if (n == traced) shadeTrace->wide = true;
@@ -2439,7 +2446,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const auto closer = near.cell ? casting(nextSky, true, &sun, &near) : std::vector<Cast>();
         const float valid = std::max(2.f, lowOnly ? ready : ready - 100);
         const float lowRange = lowOnly ? ground_split::lowMapReach : 0.f;
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), casters = std::move(casters), distant = std::move(distant), outer, wideStart, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched = std::move(sketched), reflected = std::move(reflected), casters = std::move(casters), distant = std::move(distant), outer, wideStart, ground, valid, lowRange, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, near, closer, in = next, around, sun] {
             nameThread("ray maps");
             QElapsedTimer timer;
             timer.start();
@@ -2450,7 +2457,11 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             tree.fillShade(all, casters, sun, valid, around, cloudedBy, spareMap, lowRange, outer);
             const auto trees = timer.elapsed() - sky - hills;
             if (outer) tree.fillShade(all, distant, sun, outer, around, cloudedBy, spareMap+wideStart, 0, outer, true);
+            const auto reflectionStart = timer.elapsed();
+            if (tree.reflectedCover)
+                tree.fillReflection(all, reflected, around, spareMap+wideStart+WorldTree::wideShadeBytes);
             const auto wideTime = timer.elapsed() - sky - hills - trees;
+            if (tree.reflectedCover && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land mirror cover %lld ms, %zu pages\n", timer.elapsed()-reflectionStart, reflected.size());
             std::vector<std::array<float, 4>> canopy;
             // A page consisting entirely of low cover casts shadows but
             // contributes no tall canopy above the observer.
@@ -2483,7 +2494,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     constexpr VkDeviceSize head = WorldTree::canopyHead;
     std::vector<VkBufferCopy> shadows{{0, 0, WorldTree::shadeBytes}};
     if (mappedWide) shadows.push_back({wideStart, WorldTree::shadeBytes, WorldTree::wideShadeBytes});
+    if (tree.reflectedCover)
+        shadows.push_back({wideStart+WorldTree::wideShadeBytes, WorldTree::shadeBytes+WorldTree::wideShadeBytes, reflected_cover::bytes});
     copyMaps(cmd, tree.shade, shadows);
+    // Keep geometry in the feathered edge. The local map can move
+    // 250 m between updates and reserves a 100 m margin of its own.
+    if (tree.reflectedCover) tree.reflectionReach = std::clamp(mappedCover - 350.f, 0.f, 4400.f);
     std::vector<VkBufferCopy> parts{{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells}, {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};
     if (nextClouds) parts.insert(parts.end(), {{cloudStart, 16, 16}, {cloudStart + 16, head + cells, cloudBytes - 16}, {nearSpare, tree.nearStart, nearCell ? WorldTree::nearBytes : 16}});
     copyMaps(cmd, tree.canopy, parts);

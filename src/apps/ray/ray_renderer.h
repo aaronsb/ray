@@ -918,7 +918,7 @@ private:
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
     Focus focus() const;
-    bool shapesReflect() const; // so that things outside the view show in them
+    bool shapesReflect(bool onlyMetal = false) const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
     uint32_t m_forgot = 0, m_forgotFrame = 0; // how often places on the ground forgot their rays, and when
     bool m_forgets = false;                   // they will as soon as they may again
