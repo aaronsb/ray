@@ -1840,17 +1840,22 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Material mat = materials[hitMatId];
         uint matType = bare ? uint(MAT_DIFFUSE) : mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
-        vec2 finish = finishAt(mat,false,hitInstance,hitFace,hitPoint,normal,ray.direction,width,baseColor);
+        bool terrainHit = false;
 #ifndef ROOM_FIELD
-        if (manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u)
+        terrainHit = manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u;
+#endif
+        vec2 finish = terrainHit ? vec2(-1.,1.) :
+            finishAt(mat,false,hitInstance,hitFace,hitPoint,normal,ray.direction,width,baseColor);
+#ifndef ROOM_FIELD
+        if (terrainHit)
 #ifdef LAKES
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal,mat,ray.direction,width,finish);
 #else
 #ifdef BODY_PASS
             baseColor = groundColor(seaLevelDepth > 0. && bounce == 0 ? ray.origin+seaLevelDepth*ray.direction : hitPoint,
-                                    hitInstance,hitFace,t,bounce == 0,normal);
+                                    hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish);
 #else
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish);
 #endif
 #endif
         // Solid scatter shares the instancing slots but keeps its mesh material.

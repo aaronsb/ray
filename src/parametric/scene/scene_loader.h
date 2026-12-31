@@ -999,7 +999,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (surface-mix file), (bare r g b), (ice r g b), (solid-facets index rms-slope), (thermal base normal), (air density), (gas ...) (frame canonical), (placement-origin latitude longitude height yaw scale) and (ground on or off)");
+            const auto key = named(p, "planet takes (seed n), (radius metres), (landforms name), (sea share water), (weather name), (cover share), (substance name), (snow file), (surface-mix file), (ground-finish material), (bare r g b), (ice r g b), (solid-facets index rms-slope), (thermal base normal), (air density), (gas ...) (frame canonical), (placement-origin latitude longitude height yaw scale) and (ground on or off)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "radius") spec.radiusM = int(number(p, "planet radius in metres", 100000, 20000000, true));
@@ -1050,6 +1050,14 @@ public:
                 const auto path = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal();
                 if (!std::filesystem::is_regular_file(path)) refuse(p, "missing height-map file " + path.string());
                 spec.heightMap = PlanetSpec::HeightMap{path.string(), id, scale};
+            } else if (key == "ground-finish") {
+                if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "expected (ground-finish material)");
+                const auto id = requireMaterial(p[1].asSymbol());
+                const auto& mat = data_.materials.materials().at(id);
+                if (!mat.baseMap || data_.materials.images().at(mat.baseMap-1).relief < 0)
+                    refuse(p, "ground-finish requires a dielectric finish");
+                if (mat.frequency != 1) refuse(p, "ground-finish uses a one metre tile");
+                spec.groundFinish = id;
             } else if (key == "scatter" || key == "fragments" || key == "surface-mix") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " takes a JSON file name");
                 const auto path = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string();
@@ -1131,10 +1139,11 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");
+        if (spec.groundFinish && !data_.ground) refuse(expr, "ground-finish requires ground");
         if (!data_.ground) data_.air = 0; // there is nothing to hold it
         if (!planetKeys_.count("seed") && !spec.canonicalFrame) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.

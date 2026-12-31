@@ -199,7 +199,12 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         for (uint32_t i = 0; i < others; ++i) authored.push_back(r.m_meshInstances[i].xform);
         if (ball->placementOrigin) placeAuthored(frame);
     }
-    for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
+    for (uint32_t i = 0; i < groundSlots; ++i) {
+        add(firstMesh + i);
+        auto& slot = r.m_meshInstances.back();
+        slot.ground = true;
+        if (ball && ball->groundFinish) slot.materialId = *ball->groundFinish;
+    }
     if (ball) surfaceMix = ball->surfaceMix;
     if (ball && ball->fragments) {
         fragmentPatch = ball->fragments;

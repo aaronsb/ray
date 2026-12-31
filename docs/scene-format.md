@@ -787,6 +787,30 @@ identifies a refresh triggered solely by that arrival. The existing
 copy interval applies.
 Neighboring pages can still change independently.
 
+### Projected ground finish
+
+The planet capability `ground-finish-v1` accepts a previously declared
+diffuse dielectric material with an albedo map. Ground must be enabled.
+For example, add `(ground-finish mineral)` inside the planet after defining
+
+```lisp
+(material mineral (finish dielectric) (rgb 1 1 1) (roughness 1)
+  (albedo-map "base.ppm") (normal-map "normal.ppm")
+  (roughness-map "rough.pgm") (height-map "height.pgm")
+  (occlusion-map "ao.pgm") (relief 0.01))
+```
+
+Each repeat covers one projected metre. Ray selects a plane from the
+dominant component of the body radial direction. Primary hits on exposed
+land use the same mip filtering and tangent convention as a UV mesh.
+Existing ground takes over as the projected pixel grows from 2 to 8 cm
+or distance grows from 24 to 48 m. Streamed ground cover reduces the
+finish share. Sea and secondary hits keep their original ground.
+Height shifts texture reads only. Projection can change at dominant-axis
+boundaries. Set `RAY_LOG_FINISH=1` to inspect the image bindings. A zero
+index means that channel is unavailable. If albedo is unavailable,
+the existing ground remains visible.
+
 ### Local material on a solid surface
 
 Add `(surface-mix "ground.json")` to a planet with ground enabled.

@@ -147,6 +147,10 @@ void RayRenderer::createImageBuffer() {
         if (!mask.isNull())
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image, use.relief >= 0), std::move(weight)), texture::Kind::Color), path);
+        if (use.relief >= 0 && qEnvironmentVariableIsSet("RAY_LOG_FINISH"))
+            qInfo("dielectric %s %dx%d albedo=%u normal=%u,%u roughness=%u height=%u occlusion=%u",
+                  qPrintable(path), image.width(), image.height(), use.color, use.normalX, use.normalY,
+                  use.roughness, use.height, use.occlusion);
     }
     std::vector<distant::Surface> around;
     std::map<QString, distant::Surface> kept; // bodies may share a picture

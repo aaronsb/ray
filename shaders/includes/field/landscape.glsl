@@ -875,7 +875,8 @@ vec4 canopySample(vec3 p) {
 // the size of a cell. Noise shifts the weights in between, so that borders look
 // natural, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
-vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
+vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n,
+                 Material m, vec3 d, float width, inout vec2 finish) {
     MeshTriangle tri = meshTris[face];
     MeshInstance inst = meshInstances[instance];
     vec2 far = cornerWeights(instance,face,p);
@@ -888,6 +889,37 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     mat3 turn = mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz); // takes a direction of the scene to the world
     vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
     vec3 at = local+mod(round(vec3(standColor[5].w,standColor[6].w,standColor[7].w)+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)),4096.);
+    // A sea is even. live_land.cpp marks its corners.
+    bool sea = max(corner[0].z,max(corner[1].z,corner[2].z)) < .5;
+    vec3 region = vec3(0.);
+    if (streamed && first && away < 48.)
+        region = clamp(w.x*regionSample(corner[0].w) + w.y*regionSample(corner[1].w) +
+                       w.z*regionSample(corner[2].w), 0., 1.);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
+    float mappedShare = 0.;
+    vec3 mapped = vec3(0.), mappedNormal = n;
+    // Project on the dominant body plane. Terrain vertex UVs carry region
+    // data. The wrapped position preserves phase through camera rebases.
+    if (!sea && first && hasImage(m) && pixel < .08 && away < 48.) {
+        PictureUse maps = pictureUse[m.baseMap-1u];
+        float share = (1.-smoothstep(.02,.08,pixel))*(1.-smoothstep(24.,48.,away));
+        if (fineSupport < 3u) share *= 1.-region.y*region.z;
+        if (maps.relief >= 0. && maps.color != 0u && share > 0.) {
+            vec3 a = abs(turn*up);
+            vec3 u = a.x > max(a.y,a.z) ? vec3(0,0,1) : vec3(1,0,0);
+            vec3 v = a.y >= max(a.x,a.z) ? vec3(0,0,-1) : vec3(0,1,0);
+            mapped = vec3(m.r,m.g,m.b);
+            vec2 uv = vec2(dot(u,at),dot(v,at));
+            vec2 response = projectedFinish(m,maps,uv,u*turn,v*turn,mappedNormal,d,width,mapped);
+            finish = mix(vec2(1.),response,share);
+            // In the interior there is no second ground recipe to evaluate.
+            if (share >= 1.) {
+                n = mappedNormal;
+                return mapped;
+            }
+            mappedShare = share;
+        }
+    }
     float grain = worldNoise(at,ldexp(1.,min(10,int(round(log2(.3*cell))))),0u).w-.5;
     for (int k=0; k<3; ++k) {
         vec3 c = unpackUnorm4x8(floatBitsToUint(corner[k].z)).rgb;
@@ -899,12 +931,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         all += share;
     }
     color /= max(1.e-6,all);
-    // A sea is even. live_land.cpp marks its corners.
-    bool sea = max(corner[0].z,max(corner[1].z,corner[2].z)) < .5;
-    vec3 region = vec3(0.);
     if (streamed && first && away < 48.) {
-        region = clamp(w.x*regionSample(corner[0].w) + w.y*regionSample(corner[1].w) +
-                       w.z*regionSample(corner[2].w), 0., 1.);
         // Streamed soil belongs to the near material pass. Baking this
         // mean into every tile left bright borders across distant fields.
         // Follow the same support and range as the resolved clods below.
@@ -961,7 +988,6 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         if (first) seaDepth = away;
         return color;
     }
-    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
     // Rock has little color of its own, and snow is much brighter.
     float rock = first ? (1.-smoothstep(.22,.34,(gray-min(color.r,min(color.g,color.b)))/gray))*(1.-smoothstep(.3,.45,gray)) : 0.;
@@ -1097,7 +1123,12 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         color *= 1.+gain*bands.w*vec3(.52,.36,.23);
     }
     float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
-    return color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
+    vec3 ground = color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
+    if (mappedShare > 0.) {
+        n = normalize(mix(n,mappedNormal,mappedShare));
+        ground = mix(ground,mapped,mappedShare);
+    }
+    return ground;
 }
 
 // Up close a leaf is more than one flat color. Each has its own shade, broad

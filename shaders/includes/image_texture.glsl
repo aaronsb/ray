@@ -137,20 +137,9 @@ vec3 tileWeights(vec2 p, uint seed, out vec2 shifts[3]) {
 
 // One filtered footprint for every channel. Floor U points along +X and
 // V along -Z. A mesh supplies the dual basis from its UV gradients.
-vec2 finishAt(Material m, bool floorHit, uint instance, uint face, vec3 p,
-              inout vec3 n, vec3 d, float width, inout vec3 color) {
-    const vec2 matte = vec2(-1.,1.);
-    if (!hasImage(m)) return matte;
-    PictureUse maps = pictureUse[m.baseMap-1u];
-    if (maps.relief < 0.) {
-        if (!floorHit) color *= imageColor(m.baseMap,instance,face,p,n,d,width);
-        return matte;
-    }
-    if (!floorHit && face == noFace) return matte;
-    vec3 u = vec3(1,0,0), v = vec3(0,0,-1), dx, dy;
-    vec2 uv;
-    if (floorHit) uv = vec2(p.x,-p.z);
-    else uv = facePlace(instance,face,p,u,v);
+vec2 projectedFinish(Material m, PictureUse maps, vec2 uv, vec3 u, vec3 v,
+                     inout vec3 n, vec3 d, float width, inout vec3 color) {
+    vec3 dx, dy;
     uv = m.frequency*uv + vec2(m.offsetX,m.offsetY);
     footprint(n,d,width,dx,dy);
     vec2 a = m.frequency*vec2(dot(u,dx),dot(v,dx));
@@ -189,6 +178,23 @@ vec2 finishAt(Material m, bool floorHit, uint instance, uint face, vec3 p,
     n = normalize(t*xy.x+bitangent*xy.y+n*sqrt(max(0.,1.-dot(xy,xy))));
     color *= pigment;
     return finish*vec2(m.roughness,1.);
+}
+
+vec2 finishAt(Material m, bool floorHit, uint instance, uint face, vec3 p,
+              inout vec3 n, vec3 d, float width, inout vec3 color) {
+    const vec2 matte = vec2(-1.,1.);
+    if (!hasImage(m)) return matte;
+    PictureUse maps = pictureUse[m.baseMap-1u];
+    if (maps.relief < 0.) {
+        if (!floorHit) color *= imageColor(m.baseMap,instance,face,p,n,d,width);
+        return matte;
+    }
+    if (!floorHit && face == noFace) return matte;
+    vec3 u = vec3(1,0,0), v = vec3(0,0,-1);
+    vec2 uv;
+    if (floorHit) uv = vec2(p.x,-p.z);
+    else uv = facePlace(instance,face,p,u,v);
+    return projectedFinish(m,maps,uv,u,v,n,d,width,color);
 }
 
 // Direct dielectric response in Ray's Lambert=1 lighting convention.

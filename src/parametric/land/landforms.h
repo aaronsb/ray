@@ -106,6 +106,7 @@ struct PlanetSpec {
     std::optional<Thermal> thermal;
     std::optional<GasColumn> gas;
     std::shared_ptr<const struct SurfaceMix> surfaceMix;
+    std::optional<uint32_t> groundFinish; // dielectric projected in body metres
     std::shared_ptr<const struct FragmentPatch> fragments;
     std::shared_ptr<const struct ScatterPatch> scatter; // placement snapshot, independent of the terrain address
     struct Placement {
