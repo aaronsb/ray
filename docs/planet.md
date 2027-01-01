@@ -250,9 +250,26 @@ and stone swing together while the colours on the walls move. **M** looks
 at the floor, **L** at the roof, **N** across the square and **J** from
 above. **Home** restores the approach. The front is open for walking.
 
-For both scene loading checks without a display, run
+[The prism scene](../scenes/planet/town-pendant-prism.scene) puts the
+original gallery's triangular crown glass across the skylight. It narrows
+the opening so that sunlight first splits in the prism and then hits the
+swinging jewel. Run it with the same wavelength sweep.
+
+```sh
+RAY_SUN_SPECTRUM=continuous ./build/ray --view --walk --scene scenes/planet/town-pendant-prism.scene
+```
+
+Press **P** to see the prism and jewel together. **B** frames a neutral
+card on the velvet. At the default sun angle a spectrum should appear
+on the card when the stone swings aside and break up as it passes through.
+The prism uses the gallery's exaggerated dispersion for visibility.
+
+For all three scene loading checks without a display, run
 `ctest --test-dir build -R '^scene-town-pendant' --output-on-failure`.
-These checks validate the scene definitions. They do not render a frame.
+These checks validate the scene definitions. On a Vulkan display, run
+`python3 tests/town_prism.py` with Pillow installed for the rendered
+smoke test. It checks the order of the colours across the card and
+the decrease in coloured area as the stone crosses the beam.
 
 #### Houses below the lamps
 

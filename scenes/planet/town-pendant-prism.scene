@@ -1,0 +1,18 @@
+; The sun sends a spectrum through a crown-glass prism across the moving jewel.
+; H front, K beam, M floor, P prism and jewel, B spectrum, Home approach.
+(include "town-pendant.inc")
+; Mask the long slot at its inner surface, leaving a narrow skylight.
+(shape (box (at (- $cx 3) (+ $base 4.24) $cz) (half .10 1.50 (* .5 $width))) plaster)
+(shape (box (at (- $cx 2.045) (+ $base 5.735) $cz) (half 1.055 .005 (* .5 $width))) plaster)
+(shape (box (at (- $cx .715) (+ $base 5.735) $cz) (half .115 .005 (* .5 $width))) plaster)
+; Pin the two ends outside the light path.
+(shape (box (at (- $cx .68) (+ $base 5.53) (- $cz .675)) (half .035 .21 .015)) metal)
+(shape (box (at (- $cx .68) (+ $base 5.53) (+ $cz .675)) (half .035 .21 .015)) metal)
+(material crown (family amorphous) (type glass) (rgb 1 1 1) (dispersion $dispersion) (ior 1.415))
+(obj-mesh splitter "pendant-prism.obj")
+(instance splitter (at (- $cx .68) (+ $base 5.31) $cz) (rotate 0 0 29) crown)
+; A neutral card on the red velvet preserves the split colours.
+(material card (type diffuse) (rgb .68 .68 .68))
+(shape (box (at (+ $cx .445) (+ $base 1.345) $cz) (half .59 .005 .32)) card)
+(viewpoint prism (at 982.56 266.93 -962.15) (target 982.56 268.50 -969.05) (focal-length 43) (key p))
+(viewpoint spectrum (at 983.345 266.93 -965.60) (target 983.345 265.65 -969.05) (focal-length 68) (key b))
