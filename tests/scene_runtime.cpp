@@ -993,6 +993,14 @@ int main(int argc, char** argv) {
             return parametric::SceneLoader::loadString(covers + planet, scene, "", why) && scene.planet && scene.land == scene.planetSpec.seed ? scene.planetSpec : parametric::PlanetSpec{-1, "", {}, -1};
         };
         std::string why;
+        const std::string fairSky = "(include \"scenes/planet/fair-sky.inc\")";
+        auto fair = described("(planet (seed 5)) " + fairSky, &why);
+        CHECK(fair.cloudField && !fair.weatherGrid && fair.cloudField->rows.size() == 1);
+        CHECK(fair.cloudField->revision == "atmos/sounding-v1/fair");
+        for (const auto& overrideSky : {"(cover 0)", "(weather fair)", "(air 0)"}) {
+            CHECK(described("(planet (seed 5)) " + fairSky + " (planet " + overrideSky + ")", &why).seed < 0);
+            CHECK(why.find("cloud-field needs air") != std::string::npos);
+        }
         const std::string tile = "(material tile (finish dielectric) (albedo-map granite.ppm)) ";
         CHECK(described(tile + "(planet (seed 5) (ground-finish tile))", &why).groundFinish.has_value());
         CHECK(!described("(planet (seed 5))", &why).groundFinish.has_value());
@@ -1045,7 +1053,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, radius, landforms, height-map, height-source, weather-grid, cloud-field, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},

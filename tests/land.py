@@ -15,7 +15,7 @@ from PIL import Image, ImageChops, ImageStat
 from images import capture
 import gpu
 from live_splats import Viewer, difference
-from places import planet
+from places import planet, planet_text
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 FRONT = "(camera (at 813 224.54 -130.6) (target 800 223.14 -130.35))"
@@ -25,9 +25,7 @@ BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
 def meadow(directory, *, camera=None, still=True):
     """The box in the meadow, seen from another place, without wind."""
     shutil.copy(MEADOW.with_name("brilliant.obj"), directory)
-    world = MEADOW.with_name("world.inc").resolve()
-    # Models are named relative to the file that includes them.
-    scene = MEADOW.read_text().replace('"world.inc"', f'"{world}"')
+    scene = planet_text(MEADOW)
     scene = re.sub(r"\(viewpoint .*\)\n", "", scene)
     if camera:
         scene = re.sub(r"\(camera .*\)", camera, scene)
@@ -309,18 +307,20 @@ def test_cloud_before_glass(directory):
     # has to keep its depth there, or it shows through clouds in front of it.
     source = Path("scenes/planet/crystals.scene")
     shutil.copy(source.with_name("shard.obj"), directory)
-    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = planet_text(source)
     scene = re.sub(r"\(viewpoint .*\)\n", "", scene)
-    # Above the clouds, with one of them in front of all three crystals.
-    scene = re.sub(r"\(camera .*\)", "(camera (at -1476 3300 -1116) (target 1650 400 60))", scene)
+    # Look through the edge of an Atmos bank. Keep the sun behind
+    # the camera so exposed ground shadows cannot stand in for glass.
+    scene = scene.replace("(azimuth 80) (elevation 24)", "(azimuth 249) (elevation 64)")
+    scene = re.sub(r"\(camera .*\)", "(camera (at 733 3300 -285) (target 1650 400 60))", scene)
     scene += "(wind (speed 0) (azimuth 115))\n"
     assert "(dispersion 0.03)" in scene and "(instance shard" in scene
     clear, split, bare = (capture(directory, s, 200) for s in (
         scene.replace("(dispersion 0.03)", "(dispersion 0)"), scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"),
         re.sub(r"\(instance shard .*\)\n", "", scene)))
     found, seen = blocks(clear, split), blocks(clear, bare)
-    # The largest one shimmers through a thin edge of the cloud, in about 210 pixels, whatever color the forest
-    # behind has. Two equal pictures differ that much in up to 14. In the open a block would differ by more than 100.
+    # Check that the cloud masks most of the crystals but leaves
+    # a measurable signal when they are compared with the bare scene.
     through = sum(max(p) > 8 for p in ImageChops.difference(clear, bare).getdata())
     print("cloud before glass: worst block %.1f, with and without crystals %.1f and %d pixels" % (found[-1], seen[-1], through))
     assert through > 100, "the crystals are not there"
@@ -374,7 +374,7 @@ def test_glass_in_the_open(directory):
     # cloud in the test above hides that.
     source = Path("scenes/planet/crystals.scene")
     shutil.copy(source.with_name("shard.obj"), directory)
-    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = planet_text(source)
     scene = re.sub(r"\(viewpoint .*\)\n", "", scene) + "(wind (speed 0) (azimuth 115))\n"
     found = blocks(*(capture(directory, scene.replace("(dispersion 0.03)", "(dispersion %s)" % d), 80) for d in ("0", "0.0001")))
     high = found[len(found) * 99 // 100]
@@ -386,8 +386,7 @@ def test_sun_behind_cloud(directory):
     # A cloud lets a few in a thousand of the light by near its edge. The sun is
     # bright enough for that. It was pressed to white first, and lost there.
     source = Path("scenes/planet/weather-fair.scene")
-    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
-    scene = scene.replace('"sky/', f'"{source.parent.resolve()}/sky/')
+    scene = planet_text(source)
     turn, up = (math.radians(float(k)) for k in re.search(r"azimuth ([\d.]+)\) \(elevation ([\d.]+)", scene).groups())
     sun = math.cos(up) * math.sin(turn), math.sin(up), math.cos(up) * math.cos(turn)
     scene += "(render (focal-length 200))\n(wind (speed 0) (azimuth 115))\n"
@@ -437,10 +436,8 @@ def test_traced_depth(directory):
     # The depth buffer drops splats that the comparison in splat_color.frag would
     # drop too, and no others: under trees, from orbit, in a storm with wide
     # clouds, and where rays hit nothing.
-    world = MEADOW.with_name("world.inc").resolve()
-    views = {name: MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"')
+    views = {name: planet_text(MEADOW.with_name(f"{name}.scene"))
              for name in ("forest", "orbit", "weather-storm")}
-    views["weather-storm"] = views["weather-storm"].replace('"sky/', f'"{world.parent}/sky/')
     views["sky"] = re.sub(r"\(camera .*\)", "(camera (at 0 1200 40) (target -30 2200 -120))", views["forest"])
     for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"
@@ -480,8 +477,7 @@ def test_trees_come_late(directory):
     # from that time must not count once the trees are there. In still air Ray
     # stops drawing, so what is wrong then stays wrong.
     scene = directory / "late.scene"
-    scene.write_text(MEADOW.with_name("forest.scene").read_text()
-                     .replace('"world.inc"', f'"{MEADOW.with_name("world.inc").resolve()}"') + "\n(wind (speed 0) (azimuth 115))\n")
+    scene.write_text(planet_text(MEADOW.with_name("forest.scene")) + "\n(wind (speed 0) (azimuth 115))\n")
     floors = []
     for more in ({"RAY_TREES_LATE": "40", "RAY_LAND_WAIT": "0"}, {"RAY_LAND_WAIT": "250000"}):
         with Viewer(scene, RAY_LOG_LAND="1", **more) as viewer:
@@ -545,8 +541,13 @@ def shaft_view(directory, matte):
     scene = directory / ("shafts-matte.scene" if matte else "shafts.scene")
     # Hold the sea at the deep water color of planet.cpp to isolate the haze.
     surface = "(planet (ice 0.018 0.050 0.095))\n" if matte else ""
-    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve() + surface)
+    # At 4873 m the ordinary fair-weather deck hides the shafts below it.
+    planet_dir = Path("scenes/planet").resolve()
+    scene.write_text(f'(include "{planet_dir}/continents.inc")\n(include "{planet_dir}/high-sky.inc")\n'
+                     '(wind (speed 0) (azimuth 115))\n' + surface)
     with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
+        # Automatic exposure compensates for the extra light from the sea.
+        viewer.send("exposure", "fixed", 0)
         viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
         time.sleep(3)
         # Ray draws the map of cloud shadows again within 8 seconds as long as the
@@ -640,7 +641,7 @@ def test_same_light_at_every_start(directory):
     # shadows on them, before the rays of many frames are averaged.
     source = Path("scenes/planet/forest.scene")
     (directory / "speck.obj").write_text("v 0 0 0\nv 0 0 .01\nv 0 .01 0\nf 1 2 3\n")
-    text = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    text = planet_text(source)
     text += '(wind (speed 0) (azimuth 115))\n(obj-mesh speck "speck.obj")\n(material speck (type diffuse) (rgb 0.5 0.5 0.5))\n'
     shots = {"first": {}, "again": {}, "moved": {}}  # by the number of frames, as a window can draw one or two more than asked for
     for _ in range(8):

@@ -177,7 +177,10 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
         if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
-        windTurn = skyField ? 0 : speed / planet->referenceRadius();
+        // Wind can carry a spatially uniform sounding. Geographic fields
+        // and storm bands stay registered to their supplied coordinates.
+        const bool anchored = skyField && (conditions || skyField->rows.size() != 1 || !skyField->storms.empty());
+        windTurn = anchored ? 0 : speed / planet->referenceRadius();
     }
     // A groundless planet supplies a moving frame, but has no tiles, workers,
     // or cover instance. All meshes so far were placed by the scene itself.

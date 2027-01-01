@@ -1,5 +1,5 @@
 ; A 10 km square mirror rising 100 km above the mean sphere.
-(include "world.inc")
+(include "fair-world.inc")
 (render (focal-length 30) (aperture 0) (caustics off))
 (camera (at 40000 180000 0) (target 0 48000 -139000))
 (viewpoint limb (at 40000 96000 0) (target 0 60000 -139000) (focal-length 30) (key l))

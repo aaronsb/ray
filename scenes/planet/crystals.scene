@@ -1,7 +1,7 @@
 ; Crystals as big as mountains: 66 flat triangles of clear glass.
 ; Keys: Home from the forest against the sun, H across the valley, N at their feet.
 ; F7 walks or flies, two taps on space start and end flight.
-(include "world.inc")
+(include "fair-world.inc")
 (sun (azimuth 80) (elevation 24) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (material quartz (family crystals) (type glass) (rgb 0.990 0.9935 0.9945) (ior 1.55) (dispersion 0.03))
 (obj-mesh shard "shard.obj")

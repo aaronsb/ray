@@ -6,6 +6,7 @@ import tempfile
 from PIL import ImageChops, ImageFilter, ImageStat
 
 from images import capture
+from places import planet_text
 
 LEVEL = 137.6  # of the water around the walls, in the scene
 WALLS = f"""(material bank (rgb 0.9 0.9 0.9))
@@ -16,9 +17,8 @@ WALLS = f"""(material bank (rgb 0.9 0.9 0.9))
 
 
 def lake(wind, camera, extra=""):
-    scene = Path("scenes/planet/lake.scene").read_text()
-    world = Path("scenes/planet/world.inc").resolve()
-    scene = re.sub(r"\((viewpoint|camera) .*\)\n", "", scene).replace('"world.inc"', f'"{world}"')
+    scene = planet_text(Path("scenes/planet/lake.scene"))
+    scene = re.sub(r"\((viewpoint|camera) .*\)\n", "", scene)
     # A height of its own keeps the test apart from how the land finds one.
     scene = scene.replace("(depth 25)", "(depth 25) (level 138.5)")
     return scene + extra + f"(wind (speed {wind}) (azimuth 115))\n{camera}\n"

@@ -459,6 +459,16 @@ row concatenates slots 0–6 and 16–25 from the weather grid below.
 Both formats share the optical projection and global sampling rules.
 The independent field has no inset. The tick identifies the snapshot.
 Advancing the scene clock does not compute another forecast.
+Scene wind carries the visible cloud shapes of a uniform sounding.
+A spherical survey or a storm band stays at its geographic coordinates.
+
+Use [continents.inc](../scenes/planet/continents.inc) as the plate
+template for a generated body. The [standalone example](../scenes/planet/continents.scene)
+adds its own Atmos sounding. For valley scenes, use
+[world.inc](../scenes/planet/world.inc) to supply your own weather or
+[fair-world.inc](../scenes/planet/fair-world.inc) for the shared fair sky.
+Load only one cloud source. The [elevated sounding](../scenes/planet/high-sky.inc)
+is a control for light shafts seen from below the cloud base at 4,873 m.
 
 To rebuild the example, set `RAY` to this checkout and run the following
 from the Modules workspace. Copy the result beside its prescription

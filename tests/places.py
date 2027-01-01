@@ -15,6 +15,16 @@ TOLERANCE = (2e-6, 3e-6, .1, .05, .05)
 VALLEY = (43.6907387, -10.0435876, 500.06, 7.59, -5.67)
 
 
+def planet_text(source):
+    """Keep planet resources relative to the original file when moving a test camera."""
+    text = source.read_text()
+    if '(include "continents.inc")' in text:
+        # Turn tests remove the stock viewpoints before adding their own.
+        text = text.replace('(include "continents.inc")', source.with_name("continents.inc").read_text())
+    return re.sub(r'\((include|planet \(cloud-field) "([^"]+)"',
+                  lambda m: f'({m[1]} "{(source.parent / m[2]).resolve()}"', text)
+
+
 def address(place):
     return "1@" + ",".join(f"{v:.7f}" for v in place)
 

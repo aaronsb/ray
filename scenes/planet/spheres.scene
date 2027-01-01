@@ -1,6 +1,6 @@
 ; A mirror, a glass ball and a lamp under the trees.
 ; F7 walks or flies, two taps on space start and end flight.
-(include "world.inc")
+(include "fair-world.inc")
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (material chrome (family metals) (type metal) (rgb 0.95 0.95 0.97) (roughness 0))
 (material clear (type glass) (rgb 0.97 0.99 1.0) (ior 1.5))
