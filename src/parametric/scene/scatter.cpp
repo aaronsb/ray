@@ -154,12 +154,20 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     const bool streaming = object.contains("stream");
     const bool support = object.contains("support");
     const bool detail = object.contains("detailSpan");
-    if (object.size() != 3 + sample + custom + streaming + support + detail || object["version"].toDouble() != 1 || !object["instances"].isArray())
+    const bool bound = object.contains("heightSource");
+    if (object.size() != 3 + sample + custom + streaming + support + detail + bound || object["version"].toDouble() != 1 || !object["instances"].isArray())
         throw std::runtime_error("expected version 1, id and instances array");
     const auto instances = object["instances"].toArray();
     if (instances.size() > maxItems) throw std::runtime_error("more than 32768 instances");
     auto patch = std::make_shared<ScatterPatch>();
     patch->id = idOf(object);
+    if (bound) {
+        patch->heightRevision = object["heightSource"].toString().toStdString();
+        if (!streaming || !custom || !layered || detail || !instances.isEmpty() ||
+            patch->heightRevision.size()!=64 ||
+            patch->heightRevision.find_first_not_of("0123456789abcdef")!=std::string::npos)
+            throw std::runtime_error("heightSource needs a SHA-256 and a layered prototype stream without fixed instances or detail windows");
+    }
     if (detail) {
         const int span = object["detailSpan"].toInt();
         if (!streaming || !custom || !layered || support || span < 4 || span > 16 || span % 4)

@@ -563,8 +563,9 @@ Ray closes the handle after the last use. The provider runs in process.
 
 Use ground on and an explicit partial sea. The default radius is
 6,371,000 m. A host advertising `planet height-source-radius-v1` also
-accepts a whole-metre `(radius ...)` with a bare signed survey and a
-layered `weather-grid-v2` resource. The allowed range is 100,000 to
+accepts a whole-metre `(radius ...)` with a signed survey and a layered
+`weather-grid-v2` resource. Use bare ground or a matching
+[`height-source-stream-v1` stream](#placement-on-signed-terrain). The allowed range is 100,000 to
 20,000,000 m. The height provider checks the datum against the recipe.
 Keep gas profiles, ice, thermal fields and fixed scenery out of this
 combination. An explicit radius adds `-r<metres>` to the terrain address.
@@ -828,6 +829,20 @@ once. Authored placements retain ownership of their occupied regions.
 With `scatter-solid-stream` a bare scene can also choose `support` set
 to `ground` or `frozen-sea`. The latter requires continuous frozen water.
 Older static scenes and standalone geometry need no worker.
+
+<a id="placement-on-signed-terrain"></a>
+When Ray advertises `planet height-source-stream-v1`, a signed terrain
+survey can carry a layered prototype stream. Put the same 64 lowercase
+hex digits from the planet's `height-source` SHA-256 in the scatter
+object's `heightSource` field. Leave `instances` empty and omit
+`detailSpan`. Fixed placements and nominal detail windows lack a
+matching projection on a scaled sphere. Ray rejects a missing or
+mismatched terrain binding before publishing the scene.
+
+Ray sends the digest as `heightSource` alongside `radiusM` and ground
+samples in both local requests and wider canopy surveys. The worker
+should reject a different terrain or radius. Weather can change while
+the ground remains the same. Omit `heightSource` on other streams.
 
 With `scatter-detail-v1`, a layered planted stream can declare
 `"detailSpan":16` alongside `stream`. Supported spans are 4, 8, 12 and

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "snow.h"
+#include "scatter.h"
 #include "gas.h"
 
 namespace parametric {
@@ -152,10 +153,12 @@ struct PlanetSpec {
     };
     std::optional<Placement> placementOrigin;
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
-    // The angular map and uniform ocean are the two surfaces whose
-    // geometry is independent of the nominal terrain calibration.
+    // A scaled planted survey requires an empty, terrain-bound stream.
+    // Static placements and nominal detail windows use the original datum.
     bool scalableSurface() const {
-        if (!bare || !lakes.empty()) return false;
+        if (!lakes.empty()) return false;
+        if (!bare && !(heights && scatter && !scatter->stream.empty() &&
+                      !heightRevision.empty() && scatter->heightRevision == heightRevision)) return false;
         if (heights) return weatherGrid && weatherGrid->layered && sea > 0 && sea < 1 && !ice && !gas && !seaWind && !thermal && !solidFacets;
         if (heightMap) return sea == 0 && !ice && !gas && !seaWind;
         if (sea != 1 || thermal || (gas && !(radiusM && *radiusM >= 50 * gas->height))) return false;

@@ -201,8 +201,9 @@ RegionCache::Survey RegionCache::survey(const Planet& planet,const Planet::Groun
     const auto& t=ground.tile;
     if (t.level<2 || t.level>9 || ground.high<=planet.seaLevel()) return {};
     try {
-        const QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
+        QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
             {"cells",samplesFor(planet,t,&ground)},{"surveyLevel",t.level},{"woodyOnly",true},{"coverV1",true}};
+        if (!planet.heightRevision().empty()) request["heightSource"]=QString::fromStdString(planet.heightRevision());
         const auto reply=workers[(t.x+3*t.z)%workers.size()]->request(request);
         if (reply["home"].toArray()!=address(t) || reply["surveyLevel"].toInt()!=t.level)
             throw std::runtime_error("Unavailable or mismatched canopy survey");
@@ -240,6 +241,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     const auto ground=planet.scatter()->frozenStream ? planet.surface(t,true) : planet.ground(t,true);
     QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
                         {"cells",samplesFor(planet,t,&ground)},{"woodyOnly",coarse}};
+    if (!planet.heightRevision().empty()) request["heightSource"]=QString::fromStdString(planet.heightRevision());
     if (!t.level && !planet.scatter()->frozenStream) {
         QJsonArray relief,profile;
         for (int i=0;i<64;++i) {

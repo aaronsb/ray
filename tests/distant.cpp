@@ -1653,7 +1653,7 @@ int main(int count, char** argument) {
                                          part == "scatter-detail-v1" || part == "scatter-solid-stream" || part == "scatter-pieces-v1" ||
                                          part == "scatter-aggregate-v1" || part == "scatter-spectrum-v1")) part = "scatter";
                 // Versioned capabilities advertise the unversioned scene forms.
-                if (name == "planet" && (part == "height-source-v1" || part == "height-source-radius-v1"))
+                if (name == "planet" && (part == "height-source-v1" || part == "height-source-radius-v1" || part == "height-source-stream-v1"))
                     part = "height-source";
                 if (name == "planet" && (part == "weather-grid-v1" || part == "weather-grid-v2" ||
                                          part == "weather-sea-ice-v1"))

@@ -367,6 +367,8 @@ public:
                     throw std::runtime_error("frozen-sea fragments need ice and a positive sea share");
             }
             if (spec.scatter) {
+                if (!spec.scatter->stream.empty() && spec.scatter->heightRevision != spec.heightRevision)
+                    throw std::runtime_error("scatter stream and height-source must identify the same terrain");
                 if (spec.scatter->bareStream) {
                     if (!spec.bare || !data.ground || spec.fragments)
                         throw std::runtime_error("solid scatter needs bare ground without explicit fragments");
@@ -440,7 +442,7 @@ public:
                                  !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
                                  data.csg.rootCount() || !data.patchInstances.empty() || !data.lights.lamps.empty() ||
                                  data.lights.pointLightCount() || data.lights.spotLightCount()))
-                throw std::runtime_error("radius requires bare ground with a scaled height-source and layered weather, an airless height-map or continuous sea, and no fixed scenery");
+                throw std::runtime_error("radius requires bare or streamed ground with a scaled height-source and layered weather, an airless height-map or continuous sea, and no fixed scenery");
             // Distant forms may precede the planet declaration.
             for (const auto& d : data.distant)
                 if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))
