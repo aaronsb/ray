@@ -71,7 +71,7 @@ void Weather::Air::Storms::add(std::vector<Thunderstorm>& to, const Vec& up, con
     const Layer& l = c.layers[Towers];
     // They grow to their full height and stay there.
     const double grown = std::clamp(.30 + 1.45 * age, .34, 1.) * random.uniform(.88, 1) * size;
-    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(age), l.substance, 1, room > 0, float(room)});
+    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(age), l.substance, 1, room > 0, float(room), l.substance == 0 ? uint8_t(1) : l.substance});
 }
 
 // Cells along a course, in stretches that each have a young and an old end.
@@ -139,6 +139,13 @@ void Weather::Air::Storms::group(const Tile& home, int which, std::vector<Thunde
 }
 
 Weather::Air::Storms::Storms(const Air& air) : air(air) {
+    if (air.look.grid) {
+        // Index exactly the offered cells, even when the background is clear.
+        all = air.look.grid->storms;
+        for (size_t k = 0; k < all.size(); ++k)
+            homes[keyOf(Planet::under(all[k].up, homeLevel))].push_back(uint32_t(k));
+        return;
+    }
     // Each front is followed along a line at some distance ahead of it, a second
     // one further into the warm air here and there.
     const auto places = [&] {
@@ -249,7 +256,7 @@ Vec Weather::Air::beforeStorms() const {
 
 std::vector<Thunderstorm> Weather::storms(const Tile& t) const {
     std::vector<Thunderstorm> out;
-    if (!kinds() || t.level < 7) return out;
+    if (t.level < 7 || (air->look.grid ? air->look.grid->storms.empty() : !kinds())) return out;
     const auto& storms = air->storms();
     const auto from = [&](const Tile& home) {
         const auto found = storms.homes.find(keyOf(home));

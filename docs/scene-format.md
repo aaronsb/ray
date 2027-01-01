@@ -470,6 +470,38 @@ cargo run --locked -p atmos --example cloud_field < "$RAY/scenes/planet/sky/fair
 sha256sum fair.cloud
 ```
 
+#### Localized storm cells
+
+A viewer advertising `planet cloud-field-v2` also accepts version 2.
+It requires the v1 background fields plus `radiusM` matching the scene
+and a nonempty `storms` array of at most 128 rows. Each row is a
+separate cell. The background should exclude their condensate.
+
+| Slot | Meaning |
+| --- | --- |
+| 0–2 | Latitude, longitude and bearing clockwise from north in degrees |
+| 3 | Warm side looking along the bearing, +1 right or −1 left |
+| 4 | Zero-based index of the next cell for the low bank, self for no link |
+| 5–6 | Base and top above datum in metres |
+| 7–8 | Age and anvil spread, each in [0, 1] |
+| 9 | Anvil spacing in metres, zero for an isolated cell |
+| 10 | Through-cell optical depth |
+
+The maximum bank chord and spacing are 60 km. Base is 1–18,000 m,
+top at most 20,400 m and depth at least 100 m. Optical depth is
+between 0.000001 and 100,000. Ray applies the projected fraction
+`1 − exp(−depth)` once to the Gaussian areas. The storm can render
+over an otherwise clear column. Both close and distant shapes use the
+two supplied condensates. The camera reports `cloudField.stormCount`
+for the whole field, independent of visibility.
+
+[At ground level](../scenes/planet/storm-front.scene),
+[from the east](../scenes/planet/weather-thunderstorm.scene) and
+[at sunset](../scenes/planet/weather-storm-line.scene) show one
+[squall line](../scenes/planet/sky/squall.json). The
+[tropical view](../scenes/planet/weather-storm.scene) uses a separate
+[cluster prescription](../scenes/planet/sky/tropical.json).
+
 ### Signed terrain from a provider
 
 A renderer advertising `planet weather-grid-v2` accepts

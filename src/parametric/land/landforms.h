@@ -77,6 +77,21 @@ struct WeatherGrid {
     // moments over projected cover and upper heights over transported veil.
     enum { Tau=16, Center, Free, Spread, UpperBase, UpperDepth, UpperTau, WindX, WindY, WindZ, Channels };
     using Row = std::array<float, Channels>;
+    struct Thunderstorm {
+        using Vec = std::array<double,3>;
+        Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
+        Vec axis;     // the way along its row of cells, from the young ones to the old
+        Vec ahead;    // across it, to the side where the warm air goes in
+        float base, top, age;
+        uint8_t substance;
+        float anvil;      // of its size alone, where a sheet is there already
+        bool line;        // one of a line along a front
+        float room;       // meters to the next anvil across the wind, or 0 if it is free
+        uint8_t upper = 1;
+        float opacity = 1; // projected fraction of a prescribed tower
+    };
+    int stormRadiusM = 0; // physical spacing of the authored band depends on the body
+    std::vector<Thunderstorm> storms;
     std::vector<Row> rows;
     std::vector<std::array<float,7>> detail;
     // Extensive ice-covered fraction in the same cells as wet area.

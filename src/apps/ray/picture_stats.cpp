@@ -240,6 +240,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         out["cloudField"] = QJsonObject{
             {"source",QString::fromStdString(skyField->revision)}, {"sha256",QString::fromStdString(skyField->digest)},
             {"tick",qint64(skyField->tick)}, {"seed",qint64(*skyField->seed)},
+            {"stormCount",qint64(skyField->storms.size())},
             {"cloudCover",a[0]}, {"baseM",a[1]}, {"depthM",a[2]}, {"veil",a[3]},
             {"lowerTau",a[parametric::WeatherGrid::Tau]}, {"upperTau",a[parametric::WeatherGrid::UpperTau]}};
     }

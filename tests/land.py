@@ -440,6 +440,7 @@ def test_traced_depth(directory):
     world = MEADOW.with_name("world.inc").resolve()
     views = {name: MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"')
              for name in ("forest", "orbit", "weather-storm")}
+    views["weather-storm"] = views["weather-storm"].replace('"sky/', f'"{world.parent}/sky/')
     views["sky"] = re.sub(r"\(camera .*\)", "(camera (at 0 1200 40) (target -30 2200 -120))", views["forest"])
     for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"

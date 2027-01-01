@@ -43,14 +43,14 @@ void put(std::vector<Puff>& out, const Vec& at, const std::array<Vec, 3>& axes, 
 } // namespace
 
 namespace {
-Vec aside(const Vec& up, const Vec& way, double far) { return unit(up + way * (far / Planet::radius)); }
+Vec aside(const Vec& up, const Vec& way, double far, double radius) { return unit(up + way * (far / radius)); }
 }
 
 // The low, dark and uneven cloud on which a family stands, from one storm to
 // the next.
 void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room, std::vector<Puff>& out) const {
     const Vec origin = t.origin(source.radius), way = s.next - s.up, up = s.up;
-    const double length = std::sqrt(dot(way, way)) * Planet::radius;
+    const double length = std::sqrt(dot(way, way)) * source.radius;
     const Vec along = length > 1 ? unit(way - up * dot(way, up)) : source.wind(up), across = cross(up, along);
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 64})};
     // Heaps of little energy, close together, in the gap that the bodies leave.
@@ -79,7 +79,7 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room
             const double energy = random.uniform(), size = random.uniform(.8, 1.15) * apart / 1100 * end;
             const auto& m = *heaps[size_t(energy < .72 ? int(3 * random.uniform()) : energy < .93 ? 3 : 4)];
             const double z = (row - (rows - 1) / 2.) * 2300 + random.normal(650) + 1300 * std::sin(x / 8000.);
-            const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
+            const Vec at = aside(aside(up, along, x + random.normal(.2 * apart), source.radius), across, z, source.radius);
             const Vec e = source.wind(at);
             const double askew = random.uniform(-25, 25), turn = askew + (random.uniform() < .5 ? 180 : 0);
             stamp(out, m, at * (source.radius + s.base) - origin, at, e, turn, std::min(size, 2.2), most, t.level <= finest, s.substance);
@@ -160,7 +160,7 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, size_t roo
     const Map world{s.axis * tall, s.up * tall, s.ahead * tall};
     const double wx = dot(wind, s.axis), wz = dot(wind, s.ahead);
     const auto place = [&](const Vec& p) { return foot + times(world, p); };
-    const uint8_t frozen = s.substance == 0 ? 1 : s.substance; // drops become ice, and dust stays dust
+    const uint8_t frozen = s.upper;
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 63})};
     const bool near = t.level <= finest;
 
@@ -320,19 +320,22 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
         const auto storms = source.storms(t);
         for (size_t k = 0; k < storms.size(); ++k) {
             const auto& s = storms[k];
+            const size_t before = out.size();
             if (t.level <= lastStorm) {
                 // What one storm leaves of its room goes to those after it.
-                const size_t room = (mostPuffs - std::min(out.size(), mostPuffs)) / (storms.size() - k), before = out.size();
+                const size_t room = (mostPuffs - std::min(out.size(), mostPuffs)) / (storms.size() - k);
                 bank(t, s, room / 3, out);
                 constexpr size_t layers = 600; // cores, anvil, trailing layer and rain
                 const size_t used = out.size() - before + layers;
                 raise(t, s, room > used ? room - used : 0, out);
-                continue;
+            } else {
+                const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (source.radius + s.base) - origin;
+                const double tall = s.top - s.base, spread = rules::step(.30, .85, s.age) * s.anvil;
+                put(out, foot + s.up * (.35 * tall), {s.axis, cross(s.up, s.axis), s.up}, float(.75 * tall), float(.35 * tall), float(.25 * tall), 4, s.substance);
+                if (spread > .05) put(out, foot + wind * (3 * tall) + s.up * (.95 * tall), {wind, across, s.up}, float(2.6 * tall * spread + 4000), float(1.1 * tall), float(.03 * tall), float(1.6 * spread), s.upper);
             }
-            const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (source.radius + s.base) - origin;
-            const double tall = s.top - s.base, spread = rules::step(.30, .85, s.age) * s.anvil;
-            put(out, foot + s.up * (.35 * tall), {s.axis, cross(s.up, s.axis), s.up}, float(.75 * tall), float(.35 * tall), float(.25 * tall), 4, s.substance);
-            if (spread > .05) put(out, foot + wind * (3 * tall) + s.up * (.95 * tall), {wind, across, s.up}, float(2.6 * tall * spread + 4000), float(1.1 * tall), float(.03 * tall), float(1.6 * spread), s.substance == 0 ? uint8_t(1) : s.substance);
+            if (s.opacity < 1)
+                for (size_t i=before; i<out.size(); ++i) out[i].area *= s.opacity;
         }
     }
     return out;

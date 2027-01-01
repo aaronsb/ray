@@ -116,16 +116,7 @@ class Weather {
     // Thunderstorms, which stand on their own and not in a sheet. They come in
     // families, see storms.cpp. The age is 0 for one that begins, about .5 for one
     // in full growth, and 1 for one that fades.
-    struct Thunderstorm {
-        Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
-        Vec axis;     // the way along its row of cells, from the young ones to the old
-        Vec ahead;    // across it, to the side where the warm air goes in
-        float base, top, age;
-        uint8_t substance;
-        float anvil;      // of its size alone, where a sheet is there already
-        bool line;        // one of a line along a front
-        float room;       // meters to the next anvil across the wind, or 0 if it is free
-    };
+    using Thunderstorm = WeatherGrid::Thunderstorm;
     // Those that stand in a tile of level 7 up. All are worked out at the first
     // call, for the whole planet, so all tiles agree.
     std::vector<Thunderstorm> storms(const Tile& tile) const;

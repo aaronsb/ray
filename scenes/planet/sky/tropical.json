@@ -1,0 +1,78 @@
+{
+  "seed": 1,
+  "tick": 0,
+  "revision": "atmos/convection-v1/tropical",
+  "pressureHpa": 1013.25,
+  "gravity": 9.81,
+  "parcels": [
+    {
+      "temperatureC": 19,
+      "humidityPct": 57,
+      "lapseKPerKm": 5.8,
+      "capKm": 3.4,
+      "liftKm": 1.72,
+      "cover": 0.085,
+      "tower": 0.35,
+      "loft": 0.78,
+      "veil": 0.44,
+      "groundM": 0,
+      "windMps": [
+        6,
+        1,
+        -4
+      ],
+      "transportMps": [
+        18,
+        20,
+        -18
+      ]
+    }
+  ],
+  "convection": {
+    "radiusM": 6371000,
+    "parcel": {
+      "temperatureC": 28,
+      "humidityPct": 76,
+      "lapseKPerKm": 7.2,
+      "capKm": 12,
+      "liftKm": 3.6,
+      "cover": 1,
+      "tower": 1,
+      "loft": 0.92,
+      "veil": 0.44,
+      "groundM": 530,
+      "windMps": [
+        6,
+        1,
+        -4
+      ],
+      "transportMps": [
+        18,
+        20,
+        -18
+      ]
+    },
+    "bands": [
+      {
+        "latitudeDeg": 42.565,
+        "longitudeDeg": -10.745,
+        "bearingDeg": 23,
+        "warmSide": 1,
+        "spacingM": 13500,
+        "count": 4,
+        "linked": false,
+        "salt": 32
+      },
+      {
+        "latitudeDeg": 42.535,
+        "longitudeDeg": -10.94,
+        "bearingDeg": 172,
+        "warmSide": -1,
+        "spacingM": 15800,
+        "count": 4,
+        "linked": false,
+        "salt": 11
+      }
+    ]
+  }
+}

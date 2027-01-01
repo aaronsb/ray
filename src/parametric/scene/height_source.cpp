@@ -79,11 +79,12 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     auto grid = std::make_shared<WeatherGrid>();
     grid->digest = digest;
     if (cloudsOnly) {
-        if (data["version"].toInt() != 1 || data["kind"].toString() != "cloud-field")
-            throw std::runtime_error("expected cloud-field v1");
+        const int version = data["version"].toInt();
+        if ((version != 1 && version != 2) || data["kind"].toString() != "cloud-field")
+            throw std::runtime_error("expected cloud-field v1 or v2");
         for (const auto& key : data.keys())
             if (key != "version" && key != "kind" && key != "revision" && key != "tick" &&
-                key != "seed" && key != "condensates" && key != "rows")
+                key != "seed" && key != "condensates" && key != "rows" && !(version == 2 && (key == "storms" || key == "radiusM")))
                 throw std::runtime_error("unexpected cloud-field property " + key.toStdString());
     } else {
         const auto anchor = data["anchor"].toArray();
@@ -108,6 +109,49 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
             if (name!="drops" && name!="ice") throw std::runtime_error("unknown weather-grid condensate");
             grid->substances[i] = name=="ice" ? 1 : 0;
         }
+    }
+    if (cloudsOnly && data["version"].toInt() == 2) {
+        grid->stormRadiusM = data["radiusM"].toInt();
+        if (grid->stormRadiusM < 100000 || grid->stormRadiusM > 20000000)
+            throw std::runtime_error("invalid storm radius");
+        const auto cells = data["storms"].toArray();
+        if (cells.isEmpty() || cells.size() > 128)
+            throw std::runtime_error("invalid storm count");
+        for (const auto item : cells) {
+            // Latitude, longitude and bearing east of north, in degrees.
+            const auto row = item.toArray();
+            if (row.size() != 11) throw std::runtime_error("invalid storm stride");
+            const auto read = [&](int i, double low, double high) {
+                const double n = row.at(i).toDouble(low-1);
+                if (!(n >= low && n <= high)) throw std::runtime_error("invalid storm value");
+                return n;
+            };
+            const double a = read(0,-90,90)*M_PI/180, b = read(1,-180,180)*M_PI/180;
+            const double h = read(2,0,360)*M_PI/180, side = read(3,-1,1);
+            const int next = row.at(4).toInt(-1);
+            if (std::abs(side) != 1 || next < 0 || next >= cells.size())
+                throw std::runtime_error("invalid storm direction or link");
+            WeatherGrid::Thunderstorm cell{};
+            cell.up = {std::cos(a)*std::sin(b),std::sin(a),std::cos(a)*std::cos(b)};
+            const std::array<double,3> east{std::cos(b),0,-std::sin(b)};
+            const std::array<double,3> north{-std::sin(a)*std::sin(b),std::cos(a),-std::sin(a)*std::cos(b)};
+            for (int i=0; i<3; ++i) {
+                cell.axis[i] = north[i]*std::cos(h) + east[i]*std::sin(h);
+                cell.ahead[i] = side*(east[i]*std::cos(h) - north[i]*std::sin(h));
+            }
+            cell.base = float(read(5,1,18000));
+            cell.top = float(read(6,cell.base+100,20400));
+            cell.age = float(read(7,0,1));
+            cell.anvil = float(read(8,0,1));
+            cell.room = float(read(9,0,60000));
+            cell.line = cell.room > 0;
+            cell.opacity = float(-std::expm1(-read(10,1e-6,1e5)));
+            cell.substance = grid->substances[0];
+            cell.upper = grid->substances[1];
+            grid->storms.push_back(cell);
+        }
+        for (int i=0; i<cells.size(); ++i)
+            grid->storms[i].next = grid->storms[cells.at(i).toArray().at(4).toInt()].up;
     }
     // Average transmission, never exp(-average depth). Apply the optical
     // weight exactly once, before the regional and global fields mix.

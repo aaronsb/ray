@@ -169,6 +169,37 @@ int main() {
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }
 
+    // A provider tower shares a tile at every level with its own position.
+    // Lookup must never start the legacy front survey or add a second cell.
+    {
+        const Vec up = at(45, 179.99), east = unit(cross({0,1,0},up)), north = cross(up,east);
+        auto field = std::make_shared<parametric::WeatherGrid>();
+        field->layered = true;
+        field->rows.resize(1);
+        field->storms.push_back({up,up,north,east,1300,9600,.62f,0,.9f,false,0,1,.5f});
+        W::Look look;
+        look.grid = field;
+        const W sky(7,look);
+        const auto sample = [&](float opacity, const Tile& tile) {
+            const HighClouds high({[&](const std::vector<Vec>& p,double c,W::Column* out){ sky.columns(p,c,out); },
+                [&](const Vec& p){ return sky.along(p); },[&](const Tile& t){
+                    auto cells = sky.storms(t);
+                    for (auto& cell : cells) cell.opacity = opacity;
+                    return cells;
+                },7});
+            return high.tile(tile);
+        };
+        for (int level : {7,10,12}) {
+            const auto t = Planet::under(up,level);
+            const auto cells = sky.storms(t);
+            check(cells.size()==1 && cells.front().up==up && cells.front().opacity==.5f,"stable provider storm");
+            check(sky.storms(Planet::under(at(-45,0),level)).empty(),"no inherited storms outside provider cell");
+            const auto full = sample(1,t), half = sample(.5f,t);
+            check(full.size()==half.size() && (level==12 ? full.size()==2 : full.size()>2),"storm LOD");
+            for (size_t i=0; i<std::min(full.size(),half.size()); ++i)
+                check(half[i].area==full[i].area*.5f && std::isfinite(half[i].area),"one opacity factor");
+        }
+    }
     // ---- Our own weather, near and far
     const W weather(1, {"fair", .6});
     const HighClouds high({[&](const std::vector<Vec>& up, double cell, W::Column* out) { weather.columns(up, cell, out, ~(1u << W::Lower)); },

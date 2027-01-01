@@ -425,6 +425,16 @@ public:
             if (spec.cloudField && (!data.ground || data.air <= 0 || spec.gas || spec.weatherGrid ||
                     loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
                 throw std::runtime_error("cloud-field needs air, ground and no competing cloud source");
+            if (spec.cloudField && !spec.cloudField->storms.empty()) {
+                const int radius = spec.radiusM.value_or(int(Planet::radius));
+                if (spec.cloudField->stormRadiusM != radius)
+                    throw std::runtime_error("storm radius differs from planet");
+                for (const auto& s : spec.cloudField->storms) {
+                    const double chord = std::hypot(s.up[0]-s.next[0],s.up[1]-s.next[1],s.up[2]-s.next[2]);
+                    if (radius * chord > 60000)
+                        throw std::runtime_error("storm link exceeds 60 km");
+                }
+            }
             if (spec.weatherGrid && (!data.ground || data.air <= 0 || spec.gas || spec.ice || spec.seaWind ||
                     !spec.sea || loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
                 throw std::runtime_error("weather-grid needs air, ground, liquid sea and no competing weather, cover or sea wind");

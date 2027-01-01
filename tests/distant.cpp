@@ -1503,8 +1503,8 @@ int main(int count, char** argument) {
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
             check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
             // A field binds the same optical moments with or without a sea.
-            const auto field = [&](QByteArray rows, QByteArray extra = "") {
-                const QByteArray bytes = R"({"kind":"cloud-field","version":1,"revision":"provider/1","tick":17,"seed":0,"condensates":["drops","ice"],"rows":[)"
+            const auto field = [&](QByteArray rows, QByteArray extra = "", int version = 1) {
+                const QByteArray bytes = R"({"kind":"cloud-field","version":)" + QByteArray::number(version) + R"(,"revision":"provider/1","tick":17,"seed":0,"condensates":["drops","ice"],"rows":[)"
                     + rows + "]" + extra + "}";
                 put("sky.cloud",bytes.constData());
                 const auto sha = QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString();
@@ -1530,6 +1530,26 @@ int main(int count, char** argument) {
             check(refused(field(row,R"(,"seaIce":[])"),base,"unexpected cloud-field"),"no water channels",0);
             check(refused(sky,base,"SHA-256"),"reject replaced sky",0);
             check(offer.at({0.,0.,1.}) == a, "loaded sky survives file changes",0);
+            const QByteArray cells = R"(,"radiusM":6371000,"storms":[[0,0,90,-1,1,1200,9000,0.5,0.8,12000,1],[0,0.2,90,-1,1,1200,8100,0.4,0.7,12000,2]])";
+            const QByteArray clearRow = "[0,0,0,0,0,0,0,0,0,0,0,7000,600,0,0,0,0]";
+            parametric::SceneData band;
+            check(parametric::SceneLoader::loadString(field(clearRow,cells,2),band,base) && band.planetSpec.cloudField,
+                  "load convection over a clear background",0);
+            if (!band.planetSpec.cloudField) return 1;
+            const auto& front = *band.planetSpec.cloudField;
+            check(front.hasClouds() && front.storms.size()==2,"standalone storm counts as a cloud",0);
+            if (front.storms.size()!=2) return 1;
+            const auto& cell = front.storms[0];
+            check(cell.axis[0]>.99999 && cell.ahead[1]>.99999 && cell.next==front.storms[1].up &&
+                  cell.next[0]>0 && cell.next[0]<.004 && cell.base==1200 && cell.top==9000 &&
+                  std::abs(cell.opacity+std::exp(-1.)-1.)<1e-6 && cell.upper==1 && cell.substance==0,
+                  "compass, link, optical projection and materials",0);
+            check(refused(field(row,cells),base,"unexpected cloud-field"),"legacy reader refuses cells",0);
+            check(refused(field(row,QByteArray(cells).replace("6371000","3000000"),2),base,"storm radius differs"),"wrong body",0);
+            check(refused(field(row,R"(,"radiusM":6371000)",2),base,"storm count"),"empty storm offer",0);
+            check(refused(field(row,QByteArray(cells).replace("-1,1,","-1,2,"),2),base,"storm direction or link"),"invalid link",0);
+            check(refused(field(row,QByteArray(cells).replace("0.2,90","2,90"),2),base,"storm link exceeds"),"unbounded bank",0);
+            check(refused(field(row,QByteArray(cells).replace("9000","1190"),2),base,"storm value"),"inverted tower",0);
             QByteArray all;
             for (int i = 0; i < 128*65; ++i) {
                 if (i) all += ',';
@@ -1700,7 +1720,7 @@ int main(int count, char** argument) {
                 if (name == "planet" && (part == "weather-grid-v1" || part == "weather-grid-v2" ||
                                          part == "weather-sea-ice-v1"))
                     part = "weather-grid";
-                if (name == "planet" && part == "cloud-field-v1") part = "cloud-field";
+                if (name == "planet" && (part == "cloud-field-v1" || part == "cloud-field-v2")) part = "cloud-field";
                 if (name == "planet" && part == "ground-finish-v1") part = "ground-finish";
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;

@@ -167,8 +167,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
                 parametric::HighClouds::Source source{
                     [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
                     [this](const Vec& up) { return weather->along(up); }, {}, weatherSeed, planet->referenceRadius()};
-                // A provider grid already includes the convective columns.
-                if (!layers) source.storms = [this](const Tile& t) { return weather->storms(t); };
+                // Ordinary coupled columns already include their convection.
+                if (!layers || !skyField->storms.empty()) source.storms = [this](const Tile& t) { return weather->storms(t); };
                 high.emplace(std::move(source));
             }
         }
