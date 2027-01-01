@@ -60,8 +60,9 @@ std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std:
     QFile file(QString::fromStdString(path));
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
         throw std::runtime_error("cannot read height-source snapshot");
-    const auto data = file.read(65537);
-    if (data.isEmpty() || data.size() > 65536 || !file.atEnd() || file.error() != QFileDevice::NoError ||
+    constexpr int maxBytes = 128 * 1024; // includes signed bed profiles at a junction
+    const auto data = file.read(maxBytes+1);
+    if (data.isEmpty() || data.size() > maxBytes || !file.atEnd() || file.error() != QFileDevice::NoError ||
         QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex().toStdString() != revision)
         throw std::runtime_error("invalid height-source size or SHA-256");
     return std::make_shared<HeightSource>(data, radius, sea);
