@@ -1045,7 +1045,7 @@ void RayRenderer::startNextFrame() {
             markCameraMotion();
         }
     }
-    if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    if (advance && (windy() || (m_land && m_land->flowing)) && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     // The shaders for bodies wait until the tiles of the land are there, and nobody
     // needs them for a picture from the command line.
     if (m_falls) manageBodyShaders();
@@ -1228,7 +1228,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if (trackClockRuns() ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || travelling() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->flowing || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower

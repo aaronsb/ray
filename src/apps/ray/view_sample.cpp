@@ -86,7 +86,7 @@ bool RayRenderer::restoreView(const QString& token, QString& reason) {
     // Older views and fixed local scenes leave the scene's wind alone.
     if (o.contains("windTimeSeconds")) {
         if (!between("windTimeSeconds", 0, 1e12)) return refuse("wind clock.");
-        if (world && windy() && m_land && m_land->movable())
+        if (world && m_land && (windy() || m_land->flowing) && m_land->movable())
             next.windTime = o["windTimeSeconds"].toDouble();
     }
     // Earlier fixed-clock samples have no pause field.

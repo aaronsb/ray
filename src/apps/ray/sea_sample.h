@@ -26,7 +26,7 @@ struct SeaPacket {
 
     struct Modes { size_t start, count; float level; bool variance; };
     std::optional<Modes> modes(int lake) const {
-        if (words.size() != wordCount) return {};
+        if (words.size() < wordCount) return {};
         if (lake >= 0) {
             // The first two words in binding 39 are uints. Lakes share the
             // first spectrum but have distinct radial levels.

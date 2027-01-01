@@ -1511,6 +1511,19 @@ int main(int count, char** argument) {
                 return planet + models + "(planet (cloud-field sky.cloud \"" + sha + "\"))";
             };
             const QByteArray row = "[0.6,800,600,0.3,1,2,3,1,0.4,0.2,0.1,8200,700,2,6,7,8]";
+            // Test current-specific refusals before allocating global weather rows.
+            const auto sheets = [&](QByteArray endpoints) {
+                const QByteArray bytes = R"({"version":2,"currentHeight":")" + QByteArray(64,'a') +
+                    R"(","currents":[{"halfWidthM":7,"knots":[[1,0,0,4,1,0],)" + endpoints + "]}]}";
+                put("water.grid",bytes.constData());
+                const auto sha = QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString();
+                return planet + models + "(planet (weather-grid water.grid \"" + sha + "\"))";
+            };
+            check(refused(sheets("[1,0,0,3,1,0]"),base,"invalid current reach"),"duplicate point",0);
+            check(refused(sheets("[1,0.00001,0,5,1,0]"),base,"invalid current reach"),"uphill flow",0);
+            check(refused(sheets("[1,0.00001,0,3,1,2]"),base,"invalid current units"),"excess ice",0);
+            check(refused(sheets("[1,0.00001,0,3,1]"),base,"invalid current knot"),"missing ice",0);
+            check(refused(sheets("[1,0.00001,0,3,1,0]"),base,"invalid weather-grid anchor"),"valid knots need weather",0);
             const auto sky = field(row);
             parametric::SceneData dry, wet;
             check(parametric::SceneLoader::loadString(sky,dry,base) && dry.planetSpec.cloudField &&
@@ -1719,7 +1732,7 @@ int main(int count, char** argument) {
                 if (name == "planet" && (part == "height-source-v1" || part == "height-source-radius-v1" || part == "height-source-stream-v1" || part == "height-source-detail-v1"))
                     part = "height-source";
                 if (name == "planet" && (part == "weather-grid-v1" || part == "weather-grid-v2" ||
-                                         part == "weather-sea-ice-v1"))
+                                         part == "weather-sea-ice-v1" || part == "weather-currents-v1"))
                     part = "weather-grid";
                 if (name == "planet" && (part == "cloud-field-v1" || part == "cloud-field-v2")) part = "cloud-field";
                 if (name == "planet" && part == "ground-finish-v1") part = "ground-finish";

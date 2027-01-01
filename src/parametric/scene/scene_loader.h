@@ -441,6 +441,9 @@ public:
             if (spec.weatherGrid && (!data.ground || data.air <= 0 || spec.gas || spec.ice || spec.seaWind ||
                     !spec.sea || loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
                 throw std::runtime_error("weather-grid needs air, ground, liquid sea and no competing weather, cover or sea wind");
+            if (spec.weatherGrid && !spec.weatherGrid->currents.empty() &&
+                spec.weatherGrid->currentHeight != spec.heightRevision)
+                throw std::runtime_error("current strips require their matching height-source");
             if (!spec.heightRevision.empty()) {
                 if (!data.ground || spec.canonicalFrame || spec.heightMap || !spec.lakes.empty() ||
                     loader.planetKeys_.count("landforms") || !loader.planetKeys_.count("sea") || !(spec.sea > 0 && spec.sea < 1))

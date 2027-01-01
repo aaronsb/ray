@@ -94,7 +94,7 @@ RayRenderer::CameraSample RayRenderer::view() const {
             {m_windscreen, windscreenSupported(), m_liquidContact, m_airSpeed},
             static_cast<RayWindow*>(m_window)->pointerEaseMs(),
             m_levelPass ? m_opticalPieces : 0, m_levelPass ? m_groupedTriangles : 0,
-            windy() && m_land && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
+            m_land && (windy() || m_land->flowing) && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
 }
 
 namespace {
@@ -297,6 +297,13 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         if (conditions->layered) {
             using Grid = parametric::WeatherGrid;
             auto grid = out["weatherGrid"].toObject();
+            if (!conditions->currents.empty()) {
+                int spans = 0;
+                for (const auto& flow : conditions->currents) spans += int(flow.knots.size())-1;
+                grid["currentSpans"] = spans;
+                grid["currentHeight"] = QString::fromStdString(conditions->currentHeight);
+                grid["currentMotion"] = flowing;
+            }
             if (conditions->seed) grid["seed"] = qint64(*conditions->seed);
             // Keep local forcing separate from the survey anchor and from the
             // actual packed spectrum, which is centred under the camera.

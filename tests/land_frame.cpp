@@ -1,6 +1,7 @@
 // The scene moves around a planet and nothing in the picture may change.
 #include "../src/apps/ray/regional_sea.h"
 #include "../src/apps/ray/journey.h"
+#include "../src/apps/ray/current_packet.h"
 #include <cstdio>
 
 using Vec = LandFrame::Vec;
@@ -16,6 +17,29 @@ double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] -
 } // namespace
 
 int main() {
+    {
+        const auto frame = LandFrame::above({0,0,1});
+        parametric::WeatherGrid grid{};
+        std::vector<float> dry;
+        current_packet::append(dry,frame,&grid,0);
+        CHECK(dry.size()==4 && dry[0]==0);
+        grid.currents.push_back({5, {}});
+        auto& knots = grid.currents.back().knots;
+        for (int i=0; i<3; ++i) {
+            const double turn = 90*i/frame.radius;
+            knots.push_back({{std::sin(turn),0,std::cos(turn)},20.,2.,.5*i});
+        }
+        std::vector<float> start, moved, replay;
+        current_packet::append(start,frame,&grid,0);
+        current_packet::append(moved,LandFrame::above(knots[2].up),&grid,.5);
+        current_packet::append(replay,frame,&grid,16.);
+        // One branch, two leaves. Escape addresses skip the entire subtree.
+        CHECK(start==replay && start.size()==52 && start[0]==13 && start[7]==13 && start[15]==8 && start[35]==13);
+        CHECK(start[23]==5 && start[29]==0 && start[30]==.5 && start[49]==.5 && start[50]==1);
+        CHECK(std::abs(start[28]-45)<.001 && std::abs(std::remainder(start[28]-start[47],16.))<.001);
+        CHECK(moved[27]==-.5 && moved[28]==start[28] && moved[47]==start[47]-.5);
+        CHECK(std::abs(moved[44])<.001 && std::abs(start[44]-180)<.001);
+    }
     {
         // Energy and phase through a wrap, rebase, eviction and absolute seek.
         parametric::WeatherGrid grid{};

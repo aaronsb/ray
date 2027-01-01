@@ -123,6 +123,44 @@ static std::shared_ptr<const WeatherGrid> decodeWeather(const QByteArray& bytes,
                 key != "seed" && key != "condensates" && key != "rows" && !(version == 2 && (key == "storms" || key == "radiusM")))
                 throw std::runtime_error("unexpected cloud-field property " + key.toStdString());
     } else {
+        if (data.contains("currents") || data.contains("currentHeight")) {
+            const auto strips = data["currents"].toArray();
+            grid->currentHeight = data["currentHeight"].toString().toStdString();
+            if (data["version"].toInt() != 2 || strips.isEmpty() || grid->currentHeight.size() != 64 ||
+                grid->currentHeight.find_first_not_of("0123456789abcdef") != std::string::npos)
+                throw std::runtime_error("invalid current source");
+            size_t left = WeatherGrid::currentLimit;
+            for (auto strip : strips) {
+                const auto obj = strip.toObject();
+                const auto knots = obj["knots"].toArray();
+                WeatherGrid::Current flow{obj["halfWidthM"].toDouble(), {}};
+                if (!(flow.halfWidth > 0 && flow.halfWidth <= 10000) ||
+                    knots.size() < 2 || size_t(knots.size()-1) > left)
+                    throw std::runtime_error("invalid current width or count");
+                left -= knots.size()-1;
+                for (auto row : knots) {
+                    const auto v = row.toArray();
+                    if (v.size()!=6 || !std::all_of(v.begin(), v.end(), [](QJsonValue x){ return x.isDouble(); }))
+                        throw std::runtime_error("invalid current knot");
+                    WeatherGrid::Current::Knot k{{v[0].toDouble(), v[1].toDouble(), v[2].toDouble()},
+                                                  v[3].toDouble(), v[4].toDouble(), v[5].toDouble()};
+                    auto& a = k.up;
+                    const double norm = std::hypot(a[0],a[1],a[2]);
+                    if (std::abs(norm-1.) > 1e-8 || std::abs(k.level)>50000 ||
+                        !(k.speed > 0 && k.speed <= 1000) || k.ice < 0 || k.ice > 1)
+                        throw std::runtime_error("invalid current units");
+                    for (auto& x : a) x /= norm;
+                    if (!flow.knots.empty()) {
+                        const auto& b = flow.knots.back();
+                        const double step = std::hypot(a[0]-b.up[0],a[1]-b.up[1],a[2]-b.up[2]);
+                        if (step < 1e-9 || step > .01 || k.level > b.level)
+                            throw std::runtime_error("invalid current reach");
+                    }
+                    flow.knots.push_back(k);
+                }
+                grid->currents.push_back(std::move(flow));
+            }
+        }
         const auto anchor = data["anchor"].toArray();
         grid->latitude = anchor.at(0).toDouble(999);
         grid->longitude = anchor.at(1).toDouble(999);

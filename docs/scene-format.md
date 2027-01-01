@@ -520,6 +520,29 @@ liquid sea. Omit competing weather, cover and sea wind forms. The
 digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
 for field names, units and validation.
 
+With `planet weather-currents-v1` a v2 grid may include `currents`
+and `currentHeight` together. The latter must equal the scene's
+height-source SHA-256. Omit both for dry ground. Each array element
+describes a continuous strip with `halfWidthM` from centre to the
+outer support and at least two `knots` in downstream order. There
+are at most 1024 intervals across the snapshot. Each knot contains
+six numbers in order.
+
+| Slots | Quantity |
+| --- | --- |
+| 0–2 | Unit direction in body XYZ |
+| 3 | Surface elevation in metres above the datum, nonincreasing |
+| 4 | Positive downstream speed in metres per second |
+| 5 | Ice cover between zero and one |
+
+The sea pass clips the strips against primary depth and uses the
+liquid's attenuation and optics. Ripples travel with the local animation
+clock. Full ice stops surface motion. Inspect `terrain.weatherGrid`
+for `currentHeight`, `currentSpans` and `currentMotion`. These describe
+the loaded field, independent of the viewing direction. A strip only
+adds a surface to the picture. Physics queries still sample the sea
+and lakes.
+
 Inspect `terrain.cloudSource` in a camera report for `weather-grid`, `cloud-field`,
 `local`, `clear` or `vacuum`. The separate `terrain.cloudsActive` flag
 reports whether Ray constructed the cloud renderer. A fully transparent

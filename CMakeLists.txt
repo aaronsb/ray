@@ -91,8 +91,10 @@ foreach(SHADER ${SHADERS})
     get_filename_component(SHADER_NAME ${SHADER} NAME_WE)
     set(SHADER_SRC ${SHADER_SOURCE_DIR}/${SHADER})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
-    # Collect all include files as dependencies
+    # Only the two LAKES variants include the sea surface pass.
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
+    set(SEA_INCLUDE ${SHADER_SOURCE_DIR}/includes/field/sea.glsl)
+    list(REMOVE_ITEM SHADER_INCLUDES ${SEA_INCLUDE})
     if(SHADER MATCHES "^(splat|traced_depth)_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
@@ -131,12 +133,14 @@ foreach(PASS full 0 2 6 9 25 26 29 30 31 35 36 37)
     if(NOT PASS STREQUAL "full")
         list(APPEND FLAGS -DTERRAIN_PASS=${PASS})
     endif()
+    set(TERRAIN_INCLUDES ${SHADER_INCLUDES})
     if(PASS STREQUAL "37")
         list(APPEND FLAGS -DLAKES)
+        list(APPEND TERRAIN_INCLUDES ${SEA_INCLUDE})
     endif()
     compile_ray(${SHADER_SPV} ${FLAGS})
     add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE}
-        DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
+        DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${TERRAIN_INCLUDES}
         COMMENT "Compiling ray.comp for terrain, pass ${PASS}")
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()

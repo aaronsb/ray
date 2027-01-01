@@ -124,6 +124,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         }
         conditions = ball->weatherGrid;
         if (conditions) {
+            for (const auto& flow : conditions->currents)
+                for (const auto& k : flow.knots) flowing |= k.ice < 1.;
             shoreline.emplace(*conditions);
             const place_math::Axes axes(shoreline->anchor);
             const auto a = conditions->at(axes.up);
@@ -2407,6 +2409,7 @@ const std::vector<float>& RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         }
         to += mostWaves * 4;
     }
+    current_packet::append(out,frame,conditions.get(),packet.lakeClock.seconds);
     return out;
 }
 

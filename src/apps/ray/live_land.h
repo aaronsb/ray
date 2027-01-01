@@ -7,6 +7,7 @@
 #include "fragments.h"
 #include "../../parametric/land/scatter.h"
 #include "land_frame.h"
+#include "current_packet.h"
 #include "regional_sea.h"
 #include "journey.h"
 #include "world_tree.h"
@@ -101,6 +102,7 @@ struct RayRenderer::LiveLand {
     struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; std::string name; };
     std::vector<Lake> lakes;
     std::optional<parametric::PlanetSpec::SolidFacets> solidFacets;
+    bool flowing = false;
     bool hasSeaOptics() const { return sea || solidFacets; }
     std::shared_ptr<const parametric::SurfaceMix> surfaceMix;
     const parametric::FragmentPatch* surfaceFragments() const { return fragmentPatch.get(); }
@@ -129,7 +131,7 @@ struct RayRenderer::LiveLand {
     Vec wavesFrom{};         // their phases count from here, near the camera
     SeaPacket packet;
     static constexpr uint32_t mostWaves = SeaPacket::mostWaves;
-    static constexpr VkDeviceSize lakeBytes = SeaPacket::wordCount * sizeof(float);
+    static constexpr VkDeviceSize lakeBytes = (SeaPacket::wordCount + current_packet::maxWords) * sizeof(float);
     const std::vector<float>& lakeWords(QVector3D eye); // as in field/lakes.glsl
     ~LiveLand();
     void createBuffers();

@@ -92,6 +92,17 @@ struct WeatherGrid {
     };
     int stormRadiusM = 0; // physical spacing of the authored band depends on the body
     std::vector<Thunderstorm> storms;
+    struct Current {
+        struct Knot {
+            std::array<double,3> up;
+            double level, speed, ice;
+        };
+        double halfWidth;
+        std::vector<Knot> knots;
+    };
+    static constexpr size_t currentLimit = 1024; // total intervals, across all strips
+    std::string currentHeight;
+    std::vector<Current> currents;
     std::vector<Row> rows;
     std::vector<std::array<float,7>> detail;
     // Extensive ice-covered fraction in the same cells as wet area.
