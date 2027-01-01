@@ -57,6 +57,16 @@ int main() {
         height(home,Place{"",28,33},{},0);
         CHECK(height(home,here,{},0) == first);
         CHECK(height(other,here,{},10800010800.) == future);
+        grid.seed = UINT32_MAX;
+        cache = {};
+        const double seeded = height(home,here,{},0);
+        CHECK(std::abs(seeded-first) > 1.e-4);
+        CHECK(std::abs(waves.statistics().heightRmsM - .01*std::sqrt(200.)) < 1.e-8);
+        grid.tick = UINT32_MAX;
+        cache = {};
+        CHECK(height(home,here,{},0) == seeded);
+        grid.seed.reset();
+        cache = {};
         CHECK(std::abs(height(home,Place{"",0,-1.e-10},{},0) -
                        height(home,Place{"",0,1.e-10},{},0)) < .0001);
         const auto polar = Place{"",90,0}.localFrame(home.radius);

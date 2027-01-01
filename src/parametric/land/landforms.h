@@ -91,7 +91,8 @@ struct WeatherGrid {
     double swellLengthM = 0, surfaceWind = 0;
     std::string revision, digest;
     double latitude = 0, longitude = 0, heightPerSqrtEnergy = 0;
-    int tick = 0;
+    uint32_t tick = 0;
+    std::optional<uint32_t> seed; // absent in archived snapshots
     Row at(const std::array<double,3>& up) const;
 };
 std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest);

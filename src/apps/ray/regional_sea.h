@@ -28,11 +28,11 @@ class RegionalSea {
     // Adjacent frequencies share a mode. Match both height variance
     // sum(slope^2/k^2) and slope variance sum(slope^2). Keep the 2 m
     // boundary used by Waves::statistics and the renderer explicit.
-    static void compact(Waves& spectrum, int index, double gravity, const parametric::Liquid& fluid) {
+    static void compact(Waves& spectrum, uint32_t seed, double gravity, const parametric::Liquid& fluid) {
         auto& modes = spectrum.list;
         const int count = int(modes.size());
         if (count <= bands) return;
-        std::mt19937 draw(index);
+        std::mt19937 draw(seed);
         int used = 0;
         for (int i = 0; i < count;) {
             const int group = i*bands/count;
@@ -63,10 +63,11 @@ class RegionalSea {
         const auto flux = tangent(a,10,s.east,s.south);
         auto wind = tangent(a,4,s.east,s.south);
         for (int j=0; j<2; ++j) wind[j] = grid.surfaceWind*wind[j]-current[j];
-        // Use the station index for the realization. Snapshot time enters
-        // through the supplied currents and the wave clock, never the seed.
+        // Mix the climate seed with station identity, independent of tick,
+        // camera and cache order. Archived snapshots used the index alone.
+        const uint32_t seed = uint32_t(index) ^ (grid.seed.value_or(0) * 0x9e3779b9u);
         auto& w = s.waves;
-        w = Waves(wind[0],wind[1],fetch,gravity,fluid,SeaPacket::mostWaves-1,index);
+        w = Waves(wind[0],wind[1],fetch,gravity,fluid,SeaPacket::mostWaves-1,seed);
         const double rms = w.statistics().heightRmsM;
         const double target = grid.heightPerSqrtEnergy * std::sqrt(a[13]) / 4;
         if (target == 0) {
@@ -74,7 +75,7 @@ class RegionalSea {
             w.alongRest = w.acrossRest = 0;
         } else if (rms > 0) {
             for (auto& mode : w.list) mode.slope *= target / rms;
-            compact(w,index,gravity,fluid);
+            compact(w,seed,gravity,fluid);
         } else {
             // Stored wind-sea energy can survive a calm instantaneous wind.
             const double k = 4*M_PI/grid.swellLengthM;

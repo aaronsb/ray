@@ -155,14 +155,15 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         if (r.m_air > 0 && !cloudless) {
             auto skyLook = look;
             skyLook.grid = conditions;
-            weather.emplace(seed, skyLook, *planet, home);
+            const int64_t weatherSeed = conditions && conditions->seed ? *conditions->seed : seed;
+            weather.emplace(weatherSeed, skyLook, *planet, home);
             for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
             const bool layers = conditions && conditions->layered;
             heaps = rows[layers ? conditions->substances[0] : look.of.empty() ? 0 : 2];
             if (layers || weather->kinds()) {
                 parametric::HighClouds::Source source{
                     [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
-                    [this](const Vec& up) { return weather->along(up); }, {}, seed, planet->referenceRadius()};
+                    [this](const Vec& up) { return weather->along(up); }, {}, weatherSeed, planet->referenceRadius()};
                 // A provider grid already includes the convective columns.
                 if (!layers) source.storms = [this](const Tile& t) { return weather->storms(t); };
                 high.emplace(std::move(source));

@@ -279,13 +279,14 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         const auto a = conditions->at(radial ? *radial : anchor.up);
         out["weatherGrid"] = QJsonObject{
             {"source",QString::fromStdString(conditions->revision)},{"sha256",QString::fromStdString(conditions->digest)},
-            {"tick",conditions->tick},{"cloudCover",a[0]},{"baseM",a[1]},{"depthM",a[2]},{"veil",a[3]},
+            {"tick",qint64(conditions->tick)},{"cloudCover",a[0]},{"baseM",a[1]},{"depthM",a[2]},{"veil",a[3]},
             {"cloudsActive",bool(weather)},{"anchorLatitudeDeg",conditions->latitude},{"anchorLongitudeDeg",conditions->longitude},
             {"currentEastSouthMps",QJsonArray{current[0],current[1]}},{"fluxEastSouthWm",QJsonArray{flux[0],flux[1]}},
             {"windSeaRmsM",seaRms},{"swellRmsM",swellRms},{"significantHeightM",4*std::hypot(seaRms,swellRms)}};
         if (conditions->layered) {
             using Grid = parametric::WeatherGrid;
             auto grid = out["weatherGrid"].toObject();
+            if (conditions->seed) grid["seed"] = qint64(*conditions->seed);
             // Keep local forcing separate from the survey anchor and from the
             // actual packed spectrum, which is centred under the camera.
             const auto up = radial ? *radial : land_math::unit(

@@ -122,9 +122,16 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     }
     grid->heightPerSqrtEnergy = data["heightPerSqrtEnergy"].toDouble();
     grid->revision = data["revision"].toString().toStdString();
-    grid->tick = data["tick"].toInt(-1);
+    const auto unsignedField = [&](const char* key) {
+        const double value = data[key].toDouble(-1);
+        if (!(value >= 0 && value <= UINT32_MAX && std::floor(value) == value))
+            throw std::runtime_error(std::string("invalid weather-grid ") + key);
+        return uint32_t(value);
+    };
+    grid->tick = unsignedField("tick");
+    if (data.contains("seed")) grid->seed = unsignedField("seed");
     const auto rows = data["rows"].toArray();
-    if ((!grid->layered && data["version"].toInt() != 1) || rows.size() != 128 * 65 || grid->tick < 0 ||
+    if ((!grid->layered && data["version"].toInt() != 1) || rows.size() != 128 * 65 ||
         grid->revision.empty() || grid->revision.size() > 512 ||
         !(grid->heightPerSqrtEnergy > 0 && grid->heightPerSqrtEnergy <= 1))
         throw std::runtime_error("invalid weather-grid header");

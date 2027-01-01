@@ -445,6 +445,10 @@ for field names, units and validation.
 
 The JSON snapshot has `version: 2` and a `condensates` pair ordered
 lower then upper. Each name selects a suspension (`drops` or `ice`).
+Both `tick` and the optional climate `seed` are unsigned 32-bit integers.
+Ray uses the seed for cloud detail and travelling wave phases. A change
+of tick alone keeps the random sequence. For archived snapshots without
+a seed, cloud detail uses the scene seed and waves use station indices.
 The 128 × 65 global grid starts at longitude zero and the south pole
 and wraps eastward. Each row contains 26 numbers in this order.
 
