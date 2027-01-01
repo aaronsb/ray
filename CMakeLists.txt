@@ -175,6 +175,14 @@ add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 find_package(Threads REQUIRED)
 add_library(ray_scene STATIC src/parametric/scene/scatter.cpp src/parametric/scene/height_source.cpp)
 target_link_libraries(ray_scene PUBLIC ray_land PRIVATE Qt6::Core)
+# Standalone compatibility for authored weather/cover forms. Use the
+# same checked Atmos snapshots as explicit cloud-field scenes.
+qt_add_resources(ray_scene standalone_skies
+    PREFIX "/ray/skies"
+    BASE "scenes/planet/sky"
+    FILES scenes/planet/sky/fair.cloud scenes/planet/sky/overcast.cloud
+          scenes/planet/sky/wisps.cloud scenes/planet/sky/warm-front.cloud
+          scenes/planet/sky/tropical.cloud scenes/planet/sky/squall.cloud)
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)
 
@@ -182,7 +190,6 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
 add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp src/parametric/land/standpoint.cpp src/parametric/land/navigator.cpp src/parametric/land/panel.cpp
-    src/parametric/land/kinds.cpp
     src/parametric/land/high_clouds.cpp
     src/parametric/land/storms.cpp
     src/parametric/land/world_map.cpp
@@ -449,7 +456,7 @@ if(BUILD_TESTING)
         add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
     endif()
     add_test(NAME weather COMMAND weather_test)
-    add_test(NAME kinds COMMAND kinds_test)
+    add_test(NAME kinds COMMAND kinds_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME planet COMMAND planet_test)
     add_test(NAME high_clouds COMMAND high_clouds_test)
     add_test(NAME sea COMMAND sea_test)
@@ -672,7 +679,7 @@ if(BUILD_TESTING)
     add_test(NAME tile_store COMMAND tile_store_test)
     add_executable(same_tiles_test tests/same_tiles.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
     target_include_directories(same_tiles_test PRIVATE src/apps/ray)
-    target_link_libraries(same_tiles_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    target_link_libraries(same_tiles_test PRIVATE ray_scene Qt6::Gui Threads::Threads)
     add_test(NAME same_tiles_plains COMMAND same_tiles_test plains)
     add_test(NAME same_tiles_sea COMMAND same_tiles_test sea)
     add_executable(residency_time tests/residency_time.cpp src/apps/ray/residency.cpp)
@@ -683,7 +690,7 @@ if(BUILD_TESTING)
     target_link_libraries(clearing_test PRIVATE ray_scene)
     add_test(NAME clearing COMMAND clearing_test)
     add_executable(weather_test tests/weather.cpp)
-    target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)
+    target_link_libraries(weather_test PRIVATE ray_scene Threads::Threads)
     if(TARGET planet_models)
         add_test(NAME town COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/check.py --ground $<TARGET_FILE:town_ground> --faults)
@@ -694,7 +701,7 @@ if(BUILD_TESTING)
     add_executable(sea_test tests/sea.cpp)
     target_link_libraries(sea_test PRIVATE ray_land Threads::Threads)
     add_executable(reference_test tests/reference.cpp)
-    target_link_libraries(reference_test PRIVATE ray_land Threads::Threads)
+    target_link_libraries(reference_test PRIVATE ray_scene Threads::Threads)
     add_test(NAME reference COMMAND reference_test)
     add_executable(landforms_test tests/landforms.cpp)
     target_link_libraries(landforms_test PRIVATE ray_land Threads::Threads)
@@ -703,9 +710,9 @@ if(BUILD_TESTING)
     target_link_libraries(snow_test PRIVATE ray_land Threads::Threads)
     add_test(NAME snow COMMAND snow_test ${CMAKE_SOURCE_DIR}/scenes/planet/earth.snow)
     add_executable(kinds_test tests/kinds.cpp)
-    target_link_libraries(kinds_test PRIVATE ray_land Threads::Threads)
+    target_link_libraries(kinds_test PRIVATE ray_scene Threads::Threads)
     add_executable(high_clouds_test tests/high_clouds.cpp)
-    target_link_libraries(high_clouds_test PRIVATE ray_land Threads::Threads)
+    target_link_libraries(high_clouds_test PRIVATE ray_scene Threads::Threads)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

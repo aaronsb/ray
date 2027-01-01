@@ -2,7 +2,7 @@
 
 [![Conifers and a few golden trees around open land, with clouds over a range in the distance](media/planet.png)](media/planet.png)
 
-The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. The ground, forests and clouds follow from a few numbers in the scene, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
+The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. Ray builds ground, forests and cloud geometry near the camera as it moves. The sky comes from the scene’s weather resource. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
 [How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
@@ -200,7 +200,19 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 
 Hills and clouds cast shadows into the air, so shafts of light show between clouds. A map seen from the sun holds the shadows of the clouds. All rays of a view leave the same point, the eye, so in that map they are lines that leave one point. Before each frame, Ray adds up the shade along 1,024 such lines. The mean shade between any two places on a ray is then the difference of two sums, and no gap between clouds falls between two samples. Each sum holds the shade at eight heights, and a ray mixes between the heights it passes, since near and far clouds may shade the same stretch of it. Sheets of high cloud are wide and soft, so two places in each step find their shade. From 4 km over the base of the clouds on, where only towers reach, the same two places stand for all clouds. This is epipolar sampling (Engelhardt and Dachsbacher 2010) with running sums. The formulas are in [shafts.glsl](../shaders/includes/field/shafts.glsl), and [tests/shafts.cpp](../tests/shafts.cpp) compares them with 2,000 samples on each ray. Up to 4.6 km from the eye the map is read directly, at four places in each step. With the sun near the horizon the light runs nearly level and a ray may meet the shade of one cloud after the other for 200 km. So the direct part grows below 4 degrees, and below 2 degrees it is all there is. The shadows of hills are read that way at any distance. From above 15 km, where all clouds lie far below, each pixel follows its own ray and looks once at the clouds and once at the hills in each of 24 steps.
 
-[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds, storms among them, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+[Weather](../src/parametric/land/weather.h) projects the supplied cloud
+field around the camera. The [standalone presets](scene-format.md#lights-and-receivers)
+use the same Atmos data as the examples. With no weather request the
+scene has no generated clouds. Existing Gaussian files still load.
+
+Nearby banks use 24 models of up to 9,000 Gaussians. The first distant
+deck uses the measured area hidden by each bank. The next deck mixes
+those footprints with filtered provider coverage. Coarser tiles use
+that coverage directly, with bounded variation that fades with cell size.
+High layers and linked storm cells retain the supplied transport and
+geography. A uniform sounding without storm cells can drift with scene
+wind. [ADR-025](adr/ADR-025-clouds-of-all-kinds.md) records the earlier
+weather simulation and the origins of the cloud representations.
 
 ## Light
 

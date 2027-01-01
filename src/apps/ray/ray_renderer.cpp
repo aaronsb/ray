@@ -168,12 +168,7 @@ void RayRenderer::initResources() {
                 }
             }
             if (missing.empty()) {
-                if (sceneData.cloudCover > 0 && !sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
-                    printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
-                    sceneData.weather = "fair";
-                }
-                const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, sceneData.liquids, sceneData.windSpeedSet, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, sceneData.cloudCover == 0, sceneData.cloudsOf, sceneData.liquids, sceneData.windSpeedSet, models, covers);
                 m_land->thermal = sceneData.planetSpec.thermal;
                 m_bareGround = bool(sceneData.planetSpec.bare);
                 m_land->sunFromStart();

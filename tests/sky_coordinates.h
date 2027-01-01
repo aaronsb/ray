@@ -1,5 +1,5 @@
 #pragma once
-// Writes what the sky holds as grids of floats, which tools/sky/maps.py draws.
+// Spherical coordinates for the cloud projection checks.
 #include "land/weather.h"
 #include <cmath>
 #include <cstdio>
@@ -26,19 +26,4 @@ inline Vec beside(const Vec& from, double east, double north) {
     return unit(out);
 }
 
-// Twenty numbers for each place: state, front, warm, pressure, then for each
-// sheet the kind, cover, base and top.
-constexpr int each = 20;
-inline void write(const std::string& path, const Weather& weather, const std::vector<Vec>& up, double cell) {
-    std::vector<Weather::Column> all(up.size());
-    weather.columns(up, cell, all.data());
-    std::vector<float> out;
-    out.reserve(up.size() * each);
-    for (const auto& c : all) {
-        out.insert(out.end(), {float(c.state), c.front, c.warm, c.pressure});
-        for (const auto& l : c.layers) out.insert(out.end(), {float(l.genus), l.cover, l.base, l.top});
-    }
-    if (FILE* f = fopen(path.c_str(), "wb")) fwrite(out.data(), 4, out.size(), f), fclose(f);
-    else perror(path.c_str());
-}
 } // namespace maps

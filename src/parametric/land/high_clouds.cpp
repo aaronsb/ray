@@ -46,6 +46,8 @@ namespace {
 Vec aside(const Vec& up, const Vec& way, double far, double radius) { return unit(up + way * (far / radius)); }
 }
 
+static constexpr size_t fullBank = 420;
+
 // The low, dark and uneven cloud on which a family stands, from one storm to
 // the next.
 void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room, std::vector<Puff>& out) const {
@@ -71,7 +73,7 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room
     }();
     const int rows = t.level < lastStorm ? 3 : 1;
     const size_t count = size_t(rows * std::max(1., std::ceil((to - from) / apart)));
-    const size_t most = std::min<size_t>(t.level <= finest ? 420 : t.level < lastStorm ? 40 : 6, std::max<size_t>(6, room / count));
+    const size_t most = std::min<size_t>(t.level <= finest ? fullBank : t.level < lastStorm ? 40 : 6, std::max<size_t>(6, room / count));
     for (double x = from; x < to; x += apart)
         for (int row = 0; row < rows; ++row) {
             const double end = std::min({1., (x - from) / 4000 + .25, (to - x) / 4000 + .25});
@@ -92,6 +94,9 @@ void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Ve
     const Vec side = cross(up, wind), a = wind * std::cos(turn * M_PI / 180) + side * std::sin(turn * M_PI / 180);
     const std::array<Vec, 3> axes{a, up, cross(a, up)};
     const size_t step = std::max<size_t>(1, m.puffs.size() / most);
+    // When multiple banks share a tile, let each retained bud cover the
+    // area of its missing neighbours. Limit growth to preserve gaps.
+    const double budWidth = 2.6 * std::min(2., std::sqrt(double(fullBank) / double(most)));
     for (size_t k = 0; k < std::min(most, m.puffs.size()); ++k) {
         // The bodies come first in a model, and then their buds. Close by, a few
         // buds stand for many and are wide enough to cover the bodies, which
@@ -99,7 +104,7 @@ void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Ve
         // narrower, so that the heap hides as much as before.
         const bool body = k < most / 3;
         const auto& p = m.puffs[body ? k : k * step];
-        const double wide = !near ? 1 : body ? .9 : 2.6;
+        const double wide = !near ? 1 : body ? .9 : budWidth;
         Puff q{};
         const Vec at = foot + (axes[0] * p.at[0] + axes[1] * p.at[1] + axes[2] * p.at[2]) * scale;
         for (int i = 0, c = 0; i < 3; ++i) {

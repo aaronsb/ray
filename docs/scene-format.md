@@ -1730,19 +1730,34 @@ seeded scenes without this field keep their original starting frames.
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
   one unit is a meter and the air is densest at y = 0.
-- `(planet (seed 1) (weather warm-front) (cover 0.6))` gives a planet clouds of
-  all kinds. The names are `fair`, `warm-front`, `overcast`, `thunderstorm`,
-  `storm` and `wisps`, and also `high`, `trades`, `tropics`, `polar`,
-  `warm-sector`, `cold-front`, `showers` and `low`. Each puts such weather above
-  the start. Without a name, or with `today`, the sky has one layer of cumulus.
-  Positive `cover` values from 0.05 to 0.95 set the approximate cloud fraction
-  for named weather. The default is 0.6. The original cumulus layer ignores
-  positive values.
+- `(planet (seed 1) (weather warm-front) (cover 0.6))` selects a bundled
+  [Atmos field](#clouds-without-a-water-survey). These standalone names
+  select fixed snapshots. Use a supplied field for a particular climate,
+  location and time. Ray no longer simulates fronts or rotates weather to
+  the camera. With no cloud request the sky has no generated clouds.
+  Gaussian files still contribute their authored geometry.
+- Positive `cover` from 0.05 to 0.95 sets the occupied fraction of the
+  lower layer before optical projection, or the upper layer for wisps.
+  This keeps the other layer, winds and any storm cells. Omitting the
+  fraction preserves the snapshot bytes. A changed fraction appears in
+  the revision and digest under `terrain.cloudField`.
 - `(planet (seed 1) (air 0.00514) (cover 0))` keeps a thin atmosphere and
-  removes all clouds, including default cumulus, named weather, cloud shadows
-  and clouds from a Gaussian file. Distant forest in the file remains.
-  Scene writers can check for `cover-zero` on the `planet` line of
-  `ray --forms` before using `(cover 0)` for a clear sky.
+  removes generated clouds and cloud samples from a Gaussian file.
+  Distant forest in the file remains. Check for `cover-zero` on the
+  `planet` line of `ray --forms` before requesting this mode.
+
+  | Standalone request | Bundled Atmos snapshot |
+  | --- | --- |
+  | Positive cover alone, `today`, `fair`, `trades`, `showers` | fair |
+  | `warm-front`, `warm-sector` | warm-front |
+  | `overcast`, `low` | overcast |
+  | `wisps`, `high`, `polar` | wisps |
+  | `cold-front`, `thunderstorm` | squall |
+  | `storm`, `tropics` | tropical |
+
+  Unknown names warn and select fair. Missing or corrupt explicit fields
+  fail to load. Rebuild Ray after replacing the bundled files.
+
 - `(substance rust (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
   is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
   each unit of optical depth does to red, green and blue. `ahead` and `back` are
@@ -1751,8 +1766,8 @@ seeded scenes without this field keep their original starting frames.
   `(glow r g b)` is light of its own. `(planet (weather fair) (substance rust))`
   makes all clouds of it.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
-  shadows along, in units per second and in degrees as for the sun. Clouds
-  then also roll and change, and the view never comes to rest.
+  shadows along, in units per second and in degrees as for the sun.
+  Spatial fields and linked storm cells remain geographically anchored.
   `(blown 62)` starts the scene as if the wind had blown for 62 seconds,
   which gives other clouds. A second `wind` replaces the first.
   Use `(wind (speed 0) (azimuth 0))` for a calm sea. Engines advertising

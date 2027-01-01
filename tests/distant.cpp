@@ -1571,9 +1571,10 @@ int main(int count, char** argument) {
             check(through[0] < 1 && through[0] > through[2] && through[2] > .99 && air.sky(.5) > 0,
                   "thin air scatters sunlight even without clouds", through[2]);
             check(parametric::SceneLoader::loadString(planet + models + "(planet (cover 0))", clear, base) &&
-                  clear.air == 1 && clear.cloudCover == 0 && some.cloudCover == .6, "clear the default cumulus without removing air", clear.air);
+                  clear.air == 1 && clear.cloudCover == 0 && !some.cloudCover && !some.planetSpec.cloudField && !clear.planetSpec.cloudField, "neutral and explicitly clear skies keep air", clear.air);
             check(parametric::SceneLoader::loadString(planet + models + "(planet (cover .05))", cloudy, base) &&
-                  cloudy.cloudCover == .05, "lowest supported positive cloud cover", cloudy.cloudCover);
+                  cloudy.cloudCover == .05 && cloudy.planetSpec.cloudField &&
+                  cloudy.planetSpec.cloudField->digest == parametric::loadSkyPreset("fair", .05)->digest, "lowest supported positive cloud cover", cloudy.cloudCover.value_or(-1));
             for (const auto bad : {"-1", "0.01", "1", "none", "0 1", ""})
                 check(refused(planet + "(planet (cover " + bad + "))", base, "cover takes 0"), "invalid cloud cover", 0);
             parametric::SceneData example;

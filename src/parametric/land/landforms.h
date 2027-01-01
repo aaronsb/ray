@@ -102,7 +102,7 @@ struct WeatherGrid {
     static Stencil stencil(const std::array<double,3>& up);
     float iceFraction(const std::array<double,3>& up) const;
     bool layered = false;
-    std::array<uint8_t,2> substances{0,1}; // Weather::substance indices
+    std::array<uint8_t,2> substances{0,1}; // drops, ice, or a scene override
     std::array<double,3> center, east, north;
     double swellLengthM = 0, surfaceWind = 0;
     std::string revision, digest;
@@ -113,6 +113,9 @@ struct WeatherGrid {
     Row at(const std::array<double,3>& up) const;
 };
 std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest, bool cloudsOnly = false);
+
+// Compatibility for explicit weather and positive cover in standalone scenes.
+std::shared_ptr<const WeatherGrid> loadSkyPreset(const std::string& name, std::optional<double> cover = {});
 
 // A planet as a scene describes it.
 struct PlanetSpec {

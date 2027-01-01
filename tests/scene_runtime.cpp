@@ -1151,7 +1151,9 @@ int main(int argc, char** argv) {
         {
             const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
             parametric::SceneData sky;
-            CHECK(parametric::SceneLoader::loadString(cloudy, sky) && sky.land == 3 && sky.weather == "storm" && std::abs(sky.cloudCover - .4) < 1e-9 && sky.cloudsOf == "ash" && sky.suspensions.count("ash") == 1);
+            CHECK(parametric::SceneLoader::loadString(cloudy, sky) && sky.land == 3 && sky.weather == "storm" && std::abs(sky.cloudCover.value_or(-1) - .4) < 1e-9 && sky.cloudsOf == "ash" && sky.suspensions.count("ash") == 1);
+            CHECK(sky.planetSpec.cloudField && sky.planetSpec.cloudField->storms.size() == 8 &&
+                  sky.planetSpec.cloudField->digest == parametric::loadSkyPreset("storm", .4)->digest);
             parametric::SceneData plain;
             CHECK(parametric::SceneLoader::loadString(around, plain) && plain.weather.empty() && plain.cloudsOf.empty());
             const std::string covers = around.substr(0, around.find("(planet"));

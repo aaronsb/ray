@@ -128,8 +128,8 @@ struct SceneData {
     std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
     bool windSpeedSet = false; // explicit calm differs from the open-sea default
     double windBlown = 0;        // seconds before the scene starts
-    std::string weather;         // by name, for a planet. Empty is the sky of before
-    double cloudCover = .6;      // of the whole planet
+    std::string weather;         // explicit standalone preset name
+    std::optional<double> cloudCover; // absent keeps the sounding or file geometry
     bool ground = true;          // or the planet is not there, and the scene holds nothing but what lies beyond it
     double air = 1;              // of a planet, its density against that of the Earth. Without any there are no clouds
     std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
@@ -425,6 +425,9 @@ public:
             if (spec.cloudField && (!data.ground || data.air <= 0 || spec.gas || spec.weatherGrid ||
                     loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
                 throw std::runtime_error("cloud-field needs air, ground and no competing cloud source");
+            if (data.planet && data.ground && data.air > 0 && data.cloudCover != 0 && !spec.gas && !spec.weatherGrid &&
+                (data.cloudCover || !data.weather.empty()))
+                spec.cloudField = loadSkyPreset(data.weather, data.cloudCover);
             if (spec.cloudField && !spec.cloudField->storms.empty()) {
                 const int radius = spec.radiusM.value_or(int(Planet::radius));
                 if (spec.cloudField->stormRadiusM != radius)

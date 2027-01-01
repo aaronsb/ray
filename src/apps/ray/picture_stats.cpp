@@ -232,8 +232,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
-    out["cloudSource"] = conditions ? "weather-grid" : skyField ? "cloud-field" : r.m_air <= 0 ? "vacuum" :
-                         weather ? "local" : "clear";
+    out["cloudSource"] = conditions ? "weather-grid" : skyField ? "cloud-field" : r.m_air <= 0 ? "vacuum" : "clear";
     out["cloudsActive"] = bool(weather);
     if (skyField && !conditions) {
         const auto a = skyField->at(radial ? *radial : land_math::unit(camera()));

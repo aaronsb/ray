@@ -67,6 +67,8 @@ std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std:
     return std::make_shared<HeightSource>(data, radius, sea);
 }
 
+static std::shared_ptr<const WeatherGrid> decodeWeather(const QByteArray& bytes, const std::string& digest, bool cloudsOnly);
+
 std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest, bool cloudsOnly) {
     QFile file(QString::fromStdString(path));
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
@@ -75,6 +77,40 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     if (!file.atEnd() || file.error() != QFileDevice::NoError ||
         QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString() != digest)
         throw std::runtime_error("invalid weather-grid size or SHA-256");
+    return decodeWeather(bytes, digest, cloudsOnly);
+}
+
+std::shared_ptr<const WeatherGrid> loadSkyPreset(const std::string& name, std::optional<double> cover) {
+    // Never interpret a scene symbol as a resource path. Old weather names
+    // select the nearest authored analogue, with its own revision and seed.
+    const char* preset = "fair";
+    if (name == "tropics" || name == "storm") preset = "tropical";
+    else if (name == "thunderstorm" || name == "cold-front") preset = "squall";
+    else if (name == "overcast" || name == "low") preset = "overcast";
+    else if (name == "warm-front" || name == "warm-sector") preset = "warm-front";
+    else if (name == "wisps" || name == "high" || name == "polar") preset = "wisps";
+    else if (!name.empty() && name != "today" && name != "fair" && name != "trades" && name != "showers")
+        qWarning("Unknown weather '%s', using the fair Atmos sounding", name.c_str());
+    QFile file(QStringLiteral(":/ray/skies/") + preset + ".cloud");
+    if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("missing bundled Atmos field");
+    auto bytes = file.readAll();
+    if (cover) {
+        if (!(*cover >= .05 && *cover <= .95)) throw std::runtime_error("invalid preset cover");
+        // Set the occupied fraction before optical projection. Preserve
+        // heights, condensates, motion, linked cells and the other layer.
+        auto data = QJsonDocument::fromJson(bytes).object();
+        auto rows = data["rows"].toArray();
+        auto row = rows.at(0).toArray();
+        if (rows.size() != 1 || row.size() != 17) throw std::runtime_error("expected a single Atmos sounding");
+        row[row.at(2).toDouble() > 0 ? 0 : 3] = *cover;
+        data["rows"] = QJsonArray{row};
+        data["revision"] = data["revision"].toString() + "/cover/" + QString::number(*cover, 'g', 17);
+        bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
+    }
+    return decodeWeather(bytes, QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString(), true);
+}
+
+static std::shared_ptr<const WeatherGrid> decodeWeather(const QByteArray& bytes, const std::string& digest, bool cloudsOnly) {
     const auto data = QJsonDocument::fromJson(bytes).object();
     auto grid = std::make_shared<WeatherGrid>();
     grid->digest = digest;

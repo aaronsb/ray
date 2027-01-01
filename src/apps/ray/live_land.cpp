@@ -64,7 +64,7 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& meshes, uint32_t covers)
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, bool zeroCover, const std::string& substance, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& meshes, uint32_t covers)
     : gravity(renderer.m_surfaceGravity.value_or(9.81)),
       seaWind{windSpeedSet ? renderer.m_wind[0] : 6., renderer.m_wind[1]}, defaultSeaWind(!windSpeedSet),
       r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes) {
@@ -152,23 +152,21 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
         skyField = ball->cloudField ? ball->cloudField : conditions;
-        cloudless = look.cover == 0 || (skyField && !skyField->hasClouds());
-        if (r.m_air > 0 && !cloudless) {
-            auto skyLook = look;
-            skyLook.grid = skyField;
-            const int64_t weatherSeed = skyField && skyField->seed ? *skyField->seed : seed;
-            weather.emplace(weatherSeed, skyLook, *planet, home);
-            for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
-            // An explicitly authored aerosol replaces both condensates.
-            if (ball->cloudField && !look.of.empty()) rows[0] = rows[1] = rows[2];
-            const bool layers = skyField && skyField->layered;
-            heaps = rows[layers ? skyField->substances[0] : look.of.empty() ? 0 : 2];
-            if (layers || weather->kinds()) {
+        cloudless = zeroCover || (skyField && !skyField->hasClouds());
+        if (r.m_air > 0 && skyField && !cloudless) {
+            const int64_t weatherSeed = skyField->seed ? *skyField->seed : seed;
+            weather.emplace(weatherSeed, skyField, *planet);
+            rows[0] = r.suspensionRow("drops");
+            rows[1] = r.suspensionRow("ice");
+            rows[2] = r.suspensionRow(substance);
+            if (ball->cloudField && !substance.empty()) rows[0] = rows[1] = rows[2];
+            heaps = rows[skyField->layered ? skyField->substances[0] : substance.empty() ? 0 : 2];
+            if (skyField->layered) {
                 parametric::HighClouds::Source source{
                     [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
                     [this](const Vec& up) { return weather->along(up); }, {}, weatherSeed, planet->referenceRadius()};
                 // Ordinary coupled columns already include their convection.
-                if (!layers || !skyField->storms.empty()) source.storms = [this](const Tile& t) { return weather->storms(t); };
+                if (!skyField->storms.empty()) source.storms = [this](const Tile& t) { return weather->storms(t); };
                 high.emplace(std::move(source));
             }
         }
@@ -265,7 +263,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     // fields of cloud in tiles, see sampleLight in ray.comp.
     for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = suspended + heap + heaps;
     if (weather)
-        for (const auto& m : weather->cloudModels()) {
+        for (const auto& m : Weather::models()) {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
             QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
             for (const auto& p : m.puffs) {
@@ -499,7 +497,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
             // The provider can request banks wider and taller than the
             // ordinary sky margins. Include their actual scaled support.
             if (skyField) {
-                const auto& model = weather->cloudModels()[c.model];
+                const auto& model = Weather::models()[c.model];
                 for (int a = 0; a < 3; ++a) {
                     const float mid = QVector3D::dotProduct(narrow(c.at), n.axis[a]);
                     const float span = c.scale * (a == 1 ? model.tall : model.wide);
@@ -1276,7 +1274,7 @@ float RayRenderer::LiveLand::lensContact() const {
             for (const auto& c : n->plants) {
                 if (!(c.scale > 0)) continue;
                 const auto at = local(placed(*n, c, sky));
-                const auto& model = weather->cloudModels()[c.model];
+                const auto& model = Weather::models()[c.model];
                 if (at.lengthSquared() > 4 * (model.wide * model.wide + model.tall * model.tall)) continue;
                 // The instance multiplies optical area by scale^2 and volume by scale^3.
                 for (const auto& p : model.puffs)

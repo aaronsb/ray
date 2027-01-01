@@ -224,7 +224,7 @@ def test_high_clouds_from_space(directory):
     # Thin clouds of ice are white from 12,700 km too. They lost their red and green
     # when the air between was taken for ozone, and stood there as violet specks. The
     # highest are those of the tropics, here at noon.
-    scene = '(include "%s")\n(planet (weather fair))\n' % MEADOW.with_name("world.inc").resolve()
+    scene = '(include "%s")\n' % MEADOW.with_name("fair-world.inc").resolve()
     scene += "(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))\n"
     scene += "(wind (speed 0) (azimuth 115))\n(camera (at %s) (target 0 -6371000 0))\n"
     seen = capture(directory, scene % "-18629000 -6899000 -4181000", 60)
