@@ -6,6 +6,7 @@
 #include "forest_density.h"
 #include "stand_transition.h"
 #include "canopy_survey.h"
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QVulkanFunctions>
@@ -541,6 +542,14 @@ void RayRenderer::LiveLand::make(Node& n) const {
             n.lo[k] = std::min(n.lo[k], along), n.hi[k] = std::max(n.hi[k], along);
         }
     if (n.kind == Ground) {
+        // Hash the actual post-inundation grid as it enters mesh construction.
+        // Never resample the provider for diagnostics.
+        static const bool trace = qEnvironmentVariableIsSet("RAY_LOG_LAND");
+        if (trace && piece && !planet->heightRevision().empty()) {
+            const QByteArrayView bytes(reinterpret_cast<const char*>(piece->height.data()),
+                                       qsizetype(piece->height.size() * sizeof(float)));
+            n.sourceDigest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+        }
         n.coast = piece && piece->low == float(planet->seaLevel()) && piece->high > piece->low;
         n.vertices.reserve(vertsEach);
         const auto down = [&](size_t k) { return planet ? -narrow(unit({n.origin[0] + point[k].x(), n.origin[1] + point[k].y(), n.origin[2] + point[k].z()})) : QVector3D(0, -1, 0); };

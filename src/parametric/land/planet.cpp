@@ -507,7 +507,7 @@ class Regions {
     enum { mount, old, mesa, base, relief, open, detail, fields = 8 };
     using Values = std::array<double, fields>;
     const Landforms* forms; // or none, for the land as the scenes know it
-    Regions(Sheet& at, double cell, const Landforms* forms) : forms(forms), cell(cell), direct(cell > 1024) {
+    Regions(Sheet& at, double cell, const Landforms* forms) : forms(forms), cell(cell), direct(cell > 1024 || (forms && forms->finalHeights())) {
         if (direct) return;
         std::array<Band::Area, 6> area;
         area.fill({1e30, -1e30, 1e30, -1e30});
@@ -553,6 +553,11 @@ class Regions {
         const auto sum = [&](int layer, double from, double to, double less) { return bandsOf(at, cell, layer, from, to, less); };
         if (forms) {
             const auto land = forms->at(at.up, cell, sum);
+            if (forms->finalHeights()) {
+                std::vector<Values> out(at.size(), Values{});
+                for (size_t k = 0; k < out.size(); ++k) out[k][base] = land[k].height;
+                return out;
+            }
             const auto table = sum(37, 1 << 20, 1 << 19, .6), lift = sum(2, 1 << 18, 1 << 15, .85), fields = sum(14, 1 << 20, 1 << 15, .8);
             std::vector<Values> out(at.size(), Values{});
             for (size_t k = 0; k < out.size(); ++k) {
@@ -693,9 +698,14 @@ class Drainage {
 
 Heights freeHeightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
     const size_t count = at.size();
-    const auto land = regions.at(at);
-    const Drainage drainage(at, cell, regions.forms);
+    auto land = regions.at(at);
     Heights out{std::vector<double>(count), std::vector<double>(count), std::vector<double>(count, sea), {}};
+    if (regions.forms && regions.forms->finalHeights()) {
+        for (size_t k = 0; k < count; ++k) out.y[k] = land[k][Regions::base];
+        out.land = std::move(land);
+        return out;
+    }
+    const Drainage drainage(at, cell, regions.forms);
     auto& y = out.y;
     std::vector<double> mask(count), target(count), slopes(count, 1); // all but floors of valleys
     Sheet::Field cosine(count), sine(count), bend(0), up(count), along(count);
@@ -1170,6 +1180,11 @@ double Planet::Ground::heightAt(double x, double z) const {
 Planet::Planet(int64_t seed, double sea, std::shared_ptr<const Landforms> forms) : seed(seed), forms(std::move(forms)) {
     if (sea < 0 && this->forms) level = 0;
     fraction = sea;
+    if (this->forms && this->forms->finalHeights()) {
+        level = 0;
+        began = Vec{0, 0, radius};
+        return;
+    }
     if (fullSea()) {
         level = 0;
         began = Vec{0, 0, radius};
@@ -1239,6 +1254,11 @@ Planet planetOf(const PlanetSpec& spec) {
     if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
     if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
     std::shared_ptr<const WorldMap> source;
+    if (spec.heights) {
+        if (forms || !spec.heights->finalHeights() || !spec.lakes.empty() || !(spec.sea > 0 && spec.sea < 1))
+            throw std::invalid_argument("conflicting height-source settings");
+        forms = spec.heights;
+    }
     if (const auto& file = spec.heightMap) {
         if (forms || spec.sea != 0) throw std::invalid_argument("height-map needs a dry surface without other landforms");
         source = file->loaded ? file->loaded : file->read();
@@ -1249,6 +1269,7 @@ Planet planetOf(const PlanetSpec& spec) {
         out.source = std::move(source);
         out.mapSpec = spec.heightMap;
     }
+    if (spec.heights) out.revision = spec.heightRevision;
     if (spec.heightMap || out.fullSea()) {
         // Use the datum at zero longitude and latitude as the authored frame.
         out.datum = spec.radiusM.value_or(int(Planet::radius));

@@ -1652,6 +1652,9 @@ int main(int count, char** argument) {
                                          part == "scatter-meadow" || part == "scatter-prototypes" || part == "scatter-stream" ||
                                          part == "scatter-detail-v1" || part == "scatter-solid-stream" || part == "scatter-pieces-v1" ||
                                          part == "scatter-aggregate-v1" || part == "scatter-spectrum-v1")) part = "scatter";
+                // Versioned capabilities advertise the unversioned scene forms.
+                if (name == "planet" && part == "height-source-v1") part = "height-source";
+                if (name == "planet" && part == "ground-finish-v1") part = "ground-finish";
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;
                     fullSea = parametric::SceneLoader::loadString("(planet (seed 7) (sea 1)) (obj-mesh covers \"covers.obj\")", ocean, base) && ocean.planetSpec.sea == 1;

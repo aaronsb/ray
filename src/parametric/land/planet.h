@@ -189,6 +189,7 @@ class Planet {
     double seaLevel() const { return level; } // above the ball, or none
     // Applied coverage target. Partial coverage estimates a quantile.
     double seaFraction() const { return fraction; }
+    const std::string& heightRevision() const { return revision; }
     bool fromHeightMap() const { return mapSpec.has_value(); }
     bool fullSea() const { return fraction == 1; }
     bool frozenSea() const { return level != none && ice.has_value(); }
@@ -264,6 +265,7 @@ class Planet {
     std::vector<Body> lakes;
     std::shared_ptr<const class WorldMap> source;
     std::optional<PlanetSpec::HeightMap> mapSpec;
+    std::string revision;
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face

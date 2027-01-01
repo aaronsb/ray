@@ -33,6 +33,9 @@ class Landforms {
     // `less` times as high as the one before. Layers from 60 to 79 are for sources.
     using Noise = std::function<std::vector<double>(int layer, double from, double to, double less)>;
     virtual ~Landforms() = default;
+    // A final source supplies signed metres at every scale. Zero is sea level.
+    // Skip global calibration, regional interpolation and synthesized relief.
+    virtual bool finalHeights() const { return false; }
     // Directions have length 1. What cells this wide, in meters, cannot show may
     // be left out. The answer has to be the same whenever a place is asked for,
     // to the last bit and from any thread, because tiles share their edges.
@@ -40,6 +43,9 @@ class Landforms {
     // A good place to begin: dry land. Without one, the planet looks for it.
     virtual std::optional<Vec> start() const { return {}; }
 };
+
+std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std::string& revision,
+                                             double radius, double sea);
 
 // What moving plates leave behind, worked out without moving them: 9 to 14 of
 // them, each with a direction and most with a continent. The continents reach
@@ -92,6 +98,8 @@ struct PlanetSpec {
         std::shared_ptr<const WorldMap> read() const;
     };
     std::optional<HeightMap> heightMap;
+    std::string heightPath, heightRevision;
+    std::shared_ptr<const Landforms> heights;
     std::optional<int> radiusM; // whole metres, independent of the angular map revision
     struct SeaWind {
         double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres
@@ -127,6 +135,7 @@ struct PlanetSpec {
     std::string name() const {
         if (canonicalFrame) return "canonical";
         std::string out = std::to_string(seed);
+        if (heights) return out + "-height-" + heightRevision;
         if (heightMap) return out + "-map-" + heightMap->id + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         const auto number = [](double v) { // the same in every language of the system
             char text[512];

@@ -173,7 +173,7 @@ add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 # ============ CORE LIBRARY ============
 
 find_package(Threads REQUIRED)
-add_library(ray_scene STATIC src/parametric/scene/scatter.cpp)
+add_library(ray_scene STATIC src/parametric/scene/scatter.cpp src/parametric/scene/height_source.cpp)
 target_link_libraries(ray_scene PUBLIC ray_land PRIVATE Qt6::Core)
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)

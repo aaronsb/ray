@@ -359,7 +359,7 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
-            const auto& spec = data.planetSpec;
+            auto& spec = data.planetSpec;
             if (spec.surfaceMix && !data.ground) throw std::runtime_error("surface-mix needs ground on");
             if (spec.fragments) {
                 if (!spec.bare || !data.ground) throw std::runtime_error("fragments need bare ground");
@@ -419,6 +419,12 @@ public:
                     box.x1 *= scale;
                     box.z1 *= scale;
                 }
+            }
+            if (!spec.heightRevision.empty()) {
+                if (!data.ground || spec.canonicalFrame || spec.heightMap || spec.radiusM || !spec.lakes.empty() ||
+                    loader.planetKeys_.count("landforms") || !loader.planetKeys_.count("sea") || !(spec.sea > 0 && spec.sea < 1))
+                    throw std::runtime_error("height-source needs ground, an explicit partial sea and no other terrain or lakes");
+                spec.heights = loadHeights(spec.heightPath, spec.heightRevision, Planet::radius, spec.sea);
             }
             if (spec.canonicalFrame && data.ground)
                 throw std::runtime_error("frame canonical needs (ground off)");
@@ -1038,6 +1044,13 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
+            } else if (key == "height-source") {
+                if (p.size() != 3 || !p[1].isSymbol() || !p[2].isSymbol())
+                    refuse(p, "expected (height-source file sha256)");
+                spec.heightRevision = p[2].asSymbol();
+                if (spec.heightRevision.size() != 64 || spec.heightRevision.find_first_not_of("0123456789abcdef") != std::string::npos)
+                    refuse(p, "height-source requires lowercase SHA-256");
+                spec.heightPath = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string();
             } else if (key == "height-map") {
                 if ((p.size() != 3 && p.size() != 4) || !p[1].isSymbol() || !p[2].isSymbol() ||
                     (p.size() == 4 && !p[3].isNumber()))
@@ -1140,7 +1153,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, height-map, height-source, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

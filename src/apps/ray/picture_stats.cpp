@@ -141,6 +141,25 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         out["referenceRadiusM"] = planet->referenceRadius();
         out["radiusExplicit"] = radiusExplicit;
         out["seaFraction"] = planet->seaFraction();
+        if (!planet->heightRevision().empty()) {
+            out["heightSource"] = QString::fromStdString(planet->heightRevision());
+            if (inspect && store) {
+                // Resident ancestors under the observer, including the selected LOD.
+                // A ready page need not have been selected by the last frame.
+                QJsonArray pages;
+                for (int level = 0; level < Planet::levels; ++level) {
+                    const auto t = Planet::under(radial ? *radial : camera(), level);
+                    const auto* resident = store->find(keyOf(Ground,t));
+                    if (!resident || !resident->ready) continue;
+                    const auto& n = static_cast<const Node&>(*resident);
+                    QJsonObject row{{"face",t.face},{"level",level},{"x",int(t.x)},{"z",int(t.z)},
+                                    {"generation",qint64(n.residency)},{"selected",now > 0 && n.seen == now}};
+                    if (!n.sourceDigest.empty()) row["surfaceSha256"] = QString::fromStdString(n.sourceDigest);
+                    pages.append(row);
+                }
+                out["heightPages"] = pages;
+            }
+        }
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
         if (regions) {

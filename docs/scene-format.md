@@ -435,6 +435,41 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Signed terrain from a provider
+
+A renderer advertising `planet height-source-v1` accepts
+`(planet (seed 1) (height-source "planet.height" "<sha256>") (sea 0.61 water))`.
+Use the 64 lowercase hexadecimal digits of the SHA-256 of the exact file
+bytes. The file is an opaque snapshot description of 1 to 65,536 bytes.
+The operator sets `SPLATIVERSE_HEIGHT_PROVIDER` to an absolute path to a
+trusted native library. A scene cannot choose the library. Missing code,
+a bad digest or a rejected snapshot prevents the scene from loading.
+
+The v1 C interface exports three functions.
+
+```c
+void *splat_height_open_v1(const unsigned char *bytes, size_t length, double radius_m, double sea_fraction);
+int32_t splat_height_sample_v1(const void *handle, const double (*up)[3], size_t count, float *height_m);
+void splat_height_close_v1(void *handle);
+```
+
+Open must own any data it needs after returning, or return null on failure.
+Sampling must support concurrent calls on the same immutable handle and
+return 1 on success. A batch of 1 to 65,536 unit directions uses +Y north,
++Z at zero longitude and +X east. Return one finite height in metres per
+direction. A repeated direction must give the same height at every level.
+Ray closes the handle after the last use. The provider runs in process.
+
+Use ground on and an explicit partial sea at the nominal 6,371 km radius.
+The frame starts at latitude and longitude zero. This source replaces
+landforms, the dry map, lake carving and relief synthesis. Terrain probes
+retain negative heights. Ray fills the displayed sea to zero and applies
+wave optics separately. The address includes the snapshot digest.
+`whereami` reports `terrain.heightSource` and ready `heightPages` under
+the camera. `selected` refers to the last terrain selection. With
+`RAY_LOG_LAND=1`, each reported page includes the SHA-256 of the filled
+65 × 65 grid in native float order, x varying first, before mesh construction.
+
 ### Dry terrain from a height map
 
 An adapter can supply broad relief in metres with
