@@ -151,6 +151,24 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
         }
         grid->rows.push_back(a);
     }
+    if (data.contains("seaIce") || data.contains("iceReflectance")) {
+        const auto ice = data["seaIce"].toArray(), rgb = data["iceReflectance"].toArray();
+        if (!grid->layered || ice.size() != rows.size() || rgb.size() != 3)
+            throw std::runtime_error("invalid weather-grid sea ice dimensions");
+        for (int c = 0; c < 3; ++c) {
+            const double value = rgb[c].toDouble(-1);
+            if (!(value >= 0 && value <= 1))
+                throw std::runtime_error("invalid weather-grid ice reflectance");
+            grid->iceReflectance[c] = float(value);
+        }
+        grid->seaIce.reserve(ice.size());
+        for (const auto value : ice) {
+            const double area = value.toDouble(-1);
+            if (!(area >= 0 && area <= grid->rows[grid->seaIce.size()][15]))
+                throw std::runtime_error("invalid weather-grid ice area");
+            grid->seaIce.push_back(float(area));
+        }
+    }
     return grid;
 }
 } // namespace parametric

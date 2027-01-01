@@ -3,24 +3,44 @@
 
 namespace parametric {
 
-WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
+// One spherical interpolation stencil for weather columns and the
+// cheaper phase-only lookup at inundated mesh vertices.
+template<class F>
+static void sampleGrid(const std::array<double,3>& up, F add) {
     constexpr double scale = 64 / M_PI;
     const double u = std::atan2(up[0],up[2])*scale+128;
     const double v = std::atan2(up[1],std::hypot(up[0],up[2]))*scale+32;
     const int i = int(u), j = std::clamp(int(v),0,63);
+    for (int y = 0; y <= 1; ++y)
+        for (int x = 0; x <= 1; ++x) {
+            const float weight = float((x ? u-i : 1-(u-i))*(y ? v-j : 1-(v-j)));
+            add((j+y)*128+(i+x)%128, weight);
+        }
+}
+
+float WeatherGrid::iceFraction(const std::array<double,3>& up) const {
+    if (seaIce.empty()) return 0;
+    float wet = 0, ice = 0;
+    sampleGrid(up, [&](size_t i, float weight) {
+        wet += weight*rows[i][15];
+        ice += weight*seaIce[i];
+    });
+    return wet > 0 ? std::min(1.f,ice/wet) : 0.f;
+}
+
+WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
+    constexpr double scale = 64 / M_PI;
     Row out{};
     // Interpolate base and thickness over cloud area only. At a coast,
     // interpolate energy and flux over the liquid fraction.
-    for (int y = 0; y <= 1; ++y)
-        for (int x = 0; x <= 1; ++x) {
-            const auto& a = rows[(j+y)*128+(i+x)%128];
-            const float weight = float((x ? u-i : 1-(u-i))*(y ? v-j : 1-(v-j)));
-            for (size_t k = 0; k < out.size(); ++k) {
-                const bool lower = k==1 || k==2 || (k>=Tau && k<=Spread);
-                const bool upper = k>=UpperBase && k<=UpperTau;
-                out[k] += weight*a[k]*(lower ? a[0] : upper ? a[3] : 1.f);
-            }
+    sampleGrid(up, [&](size_t i, float weight) {
+        const auto& a = rows[i];
+        for (size_t k = 0; k < out.size(); ++k) {
+            const bool lower = k==1 || k==2 || (k>=Tau && k<=Spread);
+            const bool upper = k>=UpperBase && k<=UpperTau;
+            out[k] += weight*a[k]*(lower ? a[0] : upper ? a[3] : 1.f);
         }
+    });
     // Tangent-plane inset, with a quadratic spacing ramp beyond the
     // central 32 cells. Blend radially, independently of the cube faces.
     const double facing = dot(center,up);

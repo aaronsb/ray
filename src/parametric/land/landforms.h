@@ -78,6 +78,10 @@ struct WeatherGrid {
     using Row = std::array<float, Channels>;
     std::vector<Row> rows;
     std::vector<std::array<float,7>> detail;
+    // Extensive ice-covered fraction in the same cells as wet area.
+    std::vector<float> seaIce;
+    std::array<float,3> iceReflectance{};
+    float iceFraction(const std::array<double,3>& up) const;
     bool layered = false;
     std::array<uint8_t,2> substances{0,1}; // Weather::substance indices
     std::array<double,3> center, east, north;

@@ -1400,6 +1400,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     firstDepth = 0.;
 #ifndef ROOM_FIELD
     seaDepth = 0.;
+    seaIce = 0.;
 #ifdef BODY_PASS
     seaLevelDepth = 0.;
 #endif
@@ -2950,6 +2951,10 @@ void main() {
 #ifdef BODY_PASS
                     if (mark != 0u && seaLevelDepth > 0.) mark = floatBitsToUint(seaDepth);
 #endif
+                    // Zero skips fully frozen pixels. Negative floats
+                    // carry partial ice and leave positive hull depths intact.
+                    if (mark == 1u && seaIce > 0.)
+                        mark = seaIce >= .99999 ? 0u : floatBitsToUint(-seaIce);
                     lens[seaPixel(id)].surface = mark;
                 }
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.

@@ -475,9 +475,27 @@ veil uses wind-aligned streaks and sheets. It can cross clear lower
 columns. Its area and through-cloud depth stay separate until projection.
 Both layers share the renderer's lighting and shadow maps. Sea spectra
 are resolved at the survey anchor. In a camera report,
-`terrain.weatherGrid.sheetTilesByLevel` counts selected tiles by level
+`terrain.sheetTilesByLevel` counts selected tiles by level
 for the shared lower sheets and upper layer. Counts include empty tiles
 and do not measure visible cloud area.
+
+A renderer advertising `weather-sea-ice-v1` also accepts two optional
+fields together on a v2 grid. `seaIce` is a flat array of 8,320 numbers
+in the same order as the global rows. Each value is the ice-covered
+fraction of the entire cell and must lie between zero and wet area
+(slot 15). `iceReflectance` holds three linear diffuse RGB values in
+[0, 1]. Interpolate wet and ice areas separately before division.
+There is no reported ice fraction on a dry cell.
+
+`terrain.seaSurface` reports the local wet fraction and, over water,
+ice fraction at the sampled position. The grid and wave spectrum
+remain anchored to the survey. Ray tints inundated vertices with the
+provided reflectance and reduces the liquid reflection as ice cover
+increases. The reflection mask uses 31 vertex values interpolated
+across triangles. At full cover the diffuse surface remains and the
+liquid pass skips the pixel. This regional mask supplies appearance.
+It does not provide a collision surface or a moving ice boundary.
+The `(ice ...)` form still declares an entire solid sea.
 
 Archived v1 files have 16 global and three inset channels, with
 effective lower cover already supplied. They only report the veil in

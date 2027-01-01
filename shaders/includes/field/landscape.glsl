@@ -784,6 +784,7 @@ void soilSurface(vec3 at, vec3 up, float pixel, float amount, vec2 material,
 
 // The camera ray can still meet a lamp in front of the water.
 float seaDepth = 0.;
+float seaIce = 0.;
 #ifdef BODY_PASS
 // Near one free hull the ocean follows the same tangent plane as its
 // buoyancy solver. Beyond the hull silhouette fade the displaced water
@@ -985,7 +986,13 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         }
     }
     if (sea) {
-        if (first) seaDepth = away;
+        if (first) {
+            seaDepth = away;
+            // Interpolate the linear ice fraction separately from the
+            // colour weights. A legacy liquid corner has tag 0x3e.
+            uvec3 tag = floatBitsToUint(vec3(corner[0].z,corner[1].z,corner[2].z)) >> 24u;
+            seaIce = clamp(dot(w, vec3(62.)-vec3(tag))/30., 0., 1.);
+        }
         return color;
     }
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));

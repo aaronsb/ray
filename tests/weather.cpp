@@ -211,6 +211,17 @@ static void providerGrid() {
     grid.rows[32*128][0] = .8f;
     const double a = -M_PI/128;
     check(std::abs(grid.at({std::sin(a),0,std::cos(a)})[0] - .6f) < 1e-5, "wrapped longitude");
+    const Vec coast{std::sin(a),0,std::cos(a)};
+    check(grid.iceFraction(coast)==0, "legacy liquid is open");
+    grid.seaIce.resize(grid.rows.size());
+    grid.rows[32*128+127][15] = 0;
+    grid.seaIce[32*128] = .75f;
+    check(grid.iceFraction(coast)==1, "dry coast cannot dilute ice");
+    grid.rows[32*128+127][15] = .75f;
+    check(std::abs(grid.iceFraction(coast)-.5f)<1e-5, "ice and open water straddle longitude zero");
+    grid.rows[32*128][15] = grid.rows[32*128+127][15] = 0;
+    grid.seaIce[32*128] = 0;
+    check(grid.iceFraction(coast)==0, "no ice on dry ground");
 }
 
 // A provider can supply a transported upper sheet even over clear ground.

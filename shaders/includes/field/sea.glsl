@@ -23,7 +23,8 @@ void drawSea(ivec2 pixel) {
     float t;
     // One marks the usual sphere. A local contact stores its positive
     // ray depth here, including the blend outside the hull silhouette.
-    if (mark != 1u) t = uintBitsToFloat(mark);
+    float frozen = max(0., -uintBitsToFloat(mark));
+    if (mark != 1u && frozen == 0.) t = uintBitsToFloat(mark);
     else if (!hitLevel(pc.camPos,dir,sea.glow.w,t)) return;
     float across = t*cam.prevCamPos.w/float(pc.height);
     vec3 p = pc.camPos+t*dir, sun, color;
@@ -44,5 +45,6 @@ void drawSea(ivec2 pixel) {
     vec3 haze = airLight(dir,t), clear = max(vec3(1.e-3),throughAir(vec3(1.),dir,t)-haze);
     s.below = max(vec3(0.),seaShown(pixel)-haze)/clear;
     vec3 light = facetLight(s,p,dir,sunThroughClouds(p,sun).x*hillShade(p),1.-smoothstep(3000.,12000.,airHeight(pc.camPos)));
+    light = mix(light,s.below,frozen);
     imageStore(outputImage,pixel,vec4(displayRGB(haze+clear*light),imageLoad(outputImage,pixel).a));
 }

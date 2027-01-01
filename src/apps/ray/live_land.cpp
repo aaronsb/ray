@@ -619,7 +619,17 @@ void RayRenderer::LiveLand::make(Node& n) const {
             // Never the bits of a number that is none. As a number it is .5 to
             // 2, or below .5 for a corner on the sea, which groundColor leaves
             // plain.
-            uint32_t packed = piece && piece->height[k] == float(planet->seaLevel()) ? 0x3e000000u : 0x3f000000u;
+            const bool seaCorner = piece && piece->height[k] == float(planet->seaLevel());
+            uint32_t packed = seaCorner ? 0x3e000000u : 0x3f000000u;
+            if (seaCorner && conditions && !conditions->seaIce.empty()) {
+                const float frozen = conditions->iceFraction(unit({n.origin[0] + point[k].x(),
+                    n.origin[1] + point[k].y(), n.origin[2] + point[k].z()}));
+                // Keep the sea flag and all RGB bits. Exponent bytes
+                // 0x3e..0x20 encode open through solid for the sea pass.
+                packed -= uint32_t(std::lround(30*frozen)) << 24;
+                for (int c = 0; c < 3; ++c)
+                    sum[c] += frozen*(count*conditions->iceReflectance[c] - sum[c]);
+            }
             for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
             float bits;
             memcpy(&bits, &packed, 4);

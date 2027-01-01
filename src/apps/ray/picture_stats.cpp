@@ -286,6 +286,15 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         if (conditions->layered) {
             using Grid = parametric::WeatherGrid;
             auto grid = out["weatherGrid"].toObject();
+            if (!conditions->seaIce.empty()) {
+                // Local sample, independent of the survey anchor and wave clock.
+                const auto up = radial ? *radial : land_math::unit(
+                    sample && sample->camera.frame() ? sample->camera.world() : camera());
+                const float wet = conditions->at(up)[15];
+                QJsonObject surface{{"wetFraction",wet}};
+                if (wet > 0) surface["iceFraction"] = conditions->iceFraction(up);
+                out["seaSurface"] = surface;
+            }
             grid["lowerTau"] = a[Grid::Tau];
             grid["extinctionCenter"] = a[Grid::Center];
             grid["freeRise"] = a[Grid::Free];
@@ -301,7 +310,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             QJsonObject tiles;
             for (int level = 0; level < Planet::levels; ++level)
                 if (counts[level]) tiles[QString::number(level)] = counts[level];
-            grid["sheetTilesByLevel"] = tiles;
+            out["sheetTilesByLevel"] = tiles;
             grid["lowerMaterial"] = conditions->substances[0] ? "ice" : "drops";
             grid["upperMaterial"] = conditions->substances[1] ? "ice" : "drops";
             out["weatherGrid"] = grid;
