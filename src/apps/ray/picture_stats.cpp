@@ -294,6 +294,14 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             grid["upperDepthM"] = a[Grid::UpperDepth];
             grid["upperTau"] = a[Grid::UpperTau];
             grid["upperActive"] = bool(high);
+            // Shared by the thin lower sheets and upper cloud layer.
+            // Report the selected tiles, including any empty ones.
+            std::array<int, Planet::levels> counts{};
+            for (const auto* node : shown[High]) ++counts[node->tile.level];
+            QJsonObject tiles;
+            for (int level = 0; level < Planet::levels; ++level)
+                if (counts[level]) tiles[QString::number(level)] = counts[level];
+            grid["sheetTilesByLevel"] = tiles;
             grid["lowerMaterial"] = conditions->substances[0] ? "ice" : "drops";
             grid["upperMaterial"] = conditions->substances[1] ? "ice" : "drops";
             out["weatherGrid"] = grid;

@@ -109,10 +109,13 @@ int main() {
         const HighClouds ice({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); },
                               [&](const Vec& up) { return sky.along(up); }, {}, 23});
         const double target = .4 * (1 - std::exp(-.5));
+        double resolved = 0;
         for (int level : {7, 8, 9, 10}) {
             const double projected = seen(ice, place, 30e3, level);
             printf("Provider ice level %d hides %.4f, expected %.4f\n", level, projected, target);
-            check(std::abs(projected - target) < (level <= 8 ? .07 : .03), "provider veil matches projected coverage");
+            check(std::abs(projected - target) < .012, "provider veil matches projected coverage");
+            if (level == 8) resolved = projected;
+            if (level == 9) check(std::abs(projected - resolved) < .006, "cirrus streaks and sheets agree");
         }
         // Keep layer altitude in metres. The same angular cell on a
         // smaller planet covers proportionately less physical area.

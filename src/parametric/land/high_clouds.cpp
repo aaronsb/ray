@@ -425,10 +425,11 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
         const double bend = grow.normal(hook ? .025 : .08), turn = grow.normal(.075);
         const int fibers = 9 + int(8 * many);
         constexpr int parts = 6;
-        const double rest = 1 - (1 - hidden(l)) * std::exp(veilOf(l)); // what the veil does not hide
-        // A diffuse streak overlaps itself less than a dense hook, so it
-        // takes less ice to hide the same share of the sky.
-        const double area = (hook ? 2.1 : 1.25) * -std::log(1 - rest) * std::pow(t.size() * metres / tufts, 2) / share;
+        // A dense hook hides part of itself. Fade the overlap correction
+        // to zero in the optically thin limit where depth is additive.
+        const double rest = -std::log1p(-hidden(l)) - veilOf(l);
+        const double overlap = (hook ? 1.1 : .25) * -std::expm1(-l.depth);
+        const double area = (1 + overlap) * rest * std::pow(t.size() * metres / tufts, 2) / share;
         std::vector<Puff> tuft;
         double sum = 0;
         for (int q = 0; q < fibers; ++q) {
