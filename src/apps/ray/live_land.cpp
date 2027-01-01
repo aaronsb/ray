@@ -190,11 +190,10 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     };
     firstGround = uint32_t(r.m_meshInstances.size());
     others = firstGround - 1; // the last one carries the colors of the ground
-    // Ordinary static meshes already have a geographic anchor: the
-    // planet's starting frame. Preserve their original transforms too.
-    const bool stationary = r.m_scene && !r.m_scene->localSolid && !r.m_scene->physics.active() &&
-                            !r.m_scene->animated.count("instance");
-    if (ball && (ball->placementOrigin || stationary)) {
+    // Keep authored poses in the starting frame. Instance tracks update
+    // these local poses so a later origin change carries the latest sample.
+    const bool anchored = r.m_scene && !r.m_scene->localSolid && !r.m_scene->physics.active();
+    if (ball && (ball->placementOrigin || anchored)) {
         authored.reserve(others);
         for (uint32_t i = 0; i < others; ++i) authored.push_back(r.m_meshInstances[i].xform);
         if (ball->placementOrigin) placeAuthored(frame);

@@ -64,7 +64,7 @@ void propagate(inout mat2x3 x, inout mat2x3 v, float t, vec3 d, vec3 plane,
 bool connectSource(vec3 p, vec3 d, bool derive, inout Differential delta,
                  inout uvec2 cells, out uint signature, out uint stones,
                  out vec3 end, out vec3 outgoing) {
-    float band = pc.bands == 1u ? 0. : 2.*float(spectralBand())/float(pc.bands-1u)-1.;
+    float band = 2. * wavelengthFraction(spectralBand()) - 1.;
     uint owner = NO_GUIDE;
     float index = 1.;
     signature = 0u;
@@ -84,7 +84,7 @@ bool connectSource(vec3 p, vec3 d, bool derive, inout Differential delta,
                 if (floorT > .001 && floorT < limit) { limit = floorT; prim = -1; }
             }
             uint material;
-            if (!hitMeshesRay(p,d,.0001,limit,pc.numMeshes,t,n,material,owner,face)) {
+            if (!photonHit(p,d,.0001,limit,pc.numMeshes,t,n,material,owner,face)) {
                 if (solarPass) {
                     // No finite lamp plane. The last glass exit and the
                     // outgoing direction define the parallel solar bundle.
@@ -194,6 +194,24 @@ bool solarNeighbor(vec3 p, vec3 normal, uint receiver, vec3 d, vec3 source, vec3
            && signature == check && stones == count;
 }
 
+// Cosine-weighted solid angle of the linearized apparent lamp. Work in
+// (tangent x, tangent y, 1) to avoid subtracting nearly parallel world
+// directions for tiny emitters. A horizon crossing needs a clipped polygon,
+// so decline that approximation and keep the original visibility rule.
+float lampIntegral(vec2 center, mat2 halfAxes, vec3 normal) {
+    vec2 u = halfAxes[0], v = halfAxes[1];
+    vec2 corners[4] = vec2[4](center-u-v, center+u-v, center+u+v, center-u+v);
+    vec3 sum = vec3(0.);
+    for (int i=0; i<4; ++i) {
+        vec2 a = corners[i], b = corners[(i+1)&3];
+        if (normal.z + dot(normal.xy,a) <= 0. || dot(a,a) > .04) return 0.;
+        vec3 edge = vec3(a.y-b.y, b.x-a.x, a.x*b.y-a.y*b.x);
+        float s = length(edge);
+        if (s > 0.) sum += edge * (atan(s, 1.+dot(a,b))/s);
+    }
+    return .5 * abs(dot(normal,sum));
+}
+
 uint guideSamples(ivec2 idx, SheetVertex sv, inout ReceiverGuide guide) {
     vec3 d = guide.back;
     if (dot(d,sv.normal) <= .005) return 0u;
@@ -236,13 +254,37 @@ uint guideSamples(ivec2 idx, SheetVertex sv, inout ReceiverGuide guide) {
         extent = mat2(vec2(along.y,-along.x)*pc.lightRadius,
                       along*(.5*h*length(axis)+pc.lightRadius*abs(outDir.y)));
     }
+    // Split the apparent lamp along its longer angular axis. Each half
+    // gets its own visibility check and projected solid angle. Only the
+    // relative weights shape the footprint, since the forward sheet
+    // already includes Fresnel transmission and spectral energy.
+    vec3 normal = vec3(transpose(angles)*sv.normal, dot(d,sv.normal));
+    mat2 halfAxes = invA*extent;
+    float base = pc.guideEnabled == 2u ? lampIntegral(invA*center,halfAxes,normal) : 0.;
+    int axis = int(dot(halfAxes[1],halfAxes[1]) > dot(halfAxes[0],halfAxes[0]));
+    mat2 part = halfAxes;
+    part[axis] *= .5;
     uint votes = 0u;
     for (int j=0; j<4; ++j) {
         vec2 dx = guideOffset(unpackSnorm4x8(guide.offsets),j);
         vec3 p = sv.pos+wall*dx;
         if (!insideReceiver(guide.receiver,p)) continue;
-        for (int k=0; k<4; ++k) {
-            vec2 e = center + extent*vec2((k&1)==0 ? -.5 : .5, (k&2)==0 ? -.5 : .5);
+        bool split = base > 1.e-10;
+        vec2 irradiance = vec2(0.);
+        if (split) {
+            vec2 middle = invA*(center-B*dx);
+            irradiance.x = lampIntegral(middle-part[axis],part,normal);
+            irradiance.y = lampIntegral(middle+part[axis],part,normal);
+            split = all(greaterThan(irradiance,vec2(0.)));
+        }
+        int samples = split ? 2 : (pc.guideEnabled == 3u ? 16 : 4);
+        float fraction = 0.;
+        for (int k=0; k<samples; ++k) {
+            vec2 uv = vec2(0.);
+            if (split) uv[axis] = k == 0 ? -.5 : .5;
+            else if (samples == 4) uv = vec2((k&1)==0 ? -.5 : .5, (k&2)==0 ? -.5 : .5);
+            else uv = (vec2(k&3,k>>2)+.5)*.5-1.;
+            vec2 e = center + extent*uv;
             vec2 theta = invA*(e-B*dx);
             vec3 ray = normalize(d + angles*theta);
             if (dot(ray,sv.normal) <= 0. || dot(theta,theta) > .04) continue;
@@ -250,8 +292,13 @@ uint guideSamples(ivec2 idx, SheetVertex sv, inout ReceiverGuide guide) {
             vec3 hit, dir;
             Differential unused;
             if (connectSource(p,ray,false,unused,guide.support,check,count,hit,dir) &&
-                check == signature && count == stones) votes += 1u << (4*j);
+                check == signature && count == stones)
+                fraction += split ? irradiance[k&1]/base : 1./float(samples);
         }
+        // Four-bit weights. Reserve some headroom for brighter offsets.
+        float scale = pc.guideEnabled == 1u ? 4. : 12.;
+        uint weight = uint(round(min(scale*fraction,15.)));
+        votes |= weight << (4*j);
     }
     return votes | (stones > 1u ? MULTIPLE : 0u);
 }
@@ -325,8 +372,9 @@ void depositGuided(uint i, uint votes, SheetVertex a, vec3 p, vec3 dx, vec3 dy, 
     vec4 offsets = unpackSnorm4x8(guides[i].offsets);
     mat2x3 wall = tangentFrame(a.normal);
     vec4 weights = vec4(uvec4(votes) >> uvec4(0,4,8,12) & 15u);
-    vec3 unit = flux/(4.+dot(weights,vec4(1.)));
-    depositFlux(p,4.*unit);
+    float central = pc.guideEnabled >= 2u ? 12. : 4.;
+    vec3 unit = flux/(central+dot(weights,vec4(1.)));
+    depositFlux(p,central*unit);
     for (int j=0; j<4; ++j)
         if (weights[j] > 0.) depositFlux(p+wall*guideOffset(offsets,j),weights[j]*unit);
 }

@@ -1017,7 +1017,10 @@ void RayRenderer::startNextFrame() {
     const bool restoring = m_restore.has_value() || m_openingSurface.isValid();
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !restoring && !m_bakeView && m_exportPath.isEmpty();
-    if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
+    // Reproduce the same sequence of rigid-body poses for GPU comparisons.
+    static const bool fixedCapture = qEnvironmentVariableIsSet("RAY_FIXED_PHYSICS_CAPTURE");
+    const bool fixedStep = !m_lastFrameTime || (fixedCapture && m_capturePending);
+    if (advance && m_physics && m_physics->advance(fixedStep ? 1. / 60 : (now - m_lastFrameTime) * 1e-9)) {
         m_meshInstances.clear();
         const auto bodies = m_physics->instances();
         emit static_cast<RayWindow*>(m_window)->bodiesChanged(bodies, m_physics->selected(),
@@ -1447,7 +1450,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
             frame.materials.count() > m_materials.count() ||
             frame.lights.pointLights.size() > m_lights.pointLights.size() ||
             (m_scene->animated.count("camera") && !frame.camera) ||
-            (m_scene->animated.count("instance") && frame.patchInstances.size() != m_meshInstances.size()))
+            (m_scene->animated.count("instance") && frame.patchInstances.size() != ownInstances()))
             throw std::runtime_error("Track changed the scene layout");
     } catch (const std::exception& ex) {
         qWarning("Animation stopped at %.3fs: %s", m_trackTime, ex.what());
@@ -1465,7 +1468,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         std::map<std::string, std::vector<const parametric::PatchInstance*>> groups;
         for (const auto& p : frame.patchInstances)
             groups[m_scene->objMeshes.count(p.patchGroupName) ? p.patchGroupName : ""].push_back(&p);
-        size_t i = 0;
+        size_t i = 0, first = ownInstances(), end = 0;
         for (const auto& group : groups) {
             for (const auto* p : group.second) {
                 auto& x = m_meshInstances.at(i).xform;
@@ -1475,12 +1478,29 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
                 x.pz = p->z;
                 x.scale = p->scale;
                 x.rotation = parametric::Quat::fromEulerXYZ(p->rotX, p->rotY, p->rotZ);
-                if (memcmp(&before, &x, sizeof(x))) meshMoved(i);
+                if (m_land && i < m_land->authored.size()) {
+                    m_land->authored[i] = x;
+                    if (m_land->frame.at != m_land->placement.at)
+                        x = m_land->frame.placed(m_land->placement, x);
+                }
+                if (memcmp(&before, &x, sizeof(x))) {
+                    meshMoved(i);
+                    first = std::min(first, i);
+                    end = i + 1;
+                }
                 ++i;
             }
         }
-        m_meshDirty = true;
-        m_causticsNeedUpdate = true;
+        if (end) {
+            if (m_land) {
+                // Land appends its own terrain, plant and falling-body slots.
+                // Update the same instance records and TLAS as live bodies.
+                moveInstances(cmd, uint32_t(first), uint32_t(end - first));
+                m_treeDirty = true;
+                if (m_causticsActive) updateCausticGridBounds();
+            } else m_meshDirty = true;
+            m_causticsNeedUpdate = true;
+        }
     }
     const bool shapes = changed.count("shape");
     const bool materials = changed.count("material") || changed.count("materials");
@@ -1627,7 +1647,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8;
+        gpu[i].flags = (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) | (rec.awake ? 64u : 0u) | rec.tile << 8;
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -2164,7 +2184,7 @@ struct CausticsPushConstants {
     // Light grid centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
     uint32_t numMeshes;
-    uint32_t mode;  // 0 = trace sheet vertices, 1 = splat sheet cells
+    uint32_t mode;  // 0 trace, 1 deposit, 2 reverse queue, 3/4 mesh, 5 deposit with edge coverage
     float gridExtent;
     uint32_t verifySheets;
     float jitterScale;  // 0 = fixed grid, 1 = random per-pass offset
@@ -2268,6 +2288,10 @@ uint64_t RayRenderer::changedFootprint() const {
     return cells;
 }
 
+bool RayRenderer::indexedSun() const {
+    return m_land && m_causticsActive && ownInstances() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0";
+}
+
 void RayRenderer::createCausticsPipeline() {
     VkDevice dev = m_window->device();
 
@@ -2316,9 +2340,9 @@ void RayRenderer::createCausticsPipeline() {
     createBuffer(guide ? m_sheetBytes / 48 * 32 : 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_guideBuffer, m_guideMemory);
 
-    std::array<VkDescriptorSetLayoutBinding, 14> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 15> bindings{};
     for (uint32_t i = 0; i < bindings.size(); ++i) {
-        const auto type = i == 5 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        const auto type = (i == 5 || i == 14) ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         bindings[i] = {i, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     }
 
@@ -2332,12 +2356,12 @@ void RayRenderer::createCausticsPipeline() {
         return;
     }
 
-    // Create descriptor pool (13 storage buffers + 1 acceleration structure)
+    // Create descriptor pool (13 storage buffers and the local and world trees)
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[0].descriptorCount = uint32_t(bindings.size()) - 1;
+    poolSizes[0].descriptorCount = uint32_t(bindings.size()) - 2;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-    poolSizes[1].descriptorCount = 1;
+    poolSizes[1].descriptorCount = 2;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -2401,13 +2425,15 @@ void RayRenderer::createCausticsPipeline() {
         m_csgPrimitiveBuffer, m_csgTransformBuffer, m_materialBuffer, m_causticHashBuffer,
         m_causticsPrimMaterialBuffer, VK_NULL_HANDLE, m_meshVertexBuffer, m_meshTriBuffer,
         m_meshBoundsBuffer, m_meshInstanceBuffer, m_causticSheetBuffer, m_causticMeshSheetBuffer, m_guideBuffer,
-        m_causticMeshSheetBuffer
+        m_causticMeshSheetBuffer, VK_NULL_HANDLE
     };
     static_assert(std::size(buffers) == bindings.size());
     VkWriteDescriptorSetAccelerationStructureKHR as{};
     as.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
     as.accelerationStructureCount = 1;
     as.pAccelerationStructures = &m_topLevel.handle;
+    auto world = as;
+    if (m_worldTree) world.pAccelerationStructures = &m_worldTree->tree.handle;
     std::array<VkDescriptorBufferInfo, std::size(buffers)> info{};
     std::array<VkWriteDescriptorSet, std::size(buffers)> writes{};
     for (uint32_t i = 0; i < writes.size(); ++i) {
@@ -2418,7 +2444,7 @@ void RayRenderer::createCausticsPipeline() {
         write.descriptorType = bindings[i].descriptorType;
         write.descriptorCount = 1;
         if (write.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
-            write.pNext = &as;
+            write.pNext = i == 14 ? &world : &as;
         } else {
             info[i] = {buffers[i], 0, VK_WHOLE_SIZE};
             write.pBufferInfo = &info[i];
@@ -2450,7 +2476,13 @@ void RayRenderer::createCausticsPipeline() {
 
     m_makingFrom.push_back(shaderModule);
     // Photon deposits and camera gathers must use identical world-space cells.
-    makePipeline({"caustics"}, shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}}, &m_render.causticCellSize, sizeof(float), [this](VkPipeline p) {
+    struct Settings { float cell; uint32_t mode; VkBool32 indexed; };
+    const bool indexed = indexedSun();
+    Settings settings{m_render.causticCellSize, 0u, VkBool32(indexed)};
+    const std::vector<VkSpecializationMapEntry> entries{
+        {0, offsetof(Settings, cell), sizeof(float)}, {1, offsetof(Settings, mode), sizeof(uint32_t)},
+        {2, offsetof(Settings, indexed), sizeof(VkBool32)}};
+    makePipeline({"caustics"}, shaderModule, m_causticsPipelineLayout, entries, &settings, sizeof(settings), [this](VkPipeline p) {
         if (!p) qWarning("Failed to create caustics compute pipeline");
         m_causticsPipeline = p;
         m_causticsActive = p != VK_NULL_HANDLE;
@@ -2459,8 +2491,8 @@ void RayRenderer::createCausticsPipeline() {
 
     // Specialize away the reverse walk in the much wider forward pass.
     if (guide || m_solarMesh) {
-        const struct { float cell; uint32_t mode; } settings{m_render.causticCellSize, m_solarMesh ? 2u : 1u};
-        makePipeline({"caustics-reverse"}, shaderModule, m_causticsPipelineLayout, {{0, 0, sizeof(float)}, {1, sizeof(float), sizeof(uint32_t)}}, &settings, sizeof(settings), [this](VkPipeline p) {
+        settings.mode = m_solarMesh ? 2u : 1u;
+        makePipeline({"caustics-reverse"}, shaderModule, m_causticsPipelineLayout, entries, &settings, sizeof(settings), [this](VkPipeline p) {
             if (!p) qWarning("Reverse caustic pipeline unavailable, keeping forward deposits");
             m_reversePipeline = p;
         });
@@ -2597,10 +2629,15 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     const bool cacheable = lamp && lamp->bounds;
     // A switch between full-color and spectral sheets changes the meaning
     // of every layer, including paths outside the moved object's bounds.
-    const uint32_t bands = hasDispersiveGlass() ? (lamp ? lamp->bands : 3) : 1;
+    // Continuous sunlight integrates all strata per pass. The gather
+    // divides by completed passes, just as for a full-colour sheet.
+    static const bool continuousSun = qgetenv("RAY_SUN_SPECTRUM") == "continuous";
+    const uint32_t sunBands = continuousSun ? 8u : 3u;
+    const uint32_t bands = hasDispersiveGlass() ? (lamp ? lamp->bands : sunBands) : 1;
     m_interleaveSun = m_solarMesh && bands == 3;
     if (!cacheable || m_sheetBands != bands) m_sheetBands = 0;
-    const uint64_t dirty = cacheable ? changedFootprint() : UINT64_MAX;
+    static const bool retrace = qEnvironmentVariableIsSet("RAY_RETRACE_PROJECTOR");
+    const uint64_t dirty = cacheable && !retrace ? changedFootprint() : UINT64_MAX;
     if (!dirty && m_causticPasses) {
         m_causticsNeedUpdate = false;
         return;
@@ -2725,7 +2762,15 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     }
     if (m_sheetBands) {
         pc.verifySheets = m_verifySheets;
-        pc.guideEnabled = m_reversePipeline && pc.lightRadius > 0;
+        // Keep the existing guide ABI. Only finite, retained projectors use it.
+        static const uint32_t guideMode = [] {
+            const auto mode = qgetenv("RAY_PROJECTOR_GUIDE");
+            if (mode == "off") return 0u;
+            if (mode == "analytic") return 2u;
+            if (mode == "reference") return 3u;
+            return 1u;
+        }();
+        pc.guideEnabled = m_reversePipeline && pc.lightRadius > 0 ? guideMode : 0u;
         m_sheetInstances = m_meshInstances;
         const auto& box = *lamp->bounds;
         pc.gridCenterX = box.min[0];
@@ -2772,6 +2817,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0, 1, &sheetBarrier, 0, nullptr, 0, nullptr);
 
+            if (m_frameLog && m_sheetBands) mark(cmdBuf, "projector-trace");
             // Compact sparse requests before the much more expensive reverse walk.
             if (pc.guideEnabled) {
                 const uint32_t emptyQueue[] = {0, 1, 1, 0};
@@ -2797,8 +2843,10 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
                 m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
             }
 
-            // Splat the grid cells into the hash
-            pc.mode = 1;
+            if (m_frameLog && m_sheetBands) mark(cmdBuf, "projector-guide");
+            // Both deposits consume the same sheet and visibility guides.
+            static const bool edgeCoverage = qgetenv("RAY_PROJECTOR_FOOTPRINT") == "edge";
+            pc.mode = edgeCoverage && m_sheetBands && pc.lightRadius > 0 ? 5u : 1u;
             m_devFuncs->vkCmdPushConstants(cmdBuf, m_causticsPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT,
                                             0, sizeof(CausticsPushConstants), &pc);
             // Spectral integration also visits the last row and column of vertices.
@@ -3043,7 +3091,27 @@ void RayRenderer::buildAccelerationStructures() {
     // meshes when light is baked. It leaves out plants and ground, which have a
     // tree of their own and change while it stays.
     std::set<uint32_t> own;
-    for (size_t i = 0; m_land && i < ownInstances(); ++i) own.insert(m_meshInstances[i].meshId);
+    // Indexed sunlight uses world-space intersections between objects.
+    // Only glass interiors and texture lookups need the local-space copy.
+    // Coincident unrelated assets here cost a traversal at every reflection.
+    const bool compact = indexedSun() && !(m_scene && (m_scene->animated.count("material") ||
+                                                       m_scene->animated.count("materials")));
+    const auto& materials = m_materials.materials();
+    const auto local = [&](uint32_t id) {
+        return id >= materials.size() || materials[id].ior > 1.001f || materials[id].baseMap;
+    };
+    std::set<uint32_t> inspected;
+    for (size_t i = 0; m_land && i < ownInstances(); ++i) {
+        const auto& inst = m_meshInstances[i];
+        if (!compact || inst.materialId != UINT32_MAX) {
+            if (!compact || local(inst.materialId)) own.insert(inst.meshId);
+        } else if (inspected.insert(inst.meshId).second) {
+            const auto& mesh = m_meshRanges[inst.meshId];
+            const auto first = m_meshTriangles.begin() + mesh.triBase;
+            if (std::any_of(first, first + mesh.triCount, [&](const auto& tri) { return local(tri.materialId); }))
+                own.insert(inst.meshId);
+        }
+    }
     std::set<uint32_t> ownMasks;
     for (uint32_t id : own) ownMasks.insert(id % 7);
     const bool sharedMasks = ownMasks.size() < own.size();
@@ -3250,6 +3318,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
+    if (m_frameLog && m_sheetBands) mark(cmdBuf, "projector-deposit");
 
     m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_computePipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -4286,7 +4355,11 @@ bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
     const uint32_t skyCount = ply && m_bakeViews > 1 && !m_bakeView && !m_splats && !m_field.room && hasSky
         ? std::min(131072u, width*height) : 0;
     const VkDeviceSize skyOffset = hitsOffset + hitBytes;
-    const VkDeviceSize bufferSize = skyOffset + 16*skyCount;
+    const auto photonDump = m_causticsActive && m_causticPasses && !ply
+        ? qEnvironmentVariable("RAY_CAUSTIC_DUMP") : QString{};
+    const VkDeviceSize photonOffset = skyOffset + 16*skyCount;
+    const VkDeviceSize photonBytes = photonDump.isEmpty() ? 0 : CAUSTIC_HASH_SIZE * sizeof(uint32_t);
+    const VkDeviceSize bufferSize = photonOffset + photonBytes;
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingMemory;
     createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -4345,12 +4418,16 @@ bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
                               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
 
-    if (!dumpPath.isEmpty() || ply) {
+    if (!dumpPath.isEmpty() || ply || photonBytes) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    }
+    if (photonBytes) {
+        VkBufferCopy cells{40 * sizeof(uint32_t), photonOffset, photonBytes};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_causticHashBuffer, stagingBuffer, 1, &cells);
     }
     if (!dumpPath.isEmpty()) {
         VkBufferCopy copy{0, imageBytes, m_field.bytes()};
@@ -4413,6 +4490,12 @@ bool RayRenderer::saveScreenshot(const QString& filename, bool fastPng) {
     if (!ply) {
         image = QImage(width, height, QImage::Format_RGBA8888);
         memcpy(image.bits(), data, imageBytes);
+    }
+    if (photonBytes) {
+        QFile file(photonDump);
+        if (!file.open(QIODevice::WriteOnly) ||
+            file.write(static_cast<const char*>(data) + photonOffset, photonBytes) != qint64(photonBytes))
+            qWarning("Failed to save caustic cells");
     }
     if (!dumpPath.isEmpty()) {
         if (m_field.optics) {

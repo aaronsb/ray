@@ -23,14 +23,14 @@ layout(push_constant) uniform PushConstants {
     float lightRadius;  // Mesh solar pass uses cos(angular radius), lightPos holds sun axis
     // Floor parameters
     float floorY;
-    // RGB spectral pass (zero dispersion uses one full-color pass)
+    // Spectral sample (zero dispersion uses one full-color pass)
     uint band;
     uint bands;
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
     uint numMeshes;  // Mesh instances of the scene itself, before those of a land
-    uint mode;             // 0 trace, 1 splat, 2 queue reverse checks, 3/4 mesh sheet
+    uint mode;             // 0 trace, 1 splat, 2 queue reverse checks, 3/4 mesh sheet, 5 edge coverage
     float gridExtent;      // Half-size of the grid in world units
     uint verifySheets;
     float jitterScale;     // 0 = grid fixed at cell centres, 1 = random per-pass offset
@@ -75,8 +75,40 @@ layout(std430, binding = 4) readonly buffer PrimToMaterial { uint primMaterialId
 
 // Hardware ray tracing acceleration structure (VK_KHR_ray_query)
 layout(binding = 5) uniform accelerationStructureEXT tlas;
+// The local tree still traces inside a closed refractor. Use the live
+// instance tree between objects in large authored scenes on land.
+layout(binding = 14) uniform accelerationStructureEXT worldTree;
+layout(constant_id = 2) const bool manyInstances = false;
+#define MESH_WORLD_TREE
 #define MESH_INSTANCES pc.numMeshes
 #include "includes/mesh.glsl"
+
+// Hardware instance transforms can round differently from the local
+// matrices used inside glass. Re-evaluate just that first glass hit in
+// the same frame as its exit, including for reverse probes.
+bool photonHit(vec3 ro, vec3 rd, float lo, float hi, uint count, out float t,
+               out vec3 n, out uint mat, out uint id, out uint face) {
+    if (!hitMeshesRay(ro,rd,lo,hi,count,t,n,mat,id,face)) return false;
+    if (manyInstances && mat < pc.numMaterials && materials[mat].ior > 1.001) {
+        MeshInstance inst = meshInstances[id];
+        vec4 p = vec4(ro,1.);
+        vec3 start = vec3(dot(inst.w2l0,p),dot(inst.w2l1,p),dot(inst.w2l2,p));
+        vec3 dir = vec3(dot(inst.w2l0.xyz,rd),dot(inst.w2l1.xyz,rd),dot(inst.w2l2.xyz,rd));
+        vec3 normal;
+        float distance;
+        uint triangle;
+        if (hitLocalMesh(inst.meshId,start,dir,lo,hi,distance,normal,triangle)) {
+            t = distance;
+            face = triangle;
+            n = normalize(vec3(dot(inst.l2w0.xyz,normal),dot(inst.l2w1.xyz,normal),dot(inst.l2w2.xyz,normal)));
+            if (inst.materialId == 0xffffffffu) {
+                mat = meshTris[face].materialId;
+                if (dot(n,rd) > 0.) n = -n;
+            }
+        }
+    }
+    return true;
+}
 
 // Caustic sheet: one record per light-grid vertex, written by the trace pass
 // and read by the splat pass. (gridWidth + 1)^2 records.
@@ -668,6 +700,29 @@ uint sheetLayer() { return reverseMode == 1u ? reverseLayer : gl_WorkGroupID.z; 
 uint spectralBand() { return retainedSheet() ? sheetLayer() / pc.meshInstance : pc.band; }
 uint sourceSample() { return retainedSheet() ? sheetLayer() % pc.meshInstance : pc.meshInstance; }
 
+// All points on a sheet, including reverse neighbours, use the same
+// wavelength. Bit reversal visits near each centre first and
+// progressively fills the gaps independently of the solar disk spiral.
+bool continuousSun() { return pc.lightType == LIGHT_DIRECTIONAL && pc.bands > 3u; }
+
+float wavelengthFraction(uint band) {
+    if (continuousSun()) {
+        // A half sample offset centres the default 128-pass sequence.
+        float phase = fract(.50390625 + float(bitfieldReverse(pc.passIndex)) * (1. / 4294967296.));
+        return (float(band) + phase) / float(pc.bands);
+    }
+    return pc.bands == 1u ? .5 : float(band) / float(pc.bands - 1u);
+}
+
+// Positive, overlapping display responses. Normalise each channel over
+// the current quadrature so unfiltered light retains the source tint.
+// The material's dispersion stays a linear half-range around its IOR.
+vec3 sunResponse(float fraction) {
+    float nm = mix(700., 400., fraction);
+    vec3 z = (nm - vec3(615., 540., 455.)) / vec3(38., 32., 28.);
+    return exp(-.5 * z * z);
+}
+
 // Include each refractor, reflection count and final receiver in the
 // correspondence test. Zero is reserved for missing sheet vertices.
 uint pathKey(uint key, uint object) {
@@ -708,10 +763,15 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission,
     surface = NO_GUIDE;
     path = uvec2(0);
     transmission = vec3(1.0);
-    float wavelength = pc.bands == 1u ? .5 : float(spectralBand()) / float(pc.bands - 1u);
+    float wavelength = wavelengthFraction(spectralBand());
     if (pc.bands == 3u) {
         transmission = vec3(0.);
         transmission[spectralBand()] = 1.;
+    } else if (continuousSun()) {
+        vec3 total = vec3(0.);
+        for (uint i = 0u; i < pc.bands; ++i)
+            total += sunResponse(wavelengthFraction(i));
+        transmission = sunResponse(wavelength) / total;
     } else if (pc.bands > 3u) {
         vec3 total = vec3(0.);
         for (uint i = 0u; i < pc.bands; ++i)
@@ -746,7 +806,8 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission,
         vec3 nMesh;
         uint matMesh = 0, instanceId;
         float limit = tCSG > 0. ? tCSG : T_FAR;
-        if (!hitMeshesRay(ro, rd, 0.001, limit, pc.numMeshes, tMesh, nMesh, matMesh, instanceId)) tMesh = -1.0;
+        uint hitFace;
+        if (!photonHit(ro, rd, 0.001, limit, pc.numMeshes, tMesh, nMesh, matMesh, instanceId, hitFace)) tMesh = -1.0;
 
         float tFloor = -1.0;
         if (pc.floorY > -1000.0 && abs(rd.y) > 0.001) {
@@ -1016,6 +1077,7 @@ void traceVertex(ivec2 idx) {
 }
 
 const int MAX_STRIP = 24;
+const uint EDGE_COVERAGE = 5u;
 
 bool samePatch(SheetVertex a, SheetVertex b) {
     vec3 d = b.pos - a.pos;
@@ -1032,14 +1094,46 @@ vec3 footprintAxis(ivec2 idx, uint i, SheetVertex a, bool vertical) {
     uint stepIndex = vertical ? pc.gridWidth + 1u : 1u;
     SheetVertex b = sheet[i+stepIndex];
     vec3 forward = b.pos - a.pos;
-    if (length(forward) < 1.5 * CAUSTIC_CELL_SIZE || !samePatch(a,b)) return vec3(0.);
+    float minimum = pc.mode == EDGE_COVERAGE ? .05 : 1.5;
+    if (length(forward) < minimum * CAUSTIC_CELL_SIZE || !samePatch(a,b)) return vec3(0.);
     SheetVertex c = sheet[i-stepIndex];
     vec3 backward = a.pos - c.pos;
     if (!samePatch(a,c) || length(forward-backward) > .25 * length(forward)) return vec3(0.);
     return .5 * (forward + backward);
 }
 
+// A uniform incident cell maps locally to p + u*dx + v*dy with u,v
+// uniform on [-.5,.5]. Its marginal across a hash face is trapezoidal.
+// Integrate the strongest spill, leaving corner spill in the central
+// cell to bound sub-cell work to at most two deposits.
+bool depositEdge(vec3 p, vec3 dx, vec3 dy, vec3 flux) {
+    vec3 a = max(abs(dx),abs(dy)) / CAUSTIC_CELL_SIZE;
+    if (max(a.x,max(a.y,a.z)) > 1.) return false;
+    vec3 b = min(abs(dx),abs(dy)) / CAUSTIC_CELL_SIZE;
+    vec3 local = fract(p / CAUSTIC_CELL_SIZE) - .5;
+    vec3 gap = .5 - abs(local);
+    vec3 tail = max(.5*(a+b)-gap, vec3(0.));
+    // Convolution of widths a >= b. At tail <= b the area is
+    // tail^2/(2*a*b), otherwise (tail-b/2)/a. Handle b=0 as a strip.
+    vec3 spill = (tail-.5*min(tail,b)) * min(tail/max(b,vec3(1.e-8)),vec3(1.))
+                 / max(a,vec3(1.e-8));
+    int axis = spill.x > spill.y ? 0 : 1;
+    if (spill.z > spill[axis]) axis = 2;
+    // Round once and assign the residual to the centre. Rounding each
+    // tap independently biases the many low-energy spectral samples.
+    vec3 total = round(clamp(flux,vec3(0.),vec3(1.e7)));
+    vec3 share = round(total * spill[axis]);
+    if (any(greaterThan(share,vec3(0.)))) {
+        vec3 offset = vec3(0.);
+        offset[axis] = local[axis] < 0. ? -CAUSTIC_CELL_SIZE : CAUSTIC_CELL_SIZE;
+        depositFlux(p+offset,share);
+    }
+    depositFlux(p,total-share);
+    return true;
+}
+
 void depositFootprint(vec3 p, vec3 dx, vec3 dy, vec3 flux) {
+    if (pc.mode == EDGE_COVERAGE && depositEdge(p,dx,dy,flux)) return;
     int nx = clamp(int(ceil(length(dx) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
     int ny = clamp(int(ceil(length(dy) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
     vec3 share = flux / float(nx * ny);
@@ -1265,7 +1359,7 @@ void sampleTear(uint t, vec3 a, vec3 b, vec3 c, vec3 L, float flux, bool empty) 
     vec3 target = b+(c-b)*uv.x+(a-b)*uv.y;
     // Keep neighboring lanes together. On a dense scan rotate the extra
     // reverse walk over blocks of faces, while sampling every tear forward.
-    // Four phases are coprime to the three spectral channels.
+    // Four phases are coprime to the default three-channel rotation.
     bool probe = pc.meshTriCount < 65536u || ((t/64u + pc.passIndex) & 3u) == 0u;
     if (probe && receiver != NO_GUIDE &&
         solarNeighbor(sv.pos,sv.normal,receiver,back,point,target,neighbor)) {
@@ -1342,6 +1436,9 @@ void splatMeshTriangle(uint t) {
 }
 
 void main() {
+    // Match the local loop's domain. Streamed terrain, bodies and plants
+    // do not belong to the authored light sheet.
+    meshMask = authoredMeshes;
     ivec2 idx = ivec2(gl_GlobalInvocationID.xy);
     uint linear = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 16u) + gl_GlobalInvocationID.x;
     if (reverseMode == 1u) {
@@ -1350,7 +1447,7 @@ void main() {
         splatMeshTriangle(linear);
     } else if (pc.mode == 0u) {
         traceVertex(idx);
-    } else if (pc.mode == 1u) {
+    } else if (pc.mode == 1u || pc.mode == EDGE_COVERAGE) {
         splatCell(idx);
     } else if (pc.mode == 2u) {
         queueReceiver(idx);

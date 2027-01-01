@@ -1671,6 +1671,14 @@ losing the bounce light in the scene. Other animated materials rebuild it.
 Tracks can drive the camera, shape and instance values, materials, sunlight,
 point lights, background and the three continuous lens properties. A `let`
 can depend on a track. Keep material counts and scene topology fixed.
+On land and planets, an instance track moves the scene's own meshes in
+the starting frame. Terrain and plants stream independently. Give a
+chain and its pendant the same local pivot and drive both rotations with
+the same angle to swing them together. Each change of pose restarts
+solar caustics. Hold a pose with `seek-tracks` to let the light settle.
+Instance tracks on land cannot be combined with `placement-origin` or
+`local-solid`. Physics scenes still require a separate setting without land.
+
 Physics events use a [separate simulation clock](physics.md#instance-buffers-and-clocks).
 
 ## Validate

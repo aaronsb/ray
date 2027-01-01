@@ -1215,7 +1215,15 @@ int main(int argc, char** argv) {
         CHECK(parametric::Waves(.75, 0, 1, 9.81, {}).list.empty() && parametric::Waves(.97, 0, 1, 9.81, {}).list.size() == 48);
         CHECK(!loads(base + still + " (land (seed 3))"));
         CHECK(!loads("(land (seed 3))" + still));
-        CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));
+        // Only the authored instances participate in the track, before
+        // terrain and scatter slots are allocated by the renderer.
+        for (auto& terrain : {base, around}) {
+            parametric::SceneData moving;
+            CHECK(parametric::SceneLoader::loadString("(track r (key 0 1) (key 2 3)) " + terrain + still +
+                " (instance covers (at $r 2 3) file-materials) (instance covers (at 7 0 0) file-materials)", moving));
+            const auto mid = parametric::SceneLoader::sample(moving, 1);
+            CHECK(mid.patchInstances.size() == 2 && mid.patchInstances[0].x == 2 && mid.patchInstances[1].x == 7);
+        }
     }
 
     parametric::SceneData limited;

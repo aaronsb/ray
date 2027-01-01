@@ -452,7 +452,8 @@ public:
             }
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
-                if (data.animated.count("instance")) throw std::runtime_error("Tracks cannot move meshes on a land yet");
+                if (data.animated.count("instance") && (spec.placementOrigin || data.localSolid))
+                    throw std::runtime_error("Instance tracks need the scene frame without placement-origin or local-solid");
                 if (data.ground) loader.useFileMaterials(SceneData::landCovers);
                 for (const auto& [name, mesh] : data.objMeshes)
                     if (!mesh.fileMaterials.empty()) loader.useFileMaterials(name);

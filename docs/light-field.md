@@ -587,6 +587,31 @@ Thereafter each pass updates one channel in turn. The gather divides each
 channel by its own count. At 128 passes each channel has 44 measurements
 per scheduled sample. A mesh-only scene skips the analytic launch grid.
 
+For a dispersive scene lit by the sun, set `RAY_SUN_SPECTRUM=continuous`
+to try a wavelength sweep. Eight samples span 400–700 nm per pass. All
+rays in a sheet and its reverse probes share a wavelength. A bit-reversed
+offset shifts each stratum on successive passes, giving 1,024 distinct
+samples at 128 passes. Every pass covers the whole range, so the gather
+uses the pass count without RGB rotation. The extra traces cost GPU time
+until the map settles. Changing the sun restarts accumulation.
+
+This samples dispersion in the caustic map only. The index varies linearly
+from IOR minus dispersion at 700 nm to IOR plus dispersion at 400 nm.
+Overlapping positive responses project the samples to fixed-point RGB.
+Each channel integrates to one per pass before attenuation and the gather
+applies the sun tint once. The responses approximate a display, and the
+source still has an RGB tint. Camera refraction and physics projectors
+keep their own sampling rules. Clear glass with zero dispersion throughout
+the scene still uses one full-colour sheet.
+
+On land with at least 32 authored instances, caustic rays between
+meshes query the camera's world tree with a mask for authored geometry.
+The first glass intersection is refined in mesh coordinates so the
+entry and exit use the same transform. Glass interiors and texture
+lookups use the local tree. With fixed materials that tree can omit
+unrelated opaque meshes. Set `RAY_WORLD_TREE=0` for the instance loop
+comparison. On land the camera still uses its world tree.
+
 ### A moving projector scene
 
 ![Faceted stones and projected colors inside the Gem Drop case](media/gem-drop.png)
@@ -656,6 +681,38 @@ the same faces.
    weight sum before depositing. For example, counts of 3, 1, 0 and 0
    leave half the energy at the landing. The other points receive 3/8,
    1/8, 0 and 0. Quantization and hash collisions still affect stored flux.
+
+For an experimental comparison on a Vulkan display, run
+
+```sh
+RAY_PROJECTOR_GUIDE=analytic ./build/ray --view --scene scenes/physics/pendant.scene
+```
+
+The default checks four quadrants at each wall offset. The analytic
+mode splits the apparent bounding rectangle along its longer angular
+axis. For each half it tests one connection and weights it by the
+cosine integral over the polygon of directions. Each oriented edge
+contributes half its angle times the projection of its unit cross
+product on the wall normal. The central rectangle sets the relative
+scale. The forward sheet still owns all transmitted flux. A horizon
+crossing or unstable projection falls back to quadrant tests.
+A point check can miss partial visibility, and the rectangle approximates
+the silhouette of the filament. The four-bit offset weights round small
+changes away. `RAY_PROJECTOR_GUIDE=reference` tests a 4 × 4 grid per
+offset on the same sheet. `off` skips the guide. These choices apply
+only to retained finite projectors.
+
+Independently, `RAY_PROJECTOR_FOOTPRINT=edge` enables sub-cell coverage
+on dense retained area-light sheets. Two compatible neighbours per axis
+estimate the footprint of a launch cell. For a small footprint, project
+its uniform parallelogram onto each receiver grid axis. The resulting
+trapezoid gives the fraction of flux crossing the nearest cell face.
+Split across the strongest crossing only and keep the rounded remainder
+at the landing. This bounds the cost at two deposits for a small beam.
+Wide beams use the strip sampler. Crossings near a corner and partially
+occluded cells remain approximations. The normal guide logic still
+handles sparse connections. Neither projector switch affects sunlight
+through a mesh on a planet.
 
 The [receiver guide](architecture.md#cpu-and-shader-contracts) caches
 the reverse direction, receiver, quantized offsets, votes and the cells
@@ -807,6 +864,17 @@ reaching a receiver even when all three corners miss, with dispersion on and off
 the reverse guide offsets, votes and dependency masks. `RAY_FIELD_DUMP` names a binary snapshot
 written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
 view at startup and `RAY_FIELD_COVERAGE=1` the coverage colors. `RAY_ONE_SHADER=1` draws a landscape through a single shader, to compare the picture with. `RAY_SKY_START` names how many seconds the wind has already blown when a scene starts, in place of `blown` in the scene. Normal playback skips the reference traces and full dump.
+
+For paired `--frames` captures, `RAY_FIXED_PHYSICS_CAPTURE=1` advances
+rigid bodies by 1/60 s per rendered frame. `RAY_RETRACE_PROJECTOR=1`
+forces all forward paths to be traced on a projector update. With
+`RAY_LOG_FRAMES=1` the GPU marks separate tracing (including setup),
+guidance and deposition. `RAY_CAUSTIC_DUMP=path` saves the current hash
+on a screenshot, as 4,194,304 native uint32 tuples of signature and
+fixed-point RGB. Compare occupied cells by signature, since their
+bucket can change. Divide RGB by `fluxUnits()` in `spatial_hash.glsl`
+for a single pass. The readback adds 64 MiB at capture time.
+Run `python3 tests/projector_guide.py` for the moving pendant check.
 
 With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette

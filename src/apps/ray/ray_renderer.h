@@ -991,6 +991,7 @@ private:
     void createGaussianBuffer();
     void createDescriptorSet();
     void createComputePipeline();
+    bool indexedSun() const;
     void createCausticsPipeline();
     void scanCausticSources();
     void recordCausticsPass(VkCommandBuffer cmdBuf);
