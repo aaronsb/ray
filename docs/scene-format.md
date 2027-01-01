@@ -437,6 +437,19 @@ This planet has continents and ocean floors from 12 plates, and 71 % of its surf
 
 ### Signed terrain from a provider
 
+A renderer advertising `planet weather-grid-v1` accepts
+`(weather-grid "file" "sha256")` on a planet with air, ground and a
+liquid sea. Omit competing weather, cover and sea wind forms. The
+digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
+for field names, units and validation.
+
+The 128 × 65 grid starts at longitude zero and the south pole and wraps
+eastward. Each row carries cover fraction, base and depth in metres, upper veil, wind, current, wave flux, local and incoming
+wave energy and wet fraction. A 97 × 97 tangent grid around the survey
+anchor refines the first three channels. Ray blends the inset radially,
+weights heights by cloud cover, and resolves the sea spectrum at the
+anchor. Veil is observable separately in telemetry.
+
 A renderer advertising `planet height-source-v1` accepts
 `(planet (seed 1) (height-source "planet.height" "<sha256>") (sea 0.61 water))`.
 Use the 64 lowercase hexadecimal digits of the SHA-256 of the exact file

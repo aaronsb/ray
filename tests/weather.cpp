@@ -179,7 +179,41 @@ static Sky seen(const Weather& weather, Sky sky, int level) {
     return sky;
 }
 
+static void providerGrid() {
+    parametric::WeatherGrid grid{};
+    grid.center = {0,0,1};
+    grid.east = {1,0,0};
+    grid.north = {0,1,0};
+    grid.rows.resize(128*65);
+    for (auto& row : grid.rows) {
+        row[0] = .2f;
+        row[1] = 1000;
+        row[2] = 500;
+        row[14] = 3;
+        row[15] = .75f;
+    }
+    grid.detail.assign(97*97, {.6f,1200,200});
+    const auto sample = [&](double cell) {
+        return grid.at(unit({cell*M_PI/4096,0,1}));
+    };
+    const auto center = sample(0);
+    check(center[0] == .6f && center[2] == 200, "inset at anchor");
+    // Inset index 40, halfway through the radial blend.
+    for (int sign : {-1, 1}) {
+        const auto edge = sample(sign*(40 + 24*24/4));
+        check(std::abs(edge[0] - .4f) < 1e-5 && std::abs(edge[1] - 1150) < .001,
+              "inset blends height weighted by cover");
+        check(std::abs(edge[14] - 4) < 1e-5, "swell energy per wet area");
+    }
+    check(std::abs(sample(305)[0] - .2f) < 1e-5, "global cover outside inset");
+    grid.rows[32*128+127][0] = .4f;
+    grid.rows[32*128][0] = .8f;
+    const double a = -M_PI/128;
+    check(std::abs(grid.at({std::sin(a),0,std::cos(a)})[0] - .6f) < 1e-5, "wrapped longitude");
+}
+
 int main() {
+    providerGrid();
     unchanged();
     const auto begin = std::chrono::steady_clock::now();
     const auto& models = Weather::models();

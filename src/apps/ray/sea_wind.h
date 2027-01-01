@@ -46,6 +46,15 @@ struct SeaWindSample {
     const char* status = "no-sea";
     Place anchor;
 
+    // A supplied water field already accounts for blocked fetch. Reuse
+    // the phase anchor without tracing the shoreline again.
+    explicit SeaWindSample(const parametric::WeatherGrid& grid) {
+        anchor.latitude = request.latitude = grid.latitude;
+        anchor.longitude = request.longitude = grid.longitude;
+        fetch.valid = true;
+        status = "weather-grid";
+    }
+
     SeaWindSample(const Input& input, const parametric::Planet& planet, bool ground) : request(input) {
         if (!ground) { status = "ground-off"; return; }
         if (planet.frozenSea()) { status = "frozen"; return; }

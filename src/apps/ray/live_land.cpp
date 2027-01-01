@@ -122,7 +122,25 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
                              r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior, it.liquid});
             widest = std::max(widest, 2 * it.radius);
         }
-        if (const auto& request = ball->seaWind) {
+        conditions = ball->weatherGrid;
+        if (conditions) {
+            shoreline.emplace(*conditions);
+            const place_math::Axes axes(shoreline->anchor);
+            const auto a = conditions->at(axes.up);
+            const auto tangent = [&](int k) {
+                const Vec v{a[k],a[k+1],a[k+2]};
+                return std::array<double,2>{land_math::dot(v,axes.east),-land_math::dot(v,axes.north)};
+            };
+            seaWind = tangent(4);
+            current = tangent(7);
+            flux = tangent(10);
+            for (int j=0; j<2; ++j) seaWind[j] = conditions->surfaceWind*seaWind[j]-current[j];
+            defaultSeaWind = false;
+            if (a[15] >= .5f) {
+                seaRms = conditions->heightPerSqrtEnergy * std::sqrt(a[13]) / 4;
+                swellRms = conditions->heightPerSqrtEnergy * std::sqrt(a[14]) / 4;
+            }
+        } else if (const auto& request = ball->seaWind) {
             shoreline.emplace(*request, *planet, r.m_ground);
             if (anchoredWaves()) {
                 seaFetchM = shoreline->fetch.fetchM;
@@ -135,7 +153,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const double made = spent.nsecsElapsed() * 1e-9;
         cloudless = look.cover == 0;
         if (r.m_air > 0 && !cloudless) {
-            weather.emplace(seed, look, *planet, home);
+            auto skyLook = look;
+            skyLook.grid = conditions;
+            weather.emplace(seed, skyLook, *planet, home);
             for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
             heaps = rows[look.of.empty() ? 0 : 2];
             if (weather->kinds())
@@ -147,7 +167,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
         if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
-        windTurn = speed / planet->referenceRadius();
+        windTurn = conditions ? 0 : speed / planet->referenceRadius();
     }
     // A groundless planet supplies a moving frame, but has no tiles, workers,
     // or cover instance. All meshes so far were placed by the scene itself.
@@ -322,7 +342,21 @@ WaveClock RayRenderer::LiveLand::seaClock() const {
 
 void RayRenderer::LiveLand::makeWaves() {
     if (sea) {
-        seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves);
+        seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves - (swellRms > 0));
+        if (conditions) {
+            // Keep Ray's short-wave spectrum. Match its resolved height
+            // variance to the local wind sea and reserve one travelling
+            // mode for the provider's independent incoming swell.
+            const double rms = seaWaves.statistics().heightRmsM;
+            for (auto& wave : seaWaves.list) wave.slope *= rms > 0 ? seaRms / rms : 0;
+            if (swellRms > 0) {
+                const double k = 2*M_PI/conditions->swellLengthM, magnitude = std::hypot(flux[0],flux[1]);
+                const double x = magnitude ? flux[0]/magnitude : seaWaves.x;
+                const double z = magnitude ? flux[1]/magnitude : seaWaves.z;
+                seaWaves.list.push_back({k*x,k*z,std::sqrt(2.)*k*swellRms,std::sqrt(gravity*k),0});
+            }
+            for (auto& wave : seaWaves.list) wave.speed += wave.kx*current[0]+wave.kz*current[1];
+        }
         seaStats = seaWaves.statistics();
     }
     // Hills around a lake keep about half of the wind away.

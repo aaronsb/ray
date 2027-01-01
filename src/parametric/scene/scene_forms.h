@@ -18,7 +18,7 @@ inline constexpr const char* sceneForms[] = {
     "local-solid box",
     "material liquid density tension ior",
     "materials", "newell-patch", "obj-mesh", "on", "palette", "patches", "pendulum", "physics",
-    "planet seed scatter-v1 scatter-sample scatter-layered scatter-meadow scatter-prototypes scatter-pieces-v1 scatter-aggregate-v1 scatter-spectrum-v1 scatter-stream scatter-detail-v1 scatter-solid-stream ground-finish-v1 surface-mix fragment-v1 fragment-fines landforms height-map height-source-v1 radius radius-sea-full radius-sea-ice sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical placement-origin weather cover cover-zero substance",
+    "planet seed scatter-v1 scatter-sample scatter-layered scatter-meadow scatter-prototypes scatter-pieces-v1 scatter-aggregate-v1 scatter-spectrum-v1 scatter-stream scatter-detail-v1 scatter-solid-stream ground-finish-v1 surface-mix fragment-v1 fragment-fines landforms height-map height-source-v1 weather-grid-v1 radius radius-sea-full radius-sea-ice sea sea-full snow bare ice solid-facets thermal air gas ground frame-canonical placement-origin weather cover cover-zero substance",
     "projector", "render", "seed", "shape", "smooth-mesh", "splat-set", "spot", "substance", "surface-gravity",
     "sea-wind at offset toward speed",
     "spectral-profile emission-wavelength-nm", // live session input

@@ -274,7 +274,16 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             {"wavelengthNm",QJsonArray{thermalRed,thermalGreen,thermalBlue}},{"radiancePerSceneUnit",thermalRadiancePerUnit},
             {"normalTemperatureK",normalK},{"normalRadianceWm2SrNm",thermalBands(normalK)}};
     }
-    if (shoreline) {
+    if (conditions) {
+        const place_math::Axes anchor(shoreline->anchor);
+        const auto a = conditions->at(radial ? *radial : anchor.up);
+        out["weatherGrid"] = QJsonObject{
+            {"source",QString::fromStdString(conditions->revision)},{"sha256",QString::fromStdString(conditions->digest)},
+            {"tick",conditions->tick},{"cloudCover",a[0]},{"baseM",a[1]},{"depthM",a[2]},{"veil",a[3]},
+            {"cloudsActive",bool(weather)},{"anchorLatitudeDeg",conditions->latitude},{"anchorLongitudeDeg",conditions->longitude},
+            {"currentEastSouthMps",QJsonArray{current[0],current[1]}},{"fluxEastSouthWm",QJsonArray{flux[0],flux[1]}},
+            {"windSeaRmsM",seaRms},{"swellRmsM",swellRms},{"significantHeightM",4*std::hypot(seaRms,swellRms)}};
+    } else if (shoreline) {
         using Grid = SeaWindSample::Grid;
         const auto& q = shoreline->request;
         QJsonObject sample{{"latitudeDeg",q.latitude},{"longitudeDeg",q.longitude},{"eastM",q.east},{"northM",q.north},
@@ -295,7 +304,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         out["tensionNPerM"] = sea->liquid.tension;
         out["refractiveIndex"] = sea->ior;
         out["fetchM"] = seaFetchM;
-        out["fetchSource"] = !anchoredWaves() ? "open-sea-default" :
+        out["fetchSource"] = conditions ? "weather-grid" : !anchoredWaves() ? "open-sea-default" :
                              shoreline->fetch.edge ? "shoreline-clipped" : "shoreline";
         const auto clock = seaClock();
         out["waveClock"] = clock.name();

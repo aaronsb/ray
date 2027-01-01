@@ -1,8 +1,58 @@
 #include "air.h"
+#include "landforms.h"
 
 namespace parametric {
 
-Weather::Air::Air(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : seed(seed), planet(planet), home(unit(fair)), vortices(vorticesOf(seed, home)), look(look) {
+WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
+    constexpr double scale = 64 / M_PI;
+    const double u = std::atan2(up[0],up[2])*scale+128;
+    const double v = std::atan2(up[1],std::hypot(up[0],up[2]))*scale+32;
+    const int i = int(u), j = std::clamp(int(v),0,63);
+    Row out{};
+    // Interpolate base and thickness over cloud area only. At a coast,
+    // interpolate energy and flux over the liquid fraction.
+    for (int y = 0; y <= 1; ++y)
+        for (int x = 0; x <= 1; ++x) {
+            const auto& a = rows[(j+y)*128+(i+x)%128];
+            const float weight = float((x ? u-i : 1-(u-i))*(y ? v-j : 1-(v-j)));
+            for (size_t k = 0; k < out.size(); ++k)
+                out[k] += weight*a[k]*((k==1 || k==2) ? a[0] : 1.f);
+        }
+    // Tangent-plane inset, with a quadratic spacing ramp beyond the
+    // central 32 cells. Blend radially, independently of the cube faces.
+    const double facing = dot(center,up);
+    if (facing > .97) {
+        const auto offset = [&](const auto& axis) {
+            const double q = dot(axis,up)*scale*64/facing;
+            const double x = std::abs(q);
+            return x <= 16 ? q : std::copysign(14 + 2*std::sqrt(x-15),q);
+        };
+        const double dx = offset(east), dy = offset(north);
+        const double d = std::sqrt(dx*dx + dy*dy);
+        if (d < 48) {
+            const float t = float(std::min(1., (48-d)/16));
+            const float blend = t*t*(3-2*t);
+            for (int k=0; k<3; ++k) out[k] *= 1-blend;
+            const int x0 = std::min(95,int(dx+48)), y0 = std::min(95,int(dy+48));
+            const double fx = dx+48-x0, fy = dy+48-y0;
+            for (int y=0; y<=1; ++y)
+                for (int x=0; x<=1; ++x) {
+                    const auto& c = detail[(y0+y)*97+x0+x];
+                    const float w = blend*c[0]*float((x ? fx : 1-fx)*(y ? fy : 1-fy));
+                    out[0] += w;
+                    out[1] += w*c[1];
+                    out[2] += w*c[2];
+                }
+        }
+    }
+    if (out[0]>0) for (int k : {1,2}) out[k] /= out[0];
+    if (out[15]>=.5f) for (int k=10; k<=14; ++k) out[k] /= out[15];
+    return out;
+}
+
+Weather::Air::Air(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : seed(seed), planet(planet), home(unit(fair)), look(look) {
+    if (look.grid) return;
+    vortices = vorticesOf(seed, home);
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
     for (double wave = 768e3; wave > 2e3; wave /= 2) puffs.emplace_back(seed, wave, 3);
@@ -133,6 +183,11 @@ Weather::Air::Four Weather::Air::read(const std::vector<Four>& map, int side, co
 }
 
 Vec Weather::Air::along(const Vec& up) const {
+    if (look.grid) {
+        const auto a = look.grid->at(up);
+        const Vec v{a[4],a[5],a[6]};
+        return v-up*dot(up,v);
+    }
     const Vec p = turned(up);
     const F3 v = flow({F{} + float(p[0]), F{} + float(p[1]), F{} + float(p[2])}, 0);
     return back({v.x[0], v.y[0], v.z[0]});
@@ -145,6 +200,7 @@ double Weather::Air::wind(int face, const Vec& up) const {
 }
 
 double Weather::Air::base(const Vec& up) const {
+    if (look.grid) return look.grid->at(up)[1];
     if (look.kinds()) {
         Column c;
         columns({up}, 600, &c, 0);
@@ -241,6 +297,14 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
 }
 
 void Weather::Air::sky(const std::vector<Vec>& up, double cell, float* cover, float* thick) const {
+    if (look.grid) {
+        for (size_t k=0; k<up.size(); ++k) {
+            const auto a = look.grid->at(up[k]);
+            cover[k] = a[0];
+            if (thick) thick[k] = std::max(1.f, a[2]);
+        }
+        return;
+    }
     if (look.kinds()) {
         std::vector<Column> all(up.size());
         columns(up, cell, all.data(), 1 << Lower);
@@ -630,8 +694,10 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
     Cells cover(size_t(broad) * broad), thick(cover.size());
     const double half = double(tile.count()) * cells / 2; // cells for one step across the face
     const auto middle = [&](double i, double j) { return std::array{(double(tile.x) * cells + i) / half - 1, (double(tile.z) * cells + j) / half - 1}; };
-    if (tile.level < 10) air->paint(tile, cover, thick);
-    else if (tile.level < Air::firstMean) {
+    // Provider cells already carry projected cloud cover and thickness.
+    // Rebuilding individual footprints here would change both at tile boundaries.
+    if (!air->look.grid && tile.level < 10) air->paint(tile, cover, thick);
+    else if (air->look.grid || tile.level < Air::firstMean) {
         std::vector<Vec> up;
         for (int j = 0; j < broad; ++j)
             for (int i = 0; i < broad; ++i) {

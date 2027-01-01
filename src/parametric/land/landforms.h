@@ -69,6 +69,21 @@ inline const std::vector<LandformsKind>& landformsKinds() {
     return all;
 }
 
+// Regular body-fixed weather snapshot. Cloud cover, sea energy and
+// velocity come from a provider. Ray chooses the visible representation.
+struct WeatherGrid {
+    using Row = std::array<float, 16>;
+    std::vector<Row> rows;
+    std::vector<std::array<float,3>> detail;
+    std::array<double,3> center, east, north;
+    double swellLengthM = 0, surfaceWind = 0;
+    std::string revision, digest;
+    double latitude = 0, longitude = 0, heightPerSqrtEnergy = 0;
+    int tick = 0;
+    Row at(const std::array<double,3>& up) const;
+};
+std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest);
+
 // A planet as a scene describes it.
 struct PlanetSpec {
     static constexpr double mostSea = .95; // largest partial share with a dry start
@@ -100,6 +115,7 @@ struct PlanetSpec {
     std::optional<HeightMap> heightMap;
     std::string heightPath, heightRevision;
     std::shared_ptr<const Landforms> heights;
+    std::shared_ptr<const WeatherGrid> weatherGrid = {};
     std::optional<int> radiusM; // whole metres, independent of the angular map revision
     struct SeaWind {
         double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres

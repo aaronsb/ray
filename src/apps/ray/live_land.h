@@ -113,6 +113,9 @@ struct RayRenderer::LiveLand {
     std::array<double, 2> seaWind;
     bool defaultSeaWind;
     std::optional<SeaWindSample> shoreline;
+    std::shared_ptr<const parametric::WeatherGrid> conditions;
+    double seaRms = 0, swellRms = 0;
+    std::array<double,2> current{}, flux{};
     bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }
     WaveClock seaClock() const;
     parametric::Waves::Statistics seaStats, lakeStats;

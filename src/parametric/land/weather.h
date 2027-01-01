@@ -51,7 +51,8 @@ class Weather {
         // height of heaps over their ground. Without it a wave of noise does.
         std::function<float(const Vec& up)> spread = {};
         double rise = 125; // meters for each degree: 9.8 degrees a kilometer less 1.8, for the Earth
-        bool kinds() const { return !name.empty() && name != "today"; }
+        std::shared_ptr<const WeatherGrid> grid = {};
+        bool kinds() const { return !grid && !name.empty() && name != "today"; }
     };
     static bool knows(const std::string& name);
 
