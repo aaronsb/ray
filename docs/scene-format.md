@@ -460,7 +460,17 @@ and wraps eastward. Each row contains 26 numbers in this order.
 The 97 × 97 tangent inset around the survey anchor refines slots
 0–2 and 16–19 in that order. Ray converts lower coverage to
 `fraction * (1 − exp(−depth))` at each sample, then filters heights and
-moments by projected coverage and blends the inset radially. The upper
+moments by projected coverage and blends the inset radially.
+
+Lower clouds with through-cloud optical depth up to 0.35 use translucent
+sheets. Ray smoothly increases the fraction assigned to individual banks
+until depth 1.5, where banks take the full projected area. If the total
+projected fraction is `c` and banks take `b`, the sheet transmits
+`(1 − c) / (1 − b)`. This keeps thin layers from becoming isolated
+opaque spots. The same split applies to distant decks. Lower sheets
+below 0.1% projected coverage per filtered cell are culled.
+
+The upper
 veil uses wind-aligned streaks and sheets. It can cross clear lower
 columns. Its area and through-cloud depth stay separate until projection.
 Both layers share the renderer's lighting and shadow maps. Sea spectra

@@ -252,6 +252,21 @@ static void providerLayers() {
         for (const auto& puff : puffs)
             check(puff.substance==1 && puff.area>0 && std::isfinite(puff.area), "ice optics on every puff");
     }
+    // A mixed bank and sheet must preserve the original transmission.
+    for (float tau : {.1f, .35f, .7f, 1.f, 1.5f, 3.f}) {
+        const float c = .4f * -std::expm1(-tau);
+        g->detail.assign(97*97,{c,900,150,tau,.5f,0,0});
+        weather.columns({up},500,&column,1u<<Weather::Lower);
+        const auto& low = column.layers[Weather::Lower];
+        const double f = std::clamp((tau-.35)/1.15,0.,1.);
+        const double bank = c * f*f*(3-2*f);
+        check(std::abs((1-bank)*std::exp(-low.depth) - (1-c)) < 1e-6, "bank and sheet share one optical budget");
+        check(std::abs(weather.cover(up,500)-c)<1e-6, "probe still reports the total coverage");
+        if (tau < 1.5f) check(low.genus==Weather::Stratus && std::abs(low.base-900)<.001 && std::abs(low.top-1050)<.001 && low.substance==0,
+                               "thin layer follows the lower provider");
+        weather.columns({up},500,&column,1u<<Weather::Upper);
+        check(column.layers[Weather::Lower].cover==0, "lower sheet respects request mask");
+    }
     // Equal total cover and depth. Change only the vertical moments.
     for (auto& row : g->rows) {
         row[0]=.4f; row[1]=900; row[2]=1200;

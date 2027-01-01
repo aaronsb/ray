@@ -377,7 +377,10 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
                         depth += hides, base += hides * l.base, top += hides * l.top, deep += hides * (hides < hidden(l) ? 0 : l.depth), cover += l.cover;
                         if (hides > best) best = hides, substance = l.substance;
                     }
-                if (depth < .015f * float(each * each)) continue;
+                // Thin lower sheets carry fractions of one percent over
+                // many cells. Keep their attenuation on either side of LOD.
+                const float minimum = s == Weather::Lower ? .001f : .015f;
+                if (depth < minimum * float(each * each)) continue;
                 base /= depth, top /= depth, deep /= depth, depth = depthOf(depth / float(each * each), cover / float(each * each), deep);
                 // A shift and a turn of its own, or the grid would show.
                 Random own{tupleHash({source.seed, t.face, (t.x * n + i), (t.z * n + j), t.level * 8 + s, 66})};

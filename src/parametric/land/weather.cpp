@@ -561,6 +561,14 @@ static_assert(slotsX * slotsZ == Weather::mostClouds);
 // They overlap by chance, but less than Poisson says, since each has a slot.
 double crowd(double c) { return 1 / (1 + .45 * c); }
 
+// A faint cloud can cover a wide area. Representing its integrated
+// extinction with a few opaque banks makes holes and bright pinpoints.
+// Cross over to banks around unit through-cloud optical depth. All three
+// representations (instances, deck, sheet) use this same partition.
+float bankCover(const WeatherGrid::Row& a) {
+    return a[0] * float(rules::step(.35, 1.5, a[WeatherGrid::Tau]));
+}
+
 // Fade each detail band as a cell approaches its wavelength. Cartesian
 // sampling keeps a bank together across cube faces, including at a pole.
 std::vector<float> bankContrast(const std::vector<Wave>& waves, const std::vector<Vec>& up, double cell) {
@@ -606,7 +614,7 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
     if (layered) {
         for (size_t k=0; k<up.size(); ++k) {
             const auto a = look.grid->at(up[k]);
-            cover[k] = a[0];
+            cover[k] = bankCover(a);
             // Target an extinction-weighted height. Freed updrafts retain
             // taller lobes while broader crowns occupy the same area budget.
             const float rise = a[WeatherGrid::Free], spread = a[WeatherGrid::Spread];
@@ -852,7 +860,13 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
                 const auto [x, z] = middle(i - rim + .5, j - rim + .5);
                 up.push_back(towards(tile.face, x, z));
             }
-        air->sky(up, tile.cell(), cover.data(), thick.data());
+        if (air->look.grid && air->look.grid->layered) {
+            for (size_t k = 0; k < up.size(); ++k) {
+                const auto a = air->look.grid->at(up[k]);
+                cover[k] = bankCover(a);
+                thick[k] = std::max(1.f, a[2]);
+            }
+        } else air->sky(up, tile.cell(), cover.data(), thick.data());
         if (air->look.grid) {
             // Blend projected coverage into the filtered field after the first deck.
             const auto contrast = bankContrast(air->puffs, up, tile.cell());
@@ -962,8 +976,18 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
     const auto& grid = *air->look.grid;
     for (size_t k = 0; k < up.size(); ++k) {
         out[k] = {};
-        if (!grid.layered || !(wanted & (1u<<Upper))) continue;
+        if (!grid.layered || !(wanted & ((1u<<Upper) | (1u<<Lower)))) continue;
         const auto a = grid.at(up[k]);
+        if (wanted & (1u<<Lower)) {
+            const float banks = bankCover(a);
+            if (banks < a[0] && a[2] > 0) {
+                // Projected cover was weighted once on input. Split the
+                // transmission so (1-banks)*exp(-depth) equals 1-cover.
+                const float depth = -std::log1p(-(a[0]-banks)/(1-banks));
+                out[k].layers[Lower] = {Stratus,1,a[1],a[1]+a[2],depth,grid.substances[0]};
+            }
+        }
+        if (!(wanted & (1u<<Upper))) continue;
         const float base = a[WeatherGrid::UpperBase];
         out[k].layers[Upper] = {Cirrus,a[3],base,base+a[WeatherGrid::UpperDepth],
                                 a[WeatherGrid::UpperTau],grid.substances[1]};

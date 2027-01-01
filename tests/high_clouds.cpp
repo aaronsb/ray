@@ -132,6 +132,25 @@ int main() {
         }
         check(normal > 0 && std::abs(area / normal - std::pow(radius / Planet::radius, 2)) < .001,
               "sheet area scales with the local ground footprint");
+        // A thin lower cloud with 18% fractional cover and optical
+        // depth .0675 was breaking up into a rectangular patch of dots.
+        const float projected = .18f * -std::expm1(-.0675f);
+        for (auto& a : grid->rows) {
+            a[0] = projected;
+            a[1] = 1490;
+            a[2] = 43;
+            a[3] = 0;
+            a[Grid::Tau] = .0675f;
+            a[Grid::Center] = .62f;
+        }
+        grid->detail.assign(97*97, {projected,1490,43,.0675f,.62f,0,0});
+        for (int level : {7, 8, 9, 10}) {
+            const double thin = seen(ice, place, 30e3, level);
+            printf("Thin layer level %d hides %.5f, expected %.5f\n", level, thin, projected);
+            check(std::abs(thin - projected) < .001, "thin sheet preserves footprint");
+            check(sky.deck(Planet::under(place, level)).empty(), "no duplicate deck");
+        }
+        check(sky.clouds(Planet::under(place, W::cloudLevel)).empty(), "no opaque banks in thin layer");
         const HighClouds none({layers(W::Cirrus, 0, 1), wind, {}, 3});
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }
