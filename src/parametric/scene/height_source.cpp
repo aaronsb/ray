@@ -71,7 +71,7 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     QFile file(QString::fromStdString(path));
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
         throw std::runtime_error("invalid weather-grid anchor or file");
-    const auto bytes = file.read(4 * 1024 * 1024);
+    const auto bytes = file.read(8 * 1024 * 1024);
     if (!file.atEnd() || file.error() != QFileDevice::NoError ||
         QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString() != digest)
         throw std::runtime_error("invalid weather-grid size or SHA-256");
@@ -90,30 +90,50 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     grid->center = {std::cos(a)*std::sin(b),std::sin(a),std::cos(a)*std::cos(b)};
     grid->east = {std::cos(b),0,-std::sin(b)};
     grid->north = {-std::sin(a)*std::sin(b),std::cos(a),-std::sin(a)*std::cos(b)};
+    grid->layered = data["version"].toInt() == 2;
+    if (grid->layered) {
+        const auto names = data["condensates"].toArray();
+        if (names.size()!=2) throw std::runtime_error("expected two weather-grid condensates");
+        for (int i=0; i<2; ++i) {
+            const auto name = names.at(i).toString();
+            if (name!="drops" && name!="ice") throw std::runtime_error("unknown weather-grid condensate");
+            grid->substances[i] = name=="ice" ? 1 : 0;
+        }
+    }
+    // Average transmission, never exp(-average depth). Apply the optical
+    // weight exactly once, before the regional and global fields mix.
+    const auto project = [](float& cover, const float* p) {
+        if (!(p[0]>=0 && p[0]<=1e5f && p[1]>=0 && p[1]<=1 && p[2]>=0 && p[2]<=1 && p[3]>=0 && p[3]<=1))
+            throw std::runtime_error("invalid weather-grid optical moments");
+        cover *= -std::expm1(-p[0]);
+    };
     const auto detail = data["detail"].toArray();
     if (detail.size()!=97*97) throw std::runtime_error("invalid weather-grid inset size");
     grid->detail.reserve(detail.size());
     for (const auto item : detail) {
         const auto c = item.toArray();
-        const double cover=c.at(0).toDouble(-1), base=c.at(1).toDouble(-1), depth=c.at(2).toDouble(-1);
-        if (c.size()!=3 || !(cover>=0 && cover<=1 && base>=0 && depth>=0 && base+depth<=20400))
+        if (c.size()!=(grid->layered ? 7 : 3)) throw std::runtime_error("invalid weather-grid inset stride");
+        std::array<float,7> a{};
+        for (int j=0; j<c.size(); ++j) a[j]=float(c.at(j).toDouble(-1));
+        if (!(a[0]>=0 && a[0]<=1 && a[1]>=0 && a[2]>=0 && a[1]+a[2]<=20400))
             throw std::runtime_error("invalid weather-grid inset");
-        grid->detail.push_back({float(cover),float(base),float(depth)});
+        if (grid->layered) project(a[0],a.data()+3);
+        grid->detail.push_back(a);
     }
     grid->heightPerSqrtEnergy = data["heightPerSqrtEnergy"].toDouble();
     grid->revision = data["revision"].toString().toStdString();
     grid->tick = data["tick"].toInt(-1);
     const auto rows = data["rows"].toArray();
-    if (data["version"].toInt() != 1 || rows.size() != 128 * 65 || grid->tick < 0 ||
+    if ((!grid->layered && data["version"].toInt() != 1) || rows.size() != 128 * 65 || grid->tick < 0 ||
         grid->revision.empty() || grid->revision.size() > 512 ||
         !(grid->heightPerSqrtEnergy > 0 && grid->heightPerSqrtEnergy <= 1))
         throw std::runtime_error("invalid weather-grid header");
     grid->rows.reserve(rows.size());
     for (const auto item : rows) {
         auto row = item.toArray();
-        WeatherGrid::Row a;
-        if (row.size() != int(a.size())) throw std::runtime_error("invalid weather-grid stride");
-        for (size_t i = 0; i < a.size(); ++i) {
+        WeatherGrid::Row a{};
+        if (row.size() != (grid->layered ? int(a.size()) : 16)) throw std::runtime_error("invalid weather-grid stride");
+        for (int i = 0; i < row.size(); ++i) {
             auto value = row.at(int(i));
             if (!value.isDouble() || !(std::abs(value.toDouble()) <= 1e8))
                 throw std::runtime_error("invalid weather-grid value");
@@ -122,6 +142,13 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
         if (a[0]<0 || a[0]>1 || a[1]<0 || a[2]<0 || a[1]+a[2]>20400 || a[3]<0 || a[3]>1 ||
             a[13]<0 || a[14]<0 || a[15]<0 || a[15]>1)
             throw std::runtime_error("invalid weather-grid units");
+        if (grid->layered) {
+            project(a[0],a.data()+WeatherGrid::Tau);
+            if (a[WeatherGrid::UpperBase]<0 || a[WeatherGrid::UpperDepth]<=0 ||
+                a[WeatherGrid::UpperBase]+a[WeatherGrid::UpperDepth]>20400 ||
+                a[WeatherGrid::UpperTau]<0 || a[WeatherGrid::UpperTau]>1e5f)
+                throw std::runtime_error("invalid weather-grid upper layer");
+        }
         grid->rows.push_back(a);
     }
     return grid;

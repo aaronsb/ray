@@ -86,6 +86,34 @@ int main() {
                 printf("%-13s cover %.1f hides %.3f close by and %.3f far away, wanted %.3f\n", W::name(g), cover, near, far, want);
                 check(std::abs(near - want) < .07 && std::abs(far - want) < .03, "a layer hides what its source says");
             }
+        // Apply the same projected coverage bounds to a provider grid
+        // carrying a thin ice layer and no lower clouds.
+        using Grid = parametric::WeatherGrid;
+        auto grid = std::make_shared<Grid>();
+        grid->layered = true;
+        grid->rows.resize(128*65);
+        grid->center = {0,0,1};
+        grid->east = {1,0,0};
+        grid->north = {0,1,0};
+        grid->detail.resize(97*97);
+        for (auto& a : grid->rows) {
+            a[3] = .4f;
+            a[Grid::UpperBase] = 9000;
+            a[Grid::UpperDepth] = 1200;
+            a[Grid::UpperTau] = .5f;
+            a[Grid::WindY] = 20;
+        }
+        W::Look look;
+        look.grid = grid;
+        const W sky(23, look);
+        const HighClouds ice({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); },
+                              [&](const Vec& up) { return sky.along(up); }, {}, 23});
+        const double target = .4 * (1 - std::exp(-.5));
+        for (int level : {7, 8, 9, 10}) {
+            const double projected = seen(ice, place, 30e3, level);
+            printf("Provider ice level %d hides %.4f, expected %.4f\n", level, projected, target);
+            check(std::abs(projected - target) < (level <= 8 ? .07 : .03), "provider veil matches projected coverage");
+        }
         const HighClouds none({layers(W::Cirrus, 0, 1), wind, {}, 3});
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }

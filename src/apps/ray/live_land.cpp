@@ -157,10 +157,16 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
             skyLook.grid = conditions;
             weather.emplace(seed, skyLook, *planet, home);
             for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
-            heaps = rows[look.of.empty() ? 0 : 2];
-            if (weather->kinds())
-                high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
-                                                            [this](const Vec& up) { return weather->along(up); }, [this](const Tile& t) { return weather->storms(t); }, seed});
+            const bool layers = conditions && conditions->layered;
+            heaps = rows[layers ? conditions->substances[0] : look.of.empty() ? 0 : 2];
+            if (layers || weather->kinds()) {
+                parametric::HighClouds::Source source{
+                    [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
+                    [this](const Vec& up) { return weather->along(up); }, {}, seed};
+                // A provider grid already includes the convective columns.
+                if (!layers) source.storms = [this](const Tile& t) { return weather->storms(t); };
+                high.emplace(std::move(source));
+            }
         }
         if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("planet %s made in %.2f s, its weather in %.2f s\n", body.c_str(), made, spent.nsecsElapsed() * 1e-9 - made);
         // The wind of the scene at the start turns the whole sky.
@@ -2724,4 +2730,9 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     if (nextSkyReady) openingSkyReady = true;
 }
 
-float RayRenderer::sheetsAbove() const { return m_land && m_land->high ? float(1 + m_land->rows[m_land->heaps == m_land->rows[0] ? 1 : 2] + 16 * m_land->heaps) : 0.f; }
+float RayRenderer::sheetsAbove() const {
+    if (!m_land || !m_land->high) return 0.f;
+    const auto& grid = m_land->conditions;
+    const unsigned sheet = grid && grid->layered ? grid->substances[1] : m_land->heaps == m_land->rows[0] ? 1 : 2;
+    return float(1 + m_land->rows[sheet] + 16 * m_land->heaps);
+}

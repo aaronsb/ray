@@ -72,9 +72,14 @@ inline const std::vector<LandformsKind>& landformsKinds() {
 // Regular body-fixed weather snapshot. Cloud cover, sea energy and
 // velocity come from a provider. Ray chooses the visible representation.
 struct WeatherGrid {
-    using Row = std::array<float, 16>;
+    // Slots 0..15 keep v1 semantics after decoding. Filter condensate
+    // moments over projected cover and upper heights over transported veil.
+    enum { Tau=16, Center, Free, Spread, UpperBase, UpperDepth, UpperTau, WindX, WindY, WindZ, Channels };
+    using Row = std::array<float, Channels>;
     std::vector<Row> rows;
-    std::vector<std::array<float,3>> detail;
+    std::vector<std::array<float,7>> detail;
+    bool layered = false;
+    std::array<uint8_t,2> substances{0,1}; // Weather::substance indices
     std::array<double,3> center, east, north;
     double swellLengthM = 0, surfaceWind = 0;
     std::string revision, digest;

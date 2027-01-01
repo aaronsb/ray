@@ -1,6 +1,7 @@
 // The clouds of a planet: that all who ask get the same, that near and far
 // show the same clouds, and that the sky has the character it should.
 #include "land/weather.h"
+#include "land/high_clouds.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -212,6 +213,58 @@ static void providerGrid() {
     check(std::abs(grid.at({std::sin(a),0,std::cos(a)})[0] - .6f) < 1e-5, "wrapped longitude");
 }
 
+// A provider can supply a transported upper sheet even over clear ground.
+static void providerLayers() {
+    using Grid = parametric::WeatherGrid;
+    auto g = std::make_shared<Grid>();
+    g->center = {0,0,1};
+    g->east = {1,0,0};
+    g->north = {0,1,0};
+    g->layered = true;
+    g->rows.resize(128*65);
+    g->detail.resize(97*97);
+    for (auto& a : g->rows) {
+        a[3]=.4f;
+        a[Grid::UpperBase]=9000;
+        a[Grid::UpperDepth]=1200;
+        a[Grid::UpperTau]=.5f;
+        a[Grid::WindY]=20;
+    }
+    Weather::Look look;
+    look.grid=g;
+    Weather weather(23,look);
+    const Vec up{0,0,1};
+    Weather::Column column{};
+    weather.columns({up},500,&column);
+    const auto& sheet=column.layers[Weather::Upper];
+    check(sheet.cover==.4f && sheet.top==10200 && sheet.depth==.5f && sheet.substance==1, "provider ice layer");
+    check(weather.along(up)[1]>.999, "provider wind at height");
+    check(weather.cover(up,500)==0, "upper sheet cannot create lower heaps");
+    weather.columns({up},500,&column,1u<<Weather::Lower);
+    check(sheet.cover==0, "upper sheet respects request mask");
+    parametric::HighClouds high({[&](const std::vector<Vec>& points, double cell, Weather::Column* c) {
+        weather.columns(points,cell,c);
+    }, [&](const Vec& p) {return weather.along(p);}, {}, 23});
+    for (int level : {7,8,9,12}) {
+        const auto tile=Planet::under(up,level);
+        const auto puffs=high.tile(tile);
+        check(!puffs.empty(), "provider upper sheet survives LOD");
+        for (const auto& puff : puffs)
+            check(puff.substance==1 && puff.area>0 && std::isfinite(puff.area), "ice optics on every puff");
+    }
+    // Equal total cover and depth. Change only the vertical moments.
+    for (auto& row : g->rows) {
+        row[0]=.4f; row[1]=900; row[2]=1200;
+        row[Grid::Center]=.5f;
+    }
+    g->detail.assign(97*97,{.4f,900,1200,3,.3f,0,0});
+    const Tile tile=Planet::under(up,Weather::cloudLevel);
+    const auto low=weather.clouds(tile);
+    g->detail.assign(97*97,{.4f,900,1200,3,.8f,1,0});
+    const auto raised=weather.clouds(tile);
+    check(!low.empty() && low.size()==raised.size() && !same(low,raised),"vertical moments change cloud geometry");
+}
+
 // Same projected coverage, two very different physical depths.
 static void cloudShapes() {
     const auto field = [](float cover, float depth) {
@@ -264,6 +317,7 @@ static void cloudShapes() {
 
 int main() {
     providerGrid();
+    providerLayers();
     cloudShapes();
     unchanged();
     const auto begin = std::chrono::steady_clock::now();

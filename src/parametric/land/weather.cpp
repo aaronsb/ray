@@ -15,8 +15,11 @@ WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
         for (int x = 0; x <= 1; ++x) {
             const auto& a = rows[(j+y)*128+(i+x)%128];
             const float weight = float((x ? u-i : 1-(u-i))*(y ? v-j : 1-(v-j)));
-            for (size_t k = 0; k < out.size(); ++k)
-                out[k] += weight*a[k]*((k==1 || k==2) ? a[0] : 1.f);
+            for (size_t k = 0; k < out.size(); ++k) {
+                const bool lower = k==1 || k==2 || (k>=Tau && k<=Spread);
+                const bool upper = k>=UpperBase && k<=UpperTau;
+                out[k] += weight*a[k]*(lower ? a[0] : upper ? a[3] : 1.f);
+            }
         }
     // Tangent-plane inset, with a quadratic spacing ramp beyond the
     // central 32 cells. Blend radially, independently of the cube faces.
@@ -33,6 +36,7 @@ WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
             const float t = float(std::min(1., (48-d)/16));
             const float blend = t*t*(3-2*t);
             for (int k=0; k<3; ++k) out[k] *= 1-blend;
+            for (int k=Tau; k<=Spread; ++k) out[k] *= 1-blend;
             const int x0 = std::min(95,int(dx+48)), y0 = std::min(95,int(dy+48));
             const double fx = dx+48-x0, fy = dy+48-y0;
             for (int y=0; y<=1; ++y)
@@ -42,10 +46,16 @@ WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
                     out[0] += w;
                     out[1] += w*c[1];
                     out[2] += w*c[2];
+                    for (int k=Tau; k<=Spread; ++k) out[k] += w*c[3+k-Tau];
                 }
         }
     }
-    if (out[0]>0) for (int k : {1,2}) out[k] /= out[0];
+    if (out[0]>0) {
+        out[1] /= out[0];
+        out[2] /= out[0];
+        for (int k=Tau; k<=Spread; ++k) out[k] /= out[0];
+    }
+    if (out[3]>0) for (int k=UpperBase; k<=UpperTau; ++k) out[k] /= out[3];
     if (out[15]>=.5f) for (int k=10; k<=14; ++k) out[k] /= out[15];
     return out;
 }
@@ -592,7 +602,18 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
         }
     }
     std::vector<float> cover(up.size()), thick(up.size());
-    sky(up, 600, cover.data(), thick.data());
+    const bool layered = look.grid && look.grid->layered;
+    if (layered) {
+        for (size_t k=0; k<up.size(); ++k) {
+            const auto a = look.grid->at(up[k]);
+            cover[k] = a[0];
+            // Target an extinction-weighted height. Freed updrafts retain
+            // taller lobes while broader crowns occupy the same area budget.
+            const float rise = a[WeatherGrid::Free], spread = a[WeatherGrid::Spread];
+            const float mean = a[WeatherGrid::Center] * (1 + .25f*rise) / (1 + spread);
+            thick[k] = a[2]*mean;
+        }
+    } else sky(up, 600, cover.data(), thick.data());
     // Redistribute the projected area within each tile before selecting a
     // model. Never move a cloud into a clear column. Larger banks take the
     // place of many small ones even where the requested cover is near one.
@@ -641,7 +662,8 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
         float like[std::size(kindsOfCloud)], sum = 0;
         // Column depth specifies the upper envelope. Smaller fragments
         // share its base but need not reach the top of the updraft.
-        const float target = look.grid ? std::clamp(thick[k] * (.18f + .64f*s.size*s.size),
+        const float variation = layered ? (.50f + s.size*s.size) : (.18f + .64f*s.size*s.size);
+        const float target = look.grid ? std::clamp(thick[k] * variation,
                                                     25.f, .90f * std::sqrt(float(area))) : thick[k];
         for (size_t m = 0; m < models.size(); ++m) {
             const float scale = std::sqrt(float(area) / models[m].hidden);
@@ -923,11 +945,30 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
 Weather::Weather(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : air(std::make_shared<const Air>(seed, look, planet, fair)) {}
 bool Weather::kinds() const { return air->look.kinds(); }
 std::string Weather::substance(uint8_t which) const { return which == 0 ? "drops" : which == 1 ? "ice" : air->look.of; }
-Weather::Vec Weather::along(const Vec& up) const {
-    const Vec v = air->along(unit(up));
+Weather::Vec Weather::along(const Vec& direction) const {
+    const Vec up = unit(direction);
+    if (const auto& grid = air->look.grid; grid && grid->layered) {
+        const auto a = grid->at(up);
+        const Vec v{a[WeatherGrid::WindX],a[WeatherGrid::WindY],a[WeatherGrid::WindZ]};
+        const Vec tangent = v - up * dot(up, v);
+        if (dot(tangent, tangent) > 1e-12) return unit(tangent);
+        return unit(cross(up, std::abs(up[1]) < .9 ? Vec{0,1,0} : Vec{1,0,0}));
+    }
+    const Vec v = air->along(up);
     return v * (1 / std::sqrt(dot(v, v) + 1e-30));
 }
-void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const { air->columns(up, cell, out, wanted); }
+void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const {
+    if (!air->look.grid) return air->columns(up, cell, out, wanted);
+    const auto& grid = *air->look.grid;
+    for (size_t k = 0; k < up.size(); ++k) {
+        out[k] = {};
+        if (!grid.layered || !(wanted & (1u<<Upper))) continue;
+        const auto a = grid.at(up[k]);
+        const float base = a[WeatherGrid::UpperBase];
+        out[k].layers[Upper] = {Cirrus,a[3],base,base+a[WeatherGrid::UpperDepth],
+                                a[WeatherGrid::UpperTau],grid.substances[1]};
+    }
+}
 Weather::Vec Weather::example(State state) const { return air->back(air->example(state)); }
 
 double Weather::cover(const Vec& place, double cell) const {

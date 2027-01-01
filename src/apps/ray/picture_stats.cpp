@@ -283,6 +283,21 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             {"cloudsActive",bool(weather)},{"anchorLatitudeDeg",conditions->latitude},{"anchorLongitudeDeg",conditions->longitude},
             {"currentEastSouthMps",QJsonArray{current[0],current[1]}},{"fluxEastSouthWm",QJsonArray{flux[0],flux[1]}},
             {"windSeaRmsM",seaRms},{"swellRmsM",swellRms},{"significantHeightM",4*std::hypot(seaRms,swellRms)}};
+        if (conditions->layered) {
+            using Grid = parametric::WeatherGrid;
+            auto grid = out["weatherGrid"].toObject();
+            grid["lowerTau"] = a[Grid::Tau];
+            grid["extinctionCenter"] = a[Grid::Center];
+            grid["freeRise"] = a[Grid::Free];
+            grid["outflowSpread"] = a[Grid::Spread];
+            grid["upperBaseM"] = a[Grid::UpperBase];
+            grid["upperDepthM"] = a[Grid::UpperDepth];
+            grid["upperTau"] = a[Grid::UpperTau];
+            grid["upperActive"] = bool(high);
+            grid["lowerMaterial"] = conditions->substances[0] ? "ice" : "drops";
+            grid["upperMaterial"] = conditions->substances[1] ? "ice" : "drops";
+            out["weatherGrid"] = grid;
+        }
     } else if (shoreline) {
         using Grid = SeaWindSample::Grid;
         const auto& q = shoreline->request;

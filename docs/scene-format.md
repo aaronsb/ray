@@ -437,18 +437,38 @@ This planet has continents and ocean floors from 12 plates, and 71 % of its surf
 
 ### Signed terrain from a provider
 
-A renderer advertising `planet weather-grid-v1` accepts
+A renderer advertising `planet weather-grid-v2` accepts
 `(weather-grid "file" "sha256")` on a planet with air, ground and a
 liquid sea. Omit competing weather, cover and sea wind forms. The
 digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
 for field names, units and validation.
 
-The 128 × 65 grid starts at longitude zero and the south pole and wraps
-eastward. Each row carries cover fraction, base and depth in metres, upper veil, wind, current, wave flux, local and incoming
-wave energy and wet fraction. A 97 × 97 tangent grid around the survey
-anchor refines the first three channels. Ray blends the inset radially,
-weights heights by cloud cover, and resolves the sea spectrum at the
-anchor. Veil is observable separately in telemetry.
+The JSON snapshot has `version: 2` and a `condensates` pair ordered
+lower then upper. Each name selects a suspension (`drops` or `ice`).
+The 128 × 65 global grid starts at longitude zero and the south pole
+and wraps eastward. Each row contains 26 numbers in this order.
+
+| Slots | Quantity |
+| --- | --- |
+| 0–3 | Lower area fraction, base above datum and thickness in metres, upper area fraction |
+| 4–12 | Lower wind and current in m/s, wave flux in W/m, each in body XYZ |
+| 13–15 | Local and incoming wave energy in J/m², wet fraction |
+| 16–19 | Lower optical depth, relative extinction centre, free rise fraction and outflow spread |
+| 20–22 | Upper base above datum and thickness in metres, upper optical depth |
+| 23–25 | Upper wind in body XYZ, m/s |
+
+The 97 × 97 tangent inset around the survey anchor refines slots
+0–2 and 16–19 in that order. Ray converts lower coverage to
+`fraction * (1 − exp(−depth))` at each sample, then filters heights and
+moments by projected coverage and blends the inset radially. The upper
+veil uses wind-aligned streaks and sheets. It can cross clear lower
+columns. Its area and through-cloud depth stay separate until projection.
+Both layers share the renderer's lighting and shadow maps. Sea spectra
+are resolved at the survey anchor.
+
+Archived v1 files have 16 global and three inset channels, with
+effective lower cover already supplied. They only report the veil in
+telemetry. The v1 reader does not synthesize an upper layer.
 
 Cloud cover sets a projected area budget. Seeded variations in size and
 spacing concentrate this area in banks, with smaller fragments between
