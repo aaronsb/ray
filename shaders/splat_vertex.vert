@@ -102,7 +102,13 @@ void main() {
         float footprint = sqrt(dot(u,u)+dot(v,v));
         vec2 gain = vec2((bits>>6)&7u,(bits>>9)&7u)/7.;
         vec2 filterGain = 1.-smoothstep(vec2(.36,.16),vec2(.96,.45),vec2(footprint));
-        pattern = vec4(q.xy,gain*gain*filterGain*smoothstep(.8,2.4,size.y));
+        float resolved = smoothstep(.8,2.4,size.y);
+        vec2 energy = gain*gain;
+        pattern = vec4(q.xy,energy*filterGain*resolved);
+        // Replace only the filtered part of the shape spectrum. Keep
+        // the ordered ranks common to every overlapping crown.
+        vec2 missing = energy*(1.-filterGain);
+        detailWeight = view.y.y*resolved*dot(missing,vec2(.35,.65));
         volumeZ = q.z;
     }
     // Suppress the pattern before the minor axis becomes subpixel.

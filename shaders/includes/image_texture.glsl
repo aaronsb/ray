@@ -197,11 +197,20 @@ vec2 finishAt(Material m, bool floorHit, uint instance, uint face, vec3 p,
     return projectedFinish(m,maps,uv,u,v,n,d,width,color);
 }
 
+// A procedural land finish has no image descriptor. Negative roughness
+// still selects ordinary Lambert shading for all untextured meshes.
+bool hasFinish(vec4 view) { return (imageTextures || hasLand) && view.w >= 0.; }
+
 // Direct dielectric response in Ray's Lambert=1 lighting convention.
 // GGX with correlated Smith visibility and Schlick Fresnel (F0 = .04).
 // The caller supplies the cosine, attenuation and visibility exactly once.
 vec3 directFinish(vec3 albedo, vec3 n, vec3 l, vec4 view) {
-    if (!imageTextures || view.w < 0.) return albedo;
+    if (!hasFinish(view)) return albedo;
+    // Unit view for full coverage. Its length carries partial coverage
+    // through the same deferred lighting record without changing its size.
+    float share = hasLand ? length(view.xyz) : 1.;
+    if (share <= .0001) return albedo;
+    view.xyz /= share;
     float nv = dot(n,view.xyz), nl = dot(n,l);
     if (nv <= 0. || nl <= 0.) return albedo;
     vec3 h = view.xyz+l;
@@ -212,5 +221,5 @@ vec3 directFinish(vec3 albedo, vec3 n, vec3 l, vec4 view) {
     float f = .04+.96*pow(1.-clamp(dot(view.xyz,h),0.,1.),5.);
     float den = (a2-1.)*nh*nh+1.;
     float vis = .5/max(1.e-6,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl));
-    return (1.-f)*albedo + vec3(f*vis*a2/(den*den));
+    return mix(albedo,(1.-f)*albedo + vec3(f*vis*a2/(den*den)),min(1.,share));
 }

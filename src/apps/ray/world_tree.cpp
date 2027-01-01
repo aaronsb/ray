@@ -495,7 +495,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
 void RayRenderer::WorldTree::fillSurface(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const {
     canopy_surface::Grid grid(eye.x(), eye.z());
     const auto& materials = r.m_materials.materials();
-    const auto project = [&](const parametric::Transform& pose, const SplatLevels::Splat* first, size_t count, float gain) {
+    const auto project = [&](const parametric::Transform& pose, const SplatLevels::Splat* first, size_t count, float gain, unsigned profile) {
         float m[12];
         pose.worldFromLocal(m);
         const auto scale2 = pose.scale * pose.scale;
@@ -503,26 +503,35 @@ void RayRenderer::WorldTree::fillSurface(const std::vector<Placed>& standing, co
             const auto& g = first[i];
             if (g.lowCover()) continue;
             canopy_surface::RGB color;
+            float roughness=1;
             if (g.material < materials.size()) {
                 const auto& mat = materials[g.material];
                 color = {mat.r, mat.g, mat.b};
+                roughness = mat.roughness;
             } else if (g.material - 0xffffff00u < colors.size()) color = colors[g.material - 0xffffff00u];
             else continue;
             const auto at = [&](int j) { return m[j]*g.at[0]+m[j+1]*g.at[1]+m[j+2]*g.at[2]+m[j+3]; };
             const auto* s = g.shape;
             const float sigma = std::sqrt(.5f*scale2*(s[0]+s[3]+s[5]));
-            grid.add(at(0), at(8), g.area*gain*scale2, sigma, color);
+            grid.add(at(0), at(8), g.area*gain*scale2, sigma, color, roughness,
+                     profile ? profile : canopy_surface::spectrum(g.spread));
         }
     };
     for (const auto& rec : standing) if (!rec.low) {
         const auto& sketch = sketches[rec.mesh][1];
-        project(rec.at, sketch.data(), sketch.size(), 1);
+        project(rec.at, sketch.data(), sketch.size(), 1, crowns[rec.mesh].spectrum);
     }
     for (const auto& [group, pose] : pages) {
         const auto& level = group->levels.front();
-        project(pose, group->splats.data()+level.first, level.count, group->shadowAreaScale);
+        project(pose, group->splats.data()+level.first, level.count, group->shadowAreaScale, 0);
     }
     grid.pack(reinterpret_cast<uint32_t*>(to));
+    if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) {
+        const auto count = std::count_if(grid.cells.begin(), grid.cells.end(), [](const auto& c) {
+            return c.mass >= .5f/1024 && (c.broad > 0 || c.fine > 0);
+        });
+        printf("land canopy cells with shape spectra %zu\n", size_t(count));
+    }
 }
 
 void RayRenderer::WorldTree::fillReflection(const std::vector<Placed>& standing, const Sketched& pages, QVector3D eye, char* to) const {

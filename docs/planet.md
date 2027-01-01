@@ -81,17 +81,21 @@ the terrain between 0.38 and 0.92 metres per pixel. Shallow views keep
 their silhouettes. When the vertical distance to a stand already puts
 its crowns in the surface band, Ray can keep the coarser survey page.
 
-At each wide shadow update Ray collects the linear colour and leaf area
-of the selected pages and standing trees in a 512 × 512 grid with 32 m
-cells. It uses an additional 2 MiB each for display and staging. The
-material fades out near the map edge. Allocation failure falls back to
-the usual Gaussian path. Low cover sheets stay separate.
+At each wide shadow update Ray gathers leaf area, linear colour, mean
+squared roughness and two shape spectrum gains from the selected pages
+and standing trees. The 512 × 512 grid has 32 m cells. Packed storage
+remains 2 MiB per display or staging copy. The temporary CPU accumulator
+uses 7 MiB. The material fades out near the map edge. Allocation failure
+leaves the Gaussian path intact. Low cover sheets stay separate.
 
-The terrain shader filters two bands of relief, then lights the canopy
-colour with an estimate of sun and sky access at the tops of trees.
-It uses the existing terrain finish. This approximation loses individual
-tree silhouettes overhead and does not preserve separate roughness
-values for wood and foliage. Shadows and the material update together
+The same coarse and fine gains used for the Gaussian crowns adjust the
+contrast of a procedural dielectric finish. Compare `RAY_SHAPE_DETAIL=0`
+to remove the shape signal from both. Four bands at 2, 4, 8 and 32 m
+vary albedo, normals, roughness and occlusion with the pixel footprint.
+Their phase follows the surface. Ordered screen contrast remains a
+separate splat control. Lighting estimates sun and sky access at the tops
+of trees. The result loses individual silhouettes overhead and combines
+wood and foliage roughness. Shadows and the material update together
 asynchronously, so placement changes can take time to appear.
 
 For an experimental comparison, set `RAY_CROWN_DETAIL=1` before launching
@@ -130,10 +134,13 @@ individuals partly and fully handed off in the visible pass.
 `RAY_CROWN_ORDERED=0.09` adds independent fine contrast to crown and
 stand splats. The value from 0 to 1 sets the peak fractional change
 in premultiplied light. The 4×4 Bayer ranks stay at fixed screen pixels.
-The signal fades out from 2.4 to 0.8 pixels of projected minor standard
-deviation. It never changes depth, opacity or shadow tests. High values
-show a grid, especially on large smooth footprints. Both switches default
-to zero and are independent of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
+On profiled crowns only the filtered fraction of each shape band
+contributes, with weights of 35% coarse and 65% fine. Unprofiled
+crowns use the full setting. The signal fades out from 2.4 to 0.8
+pixels of projected minor standard deviation. It never changes depth,
+opacity or shadow tests. High values show a grid, especially on large
+smooth footprints. Ordered contrast defaults to zero and can be set
+independently of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
 
 ### Detail in the first streamed crowns
 
@@ -158,8 +165,12 @@ the contrast and relief together. Seven bands from 96 m to about 218 km
 use the body direction, so the local 4 km texture wrap does not set their
 repeat distance. Only bands resolvable at the current footprint contribute.
 The first visible land surface gains shading detail as the footprint grows
-past 2 m. Sea and nearby detail keep their own material. These bands
-cannot recover coastline shape or regional geology missing from the source.
+past 2 m. These procedural bands affect albedo, normals, roughness and
+occlusion even on bare planets with no image textures. Ray attenuates
+relief on flat ground and reduces variation on bright surfaces. Sea and
+nearby detail keep their own material. Slope and colour are proxies.
+These bands cannot recover coastline shape or regional geology missing
+from the source.
 
 ### Shape detail from providers
 
@@ -180,9 +191,10 @@ malformed or zero hints leave the usual draw path in place.
 
 Ray mixes codes by source area during reduction. The shader
 filters two bands of volume noise with the footprint and uses a phase
-from the local splat centre. It only adjusts light on merged instances
-and profiled survey splats. Low cover sheets, clouds, silhouettes,
-shadow coverage and resolved mesh faces keep their existing paths.
+from the local splat centre. It adjusts light on merged instances and
+profiled survey splats. The optional canopy surface also uses the gains
+for material variation. Clouds, shadow coverage and resolved mesh faces
+keep their existing paths.
 For profiled ordinary splats the facing spread shares its storage with
 the two codes and loses a few bits of precision. No extra draw records
 are allocated. Set `RAY_LOG_LAND=1` to list accepted mesh codes.

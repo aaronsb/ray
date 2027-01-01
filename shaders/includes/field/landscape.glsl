@@ -857,19 +857,43 @@ float canopyTransfer(vec3 p) {
     return support*smoothstep(.18,.67,incidence)*smoothstep(.38,.92,away*cam.prevCamPos.w/float(pc.height));
 }
 
-vec4 canopySample(vec3 p) {
+vec4 canopySample(vec3 p, out vec3 finish) {
     vec2 uv = p.xz/32.-floor(shadeMiddle.xy/32.)+float(surfaceSide/2)-.5;
     ivec2 cell = ivec2(floor(uv));
     vec2 f = fract(uv);
     vec4 a = vec4(0.);
+    finish = vec3(0.);
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k&1,k>>1), q = clamp(cell+o,ivec2(0),ivec2(surfaceSide-1));
         uvec2 c = shade[shade.length()-surfaceCells+q.y*surfaceSide+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        vec3 rgb = unpackUnorm4x8(c.x).rgb;
-        a += vec4(rgb*rgb,1.)*(float(c.y)/1024.*w.x*w.y);
+        vec4 rgb = unpackUnorm4x8(c.x);
+        float weight = float(c.y&0x1ffffu)/1024.*w.x*w.y;
+        a += vec4(rgb.rgb*rgb.rgb,1.)*weight;
+        finish += vec3(rgb.a*rgb.a,vec2((c.y>>17)&127u,c.y>>24)/127.)*weight;
     }
+    finish /= max(.0001,a.w);
     return vec4(a.rgb/max(.0001,a.w),a.w);
+}
+vec4 canopySample(vec3 p) {
+    vec3 unused;
+    return canopySample(p,unused);
+}
+
+// Alternate orientations to break up lattice lines. Near octaves need
+// sub-metre precision, so use the tile-local position plus its wrapped
+// origin. The integer matrix has orthogonal columns of length three
+// and maps every 4096 m wrap to a whole number of periods. Long bands
+// use the unwrapped planet direction and have no local tile repeat.
+vec4 surfaceBand(vec3 point, float span, uint seed, float gain, bool local) {
+    if (gain <= 0.) return vec4(0.);
+    const mat3 axes = mat3(2.,2.,-1., 2.,-1.,2., 1.,-2.,-2.);
+    bool rotate = (seed&1u)!=0u;
+    vec3 q = rotate ? axes*point : point;
+    float pitch = rotate ? 4.*span : span;
+    vec4 band = local ? worldNoise(q,pitch,seed) : worldNoise(q/pitch,1.,seed);
+    if (rotate) band.xyz = band.xyz*axes/3.;
+    return gain*(band-vec4(0.,0.,0.,.5));
 }
 
 // The color of a piece of land. Corners carry the mean color around them and
@@ -877,7 +901,7 @@ vec4 canopySample(vec3 p) {
 // natural, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
 vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n,
-                 Material m, vec3 d, float width, inout vec2 finish) {
+                 Material m, vec3 d, float width, inout vec2 finish, inout float finishShare) {
     MeshTriangle tri = meshTris[face];
     MeshInstance inst = meshInstances[instance];
     vec2 far = cornerWeights(instance,face,p);
@@ -1091,43 +1115,56 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
             color = mix(color,leaf*(abs(d.y) < .02 ? 1.3 : 1.),near*inside);
         }
     }
+    // A distant terrain finish can exist with no vegetation. Suppress
+    // relief on flats and leave the measured mean and the ocean intact.
+    float land = mixOrigin.w*smoothstep(2.,7.,pixel);
     float transfer = first ? canopyTransfer(p) : 0.;
-    if (transfer > 0.) {
-        vec4 leaf = canopySample(p);
-        if (leaf.w > 0.) {
-            // Filter the relief and albedo together. The two bands use
-            // planet axes and integer periods of the wrapped world frame.
-            vec4 relief = vec4(0.);
-            for (int k=0; k<2; ++k) {
-                float size_ = k == 0 ? 8. : 32.;
-                float gain = (k == 0 ? 1. : .46)*(1.-smoothstep(.25,.95,pixel/size_));
-                if (gain > 0.) relief += gain*(worldNoise(at,size_,417u+uint(k))-vec4(0.,0.,0.,.5));
-            }
-            float mask = transfer*(1.-exp(-.65*leaf.w));
-            vec3 slope = relief.xyz*turn;
-            n = normalize(n-.52*mask*(slope-dot(slope,n)*n));
-            color = mix(color,leaf.rgb*(.82+.83*relief.w),mask);
-        }
-    }
-    // At altitude sample the body direction, not the local 4096 m
-    // texture frame. The existing land colours still set the mean.
-    // Narrow the active bands using the surface footprint, including
-    // foreshortening. The normal and reflectance lose detail together.
-    if (first && mixOrigin.w > 0. && pixel > 2.) {
+    if (first && (land > 0. || transfer > 0.)) {
         vec3 body = (turn*up)*airRadius;
-        vec4 bands = vec4(0.);
-        float span = 96.;
-        for (int k=0; k<7; ++k) {
-            float ratio = pixel/span;
-            float weight = smoothstep(.018,.065,ratio)*(1.-smoothstep(.18,.65,ratio));
-            if (weight > 0.)
-                bands += weight*(worldNoise(body/span,1.,701u+uint(k))-vec4(0.,0.,0.,.5));
-            span *= 3.625;
+        if (land > 0.) {
+            vec4 bands = vec4(0.);
+            float span = 96.;
+            for (int k=0; k<7; ++k) {
+                float ratio = pixel/span;
+                float weight = smoothstep(.018,.065,ratio)*(1.-smoothstep(.18,.65,ratio));
+                bands += surfaceBand(body,span,701u+uint(k),weight,false);
+                span *= 3.625;
+            }
+            float broken = smoothstep(.0001,.012,1.-level);
+            float gain = land*(1.-.8*smoothstep(.4,.8,gray));
+            vec3 slope = bands.xyz*turn;
+            n = normalize(n-.21*gain*broken*(slope-dot(slope,n)*n));
+            color *= 1.+gain*(.48+.52*broken)*bands.w*vec3(.52,.36,.23);
+            finish = vec2(clamp(.86+.07*broken-.1*bands.w,.68,1.),1.-.15*gain*broken*max(0.,-bands.w));
+            finishShare = gain;
         }
-        float gain = mixOrigin.w*smoothstep(2.,7.,pixel)*(1.-.8*smoothstep(.4,.8,color.g));
-        vec3 slope = bands.xyz*turn;
-        n = normalize(n-.10*gain*(slope-dot(slope,n)*n));
-        color *= 1.+gain*bands.w*vec3(.52,.36,.23);
+        if (transfer > 0.) {
+            vec3 response;
+            vec4 leaf = canopySample(p,response);
+            float mask = transfer*(1.-exp(-.65*leaf.w));
+            if (mask > 0.) {
+                // Spectrum gains from the very same Gaussian hierarchy.
+                // Fixed wavelengths never swim as the mixture changes.
+                vec4 relief = vec4(0.);
+                for (int k=0; k<4; ++k) {
+                    float span = k==3 ? 32. : exp2(float(k+1));
+                    float energy = k==0 ? .28+.75*response.z : k==1 ? .48+.70*response.y :
+                                   k==2 ? .55+.29*response.y : .36;
+                    float shown = 1.-smoothstep(.24,.90,pixel/span);
+                    relief += surfaceBand(at,span,415u+uint(k),energy*shown,true);
+                }
+                vec3 slope = relief.xyz*turn;
+                n = normalize(n-.36*mask*(slope-dot(slope,n)*n));
+                color = mix(color,leaf.rgb*clamp(.96+.81*relief.w,.25,1.67),mask);
+                // Keep the diffuse part when coverage is partial. The
+                // environment already accounts for stand self-shadowing.
+                float rough = clamp(sqrt(response.x)+.08*response.z-.12*relief.w,.58,1.);
+                float ao = 1.-.24*clamp(-relief.w,0.,1.);
+                finishShare = mix(finishShare,1.,mask);
+                finish.x = mix(finish.x,rough,mask/finishShare);
+                finish.y = mix(finish.y,ao,mask);
+            }
+        }
     }
     float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
     vec3 ground = color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
