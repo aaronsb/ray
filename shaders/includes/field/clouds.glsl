@@ -56,7 +56,7 @@ float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
 float cloudsBetween(vec3 p) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
-    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+airRadius*cloudSun.y,highestCloud,airRadius);
 }
 
 // The fourth number of a cell holds the sheets above the heaps, see cloud_cell.glsl.
@@ -285,7 +285,7 @@ vec3 cloudLightAt(vec3 p, vec3 dir, float thick, float level, float own, uint ro
 #else
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
 #endif
-    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     // At grazing incidence the map collapses kilometers of a sheet
     // into the same cell. Its depth along the sun cannot describe the
     // thickness above the visible surface. Use the sheet's own depth

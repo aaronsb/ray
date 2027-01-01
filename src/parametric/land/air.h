@@ -54,13 +54,13 @@ inline std::array<double, 2> on(int face, const Vec& up) {
     return {std::atan(a.sx * up[a.x] / n) * (4 / M_PI), std::atan(a.sz * up[a.z] / n) * (4 / M_PI)};
 }
 // How a place on the ball moves for one step across a face, in meters.
-inline std::array<Vec, 2> edges(int face, double x, double z) {
+inline std::array<Vec, 2> edges(int face, double x, double z, double radius = Planet::radius) {
     const Face& a = faces[face];
     const double p = std::tan(x * (M_PI / 4)), q = std::tan(z * (M_PI / 4)), r = std::sqrt(1 + p * p + q * q);
     const Vec up = towards(face, x, z);
     std::array<Vec, 2> out{};
     out[0][a.x] = a.sx * (1 + p * p) * (M_PI / 4), out[1][a.z] = a.sz * (1 + q * q) * (M_PI / 4);
-    for (Vec& e : out) e = (e - up * dot(e, up)) * (Planet::radius / r);
+    for (Vec& e : out) e = (e - up * dot(e, up)) * (radius / r);
     return out;
 }
 

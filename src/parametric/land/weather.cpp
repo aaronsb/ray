@@ -592,7 +592,7 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
     for (const Tile& t : tiles) {
         Random random{tupleHash({seed, t.face, t.x, t.z, 53})};
         const double n = double(t.count()) / 2, x = (double(t.x) + .5) / n - 1, z = (double(t.z) + .5) / n - 1;
-        const auto [e, f] = edges(t.face, x, z);
+        const auto [e, f] = edges(t.face, x, z, planet.referenceRadius());
         const double area = std::sqrt(dot(cross(e, f), cross(e, f))) / (n * n) / mostClouds;
         winds.push_back(wind(t.face, towards(t.face, x, z)));
         for (int k = 0; k < mostClouds; ++k) {
@@ -705,17 +705,17 @@ struct Ridge {
 std::vector<Weather::Cloud> Weather::clouds(const Tile& tile) const {
     std::vector<Cloud> out;
     if (tile.level != cloudLevel) return out;
-    const Vec origin = tile.origin();
+    const Vec origin = tile.origin(air->planet.referenceRadius());
     // A whole tile of heights costs as much as a hundred single ones.
     const auto ground = air->planet.surface(tile);
     const auto height = [&](double x, double z) { return ground.heightAt(std::clamp(x - tile.west(), 0., tile.size()), std::clamp(z - tile.north(), 0., tile.size())); };
     for (const auto& p : air->placed({tile})) {
-        const double reach = .6 * cloudModels()[p.model].wide * p.scale;
+        const double reach = .6 * cloudModels()[p.model].wide * p.scale / air->planet.metresPerNominal();
         Ridge ridge;
         for (int k = 0; k < 9; ++k) ridge.add(height(p.x * Planet::side / 2 + (k % 3 - 1) * reach, p.z * Planet::side / 2 + (k / 3 - 1) * reach));
         const double base = std::max(air->base(p.up), ridge.top());
         const float scale = air->look.grid ? std::min(p.scale, float((highest - base) / cloudModels()[p.model].tall)) : p.scale;
-        if (scale > 0) out.push_back({p.model, small3(p.up * (Planet::radius + base) - origin), small3(p.up), scale, p.turn});
+        if (scale > 0) out.push_back({p.model, small3(p.up * (air->planet.referenceRadius() + base) - origin), small3(p.up), scale, p.turn});
     }
     return out;
 }
@@ -806,7 +806,7 @@ void Weather::Air::paint(const Tile& tile, std::vector<float>& cover, std::vecto
     const double west = (double(tile.x * Planet::cells - rim) * per - cells), north = (double(tile.z * Planet::cells - rim) * per - cells);
     for (const auto& p : placed(tiles)) {
         const auto [x, z] = p.face == tile.face ? std::array{p.x, p.z} : on(tile.face, p.up);
-        const auto [e, f] = edges(tile.face, x, z);
+        const auto [e, f] = edges(tile.face, x, z, planet.referenceRadius());
         const auto axes = Planet::axes(p.face, {p.model, {}, small3(p.up), p.scale, p.turn});
         const auto& bank = look.grid ? grown<true>() : grown();
         const auto& foot = bank.footprints[p.model];
@@ -901,7 +901,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
             for (int k = 0; k < 9; ++k) ridge.add(ground[(j + k / 3 - 1) * wider + i + k % 3 - 1]);
             base[j * wider + i] = std::max(base[j * wider + i], ridge.top());
         }
-    const Vec origin = tile.origin();
+    const Vec origin = tile.origin(air->planet.referenceRadius());
     for (int j = 0; j < cells; ++j)
         for (int i = 0; i < cells; ++i) {
             const size_t k = size_t(j + rim) * broad + i + rim;
@@ -918,7 +918,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
             const double toX = std::clamp(.35 * double(cover[k + 1] - cover[k - 1]), -.25, .25) * loose, toZ = std::clamp(.35 * double(cover[k + broad] - cover[k - broad]), -.25, .25) * loose;
             const double off = i + .5 + sideX + toX, down = j + .5 + sideZ + toZ;
             const auto [x, z] = middle(off, down);
-            auto [e, f] = edges(tile.face, x, z);
+            auto [e, f] = edges(tile.face, x, z, air->planet.referenceRadius());
             e = e * (1 / half), f = f * (1 / half);
             const Vec up = towards(tile.face, x, z), n = cross(e, f);
             const double amount = (1 - closed) * room * deepOf(c / room) + closed * depth[k];
@@ -930,7 +930,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
             if (tall <= 0) continue;
             const double s = wide * wide * std::exp(own.normal(.12) * loose);
             Puff p{{}, {}, float(amount * std::sqrt(dot(n, n)))};
-            const Small at = small3(up * (Planet::radius + low + tall / 2) - origin);
+            const Small at = small3(up * (air->planet.referenceRadius() + low + tall / 2) - origin);
             for (int q = 0, c = 0; c < 3; ++c) {
                 p.at[c] = at[c];
                 for (int d = c; d < 3; ++d) p.shape[q++] = float(s * (e[c] * e[d] + f[c] * f[d]) + .29 * .29 * tall * tall * up[c] * up[d]);
@@ -977,7 +977,7 @@ double Weather::cover(const Vec& place, double cell) const {
     const int n = int(rules::clip(std::ceil(cell / 10000), 1, 16));
     std::vector<Vec> places;
     for (int k = 0; k < n * n; ++k)
-        places.push_back(unit(up + (e * ((k % n + .5) / n - .5) + f * ((k / n + .5) / n - .5)) * (cell / Planet::radius)));
+        places.push_back(unit(up + (e * ((k % n + .5) / n - .5) + f * ((k / n + .5) / n - .5)) * (cell / air->planet.referenceRadius())));
     std::vector<float> all(places.size());
     air->sky(places, cell / n, all.data(), nullptr);
     double sum = 0;

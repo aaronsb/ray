@@ -19,6 +19,8 @@ int main() {
     const auto check = [&](bool ok, const char* what) {
         if (!ok) printf("FAILED: %s\n", what), ++bad;
     };
+    check(cloudsBetween(33000, -350000, 20500, 3902524) == 1 &&
+          cloudsBetween(33000, -350000, 20500, float(R)) == 0, "sunlight dips lower around a smaller planet");
     // At sunrise even a point hundreds of km along the ground can
     // project near the middle of the local shadow map.
     for (float height : {12000.f, 42000.f, 285000.f}) {
@@ -46,9 +48,9 @@ int main() {
             const double q[3] = {p[0] + gone * sun[0], p[1] + gone * sun[1] + R, p[2] + gone * sun[2]}, h = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) - R;
             least = std::min(least, h), layer |= h < highest;
         }
-        const bool cloud = cloudsBetween(float(height), float(toward), float(highest)) > 0, planet = land_math::behindPlanet(QVector3D(float(p[0]), float(p[1]), float(p[2])), QVector3D(float(sun[0]), float(sun[1]), float(sun[2])));
+        const bool cloud = cloudsBetween(float(height), float(toward), float(highest), float(R)) > 0, planet = land_math::behindPlanet(QVector3D(float(p[0]), float(p[1]), float(p[2])), QVector3D(float(sun[0]), float(sun[1]), float(sun[2])));
         // Within a few meters of the edge the steps and the floats may differ.
-        const double low = lowestInLight(float(height), float(toward));
+        const double low = lowestInLight(float(height), float(toward), float(R));
         lowest = std::max(lowest, std::abs(low - least) - (least < 0 ? 1e9 : 0)); // the walk goes on under the ground
         wrong += (cloud != layer && std::abs(least - highest) > 50) + (planet != (least < 0) && std::abs(least) > 50);
         ++clouds[cloud], ++planets[planet];
@@ -72,16 +74,16 @@ int main() {
     check(land_math::behindPlanet(on(-1.68e6, 2000), level), "a cloud behind the planet is not");
     // Clouds past the line between day and night still catch light from beside the planet.
     check(!land_math::behindPlanet(on(-1.2e5, 2000), level) && land_math::behindPlanet(on(-2e5, 2000), level), "a cloud 2 km up keeps the sun for 160 km past the line of night");
-    for (const double height : {20500., 21410., 33000., 70000.}) check(cloudsBetween(float(height), 1.8e6f, float(highest)) == 0, "no cloud shades the air over all clouds toward the sun");
-    check(cloudsBetween(33000, -9e5f, float(highest)) == 1, "light that dips through the layer of clouds on its way may be shaded");
-    check(cloudsBetween(33000, -3e5f, float(highest)) == 0, "light that passes over the layer is not");
+    for (const double height : {20500., 21410., 33000., 70000.}) check(cloudsBetween(float(height), 1.8e6f, float(highest), float(R)) == 0, "no cloud shades the air over all clouds toward the sun");
+    check(cloudsBetween(33000, -9e5f, float(highest), float(R)) == 1, "light that dips through the layer of clouds on its way may be shaded");
+    check(cloudsBetween(33000, -3e5f, float(highest), float(R)) == 0, "light that passes over the layer is not");
     // Up through the ceiling, and past the place where the light turns level, the
     // shade ends without a step.
     double step = 0;
     for (const double toward : {1.8e6, 0., -2e5, -6e5})
-        for (double h = 15000; h < 60000; h += 20) step = std::max(step, std::abs(double(cloudsBetween(float(h + 20), float(toward), float(highest))) - cloudsBetween(float(h), float(toward), float(highest))));
+        for (double h = 15000; h < 60000; h += 20) step = std::max(step, std::abs(double(cloudsBetween(float(h + 20), float(toward), float(highest), float(R))) - cloudsBetween(float(h), float(toward), float(highest), float(R))));
     for (const double h : {10000., 19000., 25000., 40000.})
-        for (double toward = -9e5; toward < 3e5; toward += 500) step = std::max(step, std::abs(double(cloudsBetween(float(h), float(toward + 500), float(highest))) - cloudsBetween(float(h), float(toward), float(highest))));
-    check(step < .05 && cloudsBetween(18100, 0, float(highest)) == 1, "the shade of clouds fades out over all clouds");
+        for (double toward = -9e5; toward < 3e5; toward += 500) step = std::max(step, std::abs(double(cloudsBetween(float(h), float(toward + 500), float(highest), float(R))) - cloudsBetween(float(h), float(toward), float(highest), float(R))));
+    check(step < .05 && cloudsBetween(18100, 0, float(highest), float(R)) == 1, "the shade of clouds fades out over all clouds");
     return bad != 0;
 }

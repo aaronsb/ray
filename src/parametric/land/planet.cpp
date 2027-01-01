@@ -1249,7 +1249,7 @@ Planet planetOf(const PlanetSpec& spec) {
     std::shared_ptr<const Landforms> forms;
     if (spec.radiusM && (*spec.radiusM < 100000 || *spec.radiusM > 20000000 ||
                          !spec.scalableSurface()))
-        throw std::invalid_argument("radius needs a bare height-map or continuous liquid or frozen sea and 100000 to 20000000 metres");
+        throw std::invalid_argument("radius needs a bare layered survey, height-map or continuous liquid or frozen sea and 100000 to 20000000 metres");
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
     if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
@@ -1270,7 +1270,7 @@ Planet planetOf(const PlanetSpec& spec) {
         out.mapSpec = spec.heightMap;
     }
     if (spec.heights) out.revision = spec.heightRevision;
-    if (spec.heightMap || out.fullSea()) {
+    if (spec.heightMap || (spec.heights && spec.radiusM) || out.fullSea()) {
         // Use the datum at zero longitude and latitude as the authored frame.
         out.datum = spec.radiusM.value_or(int(Planet::radius));
         out.began = Vec{0, 0, out.datum};

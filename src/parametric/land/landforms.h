@@ -148,6 +148,7 @@ struct PlanetSpec {
     // geometry is independent of the nominal terrain calibration.
     bool scalableSurface() const {
         if (!bare || !lakes.empty()) return false;
+        if (heights) return weatherGrid && weatherGrid->layered && sea > 0 && sea < 1 && !ice && !gas && !seaWind && !thermal && !solidFacets;
         if (heightMap) return sea == 0 && !ice && !gas && !seaWind;
         if (sea != 1 || thermal || (gas && !(radiusM && *radiusM >= 50 * gas->height))) return false;
         // A frozen surface may use solid facets, but has no wind-driven liquid.
@@ -156,7 +157,7 @@ struct PlanetSpec {
     std::string name() const {
         if (canonicalFrame) return "canonical";
         std::string out = std::to_string(seed);
-        if (heights) return out + "-height-" + heightRevision;
+        if (heights) return out + "-height-" + heightRevision + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         if (heightMap) return out + "-map-" + heightMap->id + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         const auto number = [](double v) { // the same in every language of the system
             char text[512];

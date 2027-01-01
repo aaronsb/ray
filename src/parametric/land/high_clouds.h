@@ -18,6 +18,7 @@ class HighClouds {
         std::function<Vec(const Vec& up)> wind; // of length 1, along the ground
         std::function<std::vector<Weather::Thunderstorm>(const Tile& tile)> storms = {}; // that stand in a tile, if there are any
         int64_t seed = 1;
+        double radius = Planet::radius;
     };
     // Heaps roll, and stand below the sheets in the light of the sun. The
     // substance is that of the layer.

@@ -162,7 +162,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
             if (layers || weather->kinds()) {
                 parametric::HighClouds::Source source{
                     [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
-                    [this](const Vec& up) { return weather->along(up); }, {}, seed};
+                    [this](const Vec& up) { return weather->along(up); }, {}, seed, planet->referenceRadius()};
                 // A provider grid already includes the convective columns.
                 if (!layers) source.storms = [this](const Tile& t) { return weather->storms(t); };
                 high.emplace(std::move(source));
@@ -474,20 +474,20 @@ void RayRenderer::LiveLand::weigh(Node& n) const {
 
 void RayRenderer::LiveLand::makeSky(Node& n) const {
     const auto& t = n.tile;
-    n.origin = t.origin();
+    n.origin = t.origin(planet->referenceRadius());
     const Vec up = unit(n.origin), x = unit(cross(std::abs(up[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0}, up));
     n.axis[0] = narrow(x), n.axis[1] = narrow(up), n.axis[2] = narrow(cross(x, up));
     n.lo = QVector3D(1e30f, 1e30f, 1e30f), n.hi = -n.lo;
     // A box around the middles of 8 x 8 parts, and what is around those.
     for (int k = 0; k < 64; ++k) {
-        const Vec p = Tile{t.face, t.level - 3, 8 * t.x + k % 8, 8 * t.z + k / 8}.origin();
+        const Vec p = Tile{t.face, t.level - 3, 8 * t.x + k % 8, 8 * t.z + k / 8}.origin(planet->referenceRadius());
         const auto d = narrow(Vec{p[0] - n.origin[0], p[1] - n.origin[1], p[2] - n.origin[2]});
         for (int a = 0; a < 3; ++a) {
             const float along = QVector3D::dotProduct(d, n.axis[a]);
             n.lo[a] = std::min(n.lo[a], along), n.hi[a] = std::max(n.hi[a], along);
         }
     }
-    const float edge = float(t.size() / 13) + 2000;
+    const float edge = float(t.size() * planet->metresPerNominal() / 13) + 2000;
     n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, n.kind == High ? float(Weather::highest) : 9000, edge);
     if (n.kind == High) {
         std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
@@ -2183,7 +2183,7 @@ std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Fr
 // Every so many of the clouds, as Gaussians on a map across the light. reach is
 // half its width.
 std::vector<cloud_map::Drop> RayRenderer::LiveLand::dropsOf(const std::vector<Cast>& clouds, size_t first, size_t step, const cloud_map::Light& light, const cloud_map::Grid& grid, float reach) {
-    const auto& [sun, u, v] = light;
+    const auto& [sun, u, v, radius] = light;
     std::vector<cloud_map::Drop> out;
     for (size_t c = first; c < clouds.size(); c += step) {
         const auto& cloud = clouds[c];
@@ -2209,7 +2209,7 @@ std::vector<cloud_map::Drop> RayRenderer::LiveLand::dropsOf(const std::vector<Ca
             // A cloud in the shadow of the planet gets no direct light and
             // keeps none from others. In a cell with clouds on the near side
             // it would stretch their spread over thousands of kilometers.
-            if (behindPlanet(placeIn(m, at), sun)) continue;
+            if (behindPlanet(placeIn(m, at), sun, radius)) continue;
             const bool sheet = (g.material & ~15u) == suspended;
             // Cells of a sheet lie side by side, so the wider way counts,
             // or their grid would show.
@@ -2224,14 +2224,14 @@ std::vector<cloud_map::Drop> RayRenderer::LiveLand::dropsOf(const std::vector<Ca
 // What lies in the light of the sun, in a map seen from the sun: how much
 // cloud each ray crosses, and the mean and spread of its place along it.
 void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to) {
-    const cloud_map::Light light(sun);
+    const cloud_map::Light light(sun, planet->referenceRadius());
     constexpr int side = cloudSide;
     // The light that reaches the ground in view comes past these places.
     const auto middle = around - QVector3D(0, around.y(), 0) + sun * (1500 / std::max(.2f, sun.y()));
     const cloud_map::Grid grid{QVector3D::dotProduct(middle, light.u) - reach, QVector3D::dotProduct(middle, light.v) - reach, 2 * reach / side};
     // Keep the detailed cells unchanged. A second, coarse grid reaches
     // beyond the horizon of the ground, where long shadows show in haze.
-    const float far = cloud_map::farReach(around.y(), reach);
+    const float far = cloud_map::farReach(around.y(), reach, light.radius);
     const cloud_map::Grid distant{grid.u + reach - far, grid.v + reach - far, 2 * far / WorldTree::farSide};
     auto outer = std::async(std::launch::async, [&] {
         fillPatch(clouds, sun, distant, to + cloudBytes - WorldTree::farBytes, WorldTree::farSide);
@@ -2403,7 +2403,7 @@ cloud_map::Grid RayRenderer::LiveLand::nearGrid(const Frame& in, QVector3D aroun
     if (!nearCell) return {};
     const Vec off{nearAnchor[0] - eyeSky[0], nearAnchor[1] - eyeSky[1], nearAnchor[2] - eyeSky[2]};
     if (dot(off, off) > 20000. * 20000) nearAnchor = eyeSky;
-    const cloud_map::Light light(sun);
+    const cloud_map::Light light(sun, planet->referenceRadius());
     // The ground below the eye, not the eye, since the light comes in aslant.
     const auto ground = around - QVector3D(0, over, 0), anchor = in.toScene(nearAnchor);
     return {cloud_map::cornerOn(QVector3D::dotProduct(ground, light.u), QVector3D::dotProduct(anchor, light.u), nearCell, WorldTree::nearSide),
@@ -2414,7 +2414,7 @@ void RayRenderer::LiveLand::fillPatch(const std::vector<Cast>& clouds, QVector3D
     const float head[4]{grid.u, grid.v, grid.cell, 0};
     memcpy(to, head, 16);
     if (!grid.cell) return;
-    const cloud_map::Light light(sun);
+    const cloud_map::Light light(sun, planet->referenceRadius());
     std::vector<cloud_map::Cell> heaps(size_t(side) * side), sheets;
     auto drops = dropsOf(clouds, 0, 1, light, grid, .5f * side * grid.cell);
     // Far from the eye, keep the distance along the sun ray for ice

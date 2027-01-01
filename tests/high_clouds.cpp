@@ -114,6 +114,24 @@ int main() {
             printf("Provider ice level %d hides %.4f, expected %.4f\n", level, projected, target);
             check(std::abs(projected - target) < (level <= 8 ? .07 : .03), "provider veil matches projected coverage");
         }
+        // Keep layer altitude in metres. The same angular cell on a
+        // smaller planet covers proportionately less physical area.
+        const double radius = 3902524.;
+        const HighClouds small({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); },
+                                [&](const Vec& up) { return sky.along(up); }, {}, 23, radius});
+        const auto tile = Planet::under(place, 9);
+        const auto origin = tile.origin(radius);
+        const auto scaled = small.tile(tile);
+        double area = 0, normal = 0;
+        for (const auto& p : ice.tile(tile)) normal += p.area;
+        for (const auto& p : scaled) {
+            const Vec at{origin[0] + p.at[0], origin[1] + p.at[1], origin[2] + p.at[2]};
+            const double height = std::sqrt(dot(at, at)) - radius;
+            check(std::abs(height - 9600) < 1200, "ice stays above the local datum");
+            area += p.area;
+        }
+        check(normal > 0 && std::abs(area / normal - std::pow(radius / Planet::radius, 2)) < .001,
+              "sheet area scales with the local ground footprint");
         const HighClouds none({layers(W::Cirrus, 0, 1), wind, {}, 3});
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }

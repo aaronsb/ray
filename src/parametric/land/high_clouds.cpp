@@ -49,7 +49,7 @@ Vec aside(const Vec& up, const Vec& way, double far) { return unit(up + way * (f
 // The low, dark and uneven cloud on which a family stands, from one storm to
 // the next.
 void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room, std::vector<Puff>& out) const {
-    const Vec origin = t.origin(), way = s.next - s.up, up = s.up;
+    const Vec origin = t.origin(source.radius), way = s.next - s.up, up = s.up;
     const double length = std::sqrt(dot(way, way)) * Planet::radius;
     const Vec along = length > 1 ? unit(way - up * dot(way, up)) : source.wind(up), across = cross(up, along);
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 64})};
@@ -82,7 +82,7 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room
             const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
             const Vec e = source.wind(at);
             const double askew = random.uniform(-25, 25), turn = askew + (random.uniform() < .5 ? 180 : 0);
-            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, turn, std::min(size, 2.2), most, t.level <= finest, s.substance);
+            stamp(out, m, at * (source.radius + s.base) - origin, at, e, turn, std::min(size, 2.2), most, t.level <= finest, s.substance);
         }
 }
 
@@ -154,7 +154,7 @@ constexpr double lean = .22; // downwind, for each meter up
 
 void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, size_t room, std::vector<Puff>& out) const {
     using namespace compose;
-    const Vec wind = source.wind(s.up), foot = s.up * (Planet::radius + s.base) - t.origin();
+    const Vec wind = source.wind(s.up), foot = s.up * (source.radius + s.base) - t.origin(source.radius);
     const double tall = s.top - s.base;
     // From the lengths of the storm to the tile.
     const Map world{s.axis * tall, s.up * tall, s.ahead * tall};
@@ -301,12 +301,12 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, size_t roo
 std::vector<Puff> HighClouds::tile(const Tile& t) const {
     std::vector<Puff> out;
     if (t.level < closest) return out;
-    const Vec origin = t.origin();
+    const Vec origin = t.origin(source.radius);
     if (t.level == closest) {
         // The sheets are those of the tile around it, so only storms change when
         // the camera comes close.
         const Tile around{t.face, finest, t.x >> 1, t.z >> 1};
-        const Vec from = around.origin(), shift = from - origin;
+        const Vec from = around.origin(source.radius), shift = from - origin;
         for (Puff p : sheets(around)) {
             // Fibers trail out of the tile around. Those belong to the child at
             // that side, or nobody would draw them.
@@ -329,7 +329,7 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
                 raise(t, s, room > used ? room - used : 0, out);
                 continue;
             }
-            const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (Planet::radius + s.base) - origin;
+            const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (source.radius + s.base) - origin;
             const double tall = s.top - s.base, spread = rules::step(.30, .85, s.age) * s.anvil;
             put(out, foot + s.up * (.35 * tall), {s.axis, cross(s.up, s.axis), s.up}, float(.75 * tall), float(.35 * tall), float(.25 * tall), 4, s.substance);
             if (spread > .05) put(out, foot + wind * (3 * tall) + s.up * (.95 * tall), {wind, across, s.up}, float(2.6 * tall * spread + 4000), float(1.1 * tall), float(.03 * tall), float(1.6 * spread), s.substance == 0 ? uint8_t(1) : s.substance);
@@ -341,13 +341,14 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
 // All but the storms.
 std::vector<Puff> HighClouds::sheets(const Tile& t) const {
     std::vector<Puff> out;
-    const Vec origin = t.origin();
+    const Vec origin = t.origin(source.radius);
     const double half = double(t.count()) * Planet::cells / 2; // cells of the tile for one step across the face
     const auto up = [&](double i, double j) { return towards(t.face, (double(t.x) * Planet::cells + i) / half - 1, (double(t.z) * Planet::cells + j) / half - 1); };
     // The noise of high layers ends at some kilometers, so the two finest levels
     // have cells of 500 m and of 1 km, twice as wide as those of other tiles.
     const int step = t.level <= finest + 1 ? 2 : 1, n = Planet::cells / step;
-    const double cell = t.cell() * step;
+    const double metres = source.radius / Planet::radius;
+    const double cell = t.cell() * step * metres;
 
     // A wide cell is the mean of several places, or a front would fall between.
     const int each = std::clamp(int(std::ceil(cell / 20e3)), 1, 8);
@@ -361,7 +362,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i) {
             const Vec u = up((i + .5) * step, (j + .5) * step);
-            auto [e, f] = edges(t.face, (double(t.x) * Planet::cells + (i + .5) * step) / half - 1, (double(t.z) * Planet::cells + (j + .5) * step) / half - 1);
+            auto [e, f] = edges(t.face, (double(t.x) * Planet::cells + (i + .5) * step) / half - 1, (double(t.z) * Planet::cells + (j + .5) * step) / half - 1, source.radius);
             const float wide = float(std::sqrt(std::sqrt(dot(e, e) * dot(f, f))) * step / half);
             e = unit(e), f = unit(f - e * dot(e, f));
             for (int s = 0; s < Weather::sheets; ++s) {
@@ -383,7 +384,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
                 const double turn = own.uniform(0, M_PI);
                 const Vec x = e * std::cos(turn) + f * std::sin(turn), z = f * std::cos(turn) - e * std::sin(turn);
                 const double onF = own.uniform(-.22, .22) * wide, onE = own.uniform(-.22, .22) * wide, high = .10 * (top - base) * own.normal(1);
-                const Vec at = u * (Planet::radius + (base + top) / 2 + high) - origin + e * onE + f * onF;
+                const Vec at = u * (source.radius + (base + top) / 2 + high) - origin + e * onE + f * onF;
                 // The soft lower side of a deep sheet must not reach the ground as fog.
                 put(out, at, {x, z, u}, .66f * wide, .475f * wide, (top - base > 2500 ? .20f : .29f) * (top - base), depth / (6.2831853f * .66f * .475f), substance);
             }
@@ -424,7 +425,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
         const double rest = 1 - (1 - hidden(l)) * std::exp(veilOf(l)); // what the veil does not hide
         // A diffuse streak overlaps itself less than a dense hook, so it
         // takes less ice to hide the same share of the sky.
-        const double area = (hook ? 2.1 : 1.25) * -std::log(1 - rest) * std::pow(t.size() / tufts, 2) / share;
+        const double area = (hook ? 2.1 : 1.25) * -std::log(1 - rest) * std::pow(t.size() * metres / tufts, 2) / share;
         std::vector<Puff> tuft;
         double sum = 0;
         for (int q = 0; q < fibers; ++q) {
@@ -445,7 +446,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
                     const float long2 = float((hook ? .42 : .62) * std::sqrt(dot(d, d)));
                     const double weight = hook ? 1.1 - x : .12 + std::sin(M_PI * along);
                     const float depth = float(strong * weight * 40 / wide);
-                    put(tuft, s.up * (Planet::radius + l.top) + middle - origin, {way, across, cross(way, across)}, long2, wide, .8f * wide, depth, l.substance);
+                    put(tuft, s.up * (source.radius + l.top) + middle - origin, {way, across, cross(way, across)}, long2, wide, .8f * wide, depth, l.substance);
                     sum += tuft.back().area;
                 }
                 last = at;
@@ -456,7 +457,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
     // Rolls and grains lie side by side, a little out of line.
     for (int s : {Weather::Upper, Weather::Middle}) {
         const double apart = s == Weather::Upper ? 180 : 260;
-        const int count = int(t.size() / apart);
+        const int count = int(t.size() * metres / apart);
         for (int k = 0; k < count * count; ++k) {
             const double a = random.uniform(-.3, .3), b = random.uniform(-.3, .3), live = random.uniform(), size = random.uniform(.75, 1.2);
             const double i = (k % count + .5 + a) * Planet::cells / count, j = (k / count + .5 + b) * Planet::cells / count;
@@ -468,7 +469,7 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
             // No two alike: each a little turned, longer or rounder, and soft.
             const double turn = random.normal(.35), longer = std::exp(random.normal(.22));
             const Vec a1 = at.along * std::cos(turn) + at.across * std::sin(turn), b1 = at.across * std::cos(turn) - at.along * std::sin(turn);
-            put(out, u * (Planet::radius + (l.base + l.top) / 2 + random.normal(.12 * (l.top - l.base))) - origin, {a1, b1, at.up}, float(.92 * r / longer), float(1.6 * r * longer), .6f * r, std::min(1.1f, .6f * l.depth), l.substance);
+            put(out, u * (source.radius + (l.base + l.top) / 2 + random.normal(.12 * (l.top - l.base))) - origin, {a1, b1, at.up}, float(.92 * r / longer), float(1.6 * r * longer), .6f * r, std::min(1.1f, .6f * l.depth), l.substance);
         }
     }
     return out;

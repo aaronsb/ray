@@ -339,11 +339,11 @@ struct RayRenderer::LiveLand {
     static constexpr VkDeviceSize cloudBytes = 16 + (VkDeviceSize(cloudSide) * cloudSide + softSide * softSide) * 16 + WorldTree::farBytes, nearSpare = cloudStart + cloudBytes;
     VkDeviceSize stagingBytes() const { return cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0); }
     static std::vector<cloud_map::Drop> dropsOf(const std::vector<Cast>& clouds, size_t first, size_t step, const cloud_map::Light& light, const cloud_map::Grid& grid, float reach);
-    static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
+    void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     // A finer map around the eye, for the shade on land and water. It comes with
     // each new map of clouds, and between two of them it moves with the eye, by
     // whole cells. So a place on both keeps its light.
-    static void fillPatch(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to, int side);
+    void fillPatch(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to, int side);
     cloud_map::Grid nearGrid(const Frame& in, QVector3D around, QVector3D sun);
     void refreshNear(VkCommandBuffer cmd);
     Vec nearAnchor{};          // where its cells count from, a place among the clouds

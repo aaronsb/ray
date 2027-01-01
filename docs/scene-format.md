@@ -502,7 +502,16 @@ return 1 on success. A batch of 1 to 65,536 unit directions uses +Y north,
 direction. A repeated direction must give the same height at every level.
 Ray closes the handle after the last use. The provider runs in process.
 
-Use ground on and an explicit partial sea at the nominal 6,371 km radius.
+Use ground on and an explicit partial sea. The default radius is
+6,371,000 m. A host advertising `planet height-source-radius-v1` also
+accepts a whole-metre `(radius ...)` with a bare signed survey and a
+layered `weather-grid-v2` resource. The allowed range is 100,000 to
+20,000,000 m. The height provider checks the datum against the recipe.
+Keep gas profiles, ice, thermal fields and fixed scenery out of this
+combination. An explicit radius adds `-r<metres>` to the terrain address.
+Tile coordinates remain angular. Cloud heights, wind speeds and lighting
+distances use physical units on the selected sphere.
+
 The frame starts at latitude and longitude zero. This source replaces
 landforms, the dry map, lake carving and relief synthesis. Terrain probes
 retain negative heights. Ray fills the displayed sea to zero and applies
