@@ -347,22 +347,12 @@ WaveClock RayRenderer::LiveLand::seaClock() const {
 }
 
 void RayRenderer::LiveLand::makeWaves() {
-    if (sea) {
-        seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves - (swellRms > 0));
-        if (conditions) {
-            // Keep Ray's short-wave spectrum. Match its resolved height
-            // variance to the local wind sea and reserve one travelling
-            // mode for the provider's independent incoming swell.
-            const double rms = seaWaves.statistics().heightRmsM;
-            for (auto& wave : seaWaves.list) wave.slope *= rms > 0 ? seaRms / rms : 0;
-            if (swellRms > 0) {
-                const double k = 2*M_PI/conditions->swellLengthM, magnitude = std::hypot(flux[0],flux[1]);
-                const double x = magnitude ? flux[0]/magnitude : seaWaves.x;
-                const double z = magnitude ? flux[1]/magnitude : seaWaves.z;
-                seaWaves.list.push_back({k*x,k*z,std::sqrt(2.)*k*swellRms,std::sqrt(gravity*k),0});
-            }
-            for (auto& wave : seaWaves.list) wave.speed += wave.kx*current[0]+wave.kz*current[1];
-        }
+    if (conditions) {
+        regionalSea = {};
+        seaWaves = {};
+        seaStats = {};
+    } else if (sea) {
+        seaWaves = parametric::Waves(seaWind[0], seaWind[1], seaFetchM, gravity, sea->liquid, mostWaves);
         seaStats = seaWaves.statistics();
     }
     // Hills around a lake keep about half of the wind away.
@@ -2344,7 +2334,11 @@ const std::vector<float>& RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     out[6] = from.x(), out[7] = from.z();
     // Reconstruct anchored waves from their original phase on the sea.
     // Integrating camera travel across rotating tangent frames drifts.
-    const auto turn = anchoredWaves() ? shoreline->turn(frame, from) : SeaWindSample::Turn{};
+    const auto turn = anchoredWaves() && !conditions ? shoreline->turn(frame, from) : SeaWindSample::Turn{};
+    if (conditions && sea) {
+        regionalSea.resolve(*conditions, seaFetchM, gravity, sea->liquid, frame, unit(frame.toWorld(eye)), from, seaWaves);
+        seaStats = seaWaves.statistics();
+    }
     for (size_t i = 0; i < lakes.size(); ++i) {
         const auto& lake = lakes[i];
         const auto at = frame.toScene(lake.middle);

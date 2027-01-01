@@ -286,15 +286,20 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         if (conditions->layered) {
             using Grid = parametric::WeatherGrid;
             auto grid = out["weatherGrid"].toObject();
-            if (!conditions->seaIce.empty()) {
-                // Local sample, independent of the survey anchor and wave clock.
-                const auto up = radial ? *radial : land_math::unit(
-                    sample && sample->camera.frame() ? sample->camera.world() : camera());
-                const float wet = conditions->at(up)[15];
-                QJsonObject surface{{"wetFraction",wet}};
-                if (wet > 0) surface["iceFraction"] = conditions->iceFraction(up);
-                out["seaSurface"] = surface;
+            // Keep local forcing separate from the survey anchor and from the
+            // actual packed spectrum, which is centred under the camera.
+            const auto up = radial ? *radial : land_math::unit(
+                sample && sample->camera.frame() ? sample->camera.world() : camera());
+            const auto local = conditions->at(up);
+            const float wet = local[15];
+            QJsonObject surface{{"wetFraction",wet}};
+            if (wet > 0 && !conditions->seaIce.empty()) surface["iceFraction"] = conditions->iceFraction(up);
+            if (wet >= .5f) {
+                surface["windSeaJm2"] = local[13];
+                surface["swellJm2"] = local[14];
+                surface["significantHeightM"] = conditions->heightPerSqrtEnergy*std::sqrt(local[13]+local[14]);
             }
+            out["seaSurface"] = surface;
             grid["lowerTau"] = a[Grid::Tau];
             grid["extinctionCenter"] = a[Grid::Center];
             grid["freeRise"] = a[Grid::Free];

@@ -7,7 +7,7 @@
 #include "fragments.h"
 #include "../../parametric/land/scatter.h"
 #include "land_frame.h"
-#include "sea_sample.h"
+#include "regional_sea.h"
 #include "journey.h"
 #include "world_tree.h"
 #include "splat_levels.h"
@@ -114,6 +114,7 @@ struct RayRenderer::LiveLand {
     bool defaultSeaWind;
     std::optional<SeaWindSample> shoreline;
     std::shared_ptr<const parametric::WeatherGrid> conditions;
+    RegionalSea regionalSea;
     double seaRms = 0, swellRms = 0;
     std::array<double,2> current{}, flux{};
     bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }

@@ -1,5 +1,5 @@
 // The scene moves around a planet and nothing in the picture may change.
-#include "../src/apps/ray/sea_sample.h"
+#include "../src/apps/ray/regional_sea.h"
 #include "../src/apps/ray/journey.h"
 #include <cstdio>
 
@@ -16,6 +16,86 @@ double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] -
 } // namespace
 
 int main() {
+    {
+        // Energy and phase through a wrap, rebase, eviction and absolute seek.
+        parametric::WeatherGrid grid{};
+        grid.rows.resize(128*65);
+        grid.swellLengthM = 120;
+        grid.surfaceWind = .3;
+        grid.heightPerSqrtEnergy = .04;
+        for (auto& a : grid.rows) {
+            a[4] = 20;
+            a[7] = .1;
+            a[10] = 8;
+            a[13] = 100;
+            a[14] = 25;
+            a[15] = 1;
+        }
+        grid.rows[32*128+127][13] = 300;
+        RegionalSea cache;
+        parametric::Waves waves;
+        const auto home = Place{"",0,0}.localFrame(3902524);
+        const auto height = [&](const LandFrame& frame, Place site, QVector3D origin, double t) {
+            const auto up = place_math::Axes(site).up;
+            cache.resolve(grid,5e5,9.81,{},frame,up,origin,waves);
+            const auto at = frame.toScene(site.world(frame.radius))-origin;
+            double sum = 0;
+            for (auto w : waves.list) {
+                const double phase = WaveClock{WaveClock::Epoch,t}.phase(w.phase,w.speed);
+                sum += w.slope/std::hypot(w.kx,w.kz)*std::sin(phase+w.kx*at.x()+w.kz*at.z());
+            }
+            return sum;
+        };
+        const Place here{"",.703125,-1.40625};
+        const double first = height(home,here,{},0);
+        CHECK(waves.list.size() >= 40 && waves.list.size() <= SeaPacket::mostWaves);
+        CHECK(std::abs(waves.statistics().heightRmsM - .01*std::sqrt(200.)) < 1.e-8);
+        const auto other = here.localFrame(home.radius);
+        CHECK(std::abs(first-height(other,here,{310,0,-17},0)) < 1.e-6);
+        const double future = height(other,here,{},10800010800.);
+        CHECK(std::abs(future-first) > 1.e-4);
+        height(home,Place{"",28,33},{},0);
+        CHECK(height(home,here,{},0) == first);
+        CHECK(height(other,here,{},10800010800.) == future);
+        CHECK(std::abs(height(home,Place{"",0,-1.e-10},{},0) -
+                       height(home,Place{"",0,1.e-10},{},0)) < .0001);
+        const auto polar = Place{"",90,0}.localFrame(home.radius);
+        const double pole = height(polar,Place{"",90,0},{},0);
+        CHECK(std::abs(pole-height(polar,Place{"",90,90},{},0)) < 1.e-6);
+        // Compare both slope moments with a full spectrum at one grid point.
+        height(home,Place{"",0,0},{},0);
+        parametric::Waves full(20*grid.surfaceWind-double(grid.rows[32*128][7]),0,
+                               5e5,9.81,{},SeaPacket::mostWaves-1,32*128);
+        const double factor = .1/full.statistics().heightRmsM;
+        for (auto& w : full.list) w.slope *= factor;
+        const double k = 2*M_PI/grid.swellLengthM;
+        full.list.push_back({k,0,std::sqrt(2.)*k*.05,0,0});
+        const auto original = full.statistics(), reduced = waves.statistics();
+        CHECK(std::abs(original.heightRmsM-reduced.heightRmsM)<1.e-10);
+        CHECK(std::abs(original.totalSlopeVariance-reduced.totalSlopeVariance)<1.e-10);
+        CHECK(std::abs(original.longWaveSlopeVariance-reduced.longWaveSlopeVariance)<1.e-10);
+        // A coast interpolates energy over water. Damp the last half
+        // cell toward the dry side without a step at 50 percent.
+        auto& a = grid.rows[32*128+127];
+        a[13] = a[14] = a[15] = 0;
+        cache = {};
+        height(home,Place{"",0,-1.40625},{},0);
+        CHECK(std::abs(waves.statistics().heightRmsM - .01*std::sqrt(125.)) < 1.e-8);
+        height(home,Place{"",0,-2.109375},{},0);
+        CHECK(std::abs(waves.statistics().heightRmsM - .01*std::sqrt(62.5)) < 1.e-8);
+        height(home,Place{"",0,-2.8125},{},0);
+        CHECK(waves.list.empty() && waves.statistics().totalSlopeVariance == 0);
+        auto& b = grid.rows[32*128];
+        b[13] = b[14] = 0;
+        cache = {};
+        height(home,Place{"",0,0},{},0);
+        CHECK(waves.list.empty() && waves.statistics().totalSlopeVariance == 0);
+        b[13] = 49;
+        b[4] = b[7] = 0;
+        cache = {};
+        height(home,Place{"",0,0},{},0);
+        CHECK(std::abs(waves.statistics().heightRmsM-.07)<1.e-8);
+    }
     {
         const Place anchor{"site", -12, -171, 200, -90};
         const auto site = anchor.localFrame(4444066.);

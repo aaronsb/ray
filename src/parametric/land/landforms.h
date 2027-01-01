@@ -81,6 +81,9 @@ struct WeatherGrid {
     // Extensive ice-covered fraction in the same cells as wet area.
     std::vector<float> seaIce;
     std::array<float,3> iceReflectance{};
+    struct Sample { int index; float weight; };
+    using Stencil = std::array<Sample,4>;
+    static Stencil stencil(const std::array<double,3>& up);
     float iceFraction(const std::array<double,3>& up) const;
     bool layered = false;
     std::array<uint8_t,2> substances{0,1}; // Weather::substance indices

@@ -473,8 +473,7 @@ below 0.1% projected coverage per filtered cell are culled.
 The upper
 veil uses wind-aligned streaks and sheets. It can cross clear lower
 columns. Its area and through-cloud depth stay separate until projection.
-Both layers share the renderer's lighting and shadow maps. Sea spectra
-are resolved at the survey anchor. In a camera report,
+Both layers share the renderer's lighting and shadow maps. In a camera report,
 `terrain.sheetTilesByLevel` counts selected tiles for the shared lower
 sheets and upper layer. `terrain.bankTilesByLevel` counts tiles for the
 lower cloud banks. Both include empty tiles. `terrain.cloudShadowFrames`
@@ -484,6 +483,27 @@ Zero means no recorded upload. These are renderer frame counters. They
 can advance several times between movie samples. Compare them within
 the same scene and check the pixels separately for visible changes.
 
+For a weather grid, Ray constructs one local ocean spectrum per frame
+from the four surrounding grid points under the observer. Each point
+retains up to eleven wind modes and one swell mode with its own current,
+phase and direction. The renderer caches these modes by grid index,
+preserves height and slope variance when combining nearby frequencies,
+rotates them into the local frame and mixes amplitudes by the square
+root of each interpolation weight. The total stays within the existing
+48-mode packet. Explicit shoreline wind and lake spectra are independent.
+
+Local water energy is the interpolated extensive energy divided by wet
+fraction. Below 50% wet area Ray uses 0.5 as the divisor so waves taper
+continuously to dry ground. `terrain.seaSurface` on v2 includes
+`windSeaJm2`, `swellJm2` and `significantHeightM` where wet fraction
+is at least 0.5. The rendered spectrum reports its RMS height through
+`terrain.heightRmsM`. Multiply that value by four to compare with the
+local significant height. Wave quantities under `terrain.weatherGrid`
+and the reported east/south wind still describe the survey anchor.
+A distant point query can sample the provider at its own coordinates,
+but the current packet covers the whole visible sea with the same
+observer-local spectrum.
+
 A renderer advertising `weather-sea-ice-v1` also accepts two optional
 fields together on a v2 grid. `seaIce` is a flat array of 8,320 numbers
 in the same order as the global rows. Each value is the ice-covered
@@ -492,9 +512,8 @@ fraction of the entire cell and must lie between zero and wet area
 [0, 1]. Interpolate wet and ice areas separately before division.
 There is no reported ice fraction on a dry cell.
 
-`terrain.seaSurface` reports the local wet fraction and, over water,
-ice fraction at the sampled position. The grid and wave spectrum
-remain anchored to the survey. Ray tints inundated vertices with the
+`terrain.seaSurface` reports the local wet fraction and, when supplied
+over water, ice fraction at the sampled position. Ray tints inundated vertices with the
 provided reflectance and reduces the liquid reflection as ice cover
 increases. The reflection mask uses 31 vertex values interpolated
 across triangles. At full cover the diffuse surface remains and the
