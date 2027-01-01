@@ -163,10 +163,10 @@ std::shared_ptr<const ScatterPatch> readScatter(const std::string& path) {
     patch->id = idOf(object);
     if (bound) {
         patch->heightRevision = object["heightSource"].toString().toStdString();
-        if (!streaming || !custom || !layered || detail || !instances.isEmpty() ||
+        if (!streaming || !custom || !layered || !instances.isEmpty() ||
             patch->heightRevision.size()!=64 ||
             patch->heightRevision.find_first_not_of("0123456789abcdef")!=std::string::npos)
-            throw std::runtime_error("heightSource needs a SHA-256 and a layered prototype stream without fixed instances or detail windows");
+            throw std::runtime_error("heightSource needs a SHA-256 and a layered prototype stream without fixed instances");
     }
     if (detail) {
         const int span = object["detailSpan"].toInt();

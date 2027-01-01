@@ -203,7 +203,11 @@ int main() {
         };
         const QString revision(64,'a');
         CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,QJsonValue::Undefined,"bad"));
-        CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,16,revision));
+        CHECK(!stream("surface.json","ground",declarations,16,revision));
+        CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,15,revision));
+        CHECK(stream("surface.json",QJsonValue::Undefined,declarations,16,revision));
+        const auto bound = readScatter(path);
+        CHECK(bound->detailSpan == 16 && bound->heightRevision == revision.toStdString());
         CHECK(stream("surface.json",QJsonValue::Undefined,declarations,QJsonValue::Undefined,revision));
         CHECK(readScatter(path)->heightRevision==revision.toStdString());
         SceneData unbound;

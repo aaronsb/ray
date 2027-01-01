@@ -834,10 +834,15 @@ Older static scenes and standalone geometry need no worker.
 When Ray advertises `planet height-source-stream-v1`, a signed terrain
 survey can carry a layered prototype stream. Put the same 64 lowercase
 hex digits from the planet's `height-source` SHA-256 in the scatter
-object's `heightSource` field. Leave `instances` empty and omit
-`detailSpan`. Fixed placements and nominal detail windows lack a
-matching projection on a scaled sphere. Ray rejects a missing or
-mismatched terrain binding before publishing the scene.
+object's `heightSource` field. Leave `instances` empty. Ray rejects a
+missing or mismatched terrain binding before publishing the scene.
+
+A planted stream can also declare `detailSpan` when Ray advertises both
+`height-source-detail-v1` and `scatter-detail-v1`. The rectangle stays
+in page coordinates. The worker uses the requested physical radius for
+survey centres, plant contacts and exclusions, and returns positions in
+the same chart as the base page. A refinement must use the same digest
+and radius as that page.
 
 Ray sends the digest as `heightSource` alongside `radiusM` and ground
 samples in both local requests and wider canopy surveys. The worker
