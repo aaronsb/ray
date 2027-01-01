@@ -186,6 +186,21 @@ static void providerGrid() {
     grid.east = {1,0,0};
     grid.north = {0,1,0};
     grid.rows.resize(128*65);
+    grid.layered = true;
+    grid.detail.resize(97*97);
+    grid.rows.back()[13] = 28;
+    check(!grid.hasClouds(), "waves without clouds");
+    grid.detail.back()[0] = .3f;
+    check(grid.hasClouds(), "inset alone can carry clouds");
+    grid.detail.back()[0] = 0;
+    grid.rows.back()[3] = .2f;
+    check(!grid.hasClouds(), "transparent veil");
+    grid.rows.back()[parametric::WeatherGrid::UpperTau] = .5f;
+    check(grid.hasClouds(), "distant veil alone");
+    grid.rows.back() = {};
+    grid.layered = false;
+    grid.rows.front()[0] = .2f;
+    check(grid.hasClouds(), "archived lower layer");
     for (auto& row : grid.rows) {
         row[0] = .2f;
         row[1] = 1000;

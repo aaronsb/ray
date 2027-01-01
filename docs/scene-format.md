@@ -443,6 +443,13 @@ liquid sea. Omit competing weather, cover and sea wind forms. The
 digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
 for field names, units and validation.
 
+Inspect `terrain.cloudSource` in a camera report for `weather-grid`,
+`local`, `clear` or `vacuum`. The separate `terrain.cloudsActive` flag
+reports whether Ray constructed the cloud renderer. A fully transparent
+grid skips the cloud renderer and keeps water and ice active. This
+decision includes the entire inset and both global layers. A clear sky
+at the camera alone cannot suppress clouds elsewhere.
+
 The JSON snapshot has `version: 2` and a `condensates` pair ordered
 lower then upper. Each name selects a suspension (`drops` or `ice`).
 Both `tick` and the optional climate `seed` are unsigned 32-bit integers.

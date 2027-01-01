@@ -151,7 +151,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         }
         makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
-        cloudless = look.cover == 0;
+        cloudless = look.cover == 0 || (conditions && !conditions->hasClouds());
         if (r.m_air > 0 && !cloudless) {
             auto skyLook = look;
             skyLook.grid = conditions;

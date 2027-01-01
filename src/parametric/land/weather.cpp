@@ -1,7 +1,16 @@
+#include <algorithm>
 #include "air.h"
 #include "landforms.h"
 
 namespace parametric {
+
+// Inspect the entire decoded snapshot once at scene load. A clear
+// anchor may still have banks in the inset or a distant upper layer.
+bool WeatherGrid::hasClouds() const {
+    return std::any_of(rows.begin(), rows.end(), [this](const Row& row) {
+        return row[0] > 0 || (layered && row[3] > 0 && row[UpperTau] > 0);
+    }) || std::any_of(detail.begin(), detail.end(), [](const auto& row) { return row[0] > 0; });
+}
 
 // One spherical interpolation stencil for weather columns and the
 // cheaper phase-only lookup at inundated mesh vertices.

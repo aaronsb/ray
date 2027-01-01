@@ -232,6 +232,9 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
+    out["cloudSource"] = conditions ? "weather-grid" : r.m_air <= 0 ? "vacuum" :
+                         weather ? "local" : "clear";
+    out["cloudsActive"] = bool(weather);
     const auto toward = primaryToward();
     const QJsonArray direction{toward[0],toward[1],toward[2]};
     const bool enabled = r.m_lights.sun.intensity >= .001f;

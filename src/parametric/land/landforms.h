@@ -94,6 +94,7 @@ struct WeatherGrid {
     double latitude = 0, longitude = 0, heightPerSqrtEnergy = 0;
     uint32_t tick = 0;
     std::optional<uint32_t> seed; // absent in archived snapshots
+    bool hasClouds() const;
     Row at(const std::array<double,3>& up) const;
 };
 std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest);
