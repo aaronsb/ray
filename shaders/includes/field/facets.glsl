@@ -18,14 +18,20 @@ vec3 skyOver(vec3 p, vec3 up, vec3 d, float low) {
 // they are where there are any.
 CloudAt cloudsAround(vec3 p, out float hides) {
     CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
+    float local = cloudLocal(p);
     hides = 1.-cloudMean(1);
     p.xz -= vec2(standColor[1].w,standColor[2].w);
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/(cloudPlace.z*float(cloudCells/softCells))-.5;
     vec2 inside = min(at,float(softCells)-1.-at)/(.15*float(softCells));
-    a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    a.known = eyeSet.z > 0. ? 1. : local*smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at));
-    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(softCells-1)))) { a.known = 0.; return a; }
+    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(softCells-1)))) a.known = 0.;
+    // Follow the same place into the outer map before falling back to
+    // the global mean. Both maps already include the wind offset above.
+    if (a.known < 1. && eyeSet.z <= 0.)
+        hides = 1.-outerCloud(p,cloudMean(1),.7,cloudColumn);
+    if (a.known == 0.) return a;
     vec2 f = at-vec2(c);
     float place = dot(p,sun), share = 0.;
     for (int k=0; k<4; ++k) {

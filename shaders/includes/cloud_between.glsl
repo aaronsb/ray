@@ -21,7 +21,10 @@ float cloudsBetween(float height, float toward, float highest, float radius) {
 // Fade to the distant light over the ground as well as at the map edges.
 // The inner half keeps full detail. Leave room for the map to follow
 // the eye in steps of 15 percent of its reach.
-float localCloudShare(float away, float reach) {
+// Follow the desired map radius from LiveLand on each frame. A cached
+// width would change the blend of a whole ring of receivers on upload.
+float localCloudShare(float away, float eyeHeight) {
+    float reach = max(50000.f,2.f*eyeHeight);
     float t = clamp((away - .5f*reach)/(.35f*reach),0.f,1.f);
     return 1.f-t*t*(3.f-2.f*t);
 }
