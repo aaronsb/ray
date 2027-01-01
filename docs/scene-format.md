@@ -539,9 +539,11 @@ The sea pass clips the strips against primary depth and uses the
 liquid's attenuation and optics. Ripples travel with the local animation
 clock. Full ice stops surface motion. Inspect `terrain.weatherGrid`
 for `currentHeight`, `currentSpans` and `currentMotion`. These describe
-the loaded field, independent of the viewing direction. A strip only
-adds a surface to the picture. Physics queries still sample the sea
-and lakes.
+the loaded field, independent of the viewing direction. For `goto` and `fly-to` with
+`surface`, the highest visible strip provides at least 2 m of clearance
+at arrival. The curved path also clears the strips while travelling.
+Explicit destination heights still allow an underwater view. Physics
+queries continue to sample the sea and lakes.
 
 Inspect `terrain.cloudSource` in a camera report for `weather-grid`, `cloud-field`,
 `local`, `clear` or `vacuum`. The separate `terrain.cloudsActive` flag

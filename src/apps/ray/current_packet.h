@@ -13,6 +13,47 @@ struct Segment {
     float width, phase, duration, iceA, iceB;
 };
 
+inline LandFrame::Vec point(const parametric::WeatherGrid::Current::Knot& knot, double radius) {
+    auto p = knot.up;
+    for (auto& x : p) x *= radius + knot.level;
+    return p;
+}
+
+// Intersect the observer's radial line with the same finite strips as
+// currentHit in sea.glsl. Work in world doubles before the camera rebases.
+// The higher of the bed and all overlapping sheets supports the arrival.
+inline double surface(const parametric::WeatherGrid* grid, double radius, const LandFrame::Vec& up, double floor) {
+    if (!grid) return floor;
+    using namespace land_math;
+    for (const auto& flow : grid->currents) {
+        const double width2 = flow.halfWidth * flow.halfWidth;
+        for (size_t i = 1; i < flow.knots.size(); ++i) {
+            const auto a = point(flow.knots[i-1], radius);
+            const auto b = point(flow.knots[i], radius);
+            Vec ab{}, mid{};
+            for (int k = 0; k < 3; ++k) {
+                ab[k] = b[k] - a[k];
+                mid[k] = a[k] + .5 * ab[k];
+            }
+            const double length2 = dot(ab, ab);
+            if (length2 < 1.e-6) continue;
+            const auto side = cross(mid, ab);
+            if (dot(side, side) <= 1.e-6 * dot(mid, mid) * length2) continue;
+            const auto normal = unit(cross(ab, side));
+            const double down = dot(up, normal);
+            if (down < .0001) continue;
+            const double distance = dot(a, normal) / down;
+            if (distance <= radius + floor) continue;
+            Vec local{};
+            for (int k = 0; k < 3; ++k) local[k] = distance * up[k] - a[k];
+            const double u = std::clamp(dot(local, ab) / length2, 0., 1.);
+            for (int k = 0; k < 3; ++k) local[k] -= u * ab[k];
+            if (dot(local, local) <= width2) floor = distance - radius;
+        }
+    }
+    return floor;
+}
+
 inline void append(std::vector<float>& out, const LandFrame& frame, const parametric::WeatherGrid* grid, double seconds) {
     const size_t head = out.size();
     out.resize(head+4);
@@ -21,17 +62,12 @@ inline void append(std::vector<float>& out, const LandFrame& frame, const parame
     else std::fill_n(out.begin()+head+1,3,.62f);
     std::vector<Segment> lines;
     for (const auto& flow : grid->currents) {
-        auto point = [&](size_t i) {
-            auto v = flow.knots[i].up;
-            for (auto& x : v) x *= frame.radius + flow.knots[i].level;
-            return v;
-        };
         double elapsed = 0;
-        auto a = point(0);
+        auto a = point(flow.knots.front(),frame.radius);
         for (size_t i = 1; i < flow.knots.size(); ++i) {
             const auto& p = flow.knots[i-1];
             const auto& q = flow.knots[i];
-            const auto b = point(i);
+            const auto b = point(q,frame.radius);
             const double length = std::hypot(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
             // Travel time along the strip keeps phase continuous at bends.
             // Limit frequencies for slow pools where individual waves vanish.

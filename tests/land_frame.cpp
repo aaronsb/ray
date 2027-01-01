@@ -29,6 +29,15 @@ int main() {
             const double turn = 90*i/frame.radius;
             knots.push_back({{std::sin(turn),0,std::cos(turn)},20.,2.,.5*i});
         }
+        const auto surface = [&](Vec up, double ground = 1.) {
+            return current_packet::surface(&grid, frame.radius, up, ground);
+        };
+        CHECK(std::abs(surface(knots[1].up)-20.) < 1.e-7);
+        CHECK(surface(knots[0].up,22.) == 22.);
+        CHECK(surface({0,0,-1}) == 1.);
+        CHECK(surface(land_math::unit({0,6,frame.radius})) == 1.);
+        CHECK(surface(land_math::unit({0,4,frame.radius})) > 19.99);
+        CHECK(surface(land_math::unit({-6,0,frame.radius})) == 1.);
         std::vector<float> start, moved, replay;
         current_packet::append(start,frame,&grid,0);
         current_packet::append(moved,LandFrame::above(knots[2].up),&grid,.5);
@@ -39,6 +48,16 @@ int main() {
         CHECK(std::abs(start[28]-45)<.001 && std::abs(std::remainder(start[28]-start[47],16.))<.001);
         CHECK(moved[27]==-.5 && moved[28]==start[28] && moved[47]==start[47]-.5);
         CHECK(std::abs(moved[44])<.001 && std::abs(start[44]-180)<.001);
+        // A higher, sloping span crossing the icy strip wins at the bend.
+        auto upper = grid.currents.front();
+        upper.knots.erase(upper.knots.begin()+1);
+        upper.knots.front().level = 30.;
+        upper.knots.back().level = 24.;
+        const auto bend = knots[1].up;
+        grid.currents.push_back(upper);
+        CHECK(std::abs(surface(bend)-27.) < .01);
+        grid.currents.clear();
+        CHECK(surface(bend) == 1.);
     }
     {
         // Energy and phase through a wrap, rebase, eviction and absolute seek.

@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "current_packet.h"
 #include "reflected_cover.h"
 #include "canopy_surface.h"
 #include "land_solids.h"
@@ -1302,7 +1303,9 @@ bool RayRenderer::LiveLand::go(const Place& target, std::string* remark, bool ea
         const auto up = unit(to.world(frame.radius));
         const auto water = planet->water(up, 2, false);
         const bool frozen = planet->frozenSea() && water.level == planet->seaLevel();
-        to.height = water.wet() ? water.level + (frozen ? 2. : 30.) : planet->height(up, 2) + 2.;
+        const double base = water.wet() ? water.level : planet->height(up, 2);
+        const double top = current_packet::surface(conditions.get(), frame.radius, up, base);
+        to.height = std::max(top + 2., base + (water.wet() && !frozen ? 30. : 2.));
     }
     const Vec at = to.world(frame.radius);
     if (!movable() && (!start.withinColumn(at) || (ease && !start.withinColumn(camera()))))
@@ -1348,7 +1351,8 @@ void RayRenderer::LiveLand::fly(double seconds) {
     if (!landed && r.m_ground && p.height < 15000) {
         const auto up = unit(p.world(frame.radius));
         const auto water = planet->water(up, 2, false);
-        p.height = std::max(p.height, (water.wet() ? water.level : planet->height(up, 2)) + 1.8);
+        const double base = water.wet() ? water.level : planet->height(up, 2);
+        p.height = std::max(p.height, current_packet::surface(conditions.get(), frame.radius, up, base) + 1.8);
     }
     // Normal movement keeps the tile cache alive. The jump path resets the
     // frame and its shadow maps and belongs only to an instant relocation.
