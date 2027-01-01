@@ -1,6 +1,7 @@
 ; The sun sends a spectrum through a crown-glass prism across the moving jewel.
 ; H front, K beam, M floor, P prism and jewel, B spectrum, Home approach.
 (include "town-pendant.inc")
+(planet (cover .30))
 ; Mask the long slot at its inner surface, leaving a narrow skylight.
 (shape (box (at (- $cx 3) (+ $base 4.24) $cz) (half .10 1.50 (* .5 $width))) plaster)
 (shape (box (at (- $cx 2.045) (+ $base 5.735) $cz) (half 1.055 .005 (* .5 $width))) plaster)
