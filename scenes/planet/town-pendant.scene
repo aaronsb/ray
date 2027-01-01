@@ -1,0 +1,3 @@
+; A swinging pendant lit by a single sun through a slot in the west wall and roof.
+; Home approach, H front, K beam, M floor, L roof, N square, J aerial.
+(include "town-pendant.inc")

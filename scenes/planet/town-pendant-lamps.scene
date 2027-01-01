@@ -1,0 +1,5 @@
+; The daylight pendant with the street and room lamps switched on for comparison.
+; Home approach, H front, K beam, M floor, L roof, N square, J aerial.
+(include "town-pendant.inc")
+(include "town-streets.inc")
+(include "models/town/town-rooms.inc")

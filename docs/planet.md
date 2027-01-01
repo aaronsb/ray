@@ -230,6 +230,30 @@ The [light field](light-field.md) of a room stores light in patches of 0.24 unit
 
 The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
 
+#### Sunlit pendant in the square
+
+From the Ray checkout, after a build with planet models, run
+
+```sh
+RAY_SUN_SPECTRUM=continuous ./build/ray --view --walk --scene scenes/planet/town-pendant.scene
+```
+
+[Daylight](../scenes/planet/town-pendant.scene) has one direct sun.
+[The comparison](../scenes/planet/town-pendant-lamps.scene) adds the street
+and room lamps. Both share the [same scene](../scenes/planet/town-pendant.inc).
+The stone and chain from the physics pendant follow a 2.95 second track
+on land. The wavelength sweep applies to the [caustic map](light-field.md).
+
+For a visual smoke test, press **H** and check that the sun reaches the
+floor through the wall and roof slot. Press **K** and watch the chain
+and stone swing together while the colours on the walls move. **M** looks
+at the floor, **L** at the roof, **N** across the square and **J** from
+above. **Home** restores the approach. The front is open for walking.
+
+For both scene loading checks without a display, run
+`ctest --test-dir build -R '^scene-town-pendant' --output-on-failure`.
+These checks validate the scene definitions. They do not render a frame.
+
 #### Houses below the lamps
 
 [town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms and beside the doors take the place of its loose ones. The floodlights are off, because they outshine all others. One line in the scene turns them on.
