@@ -224,6 +224,7 @@ struct RayRenderer::LiveLand {
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
     std::vector<Node*> shown[kinds];
+    std::vector<std::pair<const Node*, float>> sheetShadows;
     std::vector<Node*> blending; // resident parents used only by the visible pass
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
@@ -286,7 +287,7 @@ struct RayRenderer::LiveLand {
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces, const std::vector<QVector3D>& ground = {}) const; // ground: the points of a tile of forest
     void placeClouds(VkCommandBuffer cmd, Node& n);
-    void visit(Node& n);
+    void visit(Node& n, float shadowShare = 1);
     void stitch(VkCommandBuffer cmd);
     void place(VkCommandBuffer cmd, Node& n);
     void plantSmall(VkCommandBuffer cmd, Node& n);
@@ -329,7 +330,7 @@ struct RayRenderer::LiveLand {
     // whose cells show more.
     std::vector<std::vector<SplatLevels::Splat>> cloudSketches[2];
     std::vector<QVector3D> cloudMiddles;
-    struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; };
+    struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; float share = 1; };
     std::vector<Cast> casting(const Frame& in) const;
     // Those whose shade may fall on the near map, or on all of it if it is not given.
     std::vector<Cast> casting(const Frame& in, bool close, const QVector3D* sun, const cloud_map::Grid* grid) const;

@@ -395,6 +395,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     if (regions) regions->resume();
     for (auto& s : shown) s.clear();
     blending.clear();
+    sheetShadows.clear();
     rebuilt.clear();
     now = mappedAt = cloudMapAt = nearAt = 0, cloudReach = 0;
     dropMaps = dropNear = false;
@@ -866,7 +867,7 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     // Cells of high clouds are as wide as those of heaps one level up, and the
     // finest tiles have streaks that are too thin to show from further away.
     using parametric::HighClouds;
-    if (n.kind == High) return t.level > HighClouds::closest && n.away < (t.level == HighClouds::finest ? .6f : t.level == HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
+    if (n.kind == High) return t.level > HighClouds::closest && n.away < HighClouds::splitRange(t);
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
     if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine,
@@ -948,7 +949,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
                                           planet->referenceRadius(), planet->fromHeightMap() ? -9000 : -500);
 }
 
-void RayRenderer::LiveLand::visit(Node& n) {
+void RayRenderer::LiveLand::visit(Node& n, float shadowShare) {
     n.fade = 0;
     n.sheetRange = n.crownRange = 0;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
@@ -994,8 +995,15 @@ void RayRenderer::LiveLand::visit(Node& n) {
         for (auto* c : child) all &= !c || (c->ready && !(holdsTrees && n.kind == Forest && !c->tile.level));
         if (all) {
             n.split = now;
+            if (n.kind == High) {
+                // Both levels are resident. The camera still draws a single
+                // cut. Only the maps of optical depth need the overlap.
+                const float coarse = shadowShare * parametric::HighClouds::parentShadow(n.tile, n.away);
+                if (coarse > 0) sheetShadows.emplace_back(&n, coarse);
+                shadowShare -= coarse;
+            }
             for (auto* c : child)
-                if (c) visit(*c);
+                if (c) visit(*c, shadowShare);
             // The closest corner selects a whole tile. Cross-fade by
             // distance to each sample instead of that corner, or a square
             // remains visible even at rest. Keep the children as the
@@ -1037,6 +1045,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
             return;
         }
     }
+    if (n.kind == High && shadowShare > 0) sheetShadows.emplace_back(&n, shadowShare);
     shown[n.kind].push_back(&n);
     store->show(n);
 }
@@ -1566,6 +1575,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool resto
         r.m_frameLog.step("choose");
         store->walk();
         blending.clear();
+        sheetShadows.clear();
         fragmentSplits = 0;
         openingSkyPending = false;
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
@@ -2024,6 +2034,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
         if (regions) regions->resume();
         for (auto& s : shown) s.clear();
         blending.clear();
+        sheetShadows.clear();
     }
     store->each([this](TileStore::Tile& t) { if (!t.pages.empty()) fill(node(t)); });
 }
@@ -2160,12 +2171,12 @@ std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Fr
         return std::abs(QVector3D::dotProduct(at, light.u) - grid->u - half) > reach || std::abs(QVector3D::dotProduct(at, light.v) - grid->v - half) > reach;
     };
     // Few of them tell the shade of streaks and veils.
-    for (const auto* n : shown[High]) {
+    for (const auto& [n, share] : sheetShadows) {
         if (beside(*n)) continue;
         const auto& levels = n->splats.levels;
         size_t k = 0;
         while (k + 1 < levels.size() && levels[k].count > 1200) ++k;
-        if (!levels.empty()) out.push_back({n->splats.splats.data() + levels[k].first, levels[k].count, placed(*n, in)});
+        if (!levels.empty()) out.push_back({n->splats.splats.data() + levels[k].first, levels[k].count, placed(*n, in), share});
     }
     for (const auto* n : shown[Sky]) {
         if (beside(*n)) continue;
@@ -2216,7 +2227,7 @@ std::vector<cloud_map::Drop> RayRenderer::LiveLand::dropsOf(const std::vector<Ca
             // or their grid would show.
             const float wide = std::max(std::sqrt(sheet ? std::max(along(lu), along(lv)) : (along(lu) + along(lv)) / 2), .5f * grid.cell);
             out.push_back({(bu + QVector3D::dotProduct(at, lu)) / grid.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / grid.cell - .5f, wide / grid.cell,
-                           .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), sheet});
+                           cloud.share * .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), sheet});
         }
     }
     return out;

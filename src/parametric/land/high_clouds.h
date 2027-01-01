@@ -1,5 +1,6 @@
 #pragma once
 #include "weather.h"
+#include <algorithm>
 #include <functional>
 
 namespace parametric {
@@ -30,6 +31,17 @@ class HighClouds {
     // Gaussians stand for one.
     // Close to a storm, tiles of 16 km show it finer, and the sheets as they are.
     static constexpr int closest = 7, finest = 8, lastStorm = 11;
+    static float splitRange(const Tile& t) {
+        return (t.level == finest ? .6f : t.level == finest + 1 ? 1.4f : 2.5f) * float(t.size());
+    }
+    // At the transition from individual streaks to a filtered sheet,
+    // transfer optical depth to the resident parent before the four
+    // children retire. The distance is that of the parent for all four.
+    static float parentShadow(const Tile& t, float away) {
+        if (t.level != finest + 1) return 0;
+        const float x = std::clamp(8.f * (away / splitRange(t)) - 7.f, 0.f, 1.f);
+        return x * x * (3.f - 2.f * x);
+    }
     // A tile is copied to the graphics card in one piece, within a frame, and
     // needs a gap as large as itself. Where several storms share a tile, they
     // share this room and have fewer and wider bubbles.

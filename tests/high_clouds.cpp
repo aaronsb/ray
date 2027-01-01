@@ -67,6 +67,17 @@ static double seen(const HighClouds& high, const Vec& up, double half, int level
 }
 
 int main() {
+    const Tile parent{0, HighClouds::finest + 1, 0, 0};
+    const float split = HighClouds::splitRange(parent);
+    check(HighClouds::parentShadow(parent, 0) == 0, "near streaks cast alone");
+    check(HighClouds::parentShadow(parent, split) == 1, "the sheet owns the full depth at retirement");
+    check(HighClouds::parentShadow(parent.child(0), split) == 0, "no extra depth at the next split");
+    float previous = 0;
+    for (int k = 0; k <= 1024; ++k) {
+        const float w = HighClouds::parentShadow(parent, split * k / 1024);
+        check(w >= previous && w - previous < .012f, "smooth transfer to a coarser cloud shadow");
+        previous = w;
+    }
     // ---- A source that is no weather: one veil, one field of rolls
     {
         const auto layers = [](W::Genus g, float cover, float depth) {
