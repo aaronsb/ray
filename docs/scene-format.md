@@ -475,9 +475,14 @@ veil uses wind-aligned streaks and sheets. It can cross clear lower
 columns. Its area and through-cloud depth stay separate until projection.
 Both layers share the renderer's lighting and shadow maps. Sea spectra
 are resolved at the survey anchor. In a camera report,
-`terrain.sheetTilesByLevel` counts selected tiles by level
-for the shared lower sheets and upper layer. Counts include empty tiles
-and do not measure visible cloud area.
+`terrain.sheetTilesByLevel` counts selected tiles for the shared lower
+sheets and upper layer. `terrain.bankTilesByLevel` counts tiles for the
+lower cloud banks. Both include empty tiles. `terrain.cloudShadowFrames`
+records the terrain frame counter (`frame`), the last full cloud shadow
+map upload (`global`) and the last independent patch upload (`nearPatch`).
+Zero means no recorded upload. These are renderer frame counters. They
+can advance several times between movie samples. Compare them within
+the same scene and check the pixels separately for visible changes.
 
 A renderer advertising `weather-sea-ice-v1` also accepts two optional
 fields together on a v2 grid. `seaIce` is a flat array of 8,320 numbers

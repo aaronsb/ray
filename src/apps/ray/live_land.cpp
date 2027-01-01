@@ -405,7 +405,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     for (auto& s : shown) s.clear();
     blending.clear();
     rebuilt.clear();
-    now = mappedAt = nearAt = 0, cloudReach = 0;
+    now = mappedAt = cloudMapAt = nearAt = 0, cloudReach = 0;
     dropMaps = dropNear = false;
     auto* vk = r.m_devFuncs;
     const auto dev = r.m_window->device();
@@ -1378,7 +1378,7 @@ void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
         dropMaps = !maps.empty(), dropNear = !nearWork.empty();
         r.m_worldTree->reflectionReach = 0;
         mappedCover = mappedWide = 0;
-        cloudReach = 0, mappedAt = 0; // which asks for maps at once
+        cloudReach = 0, mappedAt = cloudMapAt = 0; // which asks for maps at once
     }
 }
 
@@ -2718,6 +2718,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         moveSky(cmd);
     }
     mappedAt = now;
+    if (nextClouds) cloudMapAt = now;
     // Maps and cloud anchors are outside the ray tree. A change of
     // local frame above already dirties its instances in move().
     changed = true;

@@ -355,7 +355,7 @@ struct RayRenderer::LiveLand {
     QElapsedTimer nearSince;   // when the last one was asked for
     std::atomic<float> nearTook{0}; // milliseconds on its thread, with the finer level
     bool nearClose = true;     // it has that level
-    uint64_t mappedAt = 0;
+    uint64_t mappedAt = 0, cloudMapAt = 0; // frames when the respective maps were published
     // One source tile per diagnostic run. Only one map job can be in flight.
     struct ShadeTrace {
         Tile home;
