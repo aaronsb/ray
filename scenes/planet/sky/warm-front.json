@@ -1,0 +1,31 @@
+{
+  "seed": 1,
+  "tick": 0,
+  "revision": "atmos/sounding-v1/warm-front",
+  "pressureHpa": 1013.25,
+  "gravity": 9.81,
+  "parcels": [
+    {
+      "temperatureC": 16,
+      "humidityPct": 69,
+      "lapseKPerKm": 5.2,
+      "capKm": 4.0,
+      "liftKm": 0.82,
+      "cover": 0.78,
+      "tower": 0.18,
+      "loft": 0.43,
+      "veil": 0.72,
+      "groundM": 0,
+      "windMps": [
+        6,
+        1,
+        -4
+      ],
+      "transportMps": [
+        25,
+        0,
+        -8
+      ]
+    }
+  ]
+}

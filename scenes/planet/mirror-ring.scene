@@ -1,6 +1,6 @@
 ; A single standing ring, 10 km across with a 6.2 km opening.
 (include "world.inc")
-(planet (weather fair))
+(planet (cloud-field "sky/fair.cloud" "c965bf9f4402685fe00467736a89968bb14fb71357c951d3e6232c745a0d8940"))
 (render (focal-length 30) (aperture 0) (caustics off))
 (camera (at 3400 5709 -124137) (target 0 5190 -139129))
 (sun (azimuth -67) (elevation 18) (intensity 3.6) (ambient 0.32) (radius 0.27))

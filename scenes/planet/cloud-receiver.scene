@@ -1,5 +1,5 @@
 (include "world.inc")
-(planet (weather overcast))
+(planet (cloud-field "sky/overcast.cloud" "963a9f472a446f3ee45618f8d6cdc1fba0d2651f3dc22aea467491447b0cf4fa"))
 (render (focal-length 34) (aperture 0) (caustics off))
 (camera (at 20000 37000 65000) (target 20000 2500 0))
 (viewpoint limb (at 0 38000 24000) (target 0 12000 0) (focal-length 43) (key l))

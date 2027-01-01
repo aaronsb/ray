@@ -422,6 +422,9 @@ public:
                     box.z1 *= scale;
                 }
             }
+            if (spec.cloudField && (!data.ground || data.air <= 0 || spec.gas || spec.weatherGrid ||
+                    loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
+                throw std::runtime_error("cloud-field needs air, ground and no competing cloud source");
             if (spec.weatherGrid && (!data.ground || data.air <= 0 || spec.gas || spec.ice || spec.seaWind ||
                     !spec.sea || loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
                 throw std::runtime_error("weather-grid needs air, ground, liquid sea and no competing weather, cover or sea wind");
@@ -1049,11 +1052,13 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
-            } else if (key == "weather-grid") {
+            } else if (key == "weather-grid" || key == "cloud-field") {
                 if (p.size() != 3 || !p[1].isSymbol() || !p[2].isSymbol())
-                    refuse(p, "expected (weather-grid file sha256)");
-                spec.weatherGrid = loadWeatherGrid((std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string(),
-                                                   p[2].asSymbol());
+                    refuse(p, "expected (" + key + " file sha256)");
+                const bool cloudsOnly = key == "cloud-field";
+                auto& field = cloudsOnly ? spec.cloudField : spec.weatherGrid;
+                field = loadWeatherGrid((std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string(),
+                                        p[2].asSymbol(), cloudsOnly);
             } else if (key == "height-source") {
                 if (p.size() != 3 || !p[1].isSymbol() || !p[2].isSymbol())
                     refuse(p, "expected (height-source file sha256)");
@@ -1163,7 +1168,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, height-map, height-source, weather-grid, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, height-map, height-source, weather-grid, cloud-field, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

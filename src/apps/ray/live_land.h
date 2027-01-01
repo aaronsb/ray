@@ -114,6 +114,7 @@ struct RayRenderer::LiveLand {
     bool defaultSeaWind;
     std::optional<SeaWindSample> shoreline;
     std::shared_ptr<const parametric::WeatherGrid> conditions;
+    std::shared_ptr<const parametric::WeatherGrid> skyField;
     RegionalSea regionalSea;
     double seaRms = 0, swellRms = 0;
     std::array<double,2> current{}, flux{};

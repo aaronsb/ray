@@ -67,7 +67,7 @@ std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std:
     return std::make_shared<HeightSource>(data, radius, sea);
 }
 
-std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest) {
+std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest, bool cloudsOnly) {
     QFile file(QString::fromStdString(path));
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
         throw std::runtime_error("invalid weather-grid anchor or file");
@@ -78,19 +78,28 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     const auto data = QJsonDocument::fromJson(bytes).object();
     auto grid = std::make_shared<WeatherGrid>();
     grid->digest = digest;
-    const auto anchor = data["anchor"].toArray();
-    grid->latitude = anchor.at(0).toDouble(999);
-    grid->longitude = anchor.at(1).toDouble(999);
-    grid->swellLengthM = data["swellLengthM"].toDouble();
-    grid->surfaceWind = data["surfaceWind"].toDouble(-1);
-    if (anchor.size()!=2 || !(std::abs(grid->latitude)<=90 && std::abs(grid->longitude)<=180) ||
-        !(grid->swellLengthM >= 1 && grid->swellLengthM <= 1000 && grid->surfaceWind>=0 && grid->surfaceWind<=1))
-        throw std::runtime_error("invalid weather-grid anchor or liquid");
-    const double a = grid->latitude*M_PI/180, b = grid->longitude*M_PI/180;
-    grid->center = {std::cos(a)*std::sin(b),std::sin(a),std::cos(a)*std::cos(b)};
-    grid->east = {std::cos(b),0,-std::sin(b)};
-    grid->north = {-std::sin(a)*std::sin(b),std::cos(a),-std::sin(a)*std::cos(b)};
-    grid->layered = data["version"].toInt() == 2;
+    if (cloudsOnly) {
+        if (data["version"].toInt() != 1 || data["kind"].toString() != "cloud-field")
+            throw std::runtime_error("expected cloud-field v1");
+        for (const auto& key : data.keys())
+            if (key != "version" && key != "kind" && key != "revision" && key != "tick" &&
+                key != "seed" && key != "condensates" && key != "rows")
+                throw std::runtime_error("unexpected cloud-field property " + key.toStdString());
+    } else {
+        const auto anchor = data["anchor"].toArray();
+        grid->latitude = anchor.at(0).toDouble(999);
+        grid->longitude = anchor.at(1).toDouble(999);
+        grid->swellLengthM = data["swellLengthM"].toDouble();
+        grid->surfaceWind = data["surfaceWind"].toDouble(-1);
+        if (anchor.size()!=2 || !(std::abs(grid->latitude)<=90 && std::abs(grid->longitude)<=180) ||
+            !(grid->swellLengthM >= 1 && grid->swellLengthM <= 1000 && grid->surfaceWind>=0 && grid->surfaceWind<=1))
+            throw std::runtime_error("invalid weather-grid anchor or liquid");
+        const double a = grid->latitude*M_PI/180, b = grid->longitude*M_PI/180;
+        grid->center = {std::cos(a)*std::sin(b),std::sin(a),std::cos(a)*std::cos(b)};
+        grid->east = {std::cos(b),0,-std::sin(b)};
+        grid->north = {-std::sin(a)*std::sin(b),std::cos(a),-std::sin(a)*std::cos(b)};
+    }
+    grid->layered = cloudsOnly || data["version"].toInt() == 2;
     if (grid->layered) {
         const auto names = data["condensates"].toArray();
         if (names.size()!=2) throw std::runtime_error("expected two weather-grid condensates");
@@ -108,7 +117,7 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
         cover *= -std::expm1(-p[0]);
     };
     const auto detail = data["detail"].toArray();
-    if (detail.size()!=97*97) throw std::runtime_error("invalid weather-grid inset size");
+    if (!cloudsOnly && detail.size()!=97*97) throw std::runtime_error("invalid weather-grid inset size");
     grid->detail.reserve(detail.size());
     for (const auto item : detail) {
         const auto c = item.toArray();
@@ -131,20 +140,24 @@ std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, cons
     grid->tick = unsignedField("tick");
     if (data.contains("seed")) grid->seed = unsignedField("seed");
     const auto rows = data["rows"].toArray();
-    if ((!grid->layered && data["version"].toInt() != 1) || rows.size() != 128 * 65 ||
+    if ((!grid->layered && data["version"].toInt() != 1) ||
+        (rows.size() != 128 * 65 && !(cloudsOnly && rows.size() == 1)) ||
         grid->revision.empty() || grid->revision.size() > 512 ||
-        !(grid->heightPerSqrtEnergy > 0 && grid->heightPerSqrtEnergy <= 1))
+        (cloudsOnly ? !grid->seed : !(grid->heightPerSqrtEnergy > 0 && grid->heightPerSqrtEnergy <= 1)))
         throw std::runtime_error("invalid weather-grid header");
     grid->rows.reserve(rows.size());
     for (const auto item : rows) {
         auto row = item.toArray();
         WeatherGrid::Row a{};
-        if (row.size() != (grid->layered ? int(a.size()) : 16)) throw std::runtime_error("invalid weather-grid stride");
+        // The atmosphere omits the nine liquid channels between the
+        // lower wind and the optical moments of the coupled survey.
+        constexpr int seaChannels = WeatherGrid::Tau - 7;
+        if (row.size() != (cloudsOnly ? WeatherGrid::Channels - seaChannels : grid->layered ? int(a.size()) : 16)) throw std::runtime_error("invalid weather-grid stride");
         for (int i = 0; i < row.size(); ++i) {
             auto value = row.at(int(i));
             if (!value.isDouble() || !(std::abs(value.toDouble()) <= 1e8))
                 throw std::runtime_error("invalid weather-grid value");
-            a[i] = float(value.toDouble());
+            a[cloudsOnly && i >= 7 ? i + seaChannels : i] = float(value.toDouble());
         }
         if (a[0]<0 || a[0]>1 || a[1]<0 || a[2]<0 || a[1]+a[2]>20400 || a[3]<0 || a[3]>1 ||
             a[13]<0 || a[14]<0 || a[15]<0 || a[15]>1)

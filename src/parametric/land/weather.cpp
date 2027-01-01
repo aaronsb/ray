@@ -39,6 +39,7 @@ float WeatherGrid::iceFraction(const std::array<double,3>& up) const {
 }
 
 WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
+    if (rows.size() == 1) return rows.front(); // uniform authored sounding
     constexpr double scale = 64 / M_PI;
     Row out{};
     // Interpolate base and thickness over cloud area only. At a coast,
@@ -53,7 +54,7 @@ WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
     }
     // Tangent-plane inset, with a quadratic spacing ramp beyond the
     // central 32 cells. Blend radially, independently of the cube faces.
-    const double facing = dot(center,up);
+    const double facing = detail.empty() ? 0. : dot(center,up);
     if (facing > .97) {
         const auto offset = [&](const auto& axis) {
             const double q = dot(axis,up)*scale*64/facing;

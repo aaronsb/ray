@@ -387,11 +387,13 @@ def test_sun_behind_cloud(directory):
     # bright enough for that. It was pressed to white first, and lost there.
     source = Path("scenes/planet/weather-fair.scene")
     scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = scene.replace('"sky/', f'"{source.parent.resolve()}/sky/')
     turn, up = (math.radians(float(k)) for k in re.search(r"azimuth ([\d.]+)\) \(elevation ([\d.]+)", scene).groups())
     sun = math.cos(up) * math.sin(turn), math.sin(up), math.cos(up) * math.cos(turn)
     scene += "(render (focal-length 200))\n(wind (speed 0) (azimuth 115))\n"
     seen = []
-    for name, eye in (("open sky", (1500, 890, 900)), ("behind the edge", (1500, 850, 900)), ("deep in the cloud", (1500, 600, 900))):
+    # Cross the eastern edge of the prescribed fair-weather bank.
+    for name, eye in (("open sky", (250, 700, 900)), ("behind the edge", (-55, 700, 900)), ("deep in the cloud", (-500, 700, 900))):
         target = "%.2f %.2f %.2f" % tuple(e + 1000 * k for e, k in zip(eye, sun))
         picture = capture(directory, re.sub(r"\(camera .*\)", "(camera (at %g %g %g) (target %s))" % (*eye, target), scene), 60)
         middle, side = (picture.width // 2, picture.height // 2), picture.height // 10

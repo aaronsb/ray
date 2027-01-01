@@ -232,9 +232,17 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
-    out["cloudSource"] = conditions ? "weather-grid" : r.m_air <= 0 ? "vacuum" :
+    out["cloudSource"] = conditions ? "weather-grid" : skyField ? "cloud-field" : r.m_air <= 0 ? "vacuum" :
                          weather ? "local" : "clear";
     out["cloudsActive"] = bool(weather);
+    if (skyField && !conditions) {
+        const auto a = skyField->at(radial ? *radial : land_math::unit(camera()));
+        out["cloudField"] = QJsonObject{
+            {"source",QString::fromStdString(skyField->revision)}, {"sha256",QString::fromStdString(skyField->digest)},
+            {"tick",qint64(skyField->tick)}, {"seed",qint64(*skyField->seed)},
+            {"cloudCover",a[0]}, {"baseM",a[1]}, {"depthM",a[2]}, {"veil",a[3]},
+            {"lowerTau",a[parametric::WeatherGrid::Tau]}, {"upperTau",a[parametric::WeatherGrid::UpperTau]}};
+    }
     const auto toward = primaryToward();
     const QJsonArray direction{toward[0],toward[1],toward[2]};
     const bool enabled = r.m_lights.sun.intensity >= .001f;

@@ -1,6 +1,6 @@
 ; Heaps of fair weather from just below their bases, some wisps above them.
 ; One of seven skies that are hard to draw, see docs/adr/ADR-025.
 (include "world.inc")
-(planet (weather fair))
+(planet (cloud-field "sky/fair.cloud" "c965bf9f4402685fe00467736a89968bb14fb71357c951d3e6232c745a0d8940"))
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (camera (at 0 900 900) (target 300 1010 0))

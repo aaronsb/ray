@@ -97,7 +97,7 @@ struct WeatherGrid {
     bool hasClouds() const;
     Row at(const std::array<double,3>& up) const;
 };
-std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest);
+std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest, bool cloudsOnly = false);
 
 // A planet as a scene describes it.
 struct PlanetSpec {
@@ -131,6 +131,8 @@ struct PlanetSpec {
     std::string heightPath, heightRevision;
     std::shared_ptr<const Landforms> heights;
     std::shared_ptr<const WeatherGrid> weatherGrid = {};
+    // A cloud-only snapshot has no liquid survey. It cannot change waves or fetch.
+    std::shared_ptr<const WeatherGrid> cloudField = {};
     std::optional<int> radiusM; // whole metres, independent of the angular map revision
     struct SeaWind {
         double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres

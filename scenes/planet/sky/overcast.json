@@ -1,0 +1,31 @@
+{
+  "seed": 1,
+  "tick": 0,
+  "revision": "atmos/sounding-v1/overcast",
+  "pressureHpa": 1013.25,
+  "gravity": 9.81,
+  "parcels": [
+    {
+      "temperatureC": 13,
+      "humidityPct": 78,
+      "lapseKPerKm": 5.3,
+      "capKm": 2.0,
+      "liftKm": 1.5,
+      "cover": 0.9,
+      "tower": 0.15,
+      "loft": 0.16,
+      "veil": 0.65,
+      "groundM": 0,
+      "windMps": [
+        6,
+        1,
+        -4
+      ],
+      "transportMps": [
+        25,
+        0,
+        -8
+      ]
+    }
+  ]
+}

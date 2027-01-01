@@ -10,6 +10,7 @@
 #include "scene/scene_forms.h"
 #include "scene/scene_loader.h"
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QTemporaryDir>
 #include <cstdio>
 #include <filesystem>
@@ -1501,6 +1502,47 @@ int main(int count, char** argument) {
             const std::string models = " (obj-mesh covers \"covers.obj\")";
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0))" + models, none, base) && none.air == 0, "a planet without air", none.air);
             check(parametric::SceneLoader::loadString(planet + models, some, base) && some.air == 1, "the air of the Earth without a word", some.air);
+            // A field binds the same optical moments with or without a sea.
+            const auto field = [&](QByteArray rows, QByteArray extra = "") {
+                const QByteArray bytes = R"({"kind":"cloud-field","version":1,"revision":"provider/1","tick":17,"seed":0,"condensates":["drops","ice"],"rows":[)"
+                    + rows + "]" + extra + "}";
+                put("sky.cloud",bytes.constData());
+                const auto sha = QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString();
+                return planet + models + "(planet (cloud-field sky.cloud \"" + sha + "\"))";
+            };
+            const QByteArray row = "[0.6,800,600,0.3,1,2,3,1,0.4,0.2,0.1,8200,700,2,6,7,8]";
+            const auto sky = field(row);
+            parametric::SceneData dry, wet;
+            check(parametric::SceneLoader::loadString(sky,dry,base) && dry.planetSpec.cloudField &&
+                  !dry.planetSpec.weatherGrid && !dry.planetSpec.sea, "clouds without a liquid contract",0);
+            if (!dry.planetSpec.cloudField) return 1;
+            const auto& offer = *dry.planetSpec.cloudField;
+            const auto a = offer.at({0.,0.,1.});
+            check(offer.seed == 0 && offer.tick == 17 && offer.hasClouds() && a[15] == 0 &&
+                  std::abs(a[0] - .6*(1-std::exp(-1.))) < 1e-6 && a[6] == 3 && a[16] == 1 &&
+                  a.back() == 8 && a == offer.at({0.,1.,0.}),"uniform cloud optics and independent winds",a[0]);
+            check(parametric::SceneLoader::loadString(sky + "(planet (sea .4 water))",wet,base) &&
+                  wet.planetSpec.cloudField && !wet.planetSpec.weatherGrid, "ordinary sea with prescribed clouds",0);
+            for (const auto key : {"(air 0)", "(cover 0)", "(weather fair)", "(ground off)"})
+                check(refused(sky + "(planet " + key + ")", base, "cloud-field needs"),"conflicting cloud sources",0);
+            check(refused(field(row + "," + row),base,"invalid weather-grid header"),"truncated grid",0);
+            check(refused(field("[1,2]"),base,"stride"),"invalid field row",0);
+            check(refused(field(row,R"(,"seaIce":[])"),base,"unexpected cloud-field"),"no water channels",0);
+            check(refused(sky,base,"SHA-256"),"reject replaced sky",0);
+            check(offer.at({0.,0.,1.}) == a, "loaded sky survives file changes",0);
+            QByteArray all;
+            for (int i = 0; i < 128*65; ++i) {
+                if (i) all += ',';
+                all += i%128 == 0 ? row : QByteArray("[0,0,0,0,0,0,0,0,0,0,0,7000,600,0,0,0,0]");
+            }
+            parametric::SceneData varied;
+            check(parametric::SceneLoader::loadString(field(all),varied,base) && varied.planetSpec.cloudField,
+                  "whole spherical atmosphere without an inset",0);
+            if (!varied.planetSpec.cloudField) return 1;
+            const auto& grid = *varied.planetSpec.cloudField;
+            const auto half = grid.at({-std::sin(M_PI/128),0.,std::cos(M_PI/128)});
+            check(std::abs(half[0]-.5*a[0])<1e-6 && half[1]==a[1] && half[20]==a[20] &&
+                  grid.at({1.,0.,0.})[0]==0, "wrap field and preserve optical weights",half[0]);
             parametric::SceneData thin, clear, cloudy;
             check(parametric::SceneLoader::loadString("(planet (seed 1) (air 0.00514) (weather storm) (cover 0))" + models, thin, base) &&
                   thin.cloudCover == 0 && thin.air == .00514 && thin.ground, "cloudless thin air", thin.air);
@@ -1658,6 +1700,7 @@ int main(int count, char** argument) {
                 if (name == "planet" && (part == "weather-grid-v1" || part == "weather-grid-v2" ||
                                          part == "weather-sea-ice-v1"))
                     part = "weather-grid";
+                if (name == "planet" && part == "cloud-field-v1") part = "cloud-field";
                 if (name == "planet" && part == "ground-finish-v1") part = "ground-finish";
                 if (name == "planet" && part == "sea-full") {
                     parametric::SceneData ocean;

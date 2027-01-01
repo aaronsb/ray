@@ -3,6 +3,6 @@
 ; of the wave. How it throws light forward is chosen by eye.
 (include "world.inc")
 (substance soot (scatter 0.21 0.25 0.31) (absorb 0.64 0.75 0.92) (ahead 0.6) (back 0.0) (share 1.0))
-(planet (weather fair) (substance soot))
+(planet (cloud-field "sky/fair.cloud" "c965bf9f4402685fe00467736a89968bb14fb71357c951d3e6232c745a0d8940") (substance soot))
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (camera (at 0 900 900) (target -400 1150 -100))

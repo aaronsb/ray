@@ -151,15 +151,18 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         }
         makeWaves();
         const double made = spent.nsecsElapsed() * 1e-9;
-        cloudless = look.cover == 0 || (conditions && !conditions->hasClouds());
+        skyField = ball->cloudField ? ball->cloudField : conditions;
+        cloudless = look.cover == 0 || (skyField && !skyField->hasClouds());
         if (r.m_air > 0 && !cloudless) {
             auto skyLook = look;
-            skyLook.grid = conditions;
-            const int64_t weatherSeed = conditions && conditions->seed ? *conditions->seed : seed;
+            skyLook.grid = skyField;
+            const int64_t weatherSeed = skyField && skyField->seed ? *skyField->seed : seed;
             weather.emplace(weatherSeed, skyLook, *planet, home);
             for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
-            const bool layers = conditions && conditions->layered;
-            heaps = rows[layers ? conditions->substances[0] : look.of.empty() ? 0 : 2];
+            // An explicitly authored aerosol replaces both condensates.
+            if (ball->cloudField && !look.of.empty()) rows[0] = rows[1] = rows[2];
+            const bool layers = skyField && skyField->layered;
+            heaps = rows[layers ? skyField->substances[0] : look.of.empty() ? 0 : 2];
             if (layers || weather->kinds()) {
                 parametric::HighClouds::Source source{
                     [this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
@@ -174,7 +177,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
         if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
-        windTurn = conditions ? 0 : speed / planet->referenceRadius();
+        windTurn = skyField ? 0 : speed / planet->referenceRadius();
     }
     // A groundless planet supplies a moving frame, but has no tiles, workers,
     // or cover instance. All meshes so far were placed by the scene itself.
@@ -492,7 +495,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
         for (const auto& c : weather->clouds(t)) {
             // The provider can request banks wider and taller than the
             // ordinary sky margins. Include their actual scaled support.
-            if (conditions) {
+            if (skyField) {
                 const auto& model = weather->cloudModels()[c.model];
                 for (int a = 0; a < 3; ++a) {
                     const float mid = QVector3D::dotProduct(narrow(c.at), n.axis[a]);
@@ -2749,7 +2752,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
 
 float RayRenderer::sheetsAbove() const {
     if (!m_land || !m_land->high) return 0.f;
-    const auto& grid = m_land->conditions;
+    const auto& grid = m_land->skyField;
     const unsigned sheet = grid && grid->layered ? grid->substances[1] : m_land->heaps == m_land->rows[0] ? 1 : 2;
     return float(1 + m_land->rows[sheet] + 16 * m_land->heaps);
 }

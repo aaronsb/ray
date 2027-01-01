@@ -435,6 +435,41 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Clouds without a water survey
+
+A renderer advertising `planet cloud-field-v1` can load an independent
+Atmos snapshot. See [the fair sky](../scenes/planet/weather-fair.scene).
+
+```lisp
+(planet (cloud-field "sky/fair.cloud" "c965bf9f4402685fe00467736a89968bb14fb71357c951d3e6232c745a0d8940"))
+```
+
+The digest covers the exact file. Use a planet with air and ground.
+Omit competing weather, cover and weather-grid forms. A scene can still
+override the suspended substance, as the dust and smoke examples do.
+A missing or changed snapshot fails the load. The sky supplies no sea
+state. Inspect `terrain.cloudField` for the revision, digest, seed, tick,
+local layer coverage, lower base and depth and both optical depths.
+
+The JSON object contains only `kind` ("cloud-field"), `version` (1),
+a nonempty `revision`, unsigned 32-bit `seed` and `tick`, two
+`condensates` (drops or ice, lower then upper), and `rows`. Supply
+one uniform sounding or a 128 × 65 spherical grid. Each 17-number
+row concatenates slots 0–6 and 16–25 from the weather grid below.
+Both formats share the optical projection and global sampling rules.
+The independent field has no inset. The tick identifies the snapshot.
+Advancing the scene clock does not compute another forecast.
+
+To rebuild the example, set `RAY` to this checkout and run the following
+from the Modules workspace. Copy the result beside its prescription
+and update the scene digest if changing the inputs. Only the snapshot
+is needed by the viewer.
+
+```sh
+cargo run --locked -p atmos --example cloud_field < "$RAY/scenes/planet/sky/fair.json" > fair.cloud
+sha256sum fair.cloud
+```
+
 ### Signed terrain from a provider
 
 A renderer advertising `planet weather-grid-v2` accepts
@@ -443,7 +478,7 @@ liquid sea. Omit competing weather, cover and sea wind forms. The
 digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
 for field names, units and validation.
 
-Inspect `terrain.cloudSource` in a camera report for `weather-grid`,
+Inspect `terrain.cloudSource` in a camera report for `weather-grid`, `cloud-field`,
 `local`, `clear` or `vacuum`. The separate `terrain.cloudsActive` flag
 reports whether Ray constructed the cloud renderer. A fully transparent
 grid skips the cloud renderer and keeps water and ice active. This
