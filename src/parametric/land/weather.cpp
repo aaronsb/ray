@@ -390,16 +390,22 @@ void shapeColumn(Weather::Model& model, int index, double width, double height) 
     Random rng{tupleHash({index, 157})};
     const double layer = 1 - rules::step(5, 17, index);
     const double stretch = 1 + layer * rng.uniform(.24, .85);
-    const double scale[] = {stretch, 1, 1 / stretch};
+    const double depth = rules::step(13, 21, index);
     const double bend = rng.uniform(-.6, .6);
     const double phase = rng.uniform(0, 2 * M_PI);
+    const double spread = rng.uniform(1.1, 2.1);
     model.wide = model.tall = 0;
     for (auto& p : model.puffs) {
         const double x = p.at[0] / width, y = p.at[1] / height, z = p.at[2] / width;
         // Torn edges downwind, with coherent folds through the layer.
         const double ripple = std::sin(5*x + 3*z + phase) + .5*std::sin(11*z - 8*y + phase);
-        p.at[0] += float(width * (bend * y + .16*ripple));
-        p.at[1] *= float(1 + .21*ripple);
+        // Spread the upper lobes downwind and compress their spacing
+        // towards the top. Use the same local stretch for their covariance.
+        const double outflow = depth * rules::step(.38, .94, y);
+        const double cap = 1 + depth*y;
+        const double scale[] = {stretch * (1 + spread*outflow), 1 / cap, (1 + outflow) / stretch};
+        p.at[0] += float(width * (bend * y + .16*ripple + .26*outflow));
+        p.at[1] *= float(1 + (.21 - .12*depth)*ripple);
         p.at[2] += float(width * .14*std::sin(4*x + phase + 2*y));
         for (int i = 0, k = 0; i < 3; ++i) {
             p.at[i] *= float(scale[i]);
@@ -635,7 +641,8 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
         float like[std::size(kindsOfCloud)], sum = 0;
         // Column depth specifies the upper envelope. Smaller fragments
         // share its base but need not reach the top of the updraft.
-        const float target = look.grid ? std::max(25.f, thick[k] * (.18f + .64f*s.size*s.size)) : thick[k];
+        const float target = look.grid ? std::clamp(thick[k] * (.18f + .64f*s.size*s.size),
+                                                    25.f, .90f * std::sqrt(float(area))) : thick[k];
         for (size_t m = 0; m < models.size(); ++m) {
             const float scale = std::sqrt(float(area) / models[m].hidden);
             const float fit = std::log(models[m].mean * scale / target) / .45f;

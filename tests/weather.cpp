@@ -227,6 +227,10 @@ static void cloudShapes() {
     };
     const Weather shallow = field(.32f, 228), tall = field(.32f, 1400);
     const auto& models = shallow.cloudModels();
+    for (const auto& m : models) {
+        // A needle at the very top can pass the mean height check.
+        check(m.tall < 1.4*std::sqrt(m.hidden), "column tops spread across their footprint");
+    }
     double weight[2]{}, height[2]{};
     double smallest = 1e12, largest = 0;
     size_t count = 0;
