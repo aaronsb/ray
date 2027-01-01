@@ -51,7 +51,10 @@ WeatherGrid::Row WeatherGrid::at(const std::array<double,3>& up) const {
 }
 
 Weather::Air::Air(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : seed(seed), planet(planet), home(unit(fair)), look(look) {
-    if (look.grid) return;
+    if (look.grid) {
+        for (double wave : {44000., 13500., 4200.}) puffs.emplace_back(seed, wave, 3);
+        return;
+    }
     vortices = vorticesOf(seed, home);
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
@@ -380,8 +383,39 @@ struct Grown {
     std::vector<Footprint> footprints;
 };
 
-Weather::Model grow(int index, Footprint& foot) {
-    const auto [wide, tall, flat] = kindsOfCloud[index];
+// A sampled column has an independent vertical extent and horizontal cover.
+// Keep a range of aspect ratios even for broken layers. Stretch the Gaussian
+// centers and covariances together before measuring projected extinction.
+void shapeColumn(Weather::Model& model, int index, double width, double height) {
+    Random rng{tupleHash({index, 157})};
+    const double layer = 1 - rules::step(5, 17, index);
+    const double stretch = 1 + layer * rng.uniform(.24, .85);
+    const double scale[] = {stretch, 1, 1 / stretch};
+    const double bend = rng.uniform(-.6, .6);
+    const double phase = rng.uniform(0, 2 * M_PI);
+    model.wide = model.tall = 0;
+    for (auto& p : model.puffs) {
+        const double x = p.at[0] / width, y = p.at[1] / height, z = p.at[2] / width;
+        // Torn edges downwind, with coherent folds through the layer.
+        const double ripple = std::sin(5*x + 3*z + phase) + .5*std::sin(11*z - 8*y + phase);
+        p.at[0] += float(width * (bend * y + .16*ripple));
+        p.at[1] *= float(1 + .21*ripple);
+        p.at[2] += float(width * .14*std::sin(4*x + phase + 2*y));
+        for (int i = 0, k = 0; i < 3; ++i) {
+            p.at[i] *= float(scale[i]);
+            for (int j = i; j < 3; ++j) p.shape[k++] *= float(scale[i]*scale[j]);
+        }
+        // Avoid an opaque wall where many flattened bubbles overlap.
+        p.area *= float((.42 - .34*layer) * (1 + .45*ripple));
+        const float radius = 2 * std::sqrt(std::max(p.shape[0], p.shape[5]));
+        model.wide = std::max(model.wide, std::hypot(p.at[0], p.at[2]) + radius);
+        model.tall = std::max(model.tall, p.at[1] + 2*std::sqrt(p.shape[3]));
+    }
+}
+
+Weather::Model grow(int index, Footprint& foot, bool column) {
+    // Put layered forms at the thin end and rising columns at the tall end.
+    const auto [wide, tall, flat] = kindsOfCloud[column ? (index + 19) % std::size(kindsOfCloud) : index];
     Random random{tupleHash({index, 31})};
     struct Bubble { float x, y, z, r; };
     std::vector<Bubble> all, last;
@@ -446,6 +480,7 @@ Weather::Model grow(int index, Footprint& foot) {
         out.puffs.push_back(p);
         out.wide = std::max(out.wide, std::hypot(b.x, b.z) + b.r), out.tall = std::max(out.tall, b.y + b.r);
     }
+    if (column) shapeColumn(out, index, wide, tall);
     // The optical depth straight down, then what gets through.
     constexpr int side = Footprint::side;
     const float cell = 2 * out.wide / side;
@@ -466,15 +501,29 @@ Weather::Model grow(int index, Footprint& foot) {
         out.hidden += hides * cell * cell, out.mean += hides * cell * cell * high[k];
     }
     out.mean /= out.hidden;
+    if (column) {
+        // Space the models logarithmically by measured depth / footprint width.
+        // Vertical scaling leaves top-down extinction and coverage unchanged.
+        const float ratio = .055f * std::exp2(index * .172f);
+        const float y = ratio * std::sqrt(out.hidden) / out.mean;
+        for (auto& p : out.puffs) {
+            p.at[1] *= y;
+            p.shape[1] *= y;
+            p.shape[3] *= y*y;
+            p.shape[4] *= y;
+        }
+        out.tall *= y;
+        out.mean *= y;
+    }
     return out;
 }
 
-const Grown& grown() {
+template<bool column = false> const Grown& grown() {
     static const Grown all = [] {
         constexpr int count = int(std::size(kindsOfCloud));
         Grown out{std::vector<Weather::Model>(count), std::vector<Footprint>(count)};
         // The large ones first, so that none is left for the end.
-        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(count - 1 - k, out.footprints[count - 1 - k]); });
+        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(count - 1 - k, out.footprints[count - 1 - k], column); });
         return out;
     }();
     return all;
@@ -482,6 +531,10 @@ const Grown& grown() {
 } // namespace
 
 const std::vector<Weather::Model>& Weather::models() { return grown().models; }
+
+const std::vector<Weather::Model>& Weather::cloudModels() const {
+    return air->look.grid ? grown<true>().models : models();
+}
 
 // ---- Single clouds
 
@@ -491,6 +544,28 @@ constexpr int slotsX = 8, slotsZ = 6;
 static_assert(slotsX * slotsZ == Weather::mostClouds);
 // They overlap by chance, but less than Poisson says, since each has a slot.
 double crowd(double c) { return 1 / (1 + .45 * c); }
+
+// Fade each detail band as a cell approaches its wavelength. Cartesian
+// sampling keeps a bank together across cube faces, including at a pole.
+std::vector<float> bankContrast(const std::vector<Wave>& waves, const std::vector<Vec>& up, double cell) {
+    std::vector<float> weights(up.size());
+    for (size_t i = 0; i < up.size(); i += lanes) {
+        F3 p{};
+        const size_t count = std::min(size_t(lanes), up.size() - i);
+        for (size_t j = 0; j < count; ++j) {
+            p.x[j] = float(up[i+j][0]);
+            p.y[j] = float(up[i+j][1]);
+            p.z[j] = float(up[i+j][2]);
+        }
+        F n{};
+        for (const auto& w : waves)
+            if (cell < .5*w.wave)
+                n += w(p) * float(.68 * (1 - rules::step(.2,.5,cell/w.wave)));
+        for (size_t j = 0; j < count; ++j)
+            weights[i+j] = n[j] / std::sqrt(.5f + n[j]*n[j]);
+    }
+    return weights;
+}
 }
 
 std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& tiles) const {
@@ -512,34 +587,77 @@ std::vector<Weather::Air::Placed> Weather::Air::placed(const std::vector<Tile>& 
     }
     std::vector<float> cover(up.size()), thick(up.size());
     sky(up, 600, cover.data(), thick.data());
-    const auto& models = Weather::models();
+    // Redistribute the projected area within each tile before selecting a
+    // model. Never move a cloud into a clear column. Larger banks take the
+    // place of many small ones even where the requested cover is near one.
+    std::vector<double> areas;
+    if (look.grid) {
+        const auto contrast = bankContrast(puffs, up, 600);
+        areas.resize(slots.size());
+        for (size_t first = 0; first < slots.size(); first += mostClouds) {
+            double budget = 0, total = 0;
+            for (size_t k = first; k < first + mostClouds; ++k) {
+                const double c = std::min(.985f, cover[k]);
+                const double wanted = slots[k].area * -std::log1p(-c) * crowd(c);
+                const double size = std::exp(6*(slots[k].size - 1));
+                budget += wanted;
+                areas[k] = wanted * size * (1 + .95*contrast[k]);
+                total += areas[k];
+            }
+            if (total > 0)
+                for (size_t k = first; k < first + mostClouds; ++k)
+                    areas[k] *= budget / total;
+        }
+    }
+    const auto& models = look.grid ? grown<true>().models : Weather::models();
     std::vector<Placed> out;
     for (size_t k = 0; k < slots.size(); ++k) {
         const Slot& s = slots[k];
         // Clouds overlap by chance, so they need more area than they cover.
-        const double c = std::min(.985f, cover[k]), wanted = s.area * -std::log(1 - c) * crowd(c);
+        const double c = std::min(.985f, cover[k]);
         // Sizes differ, but less where the sky is full. Below some size there
         // are fewer clouds, not smaller ones.
-        const double spread = 2.4 * (1 - .7 * c), smallest = 6e4;
-        double area = wanted * std::exp(spread * (s.size - .5)) * (spread / (2 * std::sinh(spread / 2)));
+        const double smallest = 6e4;
+        double area;
+        if (look.grid) area = areas[k];
+        else {
+            const double spread = 2.4 * (1 - .7 * c);
+            const double wanted = s.area * -std::log(1 - c) * crowd(c);
+            area = wanted * std::exp(spread * (s.size - .5)) * (spread / (2 * std::sinh(spread / 2)));
+        }
         float pick = s.pick;
         if (area < smallest) {
-            if (pick * smallest > area) continue;
+            if (area <= 0 || pick * smallest > area) continue;
             pick = float(pick * smallest / area), area = smallest;
         }
         // Of the models that can have this size, those as high as the weather
         // wants them are the most likely.
         float like[std::size(kindsOfCloud)], sum = 0;
+        // Column depth specifies the upper envelope. Smaller fragments
+        // share its base but need not reach the top of the updraft.
+        const float target = look.grid ? std::max(25.f, thick[k] * (.18f + .64f*s.size*s.size)) : thick[k];
         for (size_t m = 0; m < models.size(); ++m) {
-            const float scale = std::sqrt(float(area) / models[m].hidden), fit = std::log(models[m].mean * scale / thick[k]) / .45f;
-            like[m] = sum += scale < .72f || scale > 1.4f ? 0 : 1 / (1 + fit * fit * fit * fit) * (models[m].flat ? c > .7 ? 2 : 0 : 1);
+            const float scale = std::sqrt(float(area) / models[m].hidden);
+            const float fit = std::log(models[m].mean * scale / target) / .45f;
+            if (look.grid) {
+                // Prefer a plausible height at this scale, retaining some spread.
+                const float excess = std::max(0.f, scale * models[m].wide / 5700.f - 1);
+                like[m] = sum += std::exp(-fit*fit - 12*excess*excess);
+            } else
+                like[m] = sum += scale < .72f || scale > 1.4f ? 0 : 1 / (1 + fit * fit * fit * fit) * (models[m].flat ? c > .7 ? 2 : 0 : 1);
         }
         size_t m = 0;
         if (sum > 0) while (m + 1 < models.size() && like[m] <= pick * sum) ++m;
         else m = area < models[0].hidden ? 0 : models.size() - 1;
         const Tile& t = tiles[k / mostClouds];
         // Clouds lie along the wind, one way or the other.
-        out.push_back({int(k / mostClouds), t.face, uint32_t(m), s.x, s.z, up[k], float(std::sqrt(area / models[m].hidden)),
+        float scale = float(std::sqrt(area / models[m].hidden));
+        if (look.grid) {
+            const double clearance = std::max(0., Weather::highest - base(up[k]));
+            scale = std::min(scale, float(std::min(7900. / models[m].wide, clearance / models[m].tall)));
+            if (scale <= 0) continue;
+        }
+        out.push_back({int(k / mostClouds), t.face, uint32_t(m), s.x, s.z, up[k], scale,
                        float(winds[k / mostClouds] + s.turn + (s.size > .5 ? 180 : 0))});
     }
     return out;
@@ -563,11 +681,12 @@ std::vector<Weather::Cloud> Weather::clouds(const Tile& tile) const {
     const auto ground = air->planet.surface(tile);
     const auto height = [&](double x, double z) { return ground.heightAt(std::clamp(x - tile.west(), 0., tile.size()), std::clamp(z - tile.north(), 0., tile.size())); };
     for (const auto& p : air->placed({tile})) {
-        const double reach = .6 * models()[p.model].wide * p.scale;
+        const double reach = .6 * cloudModels()[p.model].wide * p.scale;
         Ridge ridge;
         for (int k = 0; k < 9; ++k) ridge.add(height(p.x * Planet::side / 2 + (k % 3 - 1) * reach, p.z * Planet::side / 2 + (k / 3 - 1) * reach));
         const double base = std::max(air->base(p.up), ridge.top());
-        out.push_back({p.model, small3(p.up * (Planet::radius + base) - origin), small3(p.up), p.scale, p.turn});
+        const float scale = air->look.grid ? std::min(p.scale, float((highest - base) / cloudModels()[p.model].tall)) : p.scale;
+        if (scale > 0) out.push_back({p.model, small3(p.up * (Planet::radius + base) - origin), small3(p.up), scale, p.turn});
     }
     return out;
 }
@@ -660,8 +779,9 @@ void Weather::Air::paint(const Tile& tile, std::vector<float>& cover, std::vecto
         const auto [x, z] = p.face == tile.face ? std::array{p.x, p.z} : on(tile.face, p.up);
         const auto [e, f] = edges(tile.face, x, z);
         const auto axes = Planet::axes(p.face, {p.model, {}, small3(p.up), p.scale, p.turn});
-        const auto& foot = grown().footprints[p.model];
-        const auto& model = grown().models[p.model];
+        const auto& bank = look.grid ? grown<true>() : grown();
+        const auto& foot = bank.footprints[p.model];
+        const auto& model = bank.models[p.model];
         // Steps through the footprint for one step along x and z.
         const double size = Footprint::side / (2. * foot.reach * p.scale * cells), reach = foot.reach * p.scale * cells;
         const float ux = float(dot(wide(axes[0]), e) * size), uz = float(dot(wide(axes[2]), e) * size), vx = float(dot(wide(axes[0]), f) * size), vz = float(dot(wide(axes[2]), f) * size);
@@ -694,9 +814,8 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
     Cells cover(size_t(broad) * broad), thick(cover.size());
     const double half = double(tile.count()) * cells / 2; // cells for one step across the face
     const auto middle = [&](double i, double j) { return std::array{(double(tile.x) * cells + i) / half - 1, (double(tile.z) * cells + j) / half - 1}; };
-    // Provider cells already carry projected cloud cover and thickness.
-    // Rebuilding individual footprints here would change both at tile boundaries.
-    if (!air->look.grid && tile.level < 10) air->paint(tile, cover, thick);
+    // At the handoff use the projected footprint of the very same models.
+    if (tile.level < (air->look.grid ? 8 : 10)) air->paint(tile, cover, thick);
     else if (air->look.grid || tile.level < Air::firstMean) {
         std::vector<Vec> up;
         for (int j = 0; j < broad; ++j)
@@ -705,6 +824,27 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
                 up.push_back(towards(tile.face, x, z));
             }
         air->sky(up, tile.cell(), cover.data(), thick.data());
+        if (air->look.grid) {
+            // Blend projected coverage into the filtered field after the first deck.
+            const auto contrast = bankContrast(air->puffs, up, tile.cell());
+            Cells nearCover, nearHeight;
+            if (tile.level == 8) {
+                nearCover.resize(up.size());
+                nearHeight.resize(up.size());
+                air->paint(tile, nearCover, nearHeight);
+            }
+            for (size_t k = 0; k < up.size(); ++k) {
+                const float c = std::min(.985f, cover[k]);
+                const float tau = -std::log1p(-c) * float(crowd(c)) * (1 + (1 - .4f*c)*contrast[k]);
+                cover[k] = -std::expm1(-tau);
+                thick[k] *= .65f + .26f*contrast[k];
+                if (!nearCover.empty()) {
+                    const float a = .58f*nearCover[k], b = .42f*cover[k];
+                    cover[k] = a + b;
+                    thick[k] = (a*nearHeight[k] + b*thick[k])/std::max(1e-6f,cover[k]);
+                }
+            }
+        }
     } else
         for (int j = 0; j < broad; ++j)
             for (int i = 0; i < broad; ++i) {
@@ -757,7 +897,9 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
             const double* h = &base[(int(v) + 1) * wider + int(u) + 1];
             const double low = (h[0] * (1 - a) + h[1] * a) * (1 - b) + (h[wider] * (1 - a) + h[wider + 1] * a) * b;
             // A slab of cloud is as thick as a bell curve that is .29 as wide.
-            const double tall = thick[k], s = wide * wide * std::exp(own.normal(.12) * loose);
+            const double tall = air->look.grid ? std::min(double(thick[k]), highest - low) : thick[k];
+            if (tall <= 0) continue;
+            const double s = wide * wide * std::exp(own.normal(.12) * loose);
             Puff p{{}, {}, float(amount * std::sqrt(dot(n, n)))};
             const Small at = small3(up * (Planet::radius + low + tall / 2) - origin);
             for (int q = 0, c = 0; c < 3; ++c) {

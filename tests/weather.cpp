@@ -212,8 +212,55 @@ static void providerGrid() {
     check(std::abs(grid.at({std::sin(a),0,std::cos(a)})[0] - .6f) < 1e-5, "wrapped longitude");
 }
 
+// Same projected coverage, two very different physical depths.
+static void cloudShapes() {
+    const auto field = [](float cover, float depth) {
+        auto g = std::make_shared<parametric::WeatherGrid>();
+        g->center = {0,0,1};
+        g->east = {1,0,0};
+        g->north = {0,1,0};
+        g->rows.assign(128*65, {cover, 900, depth, 0, 20});
+        g->detail.assign(97*97, {cover, 900, depth});
+        Weather::Look look;
+        look.grid = g;
+        return Weather(1, look);
+    };
+    const Weather shallow = field(.32f, 228), tall = field(.32f, 1400);
+    const auto& models = shallow.cloudModels();
+    double weight[2]{}, height[2]{};
+    double smallest = 1e12, largest = 0;
+    size_t count = 0;
+    for (int i = 0; i < 12; ++i) {
+        const Tile tile{4, Weather::cloudLevel, 510+i%4, 510+i/4};
+        const auto a = shallow.clouds(tile), b = tall.clouds(tile);
+        check(a.size() == b.size() && a.size() <= Weather::mostClouds, "depth keeps slot budget");
+        check(same(a, shallow.clouds(tile)), "cloud scale and position repeat");
+        for (int k : {0,1}) {
+            for (const auto& c : k ? b : a) {
+                const auto& model = models.at(c.model);
+                const double area = model.hidden * c.scale * c.scale;
+                weight[k] += area;
+                height[k] += area * model.mean * c.scale;
+                if (!k) {
+                    ++count;
+                    smallest = std::min(smallest, area);
+                    largest = std::max(largest, area);
+                }
+            }
+        }
+    }
+    check(count > 150 && largest > 10*smallest, "a bank contains large clouds and small clouds");
+    check(std::abs(weight[1] - weight[0]) < 1e-5*weight[0], "depth preserves optical area");
+    check(height[0] < 350*weight[0] && height[1] > 750*weight[1], "broken layers stay shallow");
+    const Tile tile{4, Weather::firstDeck, 255, 255};
+    const auto deck = shallow.deck(tile);
+    check(!deck.empty() && same(deck, field(.32f, 228).deck(tile)), "repeat after reconstruction");
+    check(field(0, 0).deck(tile).empty(), "a clear column stays clear");
+}
+
 int main() {
     providerGrid();
+    cloudShapes();
     unchanged();
     const auto begin = std::chrono::steady_clock::now();
     const auto& models = Weather::models();

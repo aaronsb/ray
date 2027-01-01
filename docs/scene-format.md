@@ -450,6 +450,15 @@ anchor refines the first three channels. Ray blends the inset radially,
 weights heights by cloud cover, and resolves the sea spectrum at the
 anchor. Veil is observable separately in telemetry.
 
+Cloud cover sets a projected area budget. Seeded variations in size and
+spacing concentrate this area in banks, with smaller fragments between
+them. Depth guides model selection independently of the footprint. A
+shallow layer can have gaps at any cover fraction. Shapes stretch along
+the local wind, and camera motion never reseeds them. Near the switch
+to distant clouds, Ray measures coverage from these same shapes, then
+blends into the filtered field. Lighting and shadows use the active
+shapes. Size limits and overlap can change the realized coverage.
+
 A renderer advertising `planet height-source-v1` accepts
 `(planet (seed 1) (height-source "planet.height" "<sha256>") (sea 0.61 water))`.
 Use the 64 lowercase hexadecimal digits of the SHA-256 of the exact file

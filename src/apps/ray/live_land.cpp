@@ -252,7 +252,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     // fields of cloud in tiles, see sampleLight in ray.comp.
     for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = suspended + heap + heaps;
     if (weather)
-        for (const auto& m : Weather::models()) {
+        for (const auto& m : weather->cloudModels()) {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
             QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
             for (const auto& p : m.puffs) {
@@ -492,6 +492,17 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
     }
     if (t.level == Weather::cloudLevel) {
         for (const auto& c : weather->clouds(t)) {
+            // The provider can request banks wider and taller than the
+            // ordinary sky margins. Include their actual scaled support.
+            if (conditions) {
+                const auto& model = weather->cloudModels()[c.model];
+                for (int a = 0; a < 3; ++a) {
+                    const float mid = QVector3D::dotProduct(narrow(c.at), n.axis[a]);
+                    const float span = c.scale * (a == 1 ? model.tall : model.wide);
+                    if (a != 1) n.lo[a] = std::min(n.lo[a], mid - span);
+                    n.hi[a] = std::max(n.hi[a], mid + span);
+                }
+            }
             const auto axes = Planet::axes(t.face, c);
             auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
             n.plants.push_back({c.model, narrow(c.at), turnTo(big(axes[0]), big(axes[1]), big(axes[2])), c.scale});
@@ -1243,7 +1254,7 @@ float RayRenderer::LiveLand::lensContact() const {
             for (const auto& c : n->plants) {
                 if (!(c.scale > 0)) continue;
                 const auto at = local(placed(*n, c, sky));
-                const auto& model = Weather::models()[c.model];
+                const auto& model = weather->cloudModels()[c.model];
                 if (at.lengthSquared() > 4 * (model.wide * model.wide + model.tall * model.tall)) continue;
                 // The instance multiplies optical area by scale^2 and volume by scale^3.
                 for (const auto& p : model.puffs)

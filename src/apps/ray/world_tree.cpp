@@ -680,7 +680,7 @@ void RayRenderer::createWorldTree() {
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.scratch, t.scratchMemory);
     t.scratchAddress = (address(t.scratch) + alignment - 1) & ~(alignment - 1);
     if (m_land && m_land->weather)
-        for (const auto& m : parametric::Weather::models()) {
+        for (const auto& m : m_land->weather->cloudModels()) {
             auto& group = t.far.emplace_back();
             for (const auto& p : m.puffs) {
                 WorldTree::Puff puff{};

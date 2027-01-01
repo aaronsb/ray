@@ -30,6 +30,8 @@ class Weather {
     };
     // Grown at the first call, on several threads.
     static const std::vector<Model>& models();
+    // The exact shapes used by clouds(), including their optical footprints.
+    const std::vector<Model>& cloudModels() const;
 
     // As in Planet, so that Planet::axes tells where x, y and z of the model
     // point. The place is at the base of the cloud.
