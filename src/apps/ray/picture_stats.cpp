@@ -154,6 +154,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
                     const auto& n = static_cast<const Node&>(*resident);
                     QJsonObject row{{"face",t.face},{"level",level},{"x",int(t.x)},{"z",int(t.z)},
                                     {"generation",qint64(n.residency)},{"selected",now > 0 && n.seen == now}};
+                    if (!n.finishDigest.empty()) row["finishSha256"] = QString::fromStdString(n.finishDigest);
                     if (!n.sourceDigest.empty()) row["surfaceSha256"] = QString::fromStdString(n.sourceDigest);
                     pages.append(row);
                 }
@@ -340,7 +341,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             out["sheetTilesByLevel"] = byLevel(High);
             out["bankTilesByLevel"] = byLevel(Sky);
             out["cloudShadowFrames"] = QJsonObject{{"frame",qint64(now)},
-                {"global",qint64(cloudMapAt)},{"nearPatch",qint64(nearAt)}};
+                {"global",qint64(cloudMapAt)},{"requestedReachM",cloudReach},{"nearPatch",qint64(nearAt)}};
             grid["lowerMaterial"] = conditions->substances[0] ? "ice" : "drops";
             grid["upperMaterial"] = conditions->substances[1] ? "ice" : "drops";
             out["weatherGrid"] = grid;

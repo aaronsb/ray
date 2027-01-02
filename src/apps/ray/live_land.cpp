@@ -462,6 +462,17 @@ float RayRenderer::LiveLand::height(float x, float z) const {
     return float(planet->surface(frame.toWorld({x, float(-down), z}), 2) - down);
 }
 
+float RayRenderer::LiveLand::floorAt(float x, float y, float z) const {
+    if (!planet) return height(x, z);
+    // A tangent-plane projection to sea level can land on the opposite
+    // bank. Probe along the eye's radius while collision tiles arrive,
+    // just as the approach does. Express clearance in local metres.
+    const Vec eye = frame.toWorld({x, y, z});
+    const double radius = std::sqrt(dot(eye, eye));
+    if (!(radius > 0)) return height(x, z);
+    return float(y - (radius - planet->referenceRadius() - planet->surface(unit(eye), 2)));
+}
+
 // ---- Making tiles, on the threads of the store
 
 // What the tile needs in video memory, and what it takes here.
@@ -600,6 +611,12 @@ void RayRenderer::LiveLand::make(Node& n) const {
                                        qsizetype(piece->height.size() * sizeof(float)));
             n.sourceDigest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
         }
+        n.finishDigest.clear();
+        if (piece && !piece->finish.empty() && t.level == 0) {
+            const QByteArrayView bytes(reinterpret_cast<const char*>(piece->finish.data()),
+                                       qsizetype(piece->finish.size()*sizeof(uint32_t)));
+            n.finishDigest = QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString();
+        }
         n.coast = piece && piece->low == float(planet->seaLevel()) && piece->high > piece->low;
         n.vertices.reserve(vertsEach);
         const auto down = [&](size_t k) { return planet ? -narrow(unit({n.origin[0] + point[k].x(), n.origin[1] + point[k].y(), n.origin[2] + point[k].z()})) : QVector3D(0, -1, 0); };
@@ -631,6 +648,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             }
             for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
             float bits;
+            if (piece && !piece->finish.empty() && !seaCorner && !snow) packed = piece->finish[k];
             memcpy(&bits, &packed, 4);
             float cell = float(spacing);
             if (material) {
@@ -1365,9 +1383,18 @@ void RayRenderer::LiveLand::fly(double seconds) {
 // The maps of light still show the old place, so they count for nothing until
 // new ones arrive.
 void RayRenderer::LiveLand::relocate(VkCommandBuffer cmd, const Vec& at) {
+    const double shift = std::hypot(eyeWorld[0]-at[0],eyeWorld[1]-at[1],eyeWorld[2]-at[2]);
     eyeWorld = at;
     r.jumped();
     if (movable()) {
+        // A local pose restore can reuse the visible shadow maps at the
+        // new animation phase, just as a small move can. Clearing them
+        // lets sunlight through dense cloud until the next upload.
+        if (r.m_restore && weather && mappedAt && cloudMapAt && !dropMaps &&
+            shift < .1 && r.cloudDrift().length() < 1500.f) {
+            eye = frame.toScene(eyeWorld);
+            return;
+        }
         const auto destination = Frame::above(eyeWorld, planet->referenceRadius());
         // A snap invalidates the previous shadow maps. Anchor the drifting
         // sky before move() places clouds and update() ranks their tiles.
@@ -2615,10 +2642,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     };
     const bool resolved = coarseHome && !pending && maps.empty() && nearWork.empty() &&
                           showingLeaf(*coarseHome) && *coarseHome == keyOf(Forest, Planet::under(eyeWorld, 0));
+    const float want = std::max(50000.f, 2 * eye.y());
+    const bool resizeClouds = weather && cloud_map::resize(cloudReach, want);
     const bool stale = needSky || handoff || again || ground_split::moreCover(mappedCover, ready) ||
                        (!lowOnly && mappedCover > 1.25f * coverage.reach()) ||
                        ground_split::moreCover(mappedWide,outer) || mappedWide > 1.25f*outer ||
-                       QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
+                       QVector2D(off.x(), off.z()).length() > drift || (mappedEarly && (!pending || now < 300)) || resizeClouds ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && nearWork.empty() && (first || ((stale || resolved) && now > std::max(mappedAt, nearAt) + 8))) {
         if (resolved && !stale && !first) r.m_frameLog.count("shade-arrived", 1);
@@ -2630,11 +2659,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         sun = next.fromScene(frame, sun);
         // Clouds reach further, so their map lasts for longer. From high up it
         // takes in more of them.
-        const float want = std::max(50000.f, 2 * eye.y());
         const Vec blown = eyeSky;
         const double gone = std::sqrt(dot({blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}, {blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}));
         nextSkyReady = needSky;
-        nextClouds = weather && (needSky || next.at != frame.at || gone > .15 * cloudReach || want > 1.4f * cloudReach || want < .6f * cloudReach || mappedEarly ||
+        nextClouds = weather && (needSky || next.at != frame.at || gone > .15 * cloudReach || resizeClouds || mappedEarly ||
                                  r.cloudDrift().length() > 1500 || QVector3D::dotProduct(sun, next.fromScene(frame, cloudSun)) < .99998f);
         if (nextClouds) {
             nextSkyTime = r.m_windTime;

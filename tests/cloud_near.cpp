@@ -63,6 +63,10 @@ float lightAt(const Map& map, double u, double v, float place, float height) {
 int main() {
     int bad = 0;
     const auto check = [&](bool ok, const char* what) { if (!ok) printf("FAILED: %s\n", what), ++bad; };
+    check(resize(0, 50000) && resize(4e7f, 50000) && resize(50000, 4e7f),
+          "opening, vertical descent and ascent refresh the cloud map");
+    check(!resize(60000, 50000) && !resize(50000, 60000),
+          "small height changes reuse the map");
     // A bank well outside the local map, with a low sun. The ray
     // behind it stays in shadow while the one in front gets sunlight.
     {

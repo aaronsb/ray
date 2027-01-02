@@ -24,6 +24,7 @@ struct Landform {
     double mountains = 0; // 0 for a plain, 1 for a chain of mountains
     double worn = 0;      // 0 if they are young and sharp, 1 if old and round
     double detail = 1;    // how much finer ground there is, less on the floor of an ocean
+    std::array<float,4> finish{0,0,0,-1}; // signed provider linear RGB and roughness, negative if absent
 };
 
 class Landforms {
@@ -46,7 +47,7 @@ class Landforms {
 };
 
 std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std::string& revision,
-                                             double radius, double sea);
+                                             double radius, double sea, const struct WeatherGrid* weather = nullptr);
 
 // What moving plates leave behind, worked out without moving them: 9 to 14 of
 // them, each with a direction and most with a continent. The continents reach
@@ -102,6 +103,7 @@ struct WeatherGrid {
     };
     static constexpr size_t currentLimit = 1024; // total intervals, across all strips
     std::string currentHeight;
+    std::string currentData = "[]"; // validated strips for the optional signed finish
     std::vector<Current> currents;
     std::vector<Row> rows;
     std::vector<std::array<float,7>> detail;
@@ -185,13 +187,20 @@ struct PlanetSpec {
     };
     std::optional<Placement> placementOrigin;
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
+    // The scene loader requires explicit zero cover on a scaled survey
+    // when the provider has no supported weather field.
+    bool clearHeightSource = false;
+
     // A scaled planted survey requires an empty, terrain-bound stream.
     // Static placements and nominal detail windows use the original datum.
     bool scalableSurface() const {
         if (!lakes.empty()) return false;
         if (!bare && !(heights && scatter && !scatter->stream.empty() &&
                       !heightRevision.empty() && scatter->heightRevision == heightRevision)) return false;
-        if (heights) return weatherGrid && weatherGrid->layered && sea > 0 && sea < 1 && !ice && !gas && !seaWind && !thermal && !solidFacets;
+        if (heights) {
+            const bool sky = weatherGrid ? weatherGrid->layered : clearHeightSource;
+            return sky && !cloudField && sea > 0 && sea < 1 && !ice && !gas && !seaWind && !thermal && !solidFacets;
+        }
         if (heightMap) return sea == 0 && !ice && !gas && !seaWind;
         if (sea != 1 || thermal || (gas && !(radiusM && *radiusM >= 50 * gas->height))) return false;
         // A frozen surface may use solid facets, but has no wind-driven liquid.

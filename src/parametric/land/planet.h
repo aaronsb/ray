@@ -93,6 +93,7 @@ class Planet {
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
         std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
+        std::vector<uint32_t> finish = {}; // optional vertex RGB and roughness
         // Contact with the displayed triangle, at nominal meters from
         // the tile corner. The older samplers below use a fixed diagonal.
         struct Contact {

@@ -16,6 +16,12 @@ struct Light {
 // Its corner on these sides, and the size of a cell. No size, no map.
 struct Grid { float u = 0, v = 0, cell = 0; };
 
+// A purely vertical flight can change the required cloud resolution
+// without crossing any ground pages. Keep the hysteresis in one place.
+inline bool resize(float reach, float wanted) {
+    return wanted > 1.4f * reach || wanted < .6f * reach;
+}
+
 // Cover the horizon with room for the edge fade. From orbit the
 // local map itself covers the globe, so no extra pass is needed.
 inline float farReach(float height, float local, double r = parametric::Planet::radius) {

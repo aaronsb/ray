@@ -504,7 +504,7 @@ double mix(double a, double b, double t) { return a + (b - a) * t; }
 // cells as wide as that do without.
 class Regions {
   public:
-    enum { mount, old, mesa, base, relief, open, detail, fields = 8 };
+    enum { mount, old, mesa, base, relief, open, detail, finish, fields = 8 };
     using Values = std::array<double, fields>;
     const Landforms* forms; // or none, for the land as the scenes know it
     Regions(Sheet& at, double cell, const Landforms* forms) : forms(forms), cell(cell), direct(cell > 1024 || (forms && forms->finalHeights())) {
@@ -555,7 +555,19 @@ class Regions {
             const auto land = forms->at(at.up, cell, sum);
             if (forms->finalHeights()) {
                 std::vector<Values> out(at.size(), Values{});
-                for (size_t k = 0; k < out.size(); ++k) out[k][base] = land[k].height;
+                for (size_t k = 0; k < out.size(); ++k) {
+                    out[k][base] = land[k].height;
+                    const auto& rgb = land[k].finish;
+                    if (rgb[3] >= 0) {
+                        // Keep the high byte finite and above the existing
+                        // ocean and legacy ground flags. The direct survey
+                        // path copies the integer without interpolation.
+                        uint32_t packed = uint32_t(64+std::lround(62*rgb[3])) << 24;
+                        for (int i=0; i<3; ++i)
+                            packed |= uint32_t(std::lround(255*std::sqrt(rgb[i]))) << (8*i);
+                        out[k][finish] = packed;
+                    }
+                }
                 return out;
             }
             const auto table = sum(37, 1 << 20, 1 << 19, .6), lift = sum(2, 1 << 18, 1 << 15, .85), fields = sum(14, 1 << 20, 1 << 15, .8);
@@ -1249,7 +1261,7 @@ Planet planetOf(const PlanetSpec& spec) {
     std::shared_ptr<const Landforms> forms;
     if (spec.radiusM && (*spec.radiusM < 100000 || *spec.radiusM > 20000000 ||
                          !spec.scalableSurface()))
-        throw std::invalid_argument("radius needs a bare or streamed layered survey, height-map or continuous liquid or frozen sea and 100000 to 20000000 metres");
+        throw std::invalid_argument("radius needs a bare or streamed signed survey, height-map or continuous liquid or frozen sea and 100000 to 20000000 metres");
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.sea == 1 && !spec.lakes.empty()) throw std::invalid_argument("A continuous sea has no land for a lake");
     if (spec.landforms == "plates" && spec.sea != 1) forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
@@ -1563,6 +1575,8 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
             out.point.push_back(small3(q));
             out.normal.push_back(small3(unit(cross(p[k + wider] - p[k - wider], p[k + 1] - p[k - 1]))));
             out.height.push_back(float(h.y[k]));
+            if (!h.land.empty() && h.land[0][Regions::finish] > 0)
+                out.finish.push_back(uint32_t(h.land[k][Regions::finish]));
             out.low = std::min(out.low, out.height.back()), out.high = std::max(out.high, out.height.back());
         }
     out.cover = std::move(covers.kind), out.color = std::move(covers.color);

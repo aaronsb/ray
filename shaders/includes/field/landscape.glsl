@@ -1019,6 +1019,42 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         }
         return color;
     }
+    // A signed finish already includes the local parent, deposited
+    // material and water response. Preserve it through LOD changes.
+    uvec3 tags = floatBitsToUint(vec3(corner[0].z,corner[1].z,corner[2].z)) >> 24u;
+    if (min(tags.x,min(tags.y,tags.z)) >= 64u) {
+        vec3 base = vec3(0.);
+        for (int i=0; i<3; ++i) {
+            vec3 c = unpackUnorm4x8(floatBitsToUint(corner[i].z)).rgb;
+            base += w[i]*c*c;
+        }
+        float rough = dot(w,vec3(tags-uvec3(64u)))/62.;
+        if (first) {
+            vec4 detail = surfaceBand(at,.125,933u,1.-smoothstep(.02,.09,pixel),true);
+            detail += surfaceBand(at,.03125,937u,1.-smoothstep(.005,.022,pixel),true);
+            // Filter joints, laminae and loose grains in body coordinates.
+            // The signed mean survives when the footprint covers the relief.
+            float broken = 1.-smoothstep(.75,.97,dot(n,up));
+            float strength = rough*(.58+.65*broken);
+            vec3 rise = vec3(0.);
+            float tone = 0.;
+            if (pixel < 8.)
+                tone = rockTone(at,turn*up,airHeight(p),broken,pixel,rise);
+            float tint = 0.;
+            if (pixel < 16.) {
+                vec4 mineral = worldNoise(at,32.,941u);
+                tint = (mineral.w-.5)*(1.-smoothstep(4.,16.,pixel));
+                tone += .55*tint;
+            }
+            vec3 slope = (strength*rise+.21*rough*detail.xyz)*turn;
+            n = normalize(n-(slope-n*dot(slope,n)));
+            base *= clamp(1.+strength*tone+.38*rough*detail.w
+                          +rough*tint*vec3(.36,.04,-.34),.35,1.75);
+            finish = vec2(rough,1.);
+            finishShare = 1.;
+        }
+        return base;
+    }
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
     // Rock has little color of its own, and snow is much brighter.
     float rock = first ? (1.-smoothstep(.22,.34,(gray-min(color.r,min(color.g,color.b)))/gray))*(1.-smoothstep(.3,.45,gray)) : 0.;

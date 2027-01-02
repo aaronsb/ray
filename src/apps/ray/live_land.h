@@ -60,6 +60,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
+        std::string finishDigest;
         std::string sourceDigest;         // L0 refinement and selection diagnostics
         uint32_t trees = 0, sketched = 0, fieldPieces = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
@@ -163,6 +164,7 @@ struct RayRenderer::LiveLand {
     void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
+    float floorAt(float x, float y, float z) const;
     bool busy() const { return pending || !maps.empty() || !nearWork.empty() || recoverRegion.valid() || refreshedLeaf.valid(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }

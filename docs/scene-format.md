@@ -673,7 +673,10 @@ Ray closes the handle after the last use. The provider runs in process.
 Use ground on and an explicit partial sea. The default radius is
 6,371,000 m. A host advertising `planet height-source-radius-v1` also
 accepts a whole-metre `(radius ...)` with a signed survey and a layered
-`weather-grid-v2` resource. Use bare ground or a matching
+`weather-grid-v2` resource. With `height-source-clear-v1` the host may
+instead supply explicit `(cover 0)` with no weather preset, cloud field
+or weather grid. This preserves the signed ground when local weather is
+unavailable. Use bare ground or a matching
 [`height-source-stream-v1` stream](#placement-on-signed-terrain). The allowed range is 100,000 to
 20,000,000 m. The height provider checks the datum against the recipe.
 Keep gas profiles, ice, thermal fields and fixed scenery out of this

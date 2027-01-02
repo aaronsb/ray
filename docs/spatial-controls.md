@@ -263,8 +263,8 @@ visibility and cast shade. This diagnostic adds no GPU readback.
 
 ### Replay a focused placement request
 
-Set `RAY_SURFACE_SELECTION=2` and issue `whereami` on a refined streamed
-page. Save the scene's worker resource while the scene is open. The
+Set `RAY_SURFACE_SELECTION=2` and issue `whereami` on a full-detail streamed
+page, including mineral pages without habitat refinement. Save the scene's worker resource while the scene is open. The
 additional `terrain.surfaceStream.audit` object is omitted from passive
 camera logs. Replay its `request` against the same resource and worker.
 Match the home address, `models` table and `recordsSha256` (SHA-256 of

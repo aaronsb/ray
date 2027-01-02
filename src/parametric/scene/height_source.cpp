@@ -19,11 +19,14 @@ class HeightSource final : public Landforms {
     using Open = void* (*)(const unsigned char*, size_t, double, double);
     using Sample = int32_t (*)(const void*, const Vec*, size_t, float*);
     using Close = void (*)(void*);
+    using GroundOpen = void* (*)(const unsigned char*, size_t, double, double, const unsigned char*, size_t);
+    using GroundSample = int32_t (*)(const void*, const Vec*, size_t, float (*)[5]);
+    GroundSample ground = nullptr;
     Sample sample;
     Close close;
     void* handle;
   public:
-    HeightSource(const QByteArray& data, double radius, double sea) {
+    HeightSource(const QByteArray& data, double radius, double sea, const WeatherGrid* weather) {
         const QFileInfo provider(qEnvironmentVariable("SPLATIVERSE_HEIGHT_PROVIDER"));
         if (!provider.isAbsolute() || !provider.isFile())
             throw std::runtime_error("height-source requires an absolute SPLATIVERSE_HEIGHT_PROVIDER library");
@@ -33,7 +36,15 @@ class HeightSource final : public Landforms {
         close = reinterpret_cast<Close>(library.resolve("splat_height_close_v1"));
         if (!open || !sample || !close)
             throw std::runtime_error("height-source v1 unavailable: " + library.errorString().toStdString());
-        handle = open(reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size()), radius, sea);
+        const auto bytes = reinterpret_cast<const unsigned char*>(data.constData());
+        if (QJsonDocument::fromJson(data).object().contains("finish")) {
+            auto start = reinterpret_cast<GroundOpen>(library.resolve("splat_ground_open_v1"));
+            ground = reinterpret_cast<GroundSample>(library.resolve("splat_ground_sample_v1"));
+            if (!start || !ground) throw std::runtime_error("height-source finish provider unavailable");
+            const auto& water = weather ? weather->currentData : std::string("[]");
+            handle = start(bytes, size_t(data.size()), radius, sea,
+                           reinterpret_cast<const unsigned char*>(water.data()), water.size());
+        } else handle = open(bytes, size_t(data.size()), radius, sea);
         if (!handle) throw std::runtime_error("height-source provider rejected snapshot, radius or sea");
     }
     ~HeightSource() override { close(handle); }
@@ -41,7 +52,24 @@ class HeightSource final : public Landforms {
     std::vector<Landform> at(const std::vector<Vec>& up, double, const Noise&) const override {
         static_assert(sizeof(Vec) == 3 * sizeof(double));
         std::vector<Landform> result(up.size());
-        std::vector<float> heights(std::min<size_t>(65536, up.size()));
+        const auto capacity = std::min<size_t>(65536, up.size());
+        if (ground) {
+            auto rows = std::make_unique<float[][5]>(capacity);
+            for (size_t first = 0; first < up.size(); first += capacity) {
+                const auto n = std::min(capacity, up.size() - first);
+                if (!ground(handle, up.data()+first, n, rows.get()))
+                    throw std::runtime_error("signed ground sample failed");
+                for (size_t i = 0; i < n; ++i) {
+                    auto& row = rows[i];
+                    if (!std::isfinite(row[0]) || !std::all_of(row+1,row+5,[](float x){return x>=0 && x<=1;}))
+                        throw std::runtime_error("invalid signed ground sample");
+                    result[first+i].height = row[0];
+                    std::copy_n(row+1,4,result[first+i].finish.begin());
+                }
+            }
+            return result;
+        }
+        std::vector<float> heights(capacity);
         for (size_t first = 0; first < up.size(); first += heights.size()) {
             const auto n = std::min(heights.size(), up.size() - first);
             if (sample(handle, up.data() + first, n, heights.data()) != 1)
@@ -56,7 +84,7 @@ class HeightSource final : public Landforms {
 };
 } // namespace
 
-std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std::string& revision, double radius, double sea) {
+std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std::string& revision, double radius, double sea, const WeatherGrid* weather) {
     QFile file(QString::fromStdString(path));
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
         throw std::runtime_error("cannot read height-source snapshot");
@@ -65,7 +93,7 @@ std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std:
     if (data.isEmpty() || data.size() > maxBytes || !file.atEnd() || file.error() != QFileDevice::NoError ||
         QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex().toStdString() != revision)
         throw std::runtime_error("invalid height-source size or SHA-256");
-    return std::make_shared<HeightSource>(data, radius, sea);
+    return std::make_shared<HeightSource>(data, radius, sea, weather);
 }
 
 static std::shared_ptr<const WeatherGrid> decodeWeather(const QByteArray& bytes, const std::string& digest, bool cloudsOnly);
@@ -126,6 +154,7 @@ static std::shared_ptr<const WeatherGrid> decodeWeather(const QByteArray& bytes,
     } else {
         if (data.contains("currents") || data.contains("currentHeight")) {
             const auto strips = data["currents"].toArray();
+            grid->currentData = QJsonDocument(strips).toJson(QJsonDocument::Compact).toStdString();
             grid->currentHeight = data["currentHeight"].toString().toStdString();
             if (data["version"].toInt() != 2 || strips.isEmpty() || grid->currentHeight.size() != 64 ||
                 grid->currentHeight.find_first_not_of("0123456789abcdef") != std::string::npos)
