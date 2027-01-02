@@ -1,7 +1,7 @@
 // The Gaussians of high clouds: that near and far tiles hide the same share of
 // the sky, that storms keep their places, and that any source of layers will
-// do, not only our own weather.
-#include "kinds_maps.h"
+// do, including the exported Atmos fields.
+#include "sky_coordinates.h"
 #include "land/high_clouds.h"
 #include "scene/compose.h"
 #include <algorithm>
@@ -67,6 +67,17 @@ static double seen(const HighClouds& high, const Vec& up, double half, int level
 }
 
 int main() {
+    const Tile parent{0, HighClouds::finest + 1, 0, 0};
+    const float split = HighClouds::splitRange(parent);
+    check(HighClouds::parentShadow(parent, 0) == 0, "near streaks cast alone");
+    check(HighClouds::parentShadow(parent, split) == 1, "the sheet owns the full depth at retirement");
+    check(HighClouds::parentShadow(parent.child(0), split) == 0, "no extra depth at the next split");
+    float previous = 0;
+    for (int k = 0; k <= 1024; ++k) {
+        const float w = HighClouds::parentShadow(parent, split * k / 1024);
+        check(w >= previous && w - previous < .012f, "smooth transfer to a coarser cloud shadow");
+        previous = w;
+    }
     // ---- A source that is no weather: one veil, one field of rolls
     {
         const auto layers = [](W::Genus g, float cover, float depth) {
@@ -86,12 +97,107 @@ int main() {
                 printf("%-13s cover %.1f hides %.3f close by and %.3f far away, wanted %.3f\n", W::name(g), cover, near, far, want);
                 check(std::abs(near - want) < .07 && std::abs(far - want) < .03, "a layer hides what its source says");
             }
+        // Apply the same projected coverage bounds to a provider grid
+        // carrying a thin ice layer and no lower clouds.
+        using Grid = parametric::WeatherGrid;
+        auto grid = std::make_shared<Grid>();
+        grid->layered = true;
+        grid->rows.resize(128*65);
+        grid->center = {0,0,1};
+        grid->east = {1,0,0};
+        grid->north = {0,1,0};
+        grid->detail.resize(97*97);
+        for (auto& a : grid->rows) {
+            a[3] = .4f;
+            a[Grid::UpperBase] = 9000;
+            a[Grid::UpperDepth] = 1200;
+            a[Grid::UpperTau] = .5f;
+            a[Grid::WindY] = 20;
+        }
+        const W sky(23, grid);
+        const HighClouds ice({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); },
+                              [&](const Vec& up) { return sky.along(up); }, {}, 23});
+        const double target = .4 * (1 - std::exp(-.5));
+        double resolved = 0;
+        for (int level : {7, 8, 9, 10}) {
+            const double projected = seen(ice, place, 30e3, level);
+            printf("Provider ice level %d hides %.4f, expected %.4f\n", level, projected, target);
+            check(std::abs(projected - target) < .012, "provider veil matches projected coverage");
+            if (level == 8) resolved = projected;
+            if (level == 9) check(std::abs(projected - resolved) < .006, "cirrus streaks and sheets agree");
+        }
+        // Keep layer altitude in metres. The same angular cell on a
+        // smaller planet covers proportionately less physical area.
+        const double radius = 3902524.;
+        const HighClouds small({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); },
+                                [&](const Vec& up) { return sky.along(up); }, {}, 23, radius});
+        const auto tile = Planet::under(place, 9);
+        const auto origin = tile.origin(radius);
+        const auto scaled = small.tile(tile);
+        double area = 0, normal = 0;
+        for (const auto& p : ice.tile(tile)) normal += p.area;
+        for (const auto& p : scaled) {
+            const Vec at{origin[0] + p.at[0], origin[1] + p.at[1], origin[2] + p.at[2]};
+            const double height = std::sqrt(dot(at, at)) - radius;
+            check(std::abs(height - 9600) < 1200, "ice stays above the local datum");
+            area += p.area;
+        }
+        check(normal > 0 && std::abs(area / normal - std::pow(radius / Planet::radius, 2)) < .001,
+              "sheet area scales with the local ground footprint");
+        // A thin lower cloud with 18% fractional cover and optical
+        // depth .0675 was breaking up into a rectangular patch of dots.
+        const float projected = .18f * -std::expm1(-.0675f);
+        for (auto& a : grid->rows) {
+            a[0] = projected;
+            a[1] = 1490;
+            a[2] = 43;
+            a[3] = 0;
+            a[Grid::Tau] = .0675f;
+            a[Grid::Center] = .62f;
+        }
+        grid->detail.assign(97*97, {projected,1490,43,.0675f,.62f,0,0});
+        for (int level : {7, 8, 9, 10}) {
+            const double thin = seen(ice, place, 30e3, level);
+            printf("Thin layer level %d hides %.5f, expected %.5f\n", level, thin, projected);
+            check(std::abs(thin - projected) < .001, "thin sheet preserves footprint");
+            check(sky.deck(Planet::under(place, level)).empty(), "no duplicate deck");
+        }
+        check(sky.clouds(Planet::under(place, W::cloudLevel)).empty(), "no opaque banks in thin layer");
         const HighClouds none({layers(W::Cirrus, 0, 1), wind, {}, 3});
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }
 
-    // ---- Our own weather, near and far
-    const W weather(1, {"fair", .6});
+    // A provider tower shares a tile at every level with its own position.
+    // Lookup must never start the legacy front survey or add a second cell.
+    {
+        const Vec up = at(45, 179.99), east = unit(cross({0,1,0},up)), north = cross(up,east);
+        auto field = std::make_shared<parametric::WeatherGrid>();
+        field->layered = true;
+        field->rows.resize(1);
+        field->storms.push_back({up,up,north,east,1300,9600,.62f,0,.9f,false,0,1,.5f});
+        const W sky(7,field);
+        const auto sample = [&](float opacity, const Tile& tile) {
+            const HighClouds high({[&](const std::vector<Vec>& p,double c,W::Column* out){ sky.columns(p,c,out); },
+                [&](const Vec& p){ return sky.along(p); },[&](const Tile& t){
+                    auto cells = sky.storms(t);
+                    for (auto& cell : cells) cell.opacity = opacity;
+                    return cells;
+                },7});
+            return high.tile(tile);
+        };
+        for (int level : {7,10,12}) {
+            const auto t = Planet::under(up,level);
+            const auto cells = sky.storms(t);
+            check(cells.size()==1 && cells.front().up==up && cells.front().opacity==.5f,"stable provider storm");
+            check(sky.storms(Planet::under(at(-45,0),level)).empty(),"no inherited storms outside provider cell");
+            const auto full = sample(1,t), half = sample(.5f,t);
+            check(full.size()==half.size() && (level==12 ? full.size()==2 : full.size()>2),"storm LOD");
+            for (size_t i=0; i<std::min(full.size(),half.size()); ++i)
+                check(half[i].area==full[i].area*.5f && std::isfinite(half[i].area),"one opacity factor");
+        }
+    }
+    // ---- The bundled Atmos soundings, near and far
+    const W weather(1, parametric::loadSkyPreset("fair"));
     const HighClouds high({[&](const std::vector<Vec>& up, double cell, W::Column* out) { weather.columns(up, cell, out, ~(1u << W::Lower)); },
                            [&](const Vec& up) { return weather.along(up); }, [&](const Tile& t) { return weather.storms(t); }, 1});
     {
@@ -128,13 +234,15 @@ int main() {
     }
 
     // ---- The highest storms of a sky stay below the height that others count on
-    for (const char* name : {"tropics", "fair"}) {
-        const W sky(1, {name, .6});
+    for (const char* name : {"storm", "thunderstorm"}) {
+        const W sky(1, parametric::loadSkyPreset(name));
         const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); }, [&](const Vec& up) { return sky.along(up); }, [&](const Tile& t) { return sky.storms(t); }, 1});
         std::vector<W::Thunderstorm> all;
         for (int face = 0; face < 6; ++face)
             for (const auto& s : sky.storms({face, 16, 0, 0})) all.push_back(s);
         std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.top > b.top; });
+        check(!all.empty(), "authored storms present");
+        if (all.empty()) continue;
         double top = 0;
         for (size_t k = 0; k < std::min<size_t>(all.size(), 60); ++k)
             for (int level : {7, 8, 10}) {
@@ -146,12 +254,12 @@ int main() {
                 }
             }
         printf("%-10s highest storm %.0f m, highest Gaussian %.0f m\n", name, all[0].top, top);
-        check(top > 15000 && top < W::highest, "no cloud is higher than the engine expects");
+        check(top >= all.front().top && top < W::highest, "no cloud is higher than the engine expects");
     }
 
     // ---- Close by, four tiles share the sheets of the one around them
     for (const char* name : {"fair", "wisps", "warm-front"}) {
-        const W sky(1, {name, .6});
+        const W sky(1, parametric::loadSkyPreset(name));
         const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); }, [&](const Vec& up) { return sky.along(up); }, {}, 1});
         using Piece = std::array<double, 11>; // what it is, and where on the planet
         const auto pieces = [&](const Tile& t, std::vector<Piece>& to) {
@@ -178,61 +286,17 @@ int main() {
 
     // ---- Storms stand where they stood, in tiles of any level
     {
-        const W front(1, {"thunderstorm", .6});
-        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { front.columns(up, cell, out); }, [&](const Vec& up) { return front.along(up); }, [&](const Tile& t) { return front.storms(t); }, 1});
-        size_t near = 0, far = 0, same = 0;
-        const Tile wide = Planet::under(Planet::start, 11);
-        const auto all = front.storms(wide);
-        far = all.size();
-        for (int k = 0; k < 64; ++k)
-            for (const auto& s : front.storms({wide.face, 8, wide.x * 8 + k % 8, wide.z * 8 + k / 8})) {
-                ++near;
-                for (const auto& o : all) same += o.up == s.up && o.age == s.age && o.top == s.top;
+        const auto band = parametric::loadSkyPreset("thunderstorm");
+        const W front(1, band);
+        check(band->storms.size() == 11, "complete squall line");
+        for (const auto& expected : band->storms)
+            for (int level = 7; level < Planet::levels; ++level) {
+                const auto atLevel = front.storms(Planet::under(expected.up, level));
+                check(std::count_if(atLevel.begin(), atLevel.end(), [&](const auto& cell) {
+                    return cell.up == expected.up && cell.age == expected.age && cell.top == expected.top &&
+                           cell.next == expected.next && cell.opacity == expected.opacity;
+                }) == 1, "exactly one unchanged storm on every level");
             }
-        printf("%zu storms in a tile of 262 km, %zu in the 64 tiles below it, %zu the same\n", far, near, same);
-        check(far > 5 && near == far && same == far, "storms do not depend on the level");
-
-        // Storms are nearly never lonely, and those side by side differ in age.
-        std::vector<W::Thunderstorm> many;
-        for (int k = 0; k < 25; ++k) {
-            const Tile t = Planet::under(beside(unit(Planet::start), (k % 5 - 2) * 2.6e5, (k / 5 - 2) * 2.6e5), 11);
-            for (const auto& s : front.storms(t))
-                if (std::none_of(many.begin(), many.end(), [&](const auto& o) { return o.up == s.up; })) many.push_back(s);
-        }
-        size_t lonely = 0;
-        double young = 0, old = 0, youngs = 0, olds = 0, step = 0;
-        for (const auto& s : many) {
-            double nearest = 1e9, other = 0;
-            for (const auto& o : many) {
-                const double d = std::acos(std::min(1., dot(o.up, s.up))) * Planet::radius;
-                if (o.up != s.up && d < nearest) nearest = d, other = std::abs(o.age - s.age);
-            }
-            lonely += nearest > 45e3, step += other;
-            (s.age < .3 ? young : old) += s.top - s.base, (s.age < .3 ? youngs : olds) += 1;
-            check(s.age >= 0 && s.age <= 1 && s.top > s.base + 1500, "a storm has an age and a height");
-        }
-        printf("%zu storms, %zu of them alone, neighbors %.2f apart in age; young ones %.1f km tall and older ones %.1f\n", many.size(), lonely, step / double(many.size()), young / youngs / 1000, old / olds / 1000);
-        check(double(lonely) < .05 * double(many.size()), "storms stand in families");
-        check(step > .08 * double(many.size()) && old / olds > 1.4 * young / youngs, "neighbors differ in age, and age gives the height");
-
-        // The older and the higher, the more of it is ice. Below them lies a bank.
-        double ice[2]{}, all2[2]{}, bank = 0;
-        for (const auto& s : many) {
-            const Tile t = Planet::under(s.up, 11);
-            const Vec o = t.origin();
-            for (const auto& p : h.tile(t)) {
-                if (!p.heap) continue;
-                const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
-                const double r = std::sqrt(dot(at, at)), away = std::acos(std::min(1., dot(at, s.up) / r)) * Planet::radius;
-                if (away > 9000) continue;
-                const double height = (r - Planet::radius - s.base) / (s.top - s.base);
-                if (height < .15) bank += 1. / double(many.size());
-                if (height > .3) ice[s.age > .75] += p.substance == 1, all2[s.age > .75] += 1;
-            }
-            if (&s - many.data() > 40) break;
-        }
-        printf("Of the pieces above the bank %.0f %% are ice in storms before their end, and %.0f %% in fading ones\n", 100 * ice[0] / all2[0], 100 * ice[1] / all2[1]);
-        check(ice[1] / all2[1] > 1.3 * ice[0] / all2[0], "clouds freeze as they age");
     }
     // ---- One storm alone in a clear sky: what age does to its anvil
     {

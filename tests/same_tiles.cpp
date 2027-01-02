@@ -38,6 +38,7 @@ template <class... Parts> std::string bytes(const Parts&... parts) { // without 
 }
 // Names every field, so that a new one stops the build here and gets compared.
 std::string record(float a) { return bytes(a); }
+std::string record(uint32_t a) { return bytes(a); }
 std::string record(Land::Cover a) { return bytes(a); }
 std::string record(const std::array<float, 3>& a) { return bytes(a); }
 std::string record(const Planet::Plant& p) {
@@ -62,8 +63,8 @@ template <class T> struct HasFourParts<T, std::void_t<decltype(T{{}, {}, {}, {}}
 static_assert(!HasFourParts<HighClouds::Puff>::value, "Compare the new field of HighClouds::Puff too");
 std::string record(const HighClouds::Puff& p) { return record(static_cast<const Weather::Puff&>(p)) + bytes(p.substance, p.heap); }
 std::string record(const Weather::Thunderstorm& s) {
-    const auto& [up, next, axis, ahead, base, top, age, substance, anvil, line, room] = s;
-    return bytes(up, next, axis, ahead, base, top, age, substance, anvil, line, room);
+    const auto& [up, next, axis, ahead, base, top, age, substance, anvil, line, room, upper, opacity] = s;
+    return bytes(up, next, axis, ahead, base, top, age, substance, anvil, line, room, upper, opacity);
 }
 std::string record(const std::pair<int, Remains>& cell) {
     const auto& [part, count, whole, share] = cell.second;
@@ -94,7 +95,7 @@ struct World {
     Weather weather;
     HighClouds high;
     World(const PlanetSpec& spec, const std::string& look, bool cleared)
-        : land(spec.seed), planet(cleared ? clearedAt(planetOf(spec)) : planetOf(spec)), weather(spec.seed, Weather::Look{look}, planet, planet.home()),
+        : land(spec.seed), planet(cleared ? clearedAt(planetOf(spec)) : planetOf(spec)), weather(spec.seed, loadSkyPreset(look), planet),
           high({[this](const std::vector<Weather::Vec>& up, double cell, Weather::Column* out) { weather.columns(up, cell, out); },
                 [this](const Weather::Vec& up) { return weather.along(up); }, [this](const Tile& t) { return weather.storms(t); }, spec.seed}) {}
     World(const World&) = delete;
@@ -103,16 +104,17 @@ struct World {
     Content make(const Tile& t) const {
         Content c;
         const auto g = planet.surface(t, t.level <= 2);
-        const auto& [tile, origin, low, high_, height, point, normal, cover, color, cut] = g;
+        const auto& [tile, origin, low, high_, height, point, normal, cover, color, cut, finish] = g;
         c["ground"] = {bytes(tile.face, tile.level, tile.x, tile.z, origin, low, high_)};
         for (const auto& more : {list(height), list(point), list(normal)}) c["ground"].insert(c["ground"].end(), more.begin(), more.end());
         c["covers"] = list(cover), c["colors of the ground"] = list(color), c["cells cut by a clearing"] = list(cut);
+        c["ground finish"] = list(finish);
         if (t.level <= 2) c["plants"] = list(planet.plants(g));
         c["far forest"] = list(planet.forest(g));
         if (t.level == Weather::cloudLevel) c["single clouds"] = list(weather.clouds(t));
         if (t.level >= Weather::firstDeck) c["far clouds"] = list(weather.deck(t));
-        if (weather.kinds() && t.level >= HighClouds::closest) c["high clouds"] = list(high.tile(t));
-        if (weather.kinds() && t.level >= HighClouds::closest && t.level <= HighClouds::lastStorm) c["thunderstorms"] = list(weather.storms(t));
+        if (t.level >= HighClouds::closest) c["high clouds"] = list(high.tile(t));
+        if (t.level >= HighClouds::closest && t.level <= HighClouds::lastStorm) c["thunderstorms"] = list(weather.storms(t));
         if (t.level < Land::levels) { // the same numbers as a tile of the flat land, near its middle
             const auto middle = (int64_t(1) << (Land::levels - 1 - t.level)) / 2;
             const Land::Tile flat{0, t.level, std::max<int64_t>(0, middle - 1 + t.x % 2), std::max<int64_t>(0, middle - 1 + t.z % 2)};
@@ -280,7 +282,14 @@ int main(int argc, char** argv) {
     else return printf("same_tiles_test plains: plains and mountains with a clearing\nsame_tiles_test sea: continents, a sea and thunderstorms\nsame_tiles_test models [CORES]: a sum over the models of single clouds\n"), 2;
 
     const World world(spec, look, plains);
-    const auto tiles = some(world.planet);
+    auto tiles = some(world.planet);
+    if (!plains) {
+        const auto field = loadSkyPreset(look);
+        for (const auto& storm : field->storms) {
+            auto t = Planet::under(storm.up, 9);
+            if (std::find(tiles.begin(), tiles.end(), t) == tiles.end()) tiles.push_back(t);
+        }
+    }
     printf("%zu tiles\n", tiles.size());
     std::vector<size_t> forward(tiles.size());
     for (size_t k = 0; k < tiles.size(); ++k) forward[k] = k;

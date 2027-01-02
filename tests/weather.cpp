@@ -1,6 +1,7 @@
 // The clouds of a planet: that all who ask get the same, that near and far
 // show the same clouds, and that the sky has the character it should.
 #include "land/weather.h"
+#include "land/high_clouds.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -94,50 +95,6 @@ class Sky {
     std::vector<double> depth;
 };
 
-// A checksum that forgives the last digits, in which math libraries differ.
-struct Sum {
-    double sum = 0, size = 0;
-    size_t count = 0;
-    void add(double v) {
-        const double w = 1 + double(count++ * 7919 % 1000) / 1000;
-        sum += w * v, size += w * std::abs(v);
-    }
-    void is(const char* what, size_t many, double want) const {
-        printf("  %-12s %zu numbers, sum %.9g\n", what, count, sum);
-        check(count == many && std::abs(sum - want) < 1e-6 * size, "the sky without a name stays as it was");
-    }
-};
-static void unchanged() {
-    printf("The sky of seed 1 without a name:\n");
-    const Weather weather(1);
-    std::vector<Vec> up;
-    for (int k = 0; k < 400; ++k) up.push_back(spread(k, 400));
-    Sum covers, clouds, models, decks;
-    for (double cell : {500., 8000., 60000.}) {
-        std::vector<float> cover(up.size()), thick(up.size());
-        weather.covers(up, cell, cover.data(), thick.data());
-        for (size_t k = 0; k < up.size(); ++k) covers.add(cover[k]), covers.add(thick[k] / 1000);
-    }
-    for (const Vec& u : up)
-        for (const auto& c : weather.clouds(Planet::under(u, Weather::cloudLevel))) {
-            for (float v : c.at) clouds.add(v / 1000);
-            clouds.add(c.scale), clouds.add(double(c.model));
-        }
-    const auto puff = [](Sum& to, const Weather::Puff& p, double unit) {
-        for (float v : p.at) to.add(v / unit);
-        for (float v : p.shape) to.add(v / unit / unit);
-        to.add(p.area / unit / unit);
-    };
-    for (const auto& m : Weather::models())
-        for (const auto& p : m.puffs) puff(models, p, m.wide);
-    for (size_t k = 0; k < up.size(); k += 9) {
-        const Tile t = Planet::under(up[k], Weather::firstDeck + int(k) % 6);
-        for (const auto& p : weather.deck(t)) puff(decks, p, t.size());
-    }
-    // The first three as before ADR-025, and the decks since then.
-    covers.is("covers", 2400, 2770.17386), clouds.is("clouds", 81665, 296667.076), models.is("models", 1404460, 83372.7193), decks.is("decks", 1439920, -81.7961757);
-}
-
 // Tiles of a level that have something to show over the sky.
 static std::vector<Tile> tilesOver(const Sky& sky, int level) {
     std::vector<Tile> out;
@@ -179,14 +136,185 @@ static Sky seen(const Weather& weather, Sky sky, int level) {
     return sky;
 }
 
-int main() {
-    unchanged();
-    const auto begin = std::chrono::steady_clock::now();
+static void providerGrid() {
+    parametric::WeatherGrid grid{};
+    grid.center = {0,0,1};
+    grid.east = {1,0,0};
+    grid.north = {0,1,0};
+    grid.rows.resize(128*65);
+    grid.layered = true;
+    grid.detail.resize(97*97);
+    grid.rows.back()[13] = 28;
+    check(!grid.hasClouds(), "waves without clouds");
+    grid.detail.back()[0] = .3f;
+    check(grid.hasClouds(), "inset alone can carry clouds");
+    grid.detail.back()[0] = 0;
+    grid.rows.back()[3] = .2f;
+    check(!grid.hasClouds(), "transparent veil");
+    grid.rows.back()[parametric::WeatherGrid::UpperTau] = .5f;
+    check(grid.hasClouds(), "distant veil alone");
+    grid.rows.back() = {};
+    grid.layered = false;
+    grid.rows.front()[0] = .2f;
+    check(grid.hasClouds(), "archived lower layer");
+    for (auto& row : grid.rows) {
+        row[0] = .2f;
+        row[1] = 1000;
+        row[2] = 500;
+        row[14] = 3;
+        row[15] = .75f;
+    }
+    grid.detail.assign(97*97, {.6f,1200,200});
+    const auto sample = [&](double cell) {
+        return grid.at(unit({cell*M_PI/4096,0,1}));
+    };
+    const auto center = sample(0);
+    check(center[0] == .6f && center[2] == 200, "inset at anchor");
+    // Inset index 40, halfway through the radial blend.
+    for (int sign : {-1, 1}) {
+        const auto edge = sample(sign*(40 + 24*24/4));
+        check(std::abs(edge[0] - .4f) < 1e-5 && std::abs(edge[1] - 1150) < .001,
+              "inset blends height weighted by cover");
+        check(std::abs(edge[14] - 4) < 1e-5, "swell energy per wet area");
+    }
+    check(std::abs(sample(305)[0] - .2f) < 1e-5, "global cover outside inset");
+    grid.rows[32*128+127][0] = .4f;
+    grid.rows[32*128][0] = .8f;
+    const double a = -M_PI/128;
+    check(std::abs(grid.at({std::sin(a),0,std::cos(a)})[0] - .6f) < 1e-5, "wrapped longitude");
+    const Vec coast{std::sin(a),0,std::cos(a)};
+    check(grid.iceFraction(coast)==0, "legacy liquid is open");
+    grid.seaIce.resize(grid.rows.size());
+    grid.rows[32*128+127][15] = 0;
+    grid.seaIce[32*128] = .75f;
+    check(grid.iceFraction(coast)==1, "dry coast cannot dilute ice");
+    grid.rows[32*128+127][15] = .75f;
+    check(std::abs(grid.iceFraction(coast)-.5f)<1e-5, "ice and open water straddle longitude zero");
+    grid.rows[32*128][15] = grid.rows[32*128+127][15] = 0;
+    grid.seaIce[32*128] = 0;
+    check(grid.iceFraction(coast)==0, "no ice on dry ground");
+}
+
+// A provider can supply a transported upper sheet even over clear ground.
+static void providerLayers() {
+    using Grid = parametric::WeatherGrid;
+    auto g = std::make_shared<Grid>();
+    g->center = {0,0,1};
+    g->east = {1,0,0};
+    g->north = {0,1,0};
+    g->layered = true;
+    g->rows.resize(128*65);
+    g->detail.resize(97*97);
+    for (auto& a : g->rows) {
+        a[3]=.4f;
+        a[Grid::UpperBase]=9000;
+        a[Grid::UpperDepth]=1200;
+        a[Grid::UpperTau]=.5f;
+        a[Grid::WindY]=20;
+    }
+    Weather weather(23,g);
+    const Vec up{0,0,1};
+    Weather::Column column{};
+    weather.columns({up},500,&column);
+    const auto& sheet=column.layers[Weather::Upper];
+    check(sheet.cover==.4f && sheet.top==10200 && sheet.depth==.5f && sheet.substance==1, "provider ice layer");
+    check(weather.along(up)[1]>.999, "provider wind at height");
+    check(weather.cover(up,500)==0, "upper sheet cannot create lower heaps");
+    weather.columns({up},500,&column,1u<<Weather::Lower);
+    check(sheet.cover==0, "upper sheet respects request mask");
+    parametric::HighClouds high({[&](const std::vector<Vec>& points, double cell, Weather::Column* c) {
+        weather.columns(points,cell,c);
+    }, [&](const Vec& p) {return weather.along(p);}, {}, 23});
+    for (int level : {7,8,9,12}) {
+        const auto tile=Planet::under(up,level);
+        const auto puffs=high.tile(tile);
+        check(!puffs.empty(), "provider upper sheet survives LOD");
+        for (const auto& puff : puffs)
+            check(puff.substance==1 && puff.area>0 && std::isfinite(puff.area), "ice optics on every puff");
+    }
+    // A mixed bank and sheet must preserve the original transmission.
+    for (float tau : {.1f, .35f, .7f, 1.f, 1.5f, 3.f}) {
+        const float c = .4f * -std::expm1(-tau);
+        g->detail.assign(97*97,{c,900,150,tau,.5f,0,0});
+        weather.columns({up},500,&column,1u<<Weather::Lower);
+        const auto& low = column.layers[Weather::Lower];
+        const double f = std::clamp((tau-.35)/1.15,0.,1.);
+        const double bank = c * f*f*(3-2*f);
+        check(std::abs((1-bank)*std::exp(-low.depth) - (1-c)) < 1e-6, "bank and sheet share one optical budget");
+        check(std::abs(weather.cover(up,500)-c)<1e-6, "probe still reports the total coverage");
+        if (tau < 1.5f) check(low.genus==Weather::Stratus && std::abs(low.base-900)<.001 && std::abs(low.top-1050)<.001 && low.substance==0,
+                               "thin layer follows the lower provider");
+        weather.columns({up},500,&column,1u<<Weather::Upper);
+        check(column.layers[Weather::Lower].cover==0, "lower sheet respects request mask");
+    }
+    // Equal total cover and depth. Change only the vertical moments.
+    for (auto& row : g->rows) {
+        row[0]=.4f; row[1]=900; row[2]=1200;
+        row[Grid::Center]=.5f;
+    }
+    g->detail.assign(97*97,{.4f,900,1200,3,.3f,0,0});
+    const Tile tile=Planet::under(up,Weather::cloudLevel);
+    const auto low=weather.clouds(tile);
+    g->detail.assign(97*97,{.4f,900,1200,3,.8f,1,0});
+    const auto raised=weather.clouds(tile);
+    check(!low.empty() && low.size()==raised.size() && !same(low,raised),"vertical moments change cloud geometry");
+}
+
+// Same projected coverage, two very different physical depths.
+static void cloudShapes() {
+    const auto field = [](float cover, float depth) {
+        auto g = std::make_shared<parametric::WeatherGrid>();
+        g->center = {0,0,1};
+        g->east = {1,0,0};
+        g->north = {0,1,0};
+        g->rows.assign(128*65, {cover, 900, depth, 0, 20});
+        g->detail.assign(97*97, {cover, 900, depth});
+        return Weather(1, g);
+    };
+    const Weather shallow = field(.32f, 228), tall = field(.32f, 1400);
     const auto& models = Weather::models();
-    const auto after = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(); };
-    const double grown = after();
-    const Weather weather(1);
-    printf("%zu models in %.0f ms, the weather in %.0f ms\n", models.size(), grown, after() - grown);
+    for (const auto& m : models) {
+        // A needle at the very top can pass the mean height check.
+        check(m.tall < 1.4*std::sqrt(m.hidden), "column tops spread across their footprint");
+    }
+    double weight[2]{}, height[2]{};
+    double smallest = 1e12, largest = 0;
+    size_t count = 0;
+    for (int i = 0; i < 12; ++i) {
+        const Tile tile{4, Weather::cloudLevel, 510+i%4, 510+i/4};
+        const auto a = shallow.clouds(tile), b = tall.clouds(tile);
+        check(a.size() == b.size() && a.size() <= Weather::mostClouds, "depth keeps slot budget");
+        check(same(a, shallow.clouds(tile)), "cloud scale and position repeat");
+        for (int k : {0,1}) {
+            for (const auto& c : k ? b : a) {
+                const auto& model = models.at(c.model);
+                const double area = model.hidden * c.scale * c.scale;
+                weight[k] += area;
+                height[k] += area * model.mean * c.scale;
+                if (!k) {
+                    ++count;
+                    smallest = std::min(smallest, area);
+                    largest = std::max(largest, area);
+                }
+            }
+        }
+    }
+    check(count > 150 && largest > 10*smallest, "a bank contains large clouds and small clouds");
+    check(std::abs(weight[1] - weight[0]) < 1e-5*weight[0], "depth preserves optical area");
+    check(height[0] < 350*weight[0] && height[1] > 750*weight[1], "broken layers stay shallow");
+    const Tile tile{4, Weather::firstDeck, 255, 255};
+    const auto deck = shallow.deck(tile);
+    check(!deck.empty() && same(deck, field(.32f, 228).deck(tile)), "repeat after reconstruction");
+    check(field(0, 0).deck(tile).empty(), "a clear column stays clear");
+}
+
+int main() {
+    providerGrid();
+    providerLayers();
+    cloudShapes();
+    const auto field = parametric::loadSkyPreset("fair");
+    const Weather weather(1, field);
+    const auto& models = Weather::models();
     size_t least = 1 << 30, most = 0;
     for (const auto& m : models) {
         printf("  %5zu puffs, reach %5.0f m, top %5.0f m, mean %5.0f m, hides %6.2f km2%s\n", m.puffs.size(), m.wide, m.tall, m.mean, m.hidden / 1e6, m.flat ? ", flat" : "");
@@ -201,7 +329,7 @@ int main() {
     check(models.size() == 24 && least >= 1500 && most <= 9000, "models have 1,500 to 9,000 puffs");
 
     // Threads get the same as one that asks alone, and so does another Weather.
-    const Weather other(1), third(2);
+    const Weather other(1, parametric::loadSkyPreset("fair")), third(2, field);
     constexpr int some = 60;
     std::vector<std::vector<Weather::Puff>> decks(some);
     std::vector<std::vector<Weather::Cloud>> clouds(some);
@@ -234,8 +362,10 @@ int main() {
             for (const auto& c : list) {
                 const Vec at = plus(origin, wide(c.at.data()));
                 const double base = std::sqrt(dot(at, at)) - Planet::radius, ground = Planet(1).height(at, 128);
-                check(base > ground + 40 && base > 1150 && base < 7000, "bases lie above the ground");
-                check(dot(unit(at), wide(c.up.data())) > 1 - 1e-6 && c.model < models.size() && c.scale > .3 && c.scale < 1.6, "clouds stand upright, about as large as their model");
+                check(base > ground + 40 && base >= field->rows.front()[1] - .1 && base < 7000, "bases lie above the ground");
+                check(dot(unit(at), wide(c.up.data())) > 1 - 1e-6 && c.model < models.size() && c.scale > 0 &&
+                      models[c.model].wide * c.scale <= 7900.1 && base + models[c.model].tall * c.scale <= Weather::highest + .1,
+                      "clouds stand upright within their radius and altitude budgets");
                 check(Planet::under(at, 6) == t, "clouds belong to their tile");
                 for (int l = low; l > int(base) && !low.compare_exchange_weak(l, int(base));) {}
                 for (int h = high; h < int(base) && !high.compare_exchange_weak(h, int(base));) {}
@@ -292,7 +422,7 @@ int main() {
         }
     };
     compare("Regions 26 km wide, against single clouds:", 120, 8, {6, 7, 8, 9}, 200, .02, .06);
-    compare("Regions 105 km wide, against the last level that shows single clouds:", 120, 10, {9, 8, 10, 11}, 160, .02, .06);
+    compare("Regions 105 km wide, against the first fully filtered deck:", 120, 10, {9, 8, 10, 11}, 160, .02, .06);
     compare("Regions 840 km wide, against level 10:", 60, 13, {10, 11, 12, 13, 14, 15}, 256, .02, .05);
 
     // The same in small skies around edges and corners of the cube, and around
@@ -308,7 +438,7 @@ int main() {
             for (int a = 0; a < 3; ++a) if (k / 14 >> a & 1) p[a] = -p[a];
             std::rotate(p.begin(), p.begin() + k % 3, p.end());
             const Sky sky(p, level == 6 ? 1000 : (level < 10 ? 3. : 12.) * double(1 << level), 96);
-            // Decks show single clouds up to level 9, and then the field.
+            // Compare to the original banks through the first filtered levels.
             const double a = seen(weather, sky, level).cover();
             double b = 0;
             if (level < 10) b = seen(weather, sky, level == 6 ? 7 : 6).cover();
@@ -326,80 +456,11 @@ int main() {
             check(edge < 1.15 * inner, "clouds go on across the edges of the cube");
         }
     }
-    // Steps of the field across an edge are like those beside it.
-    {
-        double steps[2]{};
-        for (int k = 0; k < 6000; ++k) {
-            const double t = std::fmod(k * .618034, 2) - 1, d = k % 2 ? 30 / Planet::radius : 3000 / Planet::radius;
-            for (int side = 0; side < 2; ++side) {
-                Vec a{1, 1 + side * .06, t}, b = a;
-                a[0] += d, b[1] += d;
-                for (Vec* p : {&a, &b}) {
-                    if (k >> 1 & 1) (*p)[0] = -(*p)[0];
-                    if (k >> 2 & 1) (*p)[1] = -(*p)[1];
-                    std::rotate(p->begin(), p->begin() + k % 3, p->end());
-                }
-                std::vector<float> c(2);
-                weather.covers({unit(a), unit(b)}, 100, c.data());
-                steps[side] += std::pow((c[0] - c[1]) / (k % 2 ? .01 : 1), 2);
-            }
-        }
-        printf("Steps of the cover across edges are %.2f times those beside them\n", std::sqrt(steps[0] / steps[1]));
-        check(steps[0] < 1.3 * steps[1], "the field goes on across the edges of the cube");
-    }
-
-    // The character of the sky.
-    {
-        constexpr int places = 40000;
-        for (double cell : {500., 4000., 32000., 256000.}) {
-            double bands[9]{}, count[9]{}, mean = 0;
-            const int n = cell > 1e5 ? 4000 : places;
-            for (int k = 0; k < n; ++k) {
-                const Vec p = spread(k, n);
-                const double c = weather.cover(p, cell);
-                const int b = std::min(8, int((std::asin(p[1]) / M_PI + .5) * 9));
-                bands[b] += c, ++count[b], mean += c / n;
-                check(c >= 0 && c <= 1, "a cover is a share");
-            }
-            printf("Cells of %6.0f m: cover %.3f, from south to north", cell, mean);
-            for (int b = 0; b < 9; ++b) printf(" %.2f", bands[b] / count[b]);
-            printf("\n");
-            check(mean > .45 && mean < .55, "about half of the sky is covered");
-            const double dry = (bands[3] / count[3] + bands[5] / count[5]) / 2, storms = (bands[1] / count[1] + bands[7] / count[7]) / 2;
-            check(dry < storms && dry < bands[4] / count[4], "the sky is clearest between the tropics and the lows");
-        }
-        for (int seed = 2; seed < 8; ++seed) {
-            const Weather another(seed);
-            double mean = 0;
-            for (int k = 0; k < 4000; ++k) mean += another.cover(spread(k, 4000), 8000) / 4000;
-            printf("Seed %d: cover %.3f\n", seed, mean);
-            check(mean > .44 && mean < .56, "about half of the sky is covered with any seed");
-        }
-
-        // Where wide cells say that some share is covered, small ones agree.
-        std::vector<Vec> up;
-        for (int k = 0; k < places; ++k) up.push_back(spread(k, places));
-        std::vector<float> fine(places), coarse(places);
-        weather.covers(up, 500, fine.data()), weather.covers(up, 30000, coarse.data());
-        double sums[10][3]{}, off = 0;
-        for (int k = 0; k < places; ++k) {
-            auto& s = sums[std::min(9, int(coarse[k] * 10))];
-            s[0] += fine[k], s[1] += coarse[k], ++s[2];
-        }
-        for (const auto& s : sums) off = std::max(off, std::abs(s[0] - s[1]) / s[2]);
-        printf("Shares that cells of 30 km show are right to %.3f\n", off);
-        check(off < .03, "wide cells know what they cannot show");
-
-        std::vector<Vec> near = Sky(Planet::start, 60000, 1).places(240);
-        std::vector<float> c(near.size());
-        weather.covers(near, 500, c.data());
-        double sum = 0, all = 0;
-        for (size_t k = 0; k < near.size(); ++k)
-            if (dot(near[k], unit(Planet::start)) > std::cos(60000 / Planet::radius)) sum += c[k], ++all;
-        const double fair = seen(weather, Sky(Planet::start, 50000, 400), 6).cover();
-        printf("Around the start %.3f is covered, and %.3f by the clouds there\n", sum / all, fair);
-        check(sum / all > .1 && sum / all < .24 && fair > .08 && fair < .26, "the weather is fair at the start");
-    }
+    // Unlike the retired simulation, a uniform input has no fronts or
+    // climate gradient. Representation noise cannot alter its actual cover.
+    for (int i = 0; i < 1000; ++i)
+        for (double cell : {500., 30000., 300000.})
+            check(weather.cover(spread(i, 1000), cell) == field->rows.front()[0], "provider cover is independent of tile and footprint");
 
     // Not checked, since other programs may keep the processor busy.
     printf("Milliseconds on average and at most, and how many:\n");

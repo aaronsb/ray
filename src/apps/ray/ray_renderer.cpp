@@ -168,12 +168,7 @@ void RayRenderer::initResources() {
                 }
             }
             if (missing.empty()) {
-                if (sceneData.cloudCover > 0 && !sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
-                    printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
-                    sceneData.weather = "fair";
-                }
-                const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, sceneData.liquids, sceneData.windSpeedSet, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, sceneData.cloudCover == 0, sceneData.cloudsOf, sceneData.liquids, sceneData.windSpeedSet, models, covers);
                 m_land->thermal = sceneData.planetSpec.thermal;
                 m_bareGround = bool(sceneData.planetSpec.bare);
                 m_land->sunFromStart();
@@ -1050,7 +1045,7 @@ void RayRenderer::startNextFrame() {
             markCameraMotion();
         }
     }
-    if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    if (advance && (windy() || (m_land && m_land->flowing)) && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     // The shaders for bodies wait until the tiles of the land are there, and nobody
     // needs them for a picture from the command line.
     if (m_falls) manageBodyShaders();
@@ -1233,7 +1228,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if (trackClockRuns() ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || travelling() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->flowing || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower
@@ -2150,6 +2145,7 @@ void RayRenderer::createComputePipeline() {
         DisplaySettings own = settings;
         own.onlyPass = 37;
         own.bare = true;
+        own.bodies = true; // Flowing water samples bodySky through landscapeLight.
         makePipeline({"sea", 37}, waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline of the sea");
             m_seaPass = p;

@@ -2,7 +2,7 @@
 
 [![Conifers and a few golden trees around open land, with clouds over a range in the distance](media/planet.png)](media/planet.png)
 
-The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. The ground, forests and clouds follow from a few numbers in the scene, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
+The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. Ray builds ground, forests and cloud geometry near the camera as it moves. The sky comes from the scene’s weather resource. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
 [How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
@@ -81,17 +81,21 @@ the terrain between 0.38 and 0.92 metres per pixel. Shallow views keep
 their silhouettes. When the vertical distance to a stand already puts
 its crowns in the surface band, Ray can keep the coarser survey page.
 
-At each wide shadow update Ray collects the linear colour and leaf area
-of the selected pages and standing trees in a 512 × 512 grid with 32 m
-cells. It uses an additional 2 MiB each for display and staging. The
-material fades out near the map edge. Allocation failure falls back to
-the usual Gaussian path. Low cover sheets stay separate.
+At each wide shadow update Ray gathers leaf area, linear colour, mean
+squared roughness and two shape spectrum gains from the selected pages
+and standing trees. The 512 × 512 grid has 32 m cells. Packed storage
+remains 2 MiB per display or staging copy. The temporary CPU accumulator
+uses 7 MiB. The material fades out near the map edge. Allocation failure
+leaves the Gaussian path intact. Low cover sheets stay separate.
 
-The terrain shader filters two bands of relief, then lights the canopy
-colour with an estimate of sun and sky access at the tops of trees.
-It uses the existing terrain finish. This approximation loses individual
-tree silhouettes overhead and does not preserve separate roughness
-values for wood and foliage. Shadows and the material update together
+The same coarse and fine gains used for the Gaussian crowns adjust the
+contrast of a procedural dielectric finish. Compare `RAY_SHAPE_DETAIL=0`
+to remove the shape signal from both. Four bands at 2, 4, 8 and 32 m
+vary albedo, normals, roughness and occlusion with the pixel footprint.
+Their phase follows the surface. Ordered screen contrast remains a
+separate splat control. Lighting estimates sun and sky access at the tops
+of trees. The result loses individual silhouettes overhead and combines
+wood and foliage roughness. Shadows and the material update together
 asynchronously, so placement changes can take time to appear.
 
 For an experimental comparison, set `RAY_CROWN_DETAIL=1` before launching
@@ -130,10 +134,13 @@ individuals partly and fully handed off in the visible pass.
 `RAY_CROWN_ORDERED=0.09` adds independent fine contrast to crown and
 stand splats. The value from 0 to 1 sets the peak fractional change
 in premultiplied light. The 4×4 Bayer ranks stay at fixed screen pixels.
-The signal fades out from 2.4 to 0.8 pixels of projected minor standard
-deviation. It never changes depth, opacity or shadow tests. High values
-show a grid, especially on large smooth footprints. Both switches default
-to zero and are independent of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
+On profiled crowns only the filtered fraction of each shape band
+contributes, with weights of 35% coarse and 65% fine. Unprofiled
+crowns use the full setting. The signal fades out from 2.4 to 0.8
+pixels of projected minor standard deviation. It never changes depth,
+opacity or shadow tests. High values show a grid, especially on large
+smooth footprints. Ordered contrast defaults to zero and can be set
+independently of `RAY_CROWN_DETAIL` and `RAY_CANOPY_SURFACE`.
 
 ### Detail in the first streamed crowns
 
@@ -158,8 +165,12 @@ the contrast and relief together. Seven bands from 96 m to about 218 km
 use the body direction, so the local 4 km texture wrap does not set their
 repeat distance. Only bands resolvable at the current footprint contribute.
 The first visible land surface gains shading detail as the footprint grows
-past 2 m. Sea and nearby detail keep their own material. These bands
-cannot recover coastline shape or regional geology missing from the source.
+past 2 m. These procedural bands affect albedo, normals, roughness and
+occlusion even on bare planets with no image textures. Ray attenuates
+relief on flat ground and reduces variation on bright surfaces. Sea and
+nearby detail keep their own material. Slope and colour are proxies.
+These bands cannot recover coastline shape or regional geology missing
+from the source.
 
 ### Shape detail from providers
 
@@ -180,9 +191,10 @@ malformed or zero hints leave the usual draw path in place.
 
 Ray mixes codes by source area during reduction. The shader
 filters two bands of volume noise with the footprint and uses a phase
-from the local splat centre. It only adjusts light on merged instances
-and profiled survey splats. Low cover sheets, clouds, silhouettes,
-shadow coverage and resolved mesh faces keep their existing paths.
+from the local splat centre. It adjusts light on merged instances and
+profiled survey splats. The optional canopy surface also uses the gains
+for material variation. Clouds, shadow coverage and resolved mesh faces
+keep their existing paths.
 For profiled ordinary splats the facing spread shares its storage with
 the two codes and loses a few bits of precision. No extra draw records
 are allocated. Set `RAY_LOG_LAND=1` to list accepted mesh codes.
@@ -200,7 +212,19 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 
 Hills and clouds cast shadows into the air, so shafts of light show between clouds. A map seen from the sun holds the shadows of the clouds. All rays of a view leave the same point, the eye, so in that map they are lines that leave one point. Before each frame, Ray adds up the shade along 1,024 such lines. The mean shade between any two places on a ray is then the difference of two sums, and no gap between clouds falls between two samples. Each sum holds the shade at eight heights, and a ray mixes between the heights it passes, since near and far clouds may shade the same stretch of it. Sheets of high cloud are wide and soft, so two places in each step find their shade. From 4 km over the base of the clouds on, where only towers reach, the same two places stand for all clouds. This is epipolar sampling (Engelhardt and Dachsbacher 2010) with running sums. The formulas are in [shafts.glsl](../shaders/includes/field/shafts.glsl), and [tests/shafts.cpp](../tests/shafts.cpp) compares them with 2,000 samples on each ray. Up to 4.6 km from the eye the map is read directly, at four places in each step. With the sun near the horizon the light runs nearly level and a ray may meet the shade of one cloud after the other for 200 km. So the direct part grows below 4 degrees, and below 2 degrees it is all there is. The shadows of hills are read that way at any distance. From above 15 km, where all clouds lie far below, each pixel follows its own ray and looks once at the clouds and once at the hills in each of 24 steps.
 
-[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds, storms among them, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+[Weather](../src/parametric/land/weather.h) projects the supplied cloud
+field around the camera. The [standalone presets](scene-format.md#lights-and-receivers)
+use the same Atmos data as the examples. With no weather request the
+scene has no generated clouds. Existing Gaussian files still load.
+
+Nearby banks use 24 models of up to 9,000 Gaussians. The first distant
+deck uses the measured area hidden by each bank. The next deck mixes
+those footprints with filtered provider coverage. Coarser tiles use
+that coverage directly, with bounded variation that fades with cell size.
+High layers and linked storm cells retain the supplied transport and
+geography. A uniform sounding without storm cells can drift with scene
+wind. [ADR-025](adr/ADR-025-clouds-of-all-kinds.md) records the earlier
+weather simulation and the origins of the cloud representations.
 
 ## Light
 

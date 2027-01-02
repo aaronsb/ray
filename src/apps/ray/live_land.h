@@ -7,7 +7,8 @@
 #include "fragments.h"
 #include "../../parametric/land/scatter.h"
 #include "land_frame.h"
-#include "sea_sample.h"
+#include "current_packet.h"
+#include "regional_sea.h"
 #include "journey.h"
 #include "world_tree.h"
 #include "splat_levels.h"
@@ -59,6 +60,7 @@ struct RayRenderer::LiveLand {
         std::vector<uint32_t> materials;  // of each cell
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
+        std::string finishDigest;
         std::string sourceDigest;         // L0 refinement and selection diagnostics
         uint32_t trees = 0, sketched = 0, fieldPieces = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
@@ -93,7 +95,7 @@ struct RayRenderer::LiveLand {
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
     // `ball` describes the planet, and without it the land is flat.
-    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& models, uint32_t covers);
+    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, bool zeroCover, const std::string& substance, const std::map<std::string, parametric::Liquid>& liquids, bool windSpeedSet, const std::vector<uint32_t>& models, uint32_t covers);
     // A body of liquid that rays meet: a level surface around the ball, up to
     // `reach` from its middle, or all around for 0. Its shore is where the
     // ground rises above the level. A sea is not among them, because it is
@@ -101,6 +103,7 @@ struct RayRenderer::LiveLand {
     struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; std::string name; };
     std::vector<Lake> lakes;
     std::optional<parametric::PlanetSpec::SolidFacets> solidFacets;
+    bool flowing = false;
     bool hasSeaOptics() const { return sea || solidFacets; }
     std::shared_ptr<const parametric::SurfaceMix> surfaceMix;
     const parametric::FragmentPatch* surfaceFragments() const { return fragmentPatch.get(); }
@@ -113,6 +116,11 @@ struct RayRenderer::LiveLand {
     std::array<double, 2> seaWind;
     bool defaultSeaWind;
     std::optional<SeaWindSample> shoreline;
+    std::shared_ptr<const parametric::WeatherGrid> conditions;
+    std::shared_ptr<const parametric::WeatherGrid> skyField;
+    RegionalSea regionalSea;
+    double seaRms = 0, swellRms = 0;
+    std::array<double,2> current{}, flux{};
     bool anchoredWaves() const { return shoreline && shoreline->fetch.valid; }
     WaveClock seaClock() const;
     parametric::Waves::Statistics seaStats, lakeStats;
@@ -124,7 +132,7 @@ struct RayRenderer::LiveLand {
     Vec wavesFrom{};         // their phases count from here, near the camera
     SeaPacket packet;
     static constexpr uint32_t mostWaves = SeaPacket::mostWaves;
-    static constexpr VkDeviceSize lakeBytes = SeaPacket::wordCount * sizeof(float);
+    static constexpr VkDeviceSize lakeBytes = (SeaPacket::wordCount + current_packet::maxWords) * sizeof(float);
     const std::vector<float>& lakeWords(QVector3D eye); // as in field/lakes.glsl
     ~LiveLand();
     void createBuffers();
@@ -156,6 +164,7 @@ struct RayRenderer::LiveLand {
     void fly(double seconds);
     void sunFromStart();
     float height(float x, float z) const;
+    float floorAt(float x, float y, float z) const;
     bool busy() const { return pending || !maps.empty() || !nearWork.empty() || recoverRegion.valid() || refreshedLeaf.valid(); }
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
@@ -220,6 +229,7 @@ struct RayRenderer::LiveLand {
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
     std::vector<Node*> shown[kinds];
+    std::vector<std::pair<const Node*, float>> sheetShadows;
     std::vector<Node*> blending; // resident parents used only by the visible pass
     std::optional<uint32_t> gaussianAnchor; // for an authored cloud file without a ground cover instance
     uint32_t others = 0; // instances of the scene itself, which come first
@@ -282,7 +292,7 @@ struct RayRenderer::LiveLand {
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces, const std::vector<QVector3D>& ground = {}) const; // ground: the points of a tile of forest
     void placeClouds(VkCommandBuffer cmd, Node& n);
-    void visit(Node& n);
+    void visit(Node& n, float shadowShare = 1);
     void stitch(VkCommandBuffer cmd);
     void place(VkCommandBuffer cmd, Node& n);
     void plantSmall(VkCommandBuffer cmd, Node& n);
@@ -325,7 +335,7 @@ struct RayRenderer::LiveLand {
     // whose cells show more.
     std::vector<std::vector<SplatLevels::Splat>> cloudSketches[2];
     std::vector<QVector3D> cloudMiddles;
-    struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; };
+    struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; float share = 1; };
     std::vector<Cast> casting(const Frame& in) const;
     // Those whose shade may fall on the near map, or on all of it if it is not given.
     std::vector<Cast> casting(const Frame& in, bool close, const QVector3D* sun, const cloud_map::Grid* grid) const;
@@ -336,11 +346,11 @@ struct RayRenderer::LiveLand {
     static constexpr VkDeviceSize cloudBytes = 16 + (VkDeviceSize(cloudSide) * cloudSide + softSide * softSide) * 16 + WorldTree::farBytes, nearSpare = cloudStart + cloudBytes;
     VkDeviceSize stagingBytes() const { return cloudStart + (weather ? cloudBytes + WorldTree::nearBytes : 0); }
     static std::vector<cloud_map::Drop> dropsOf(const std::vector<Cast>& clouds, size_t first, size_t step, const cloud_map::Light& light, const cloud_map::Grid& grid, float reach);
-    static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
+    void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     // A finer map around the eye, for the shade on land and water. It comes with
     // each new map of clouds, and between two of them it moves with the eye, by
     // whole cells. So a place on both keeps its light.
-    static void fillPatch(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to, int side);
+    void fillPatch(const std::vector<Cast>& clouds, QVector3D sun, const cloud_map::Grid& grid, char* to, int side);
     cloud_map::Grid nearGrid(const Frame& in, QVector3D around, QVector3D sun);
     void refreshNear(VkCommandBuffer cmd);
     Vec nearAnchor{};          // where its cells count from, a place among the clouds
@@ -352,7 +362,7 @@ struct RayRenderer::LiveLand {
     QElapsedTimer nearSince;   // when the last one was asked for
     std::atomic<float> nearTook{0}; // milliseconds on its thread, with the finer level
     bool nearClose = true;     // it has that level
-    uint64_t mappedAt = 0;
+    uint64_t mappedAt = 0, cloudMapAt = 0; // frames when the respective maps were published
     // One source tile per diagnostic run. Only one map job can be in flight.
     struct ShadeTrace {
         Tile home;

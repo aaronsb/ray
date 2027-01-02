@@ -201,8 +201,9 @@ RegionCache::Survey RegionCache::survey(const Planet& planet,const Planet::Groun
     const auto& t=ground.tile;
     if (t.level<2 || t.level>9 || ground.high<=planet.seaLevel()) return {};
     try {
-        const QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
+        QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
             {"cells",samplesFor(planet,t,&ground)},{"surveyLevel",t.level},{"woodyOnly",true},{"coverV1",true}};
+        if (!planet.heightRevision().empty()) request["heightSource"]=QString::fromStdString(planet.heightRevision());
         const auto reply=workers[(t.x+3*t.z)%workers.size()]->request(request);
         if (reply["home"].toArray()!=address(t) || reply["surveyLevel"].toInt()!=t.level)
             throw std::runtime_error("Unavailable or mismatched canopy survey");
@@ -240,6 +241,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     const auto ground=planet.scatter()->frozenStream ? planet.surface(t,true) : planet.ground(t,true);
     QJsonObject request{{"home",address(t)},{"radiusM",planet.referenceRadius()},
                         {"cells",samplesFor(planet,t,&ground)},{"woodyOnly",coarse}};
+    if (!planet.heightRevision().empty()) request["heightSource"]=QString::fromStdString(planet.heightRevision());
     if (!t.level && !planet.scatter()->frozenStream) {
         QJsonArray relief,profile;
         for (int i=0;i<64;++i) {
@@ -303,7 +305,9 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
     std::array<int,4> focus{};
     if (!entry.bounds.isEmpty())
         for (int i=0;i<4;++i) focus[i]=entry.bounds.at(i).toInt();
-    const bool audit=auditDetail && !entry.bounds.isEmpty();
+    // Solid pages have no habitat refinement rectangle. Their ordinary
+    // full records still support source-index replay when requested.
+    const bool audit=auditDetail && !coarse && (planet.scatter()->bareStream || !entry.bounds.isEmpty());
     std::string decisions;
     if (!planet.prepareSurfaceRegion(*page,ground,focus,secondaryLimit,audit ? &decisions : nullptr))
         throw std::runtime_error("Invalid surface records");

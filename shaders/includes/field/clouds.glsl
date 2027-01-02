@@ -56,7 +56,7 @@ float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
 float cloudsBetween(vec3 p) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
-    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+airRadius*cloudSun.y,highestCloud,airRadius);
 }
 
 // The fourth number of a cell holds the sheets above the heaps, see cloud_cell.glsl.
@@ -65,8 +65,10 @@ uint sheetIn(ivec2 q, float number) { return eyeSet.w <= 0. || (q.y == 0 && q.x 
 
 // A complete sky needs no estimate beyond the map. For an open sky
 // measure distance before the wind offset, in the frame of the eye.
+// Use the current view for the fade. The physical map changes width
+// in steps and keeps its own separate guard at the edges.
 float cloudLocal(vec3 p) {
-    return eyeSet.z > 0. ? 1. : localCloudShare(distance(p.xz,pc.camPos.xz),.5*float(cloudCells)*cloudPlace.z);
+    return eyeSet.z > 0. ? 1. : localCloudShare(distance(p.xz,pc.camPos.xz),airHeight(pc.camPos));
 }
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
@@ -118,7 +120,10 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
 // single dark cloud fill the whole interval to the next one.
 // The same cells carry a Gaussian along the sun ray. A reflected
 // view needs its density here, while a shadow needs its integral ahead.
-float outerCloud(vec3 p, float clear, float scale, bool density) {
+// Rough mirrors need the transmission of the whole column, matching
+// the share stored in the coarse level of the detailed map.
+const int cloudDensityHere = 0, cloudAhead = 1, cloudColumn = 2;
+float outerCloud(vec3 p, float clear, float scale, int query) {
     vec4 grid = canopy[farStart];
     if (grid.z <= 0.) return clear;
     vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
@@ -133,24 +138,27 @@ float outerCloud(vec3 p, float clear, float scale, bool density) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 cell = canopy[farStart+1u+uint(q.y*farCells+q.x)];
         vec2 w = mix(1.-f,f,vec2(o));
-        if (density) {
+        if (query == cloudDensityHere) {
             if (cell.x <= 0.) continue;
             float t = (place-cell.y)/cell.z;
             lit += w.x*w.y*cell.x*exp(-.5*t*t)/(2.5066*cell.z);
-        } else lit += w.x*w.y*exp(-scale*heapCrossed(cell.x,cell.y,cell.z,place));
+        } else {
+            float depth = query == cloudColumn ? cell.x : heapCrossed(cell.x,cell.y,cell.z,place);
+            lit += w.x*w.y*exp(-scale*depth);
+        }
     }
     return mix(clear,lit,smoothstep(0.,.15*float(farCells),edge));
 }
 
 float distantSun(vec3 p, float clear, float scale) {
-    return outerCloud(p,clear,scale,false);
+    return outerCloud(p,clear,scale,cloudAhead);
 }
 
 float reflectedDensity(vec3 p, CloudAt cloud) {
     float density = cloud.density+cloud.veil;
     if (cloud.known >= 1. || eyeSet.z > 0.) return density;
     p.xz -= vec2(standColor[1].w,standColor[2].w);
-    return mix(outerCloud(p,0.,0.,true),density,cloud.known);
+    return mix(outerCloud(p,0.,0.,cloudDensityHere),density,cloud.known);
 }
 
 vec2 sunThroughClouds(vec3 p, vec3 sun) {
@@ -285,7 +293,7 @@ vec3 cloudLightAt(vec3 p, vec3 dir, float thick, float level, float own, uint ro
 #else
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
 #endif
-    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     // At grazing incidence the map collapses kilometers of a sheet
     // into the same cell. Its depth along the sun cannot describe the
     // thickness above the visible surface. Use the sheet's own depth

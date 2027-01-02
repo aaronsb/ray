@@ -192,14 +192,27 @@ int main() {
         // source, neither loading the file nor sampling terrain contacts it.
         std::ofstream(base + "surface.json") << "opaque";
         const auto stream = [&](QJsonValue name, QJsonValue support = QJsonValue::Undefined,
-                                QJsonValue prototypes = QJsonValue::Undefined, QJsonValue span = QJsonValue::Undefined) {
+                                QJsonValue prototypes = QJsonValue::Undefined, QJsonValue span = QJsonValue::Undefined,
+                                QJsonValue height = QJsonValue::Undefined) {
             const QJsonObject object{{"version",1}, {"id","region"}, {"instances",QJsonArray{}}, {"smallPolicy","layered"},
                                      {"prototypes",prototypes.isUndefined() ? QJsonValue(declarations) : prototypes},
-                                     {"stream",name}, {"support",support}, {"detailSpan",span}};
+                                     {"stream",name}, {"support",support}, {"detailSpan",span}, {"heightSource",height}};
             std::ofstream(path) << QJsonDocument(object).toJson().toStdString();
             try { readScatter(path); } catch (const std::runtime_error&) { return false; }
             return true;
         };
+        const QString revision(64,'a');
+        CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,QJsonValue::Undefined,"bad"));
+        CHECK(!stream("surface.json","ground",declarations,16,revision));
+        CHECK(!stream("surface.json",QJsonValue::Undefined,declarations,15,revision));
+        CHECK(stream("surface.json",QJsonValue::Undefined,declarations,16,revision));
+        const auto bound = readScatter(path);
+        CHECK(bound->detailSpan == 16 && bound->heightRevision == revision.toStdString());
+        CHECK(stream("surface.json",QJsonValue::Undefined,declarations,QJsonValue::Undefined,revision));
+        CHECK(readScatter(path)->heightRevision==revision.toStdString());
+        SceneData unbound;
+        CHECK(!SceneLoader::loadString(scene + custom,unbound,base,&error));
+        CHECK(error.find("same terrain") != std::string::npos);
         QJsonArray expanded;
         for (int i=0;i<73;++i) {
             auto item=prototype;

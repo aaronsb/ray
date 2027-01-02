@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Draws the kinds of clouds as weather maps, without a graphics card.
 
-    build/kinds_test --maps folder && python3 tools/sky/maps.py folder
+    python3 tools/sky/maps.py folder
 
+Reads archived ADR-025 dumps made with Ray 44d34851 or earlier. The
+current renderer consumes exported fields. The command
 writes planet.png, one map of the region around the start, one for each kind of
 weather, and slices through a warm and a cold front. Needs NumPy, SciPy and
 Matplotlib.

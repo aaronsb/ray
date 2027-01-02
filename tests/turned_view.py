@@ -21,6 +21,7 @@ import time
 from PIL import Image, ImageChops, ImageFilter
 
 import gpu
+from places import planet_text
 
 HIGH, AMONG = Path("scenes/planet/continents.scene"), Path("scenes/planet/forest.scene")
 EYES = {HIGH: (0, 900, 0), AMONG: (0, 200, 40)}  # over the forest, and between its crowns
@@ -194,8 +195,8 @@ def too_many(viewer, start):
 
 def without_views(source):
     """A scene without its viewpoints and without wind."""
-    text = re.sub(r"\(viewpoint .*\n", "", source.read_text())
-    return re.sub(r'include "(.*)"', lambda m: f'include "{source.with_name(m[1]).resolve()}"', text) + "(wind (speed 0) (azimuth 115))\n"
+    text = re.sub(r"\(viewpoint .*\n", "", planet_text(source))
+    return text + "(wind (speed 0) (azimuth 115))\n"
 
 
 def test_lens(folder):

@@ -1,6 +1,8 @@
 # ADR-025: Clouds of all kinds, in sheets that follow the weather
 
-> Working draft with measurements. All but point 5 is built. The storm views cost more than the limit below, see Cost.
+> Historical measurements. The [current contract](../scene-format.md#clouds-without-a-water-survey) moves weather generation to Atmos. Ray retains the projection and lighting work described here.
+>
+> Original draft. All but point 5 is built. The storm views cost more than the limit below, see Cost.
 
 Status: Draft
 Date: 2026-12-23

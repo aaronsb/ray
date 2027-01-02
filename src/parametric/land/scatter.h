@@ -36,6 +36,7 @@ struct ScatterPatch {
     };
     using Home = std::array<int64_t, 3>;
     std::string id;
+    std::string heightRevision; // optional binding to the terrain sampled for this stream
     std::string stream; // absolute path of the optional opaque resource
     // Explicit support selects a prototype-only palette on bare ground.
     int detailSpan = 0; // optional bounded refinement in nominal chart units

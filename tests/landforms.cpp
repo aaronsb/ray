@@ -268,6 +268,20 @@ int main() {
         }
         std::optional<Vec> start() const override { return Vec{0, 3, 4}; }
     };
+    PlanetSpec signedCoast;
+    signedCoast.heights = std::make_shared<Cone>();
+    signedCoast.sea = .3;
+    signedCoast.radiusM = 4900000;
+    signedCoast.bare.emplace();
+    check(!signedCoast.scalableSurface(), "an absent weather field does not imply clear skies");
+    signedCoast.clearHeightSource = true;
+    check(signedCoast.scalableSurface(), "explicit clear sky supports a signed coast");
+    signedCoast.weatherGrid = std::make_shared<WeatherGrid>();
+    check(!signedCoast.scalableSurface(), "a single-layer grid cannot use the clear exemption");
+    signedCoast.weatherGrid.reset();
+    signedCoast.cloudField = std::make_shared<WeatherGrid>();
+    check(!signedCoast.scalableSurface(), "a cloud field cannot use the clear exemption");
+
     const Planet cone(1, -1, std::make_shared<Cone>());
     check(std::abs(cone.height({0, 1, 0}, 64) - 3000) < 40 && std::abs(cone.height({1, 0, 0}, 64) - (3000 - 3000 * M_PI)) < 40, "the planet has the heights of its source");
     check(cone.seaLevel() == 0 && cone.water({0, 1, 0}, 64, false).depth < -2900, "whose sea stands at 0");

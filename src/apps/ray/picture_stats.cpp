@@ -94,7 +94,7 @@ RayRenderer::CameraSample RayRenderer::view() const {
             {m_windscreen, windscreenSupported(), m_liquidContact, m_airSpeed},
             static_cast<RayWindow*>(m_window)->pointerEaseMs(),
             m_levelPass ? m_opticalPieces : 0, m_levelPass ? m_groupedTriangles : 0,
-            windy() && m_land && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
+            m_land && (windy() || m_land->flowing) && m_land->movable() ? std::optional<double>(m_windTime) : std::nullopt};
 }
 
 namespace {
@@ -141,6 +141,26 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         out["referenceRadiusM"] = planet->referenceRadius();
         out["radiusExplicit"] = radiusExplicit;
         out["seaFraction"] = planet->seaFraction();
+        if (!planet->heightRevision().empty()) {
+            out["heightSource"] = QString::fromStdString(planet->heightRevision());
+            if (inspect && store) {
+                // Resident ancestors under the observer, including the selected LOD.
+                // A ready page need not have been selected by the last frame.
+                QJsonArray pages;
+                for (int level = 0; level < Planet::levels; ++level) {
+                    const auto t = Planet::under(radial ? *radial : camera(), level);
+                    const auto* resident = store->find(keyOf(Ground,t));
+                    if (!resident || !resident->ready) continue;
+                    const auto& n = static_cast<const Node&>(*resident);
+                    QJsonObject row{{"face",t.face},{"level",level},{"x",int(t.x)},{"z",int(t.z)},
+                                    {"generation",qint64(n.residency)},{"selected",now > 0 && n.seen == now}};
+                    if (!n.finishDigest.empty()) row["finishSha256"] = QString::fromStdString(n.finishDigest);
+                    if (!n.sourceDigest.empty()) row["surfaceSha256"] = QString::fromStdString(n.sourceDigest);
+                    pages.append(row);
+                }
+                out["heightPages"] = pages;
+            }
+        }
         out["fullSea"] = planet->fullSea();
         out["frozenSea"] = planet->frozenSea();
         if (regions) {
@@ -213,6 +233,17 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             out["solidFacets"] = QJsonObject{{"refractiveIndex", solidFacets->ior}, {"rmsSlope", solidFacets->rmsSlope}};
         if (planet->fullSea()) out["assumedDepthM"] = Planet::assumedDepth;
     }
+    out["cloudSource"] = conditions ? "weather-grid" : skyField ? "cloud-field" : r.m_air <= 0 ? "vacuum" : "clear";
+    out["cloudsActive"] = bool(weather);
+    if (skyField && !conditions) {
+        const auto a = skyField->at(radial ? *radial : land_math::unit(camera()));
+        out["cloudField"] = QJsonObject{
+            {"source",QString::fromStdString(skyField->revision)}, {"sha256",QString::fromStdString(skyField->digest)},
+            {"tick",qint64(skyField->tick)}, {"seed",qint64(*skyField->seed)},
+            {"stormCount",qint64(skyField->storms.size())},
+            {"cloudCover",a[0]}, {"baseM",a[1]}, {"depthM",a[2]}, {"veil",a[3]},
+            {"lowerTau",a[parametric::WeatherGrid::Tau]}, {"upperTau",a[parametric::WeatherGrid::UpperTau]}};
+    }
     const auto toward = primaryToward();
     const QJsonArray direction{toward[0],toward[1],toward[2]};
     const bool enabled = r.m_lights.sun.intensity >= .001f;
@@ -255,7 +286,67 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
             {"wavelengthNm",QJsonArray{thermalRed,thermalGreen,thermalBlue}},{"radiancePerSceneUnit",thermalRadiancePerUnit},
             {"normalTemperatureK",normalK},{"normalRadianceWm2SrNm",thermalBands(normalK)}};
     }
-    if (shoreline) {
+    if (conditions) {
+        const place_math::Axes anchor(shoreline->anchor);
+        const auto a = conditions->at(radial ? *radial : anchor.up);
+        out["weatherGrid"] = QJsonObject{
+            {"source",QString::fromStdString(conditions->revision)},{"sha256",QString::fromStdString(conditions->digest)},
+            {"tick",qint64(conditions->tick)},{"cloudCover",a[0]},{"baseM",a[1]},{"depthM",a[2]},{"veil",a[3]},
+            {"cloudsActive",bool(weather)},{"anchorLatitudeDeg",conditions->latitude},{"anchorLongitudeDeg",conditions->longitude},
+            {"currentEastSouthMps",QJsonArray{current[0],current[1]}},{"fluxEastSouthWm",QJsonArray{flux[0],flux[1]}},
+            {"windSeaRmsM",seaRms},{"swellRmsM",swellRms},{"significantHeightM",4*std::hypot(seaRms,swellRms)}};
+        if (conditions->layered) {
+            using Grid = parametric::WeatherGrid;
+            auto grid = out["weatherGrid"].toObject();
+            if (!conditions->currents.empty()) {
+                int spans = 0;
+                for (const auto& flow : conditions->currents) spans += int(flow.knots.size())-1;
+                grid["currentSpans"] = spans;
+                grid["currentHeight"] = QString::fromStdString(conditions->currentHeight);
+                grid["currentMotion"] = flowing;
+            }
+            if (conditions->seed) grid["seed"] = qint64(*conditions->seed);
+            // Keep local forcing separate from the survey anchor and from the
+            // actual packed spectrum, which is centred under the camera.
+            const auto up = radial ? *radial : land_math::unit(
+                sample && sample->camera.frame() ? sample->camera.world() : camera());
+            const auto local = conditions->at(up);
+            const float wet = local[15];
+            QJsonObject surface{{"wetFraction",wet}};
+            if (wet > 0 && !conditions->seaIce.empty()) surface["iceFraction"] = conditions->iceFraction(up);
+            if (wet >= .5f) {
+                surface["windSeaJm2"] = local[13];
+                surface["swellJm2"] = local[14];
+                surface["significantHeightM"] = conditions->heightPerSqrtEnergy*std::sqrt(local[13]+local[14]);
+            }
+            out["seaSurface"] = surface;
+            grid["lowerTau"] = a[Grid::Tau];
+            grid["extinctionCenter"] = a[Grid::Center];
+            grid["freeRise"] = a[Grid::Free];
+            grid["outflowSpread"] = a[Grid::Spread];
+            grid["upperBaseM"] = a[Grid::UpperBase];
+            grid["upperDepthM"] = a[Grid::UpperDepth];
+            grid["upperTau"] = a[Grid::UpperTau];
+            grid["upperActive"] = bool(high);
+            // Keep view-dependent selection and shadow publication out
+            // of weather identity. Selected tiles may still be empty.
+            const auto byLevel = [&](Kind kind) {
+                std::array<int, Planet::levels> counts{};
+                for (const auto* node : shown[kind]) ++counts[node->tile.level];
+                QJsonObject tiles;
+                for (int level = 0; level < Planet::levels; ++level)
+                    if (counts[level]) tiles[QString::number(level)] = counts[level];
+                return tiles;
+            };
+            out["sheetTilesByLevel"] = byLevel(High);
+            out["bankTilesByLevel"] = byLevel(Sky);
+            out["cloudShadowFrames"] = QJsonObject{{"frame",qint64(now)},
+                {"global",qint64(cloudMapAt)},{"requestedReachM",cloudReach},{"nearPatch",qint64(nearAt)}};
+            grid["lowerMaterial"] = conditions->substances[0] ? "ice" : "drops";
+            grid["upperMaterial"] = conditions->substances[1] ? "ice" : "drops";
+            out["weatherGrid"] = grid;
+        }
+    } else if (shoreline) {
         using Grid = SeaWindSample::Grid;
         const auto& q = shoreline->request;
         QJsonObject sample{{"latitudeDeg",q.latitude},{"longitudeDeg",q.longitude},{"eastM",q.east},{"northM",q.north},
@@ -276,7 +367,7 @@ QJsonObject RayRenderer::LiveLand::terrainSettings(const Vec* radial, bool inspe
         out["tensionNPerM"] = sea->liquid.tension;
         out["refractiveIndex"] = sea->ior;
         out["fetchM"] = seaFetchM;
-        out["fetchSource"] = !anchoredWaves() ? "open-sea-default" :
+        out["fetchSource"] = conditions ? "weather-grid" : !anchoredWaves() ? "open-sea-default" :
                              shoreline->fetch.edge ? "shoreline-clipped" : "shoreline";
         const auto clock = seaClock();
         out["waveClock"] = clock.name();

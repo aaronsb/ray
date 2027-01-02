@@ -128,7 +128,7 @@ void main() {
         // Limit isolated bright tips during motion.
         light *= 1.+clamp(.87*contrast,-.55,.55);
     }
-    if (surface.y == -2.25 && detailWeight > 0.) {
+    if ((surface.y == -2.25 || surface.y == -2.125) && detailWeight > 0.) {
         // A single centred 4x4 Bayer pattern across all overlapping
         // crowns. Never phase it by frame or sample the depth mask.
         uvec2 p = uvec2(gl_FragCoord.xy);

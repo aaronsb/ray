@@ -203,7 +203,9 @@ def test_behind_hills(folder):
     # tell land from sky, and by night nothing but the ball gives light.
     view = View((0, 500, 900), way(0, 10))
     ball = body("ball", add(view.world, turned(way(0, 4)), 1e8), 1.6e7)
-    few = "(planet (weather fair) (cover 0.2))\n"  # clouds, or they hide the sky above the mountains
+    # Low banks can obscure the entire opening above this ridge. Keep
+    # the high layer so the night view still exercises atmospheric light.
+    few = "(planet (weather wisps) (cover 0.05))\n"
     shots = {}
     for name, sun, more in (("day", (218, 31), few), ("night", (180, -20), few + ball)):
         with Viewer(scene(folder, name, view, sun, more), "--stats", "log") as viewer:

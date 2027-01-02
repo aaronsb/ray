@@ -8,7 +8,7 @@
 | How well does a Gaussian approximate the slopes inside a pixel? | [Slope comparison](liquid/slope.py) |
 | What does a single reflection miss between waves? | [Wave patch reference](liquid/patch.py) |
 | Where are the climate zones and coastlines? | [Planet maps](worldmap/README.md) |
-| How do weather fronts and cloud types fit together? | [Weather maps and slices](sky/maps.py) |
+| How did the archived ADR-025 weather fronts and cloud types fit together? | [Weather maps and slices](sky/maps.py) |
 | Where does the frame time go? | [Frame timings and diagrams](explainer/README.md) |
 | How often did Wayland present a surface update? | [Presentation timing](../docs/presentation.md) |
 

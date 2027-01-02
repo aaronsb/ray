@@ -1,5 +1,5 @@
 ; Two analytic mirrors, each 10 km across and 100 km high.
-(include "world.inc")
+(include "fair-world.inc")
 (render (focal-length 30) (aperture 0) (caustics off))
 (camera (at 40000 72000 -3000) (target 0 47000 -139000))
 (material chrome (family metals) (type metal) (rgb 0.73 0.73 0.75) (roughness 0))

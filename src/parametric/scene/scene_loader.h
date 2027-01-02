@@ -128,8 +128,8 @@ struct SceneData {
     std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
     bool windSpeedSet = false; // explicit calm differs from the open-sea default
     double windBlown = 0;        // seconds before the scene starts
-    std::string weather;         // by name, for a planet. Empty is the sky of before
-    double cloudCover = .6;      // of the whole planet
+    std::string weather;         // explicit standalone preset name
+    std::optional<double> cloudCover; // absent keeps the sounding or file geometry
     bool ground = true;          // or the planet is not there, and the scene holds nothing but what lies beyond it
     double air = 1;              // of a planet, its density against that of the Earth. Without any there are no clouds
     std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
@@ -359,7 +359,7 @@ public:
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.planet && !data.distant.empty()) throw std::runtime_error("distant needs a planet");
             if (!data.planet && data.lights.sun.ofPlanet) throw std::runtime_error("sun toward needs a planet, whose axes it counts along");
-            const auto& spec = data.planetSpec;
+            auto& spec = data.planetSpec;
             if (spec.surfaceMix && !data.ground) throw std::runtime_error("surface-mix needs ground on");
             if (spec.fragments) {
                 if (!spec.bare || !data.ground) throw std::runtime_error("fragments need bare ground");
@@ -367,6 +367,8 @@ public:
                     throw std::runtime_error("frozen-sea fragments need ice and a positive sea share");
             }
             if (spec.scatter) {
+                if (!spec.scatter->stream.empty() && spec.scatter->heightRevision != spec.heightRevision)
+                    throw std::runtime_error("scatter stream and height-source must identify the same terrain");
                 if (spec.scatter->bareStream) {
                     if (!spec.bare || !data.ground || spec.fragments)
                         throw std::runtime_error("solid scatter needs bare ground without explicit fragments");
@@ -420,18 +422,47 @@ public:
                     box.z1 *= scale;
                 }
             }
+            if (spec.cloudField && (!data.ground || data.air <= 0 || spec.gas || spec.weatherGrid ||
+                    loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
+                throw std::runtime_error("cloud-field needs air, ground and no competing cloud source");
+            if (data.planet && data.ground && data.air > 0 && data.cloudCover != 0 && !spec.gas && !spec.weatherGrid &&
+                (data.cloudCover || !data.weather.empty()))
+                spec.cloudField = loadSkyPreset(data.weather, data.cloudCover);
+            if (spec.cloudField && !spec.cloudField->storms.empty()) {
+                const int radius = spec.radiusM.value_or(int(Planet::radius));
+                if (spec.cloudField->stormRadiusM != radius)
+                    throw std::runtime_error("storm radius differs from planet");
+                for (const auto& s : spec.cloudField->storms) {
+                    const double chord = std::hypot(s.up[0]-s.next[0],s.up[1]-s.next[1],s.up[2]-s.next[2]);
+                    if (radius * chord > 60000)
+                        throw std::runtime_error("storm link exceeds 60 km");
+                }
+            }
+            if (spec.weatherGrid && (!data.ground || data.air <= 0 || spec.gas || spec.ice || spec.seaWind ||
+                    !spec.sea || loader.planetKeys_.count("weather") || loader.planetKeys_.count("cover")))
+                throw std::runtime_error("weather-grid needs air, ground, liquid sea and no competing weather, cover or sea wind");
+            if (spec.weatherGrid && !spec.weatherGrid->currents.empty() &&
+                spec.weatherGrid->currentHeight != spec.heightRevision)
+                throw std::runtime_error("current strips require their matching height-source");
+            if (!spec.heightRevision.empty()) {
+                if (!data.ground || spec.canonicalFrame || spec.heightMap || !spec.lakes.empty() ||
+                    loader.planetKeys_.count("landforms") || !loader.planetKeys_.count("sea") || !(spec.sea > 0 && spec.sea < 1))
+                    throw std::runtime_error("height-source needs ground, an explicit partial sea and no other terrain or lakes");
+                spec.clearHeightSource = data.cloudCover == 0 && data.weather.empty() && !spec.weatherGrid && !spec.cloudField;
+                spec.heights = loadHeights(spec.heightPath, spec.heightRevision, spec.radiusM.value_or(int(Planet::radius)), spec.sea, spec.weatherGrid.get());
+            }
             if (spec.canonicalFrame && data.ground)
                 throw std::runtime_error("frame canonical needs (ground off)");
             if (data.lights.directional && (!data.planet || !data.ground || !spec.bare || !spec.heightMap ||
                                             data.cloudCover != 0 || data.air != 0 || spec.gas || spec.sea || spec.ice ||
                                             !spec.lakes.empty() || spec.seaWind || !data.gaussians.empty() || data.splats))
                 throw std::runtime_error("directional needs a dry bare height-map, ground on, air 0 and cover 0");
-            if (spec.radiusM && (!data.ground || data.cloudCover != 0 || !spec.scalableSurface() ||
-                                 (data.air != 0 && !spec.gas) ||
+            if (spec.radiusM && (!data.ground || !spec.scalableSurface() ||
+                                 (!spec.heights && (data.cloudCover != 0 || (data.air != 0 && !spec.gas))) ||
                                  !data.clearing.empty() || !data.gaussians.empty() || data.splats || data.floor.enabled ||
                                  data.csg.rootCount() || !data.patchInstances.empty() || !data.lights.lamps.empty() ||
                                  data.lights.pointLightCount() || data.lights.spotLightCount()))
-                throw std::runtime_error("radius requires bare airless height-map or continuous liquid or frozen sea (vacuum or gas with radius at least 50 scale heights), ground on, cover 0 and no fixed scenery");
+                throw std::runtime_error("radius requires bare or streamed ground with a scaled height-source and layered weather or zero cover, an airless height-map or continuous sea, and no fixed scenery");
             // Distant forms may precede the planet declaration.
             for (const auto& d : data.distant)
                 if (std::hypot(d.at[0], d.at[1], d.at[2]) <= d.reach() + spec.radiusM.value_or(int(Planet::radius)))
@@ -1038,6 +1069,20 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
+            } else if (key == "weather-grid" || key == "cloud-field") {
+                if (p.size() != 3 || !p[1].isSymbol() || !p[2].isSymbol())
+                    refuse(p, "expected (" + key + " file sha256)");
+                const bool cloudsOnly = key == "cloud-field";
+                auto& field = cloudsOnly ? spec.cloudField : spec.weatherGrid;
+                field = loadWeatherGrid((std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string(),
+                                        p[2].asSymbol(), cloudsOnly);
+            } else if (key == "height-source") {
+                if (p.size() != 3 || !p[1].isSymbol() || !p[2].isSymbol())
+                    refuse(p, "expected (height-source file sha256)");
+                spec.heightRevision = p[2].asSymbol();
+                if (spec.heightRevision.size() != 64 || spec.heightRevision.find_first_not_of("0123456789abcdef") != std::string::npos)
+                    refuse(p, "height-source requires lowercase SHA-256");
+                spec.heightPath = (std::filesystem::path(basePath_) / p[1].asSymbol()).lexically_normal().string();
             } else if (key == "height-map") {
                 if ((p.size() != 3 && p.size() != 4) || !p[1].isSymbol() || !p[2].isSymbol() ||
                     (p.size() == 4 && !p[3].isNumber()))
@@ -1140,7 +1185,7 @@ public:
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, radius, landforms, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
+            } else refuse(p, "planet takes seed, radius, landforms, height-map, height-source, weather-grid, cloud-field, sea, weather, cover, substance, snow, scatter, fragments, surface-mix, ground-finish, bare, ice, solid-facets, thermal, air, gas, frame, placement-origin and ground, not " + key);
         }
         if (spec.heightMap && (planetKeys_.count("landforms") || spec.sea != 0))
             refuse(expr, "height-map supplies the landforms of a dry surface");

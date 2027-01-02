@@ -149,7 +149,7 @@ void RayRenderer::startWalker(bool hover, bool restore) {
         m_walker->start(eye);
         m_flying = true;
     } else if (m_land) {
-        const float ground = m_ground ? m_land->height(eye.x, eye.z) : -1e30f;
+        const float ground = m_ground ? m_land->floorAt(eye.x, eye.y, eye.z) : -1e30f;
         // A settled eye came from the local collision mesh. Starting on the
         // coarser height probe can push it up before that mesh arrives.
         const bool resume = restore && m_ground && std::abs(eye.y - ground - m_walkHeight) < 1.f;
@@ -191,7 +191,10 @@ void RayRenderer::buildWalker() {
     // The collision surface of a captured scene is already in world space.
     if (m_surfaceMesh != UINT32_MAX) m_walker->addInstance(collider(m_surfaceMesh, false), {});
     if (m_floor.enabled) m_walker->setFloor(m_floor.y);
-    if (m_land) m_walker->setFloor(m_land->height(eyeOf(m_camera).x, eyeOf(m_camera).z));
+    if (m_land) {
+        const auto eye = eyeOf(m_camera);
+        m_walker->setFloor(m_land->floorAt(eye.x, eye.y, eye.z));
+    }
 }
 
 void RayRenderer::moveWalkerScenery() {
@@ -260,13 +263,8 @@ void RayRenderer::advanceWalk(double seconds, qint64 nowNs) {
     const float lent = m_leant;
     if (lent != 0) leanHead(0);
     if (m_land) {
-        // During a long flight the local tangent plane can lag well behind
-        // the eye. Use radial clearance for speed and automatic landing.
-        const bool away = m_flying && m_ground && m_camera.frame() &&
-                          (std::hypot(before.x, before.z) > 50000 || before.y < -50000);
-        const auto radial = away ? m_land->spot() : std::nullopt;
-        const float ground = radial ? before.y - float(radial->above) : m_land->height(before.x, before.z);
-        const float above = radial ? float(radial->above) : before.y - ground;
+        const float ground = m_land->floorAt(before.x, before.y, before.z);
+        const float above = before.y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
         // made, and from high up, a floor at the height of the ground will do.
         const bool solid = m_ground && m_falls->surround(*m_walker, above);

@@ -1,6 +1,5 @@
-; East of the fountain, with a clear western sky. Home faces the open side.
+; East of the fountain. Home faces the open side.
 (include "world.inc")
-(planet (cover 0))
 (let cx 982.9)
 (let cz -969.05)
 (let base 264.3)

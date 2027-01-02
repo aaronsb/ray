@@ -10,15 +10,21 @@ namespace cloud_map {
 // The sides of a map across the light, as in field/clouds.glsl.
 struct Light {
     QVector3D sun, u, v;
-    explicit Light(const QVector3D& to) : sun(to), u(QVector3D::crossProduct({1e-4f, 1, 0}, to).normalized()), v(QVector3D::crossProduct(to, u)) {}
+    double radius;
+    explicit Light(const QVector3D& to, double datum = parametric::Planet::radius) : sun(to), u(QVector3D::crossProduct({1e-4f, 1, 0}, to).normalized()), v(QVector3D::crossProduct(to, u)), radius(datum) {}
 };
 // Its corner on these sides, and the size of a cell. No size, no map.
 struct Grid { float u = 0, v = 0, cell = 0; };
 
+// A purely vertical flight can change the required cloud resolution
+// without crossing any ground pages. Keep the hysteresis in one place.
+inline bool resize(float reach, float wanted) {
+    return wanted > 1.4f * reach || wanted < .6f * reach;
+}
+
 // Cover the horizon with room for the edge fade. From orbit the
 // local map itself covers the globe, so no extra pass is needed.
-inline float farReach(float height, float local) {
-    constexpr double r = parametric::Planet::radius;
+inline float farReach(float height, float local, double r = parametric::Planet::radius) {
     const double h = std::max(3000.f, height);
     const float reach = float(1.5 * r * std::sqrt(h * (2 * r + h)) / (r + h));
     return reach > local ? reach : 0.f;
@@ -74,7 +80,7 @@ inline std::array<float, 4> packed(const Cell& heap, const Cell& sheet, const Li
         out = {heap.amount, float(mean), std::sqrt(std::max(25.f, float(heap.square / heap.amount - mean * mean))), 0};
     }
     if (sheet.amount > 1e-2f) {
-        constexpr double r = parametric::Planet::radius;
+        const double r = light.radius;
         const double place = sheet.place / sheet.amount, a = grid.u + (i + .5) * grid.cell, b = grid.v + (j + .5) * grid.cell;
         double at[3];
         for (int k = 0; k < 3; ++k) at[k] = a * light.u[k] + b * light.v[k] + place * light.sun[k];

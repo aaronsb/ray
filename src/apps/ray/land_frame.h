@@ -49,8 +49,7 @@ inline QVector3D placeIn(const float* m, const QVector3D& at) {
 }
 // Whether the solid planet stands between a place in the scene and the sun.
 // Heights count from its surface, below the origin of the scene.
-inline bool behindPlanet(const QVector3D& p, const QVector3D& sun) {
-    constexpr double r = parametric::Planet::radius;
+inline bool behindPlanet(const QVector3D& p, const QVector3D& sun, double r = parametric::Planet::radius) {
     const double toward = double(p.x()) * sun.x() + double(p.y()) * sun.y() + double(p.z()) * sun.z() + r * sun.y();
     // How far the light passes from the middle, against the radius, both squared.
     return toward < 0 && double(p.x()) * p.x() + (p.y() + 2 * r) * p.y() + double(p.z()) * p.z() < toward * toward;

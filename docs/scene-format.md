@@ -435,6 +435,264 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+### Clouds without a water survey
+
+A renderer advertising `planet cloud-field-v1` can load an independent
+Atmos snapshot. See [the fair sky](../scenes/planet/weather-fair.scene).
+
+```lisp
+(planet (cloud-field "sky/fair.cloud" "c965bf9f4402685fe00467736a89968bb14fb71357c951d3e6232c745a0d8940"))
+```
+
+The digest covers the exact file. Use a planet with air and ground.
+Omit competing weather, cover and weather-grid forms. A scene can still
+override the suspended substance, as the dust and smoke examples do.
+A missing or changed snapshot fails the load. The sky supplies no sea
+state. Inspect `terrain.cloudField` for the revision, digest, seed, tick,
+local layer coverage, lower base and depth and both optical depths.
+
+The JSON object contains only `kind` ("cloud-field"), `version` (1),
+a nonempty `revision`, unsigned 32-bit `seed` and `tick`, two
+`condensates` (drops or ice, lower then upper), and `rows`. Supply
+one uniform sounding or a 128 × 65 spherical grid. Each 17-number
+row concatenates slots 0–6 and 16–25 from the weather grid below.
+Both formats share the optical projection and global sampling rules.
+The independent field has no inset. The tick identifies the snapshot.
+Advancing the scene clock does not compute another forecast.
+Scene wind carries the visible cloud shapes of a uniform sounding.
+A spherical survey or a storm band stays at its geographic coordinates.
+
+Use [continents.inc](../scenes/planet/continents.inc) as the plate
+template for a generated body. The [standalone example](../scenes/planet/continents.scene)
+adds its own Atmos sounding. For valley scenes, use
+[world.inc](../scenes/planet/world.inc) to supply your own weather or
+[fair-world.inc](../scenes/planet/fair-world.inc) for the shared fair sky.
+Load only one cloud source. The [elevated sounding](../scenes/planet/high-sky.inc)
+is a control for light shafts seen from below the cloud base at 4,873 m.
+
+To rebuild the example, set `RAY` to this checkout and run the following
+from the Modules workspace. Copy the result beside its prescription
+and update the scene digest if changing the inputs. Only the snapshot
+is needed by the viewer.
+
+```sh
+cargo run --locked -p atmos --example cloud_field < "$RAY/scenes/planet/sky/fair.json" > fair.cloud
+sha256sum fair.cloud
+```
+
+#### Localized storm cells
+
+A viewer advertising `planet cloud-field-v2` also accepts version 2.
+It requires the v1 background fields plus `radiusM` matching the scene
+and a nonempty `storms` array of at most 128 rows. Each row is a
+separate cell. The background should exclude their condensate.
+
+| Slot | Meaning |
+| --- | --- |
+| 0–2 | Latitude, longitude and bearing clockwise from north in degrees |
+| 3 | Warm side looking along the bearing, +1 right or −1 left |
+| 4 | Zero-based index of the next cell for the low bank, self for no link |
+| 5–6 | Base and top above datum in metres |
+| 7–8 | Age and anvil spread, each in [0, 1] |
+| 9 | Anvil spacing in metres, zero for an isolated cell |
+| 10 | Through-cell optical depth |
+
+The maximum bank chord and spacing are 60 km. Base is 1–18,000 m,
+top at most 20,400 m and depth at least 100 m. Optical depth is
+between 0.000001 and 100,000. Ray applies the projected fraction
+`1 − exp(−depth)` once to the Gaussian areas. The storm can render
+over an otherwise clear column. Both close and distant shapes use the
+two supplied condensates. The camera reports `cloudField.stormCount`
+for the whole field, independent of visibility.
+
+[At ground level](../scenes/planet/storm-front.scene),
+[from the east](../scenes/planet/weather-thunderstorm.scene) and
+[at sunset](../scenes/planet/weather-storm-line.scene) show one
+[squall line](../scenes/planet/sky/squall.json). The
+[tropical view](../scenes/planet/weather-storm.scene) uses a separate
+[cluster prescription](../scenes/planet/sky/tropical.json).
+
+### Signed terrain from a provider
+
+A renderer advertising `planet weather-grid-v2` accepts
+`(weather-grid "file" "sha256")` on a planet with air, ground and a
+liquid sea. Omit competing weather, cover and sea wind forms. The
+digest covers the exact provider file. See the [reader](../src/parametric/scene/height_source.cpp)
+for field names, units and validation.
+
+With `planet weather-currents-v1` a v2 grid may include `currents`
+and `currentHeight` together. The latter must equal the scene's
+height-source SHA-256. Omit both for dry ground. Each array element
+describes a continuous strip with `halfWidthM` from centre to the
+outer support and at least two `knots` in downstream order. There
+are at most 1024 intervals across the snapshot. Each knot contains
+six numbers in order.
+
+| Slots | Quantity |
+| --- | --- |
+| 0–2 | Unit direction in body XYZ |
+| 3 | Surface elevation in metres above the datum, nonincreasing |
+| 4 | Positive downstream speed in metres per second |
+| 5 | Ice cover between zero and one |
+
+The sea pass clips the strips against primary depth and uses the
+liquid's attenuation and optics. Ripples travel with the local animation
+clock. Full ice stops surface motion. Inspect `terrain.weatherGrid`
+for `currentHeight`, `currentSpans` and `currentMotion`. These describe
+the loaded field, independent of the viewing direction. For `goto` and `fly-to` with
+`surface`, the highest visible strip provides at least 2 m of clearance
+at arrival. The curved path also clears the strips while travelling.
+Explicit destination heights still allow an underwater view. Physics
+queries continue to sample the sea and lakes.
+
+Inspect `terrain.cloudSource` in a camera report for `weather-grid`, `cloud-field`,
+`local`, `clear` or `vacuum`. The separate `terrain.cloudsActive` flag
+reports whether Ray constructed the cloud renderer. A fully transparent
+grid skips the cloud renderer and keeps water and ice active. This
+decision includes the entire inset and both global layers. A clear sky
+at the camera alone cannot suppress clouds elsewhere.
+
+The JSON snapshot has `version: 2` and a `condensates` pair ordered
+lower then upper. Each name selects a suspension (`drops` or `ice`).
+Both `tick` and the optional climate `seed` are unsigned 32-bit integers.
+Ray uses the seed for cloud detail and travelling wave phases. A change
+of tick alone keeps the random sequence. For archived snapshots without
+a seed, cloud detail uses the scene seed and waves use station indices.
+The 128 × 65 global grid starts at longitude zero and the south pole
+and wraps eastward. Each row contains 26 numbers in this order.
+
+| Slots | Quantity |
+| --- | --- |
+| 0–3 | Lower area fraction, base above datum and thickness in metres, upper area fraction |
+| 4–12 | Lower wind and current in m/s, wave flux in W/m, each in body XYZ |
+| 13–15 | Local and incoming wave energy in J/m², wet fraction |
+| 16–19 | Lower optical depth, relative extinction centre, free rise fraction and outflow spread |
+| 20–22 | Upper base above datum and thickness in metres, upper optical depth |
+| 23–25 | Upper wind in body XYZ, m/s |
+
+The 97 × 97 tangent inset around the survey anchor refines slots
+0–2 and 16–19 in that order. Ray converts lower coverage to
+`fraction * (1 − exp(−depth))` at each sample, then filters heights and
+moments by projected coverage and blends the inset radially.
+
+Lower clouds with through-cloud optical depth up to 0.35 use translucent
+sheets. Ray smoothly increases the fraction assigned to individual banks
+until depth 1.5, where banks take the full projected area. If the total
+projected fraction is `c` and banks take `b`, the sheet transmits
+`(1 − c) / (1 − b)`. This keeps thin layers from becoming isolated
+opaque spots. The same split applies to distant decks. Lower sheets
+below 0.1% projected coverage per filtered cell are culled.
+
+The upper
+veil uses wind-aligned streaks and sheets. It can cross clear lower
+columns. Its area and through-cloud depth stay separate until projection.
+Both layers share the renderer's lighting and shadow maps. In a camera report,
+`terrain.sheetTilesByLevel` counts selected tiles for the shared lower
+sheets and upper layer. `terrain.bankTilesByLevel` counts tiles for the
+lower cloud banks. Both include empty tiles. `terrain.cloudShadowFrames`
+records the terrain frame counter (`frame`), the last full cloud shadow
+map upload (`global`) and the last independent patch upload (`nearPatch`).
+Zero means no recorded upload. These are renderer frame counters. They
+can advance several times between movie samples. Compare them within
+the same scene and check the pixels separately for visible changes.
+
+For a weather grid, Ray constructs one local ocean spectrum per frame
+from the four surrounding grid points under the observer. Each point
+retains up to eleven wind modes and one swell mode with its own current,
+phase and direction. The renderer caches these modes by grid index,
+preserves height and slope variance when combining nearby frequencies,
+rotates them into the local frame and mixes amplitudes by the square
+root of each interpolation weight. The total stays within the existing
+48-mode packet. Explicit shoreline wind and lake spectra are independent.
+
+Local water energy is the interpolated extensive energy divided by wet
+fraction. Below 50% wet area Ray uses 0.5 as the divisor so waves taper
+continuously to dry ground. `terrain.seaSurface` on v2 includes
+`windSeaJm2`, `swellJm2` and `significantHeightM` where wet fraction
+is at least 0.5. The rendered spectrum reports its RMS height through
+`terrain.heightRmsM`. Multiply that value by four to compare with the
+local significant height. Wave quantities under `terrain.weatherGrid`
+and the reported east/south wind still describe the survey anchor.
+A distant point query can sample the provider at its own coordinates,
+but the current packet covers the whole visible sea with the same
+observer-local spectrum.
+
+A renderer advertising `weather-sea-ice-v1` also accepts two optional
+fields together on a v2 grid. `seaIce` is a flat array of 8,320 numbers
+in the same order as the global rows. Each value is the ice-covered
+fraction of the entire cell and must lie between zero and wet area
+(slot 15). `iceReflectance` holds three linear diffuse RGB values in
+[0, 1]. Interpolate wet and ice areas separately before division.
+There is no reported ice fraction on a dry cell.
+
+`terrain.seaSurface` reports the local wet fraction and, when supplied
+over water, ice fraction at the sampled position. Ray tints inundated vertices with the
+provided reflectance and reduces the liquid reflection as ice cover
+increases. The reflection mask uses 31 vertex values interpolated
+across triangles. At full cover the diffuse surface remains and the
+liquid pass skips the pixel. This regional mask supplies appearance.
+It does not provide a collision surface or a moving ice boundary.
+The `(ice ...)` form still declares an entire solid sea.
+
+Archived v1 files have 16 global and three inset channels, with
+effective lower cover already supplied. They only report the veil in
+telemetry. The v1 reader does not synthesize an upper layer.
+
+Cloud cover sets a projected area budget. Seeded variations in size and
+spacing concentrate this area in banks, with smaller fragments between
+them. Depth guides model selection independently of the footprint. A
+shallow layer can have gaps at any cover fraction. Shapes stretch along
+the local wind, and camera motion never reseeds them. Near the switch
+to distant clouds, Ray measures coverage from these same shapes, then
+blends into the filtered field. Lighting and shadows use the active
+shapes. Size limits and overlap can change the realized coverage.
+
+A renderer advertising `planet height-source-v1` accepts
+`(planet (seed 1) (height-source "planet.height" "<sha256>") (sea 0.61 water))`.
+Use the 64 lowercase hexadecimal digits of the SHA-256 of the exact file
+bytes. The file is an opaque snapshot description of 1 to 65,536 bytes.
+The operator sets `SPLATIVERSE_HEIGHT_PROVIDER` to an absolute path to a
+trusted native library. A scene cannot choose the library. Missing code,
+a bad digest or a rejected snapshot prevents the scene from loading.
+
+The v1 C interface exports three functions.
+
+```c
+void *splat_height_open_v1(const unsigned char *bytes, size_t length, double radius_m, double sea_fraction);
+int32_t splat_height_sample_v1(const void *handle, const double (*up)[3], size_t count, float *height_m);
+void splat_height_close_v1(void *handle);
+```
+
+Open must own any data it needs after returning, or return null on failure.
+Sampling must support concurrent calls on the same immutable handle and
+return 1 on success. A batch of 1 to 65,536 unit directions uses +Y north,
++Z at zero longitude and +X east. Return one finite height in metres per
+direction. A repeated direction must give the same height at every level.
+Ray closes the handle after the last use. The provider runs in process.
+
+Use ground on and an explicit partial sea. The default radius is
+6,371,000 m. A host advertising `planet height-source-radius-v1` also
+accepts a whole-metre `(radius ...)` with a signed survey and a layered
+`weather-grid-v2` resource. With `height-source-clear-v1` the host may
+instead supply explicit `(cover 0)` with no weather preset, cloud field
+or weather grid. This preserves the signed ground when local weather is
+unavailable. Use bare ground or a matching
+[`height-source-stream-v1` stream](#placement-on-signed-terrain). The allowed range is 100,000 to
+20,000,000 m. The height provider checks the datum against the recipe.
+Keep gas profiles, ice, thermal fields and fixed scenery out of this
+combination. An explicit radius adds `-r<metres>` to the terrain address.
+Tile coordinates remain angular. Cloud heights, wind speeds and lighting
+distances use physical units on the selected sphere.
+
+The frame starts at latitude and longitude zero. This source replaces
+landforms, the dry map, lake carving and relief synthesis. Terrain probes
+retain negative heights. Ray fills the displayed sea to zero and applies
+wave optics separately. The address includes the snapshot digest.
+`whereami` reports `terrain.heightSource` and ready `heightPages` under
+the camera. `selected` refers to the last terrain selection. With
+`RAY_LOG_LAND=1`, each reported page includes the SHA-256 of the filled
+65 × 65 grid in native float order, x varying first, before mesh construction.
+
 ### Dry terrain from a height map
 
 An adapter can supply broad relief in metres with
@@ -683,6 +941,25 @@ once. Authored placements retain ownership of their occupied regions.
 With `scatter-solid-stream` a bare scene can also choose `support` set
 to `ground` or `frozen-sea`. The latter requires continuous frozen water.
 Older static scenes and standalone geometry need no worker.
+
+<a id="placement-on-signed-terrain"></a>
+When Ray advertises `planet height-source-stream-v1`, a signed terrain
+survey can carry a layered prototype stream. Put the same 64 lowercase
+hex digits from the planet's `height-source` SHA-256 in the scatter
+object's `heightSource` field. Leave `instances` empty. Ray rejects a
+missing or mismatched terrain binding before publishing the scene.
+
+A planted stream can also declare `detailSpan` when Ray advertises both
+`height-source-detail-v1` and `scatter-detail-v1`. The rectangle stays
+in page coordinates. The worker uses the requested physical radius for
+survey centres, plant contacts and exclusions, and returns positions in
+the same chart as the base page. A refinement must use the same digest
+and radius as that page.
+
+Ray sends the digest as `heightSource` alongside `radiusM` and ground
+samples in both local requests and wider canopy surveys. The worker
+should reject a different terrain or radius. Weather can change while
+the ground remains the same. Omit `heightSource` on other streams.
 
 With `scatter-detail-v1`, a layered planted stream can declare
 `"detailSpan":16` alongside `stream`. Supported spans are 4, 8, 12 and
@@ -1481,19 +1758,34 @@ seeded scenes without this field keep their original starting frames.
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
   one unit is a meter and the air is densest at y = 0.
-- `(planet (seed 1) (weather warm-front) (cover 0.6))` gives a planet clouds of
-  all kinds. The names are `fair`, `warm-front`, `overcast`, `thunderstorm`,
-  `storm` and `wisps`, and also `high`, `trades`, `tropics`, `polar`,
-  `warm-sector`, `cold-front`, `showers` and `low`. Each puts such weather above
-  the start. Without a name, or with `today`, the sky has one layer of cumulus.
-  Positive `cover` values from 0.05 to 0.95 set the approximate cloud fraction
-  for named weather. The default is 0.6. The original cumulus layer ignores
-  positive values.
+- `(planet (seed 1) (weather warm-front) (cover 0.6))` selects a bundled
+  [Atmos field](#clouds-without-a-water-survey). These standalone names
+  select fixed snapshots. Use a supplied field for a particular climate,
+  location and time. Ray no longer simulates fronts or rotates weather to
+  the camera. With no cloud request the sky has no generated clouds.
+  Gaussian files still contribute their authored geometry.
+- Positive `cover` from 0.05 to 0.95 sets the occupied fraction of the
+  lower layer before optical projection, or the upper layer for wisps.
+  This keeps the other layer, winds and any storm cells. Omitting the
+  fraction preserves the snapshot bytes. A changed fraction appears in
+  the revision and digest under `terrain.cloudField`.
 - `(planet (seed 1) (air 0.00514) (cover 0))` keeps a thin atmosphere and
-  removes all clouds, including default cumulus, named weather, cloud shadows
-  and clouds from a Gaussian file. Distant forest in the file remains.
-  Scene writers can check for `cover-zero` on the `planet` line of
-  `ray --forms` before using `(cover 0)` for a clear sky.
+  removes generated clouds and cloud samples from a Gaussian file.
+  Distant forest in the file remains. Check for `cover-zero` on the
+  `planet` line of `ray --forms` before requesting this mode.
+
+  | Standalone request | Bundled Atmos snapshot |
+  | --- | --- |
+  | Positive cover alone, `today`, `fair`, `trades`, `showers` | fair |
+  | `warm-front`, `warm-sector` | warm-front |
+  | `overcast`, `low` | overcast |
+  | `wisps`, `high`, `polar` | wisps |
+  | `cold-front`, `thunderstorm` | squall |
+  | `storm`, `tropics` | tropical |
+
+  Unknown names warn and select fair. Missing or corrupt explicit fields
+  fail to load. Rebuild Ray after replacing the bundled files.
+
 - `(substance rust (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
   is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
   each unit of optical depth does to red, green and blue. `ahead` and `back` are
@@ -1502,8 +1794,8 @@ seeded scenes without this field keep their original starting frames.
   `(glow r g b)` is light of its own. `(planet (weather fair) (substance rust))`
   makes all clouds of it.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
-  shadows along, in units per second and in degrees as for the sun. Clouds
-  then also roll and change, and the view never comes to rest.
+  shadows along, in units per second and in degrees as for the sun.
+  Spatial fields and linked storm cells remain geographically anchored.
   `(blown 62)` starts the scene as if the wind had blown for 62 seconds,
   which gives other clouds. A second `wind` replaces the first.
   Use `(wind (speed 0) (azimuth 0))` for a calm sea. Engines advertising

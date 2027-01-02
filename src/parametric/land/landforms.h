@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "snow.h"
+#include "scatter.h"
 #include "gas.h"
 
 namespace parametric {
@@ -23,6 +24,7 @@ struct Landform {
     double mountains = 0; // 0 for a plain, 1 for a chain of mountains
     double worn = 0;      // 0 if they are young and sharp, 1 if old and round
     double detail = 1;    // how much finer ground there is, less on the floor of an ocean
+    std::array<float,4> finish{0,0,0,-1}; // signed provider linear RGB and roughness, negative if absent
 };
 
 class Landforms {
@@ -33,6 +35,9 @@ class Landforms {
     // `less` times as high as the one before. Layers from 60 to 79 are for sources.
     using Noise = std::function<std::vector<double>(int layer, double from, double to, double less)>;
     virtual ~Landforms() = default;
+    // A final source supplies signed metres at every scale. Zero is sea level.
+    // Skip global calibration, regional interpolation and synthesized relief.
+    virtual bool finalHeights() const { return false; }
     // Directions have length 1. What cells this wide, in meters, cannot show may
     // be left out. The answer has to be the same whenever a place is asked for,
     // to the last bit and from any thread, because tiles share their edges.
@@ -40,6 +45,9 @@ class Landforms {
     // A good place to begin: dry land. Without one, the planet looks for it.
     virtual std::optional<Vec> start() const { return {}; }
 };
+
+std::shared_ptr<const Landforms> loadHeights(const std::string& path, const std::string& revision,
+                                             double radius, double sea, const struct WeatherGrid* weather = nullptr);
 
 // What moving plates leave behind, worked out without moving them: 9 to 14 of
 // them, each with a direction and most with a continent. The continents reach
@@ -62,6 +70,65 @@ inline const std::vector<LandformsKind>& landformsKinds() {
     static const std::vector<LandformsKind> all{{"noise", 0, {}}, {"plates", .71, {{"count", 3, 16}, {"seed", 0, 1e9}}}};
     return all;
 }
+
+// Regular body-fixed weather snapshot. Cloud cover, sea energy and
+// velocity come from a provider. Ray chooses the visible representation.
+struct WeatherGrid {
+    // Slots 0..15 keep v1 semantics after decoding. Filter condensate
+    // moments over projected cover and upper heights over transported veil.
+    enum { Tau=16, Center, Free, Spread, UpperBase, UpperDepth, UpperTau, WindX, WindY, WindZ, Channels };
+    using Row = std::array<float, Channels>;
+    struct Thunderstorm {
+        using Vec = std::array<double,3>;
+        Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
+        Vec axis;     // the way along its row of cells, from the young ones to the old
+        Vec ahead;    // across it, to the side where the warm air goes in
+        float base, top, age;
+        uint8_t substance;
+        float anvil;      // of its size alone, where a sheet is there already
+        bool line;        // one of a line along a front
+        float room;       // meters to the next anvil across the wind, or 0 if it is free
+        uint8_t upper = 1;
+        float opacity = 1; // projected fraction of a prescribed tower
+    };
+    int stormRadiusM = 0; // physical spacing of the authored band depends on the body
+    std::vector<Thunderstorm> storms;
+    struct Current {
+        struct Knot {
+            std::array<double,3> up;
+            double level, speed, ice;
+        };
+        double halfWidth;
+        std::vector<Knot> knots;
+    };
+    static constexpr size_t currentLimit = 1024; // total intervals, across all strips
+    std::string currentHeight;
+    std::string currentData = "[]"; // validated strips for the optional signed finish
+    std::vector<Current> currents;
+    std::vector<Row> rows;
+    std::vector<std::array<float,7>> detail;
+    // Extensive ice-covered fraction in the same cells as wet area.
+    std::vector<float> seaIce;
+    std::array<float,3> iceReflectance{};
+    struct Sample { int index; float weight; };
+    using Stencil = std::array<Sample,4>;
+    static Stencil stencil(const std::array<double,3>& up);
+    float iceFraction(const std::array<double,3>& up) const;
+    bool layered = false;
+    std::array<uint8_t,2> substances{0,1}; // drops, ice, or a scene override
+    std::array<double,3> center, east, north;
+    double swellLengthM = 0, surfaceWind = 0;
+    std::string revision, digest;
+    double latitude = 0, longitude = 0, heightPerSqrtEnergy = 0;
+    uint32_t tick = 0;
+    std::optional<uint32_t> seed; // absent in archived snapshots
+    bool hasClouds() const;
+    Row at(const std::array<double,3>& up) const;
+};
+std::shared_ptr<const WeatherGrid> loadWeatherGrid(const std::string& path, const std::string& digest, bool cloudsOnly = false);
+
+// Compatibility for explicit weather and positive cover in standalone scenes.
+std::shared_ptr<const WeatherGrid> loadSkyPreset(const std::string& name, std::optional<double> cover = {});
 
 // A planet as a scene describes it.
 struct PlanetSpec {
@@ -92,6 +159,11 @@ struct PlanetSpec {
         std::shared_ptr<const WorldMap> read() const;
     };
     std::optional<HeightMap> heightMap;
+    std::string heightPath, heightRevision;
+    std::shared_ptr<const Landforms> heights;
+    std::shared_ptr<const WeatherGrid> weatherGrid = {};
+    // A cloud-only snapshot has no liquid survey. It cannot change waves or fetch.
+    std::shared_ptr<const WeatherGrid> cloudField = {};
     std::optional<int> radiusM; // whole metres, independent of the angular map revision
     struct SeaWind {
         double latitude = 0, longitude = 0, east = 0, north = 0; // degrees, metres
@@ -115,10 +187,20 @@ struct PlanetSpec {
     };
     std::optional<Placement> placementOrigin;
     bool canonicalFrame = false; // fixed at zero latitude and longitude, for a scene without ground
-    // The angular map and uniform ocean are the two surfaces whose
-    // geometry is independent of the nominal terrain calibration.
+    // The scene loader requires explicit zero cover on a scaled survey
+    // when the provider has no supported weather field.
+    bool clearHeightSource = false;
+
+    // A scaled planted survey requires an empty, terrain-bound stream.
+    // Static placements and nominal detail windows use the original datum.
     bool scalableSurface() const {
-        if (!bare || !lakes.empty()) return false;
+        if (!lakes.empty()) return false;
+        if (!bare && !(heights && scatter && !scatter->stream.empty() &&
+                      !heightRevision.empty() && scatter->heightRevision == heightRevision)) return false;
+        if (heights) {
+            const bool sky = weatherGrid ? weatherGrid->layered : clearHeightSource;
+            return sky && !cloudField && sea > 0 && sea < 1 && !ice && !gas && !seaWind && !thermal && !solidFacets;
+        }
         if (heightMap) return sea == 0 && !ice && !gas && !seaWind;
         if (sea != 1 || thermal || (gas && !(radiusM && *radiusM >= 50 * gas->height))) return false;
         // A frozen surface may use solid facets, but has no wind-driven liquid.
@@ -127,6 +209,7 @@ struct PlanetSpec {
     std::string name() const {
         if (canonicalFrame) return "canonical";
         std::string out = std::to_string(seed);
+        if (heights) return out + "-height-" + heightRevision + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         if (heightMap) return out + "-map-" + heightMap->id + (radiusM ? "-r" + std::to_string(*radiusM) : "");
         const auto number = [](double v) { // the same in every language of the system
             char text[512];

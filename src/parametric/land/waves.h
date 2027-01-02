@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <random>
 #include <vector>
@@ -74,7 +75,7 @@ struct Waves {
     }
 
     Waves() = default;
-    Waves(double windX, double windZ, double fetch, double gravity, const Liquid& liquid, int count = 48, int seed = 5) {
+    Waves(double windX, double windZ, double fetch, double gravity, const Liquid& liquid, int count = 48, uint32_t seed = 5) {
         const double u = std::max(.5, std::hypot(windX, windZ)), g = gravity, stiff = liquid.tension / liquid.density;
         if (windX || windZ) x = windX / std::hypot(windX, windZ), z = windZ / std::hypot(windX, windZ);
         // The slowest wave is where weight and tension weigh the same.

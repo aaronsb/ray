@@ -903,7 +903,7 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i, vec3 tint, vec4
     if (cosine <= -size) return vec3(0.);
     // The shadow cache stores visibility only. Evaluate the finish for
     // this view before weighting the unresolved lights by brightness.
-    if (imageTextures && view.w >= 0.) s.light *= directFinish(tint,n,d,view);
+    if (hasFinish(view)) s.light *= directFinish(tint,n,d,view);
     if (i >= lampCount) { // a point light
         if (distance < .01) return vec3(0.);
         uint type = lights[i-lampCount+1u].type;
@@ -1075,7 +1075,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo, vec4 view) {
     if (sightKnown) recallSight(hitPoint,normal);
 
     vec3 result = sampleSpheres(hitPoint,normal,albedo,view);
-    if (!imageTextures || view.w < 0.) result *= albedo;
+    if (!hasFinish(view)) result *= albedo;
     if (thisPass == 21u || thisPass == 23u) return result;
 
     for (uint i = 0; i < lampCount; i++) {
@@ -1400,6 +1400,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     firstDepth = 0.;
 #ifndef ROOM_FIELD
     seaDepth = 0.;
+    seaIce = 0.;
 #ifdef BODY_PASS
     seaLevelDepth = 0.;
 #endif
@@ -1844,18 +1845,19 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifndef ROOM_FIELD
         terrainHit = manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u;
 #endif
+        float finishShare = 0.;
         vec2 finish = terrainHit ? vec2(-1.,1.) :
             finishAt(mat,false,hitInstance,hitFace,hitPoint,normal,ray.direction,width,baseColor);
 #ifndef ROOM_FIELD
         if (terrainHit)
 #ifdef LAKES
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal,mat,ray.direction,width,finish);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,below ? firstDepth+t : t,bounce == 0 || below,normal,mat,ray.direction,width,finish,finishShare);
 #else
 #ifdef BODY_PASS
             baseColor = groundColor(seaLevelDepth > 0. && bounce == 0 ? ray.origin+seaLevelDepth*ray.direction : hitPoint,
-                                    hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish);
+                                    hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish,finishShare);
 #else
-            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish);
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,bounce == 0,normal,mat,ray.direction,width,finish,finishShare);
 #endif
 #endif
         // Solid scatter shares the instancing slots but keeps its mesh material.
@@ -1891,7 +1893,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through,vec4(-ray.direction,finish.x),finish.y);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through,
+                               vec4(-ray.direction*(finishShare > 0. ? finishShare : 1.),finish.x),finish.y);
             terminated = true;
             continue;
         }
@@ -2950,6 +2953,10 @@ void main() {
 #ifdef BODY_PASS
                     if (mark != 0u && seaLevelDepth > 0.) mark = floatBitsToUint(seaDepth);
 #endif
+                    // Zero skips fully frozen pixels. Negative floats
+                    // carry partial ice and leave positive hull depths intact.
+                    if (mark == 1u && seaIce > 0.)
+                        mark = seaIce >= .99999 ? 0u : floatBitsToUint(-seaIce);
                     lens[seaPixel(id)].surface = mark;
                 }
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.

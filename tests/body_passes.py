@@ -26,6 +26,9 @@ OPTIMIZE = """--fold-spec-const-op-composite --ccp --eliminate-dead-branches --m
 
 optimizer, compiled, source = sys.argv[1:4]
 own = {int(p) for p in sys.argv[4:]}
+# RayRenderer always enables bodies on the dedicated lake.spv sea pipeline.
+# Unlike the dry passes this needs no second shader in BODY_PASSES.
+own.add(37)
 text = "".join(p.read_text() for p in [Path(source), *Path(source).parent.glob("includes/**/*.glsl")])
 passes = sorted({int(n) for n in re.findall(r"thisPass\s*[=<>]=?\s*(\d+)u", text)})
 

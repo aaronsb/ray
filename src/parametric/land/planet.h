@@ -93,6 +93,7 @@ class Planet {
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
         std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
+        std::vector<uint32_t> finish = {}; // optional vertex RGB and roughness
         // Contact with the displayed triangle, at nominal meters from
         // the tile corner. The older samplers below use a fixed diagonal.
         struct Contact {
@@ -189,6 +190,7 @@ class Planet {
     double seaLevel() const { return level; } // above the ball, or none
     // Applied coverage target. Partial coverage estimates a quantile.
     double seaFraction() const { return fraction; }
+    const std::string& heightRevision() const { return revision; }
     bool fromHeightMap() const { return mapSpec.has_value(); }
     bool fullSea() const { return fraction == 1; }
     bool frozenSea() const { return level != none && ice.has_value(); }
@@ -264,6 +266,7 @@ class Planet {
     std::vector<Body> lakes;
     std::shared_ptr<const class WorldMap> source;
     std::optional<PlanetSpec::HeightMap> mapSpec;
+    std::string revision;
     std::optional<Vec> began; // home() without its lakes, if it has any
     friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
