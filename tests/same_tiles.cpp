@@ -38,6 +38,7 @@ template <class... Parts> std::string bytes(const Parts&... parts) { // without 
 }
 // Names every field, so that a new one stops the build here and gets compared.
 std::string record(float a) { return bytes(a); }
+std::string record(uint32_t a) { return bytes(a); }
 std::string record(Land::Cover a) { return bytes(a); }
 std::string record(const std::array<float, 3>& a) { return bytes(a); }
 std::string record(const Planet::Plant& p) {
@@ -103,10 +104,11 @@ struct World {
     Content make(const Tile& t) const {
         Content c;
         const auto g = planet.surface(t, t.level <= 2);
-        const auto& [tile, origin, low, high_, height, point, normal, cover, color, cut] = g;
+        const auto& [tile, origin, low, high_, height, point, normal, cover, color, cut, finish] = g;
         c["ground"] = {bytes(tile.face, tile.level, tile.x, tile.z, origin, low, high_)};
         for (const auto& more : {list(height), list(point), list(normal)}) c["ground"].insert(c["ground"].end(), more.begin(), more.end());
         c["covers"] = list(cover), c["colors of the ground"] = list(color), c["cells cut by a clearing"] = list(cut);
+        c["ground finish"] = list(finish);
         if (t.level <= 2) c["plants"] = list(planet.plants(g));
         c["far forest"] = list(planet.forest(g));
         if (t.level == Weather::cloudLevel) c["single clouds"] = list(weather.clouds(t));

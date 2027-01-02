@@ -307,7 +307,7 @@ void RegionCache::resolve(const Planet& planet,const Tile& t,bool coarse,RegionW
         for (int i=0;i<4;++i) focus[i]=entry.bounds.at(i).toInt();
     // Solid pages have no habitat refinement rectangle. Their ordinary
     // full records still support source-index replay when requested.
-    const bool audit=auditDetail && !coarse;
+    const bool audit=auditDetail && !coarse && (planet.scatter()->bareStream || !entry.bounds.isEmpty());
     std::string decisions;
     if (!planet.prepareSurfaceRegion(*page,ground,focus,secondaryLimit,audit ? &decisions : nullptr))
         throw std::runtime_error("Invalid surface records");

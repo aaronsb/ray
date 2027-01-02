@@ -2145,6 +2145,7 @@ void RayRenderer::createComputePipeline() {
         DisplaySettings own = settings;
         own.onlyPass = 37;
         own.bare = true;
+        own.bodies = true; // Flowing water samples bodySky through landscapeLight.
         makePipeline({"sea", 37}, waterModule, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
             if (!p) qFatal("Failed to create the pipeline of the sea");
             m_seaPass = p;

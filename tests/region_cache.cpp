@@ -142,7 +142,9 @@ int main(int argc,char** argv) {
     PlanetSpec spec;
     spec.scatter=patch;
     const auto planet=planetOf(spec);
+    qputenv("RAY_SURFACE_SELECTION","2");
     RegionCache cache("fixture");
+    qunsetenv("RAY_SURFACE_SELECTION");
     const Tile west{0,0,10,10},east=west.neighbor(1);
     const auto inspect=[&](Tile home,double x,double z) {
         return cache.status(home,{x,z},true,true)["nearby"].toObject();
@@ -151,6 +153,8 @@ int main(int argc,char** argv) {
     auto missing=inspect(west,127,64);
     CHECK(missing["complete"]==false && missing["searched"]==0 && !missing.contains("nearest"));
     CHECK(fetch(west) && fetch(east,true));
+    CHECK(cache.status(west,{127,64},false,true).contains("audit"));
+    CHECK(!cache.status(east,{127,64},false,true).contains("audit"));
     {
         CHECK(!fetch(west)->layer);
         const auto page=fetch(east,true);
